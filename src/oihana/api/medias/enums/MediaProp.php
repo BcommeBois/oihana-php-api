@@ -1,0 +1,31 @@
+<?php
+
+namespace oihana\api\medias\enums ;
+
+use oihana\reflect\traits\ConstantsTrait ;
+
+/**
+ * The properties of a media that schema.org does not name.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\enums
+ */
+class MediaProp
+{
+    use ConstantsTrait ;
+
+    /**
+     * The key of the catalogue of the media — the catalogue holds its rules, and decides who reads it.
+     */
+    public const string CATALOGUE = 'catalogue' ;
+
+    /**
+     * Where the file lives, one of {@see MediaNature}.
+     */
+    public const string NATURE = 'nature' ;
+
+    /**
+     * The identity of the file at the source it came from, with the keys of {@see MediaSource}.
+     */
+    public const string SOURCE = 'source' ;
+}

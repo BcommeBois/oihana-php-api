@@ -1,0 +1,81 @@
+<?php
+
+namespace oihana\api\medias\helpers ;
+
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Field ;
+use oihana\arango\enums\Filter ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * Returns the fields of a media, as the `AQL::FIELDS` of its model.
+ *
+ * The rule of reading of the media library rests on some of them — `catalogue` above all : a model that wrote them
+ * another way would break it. An API spreads the list, and adds its own fields after it :
+ *
+ * ```php
+ * AQL::FIELDS => [ ...mediaFields( '/medias' ) , 'rating' => Filter::NUMBER ] ,
+ * ```
+ *
+ * | Group        | Fields                                                                                          |
+ * | :--          | :--                                                                                             |
+ * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
+ * | Rules        | `catalogue`, `nature`                                                                           |
+ * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
+ * | Addresses    | `contentUrl` (a remote media), `embedUrl` (an embedded media)                                   |
+ * | Origin       | `owner`, `author`, `dateCreated`, `source`                                                      |
+ * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
+ * | Dates        | `created`, `modified`                                                                           |
+ *
+ * `width` and `height` are those of the original, read once when the file comes in.
+ *
+ * @param string $path The path of the media route, from which the `url` of a media is built.
+ *
+ * @return array<string, mixed>
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\helpers
+ */
+function mediaFields( string $path ) :array
+{
+    return
+    [
+        Schema::_KEY             => Filter::DEFAULT ,
+        Schema::URL              => [ Field::FILTER => Filter::URL , Field::PATH => $path ] ,
+        Schema::ADDITIONAL_TYPE  => Filter::DEFAULT ,
+        Schema::NAME             => Filter::DEFAULT ,
+        Schema::ALTERNATE_NAME   => Filter::DEFAULT ,
+        Schema::DESCRIPTION      => Filter::DEFAULT ,
+        Schema::CAPTION          => Filter::DEFAULT ,
+        Schema::KEYWORDS         => Filter::DEFAULT ,
+        Schema::IN_LANGUAGE      => Filter::DEFAULT ,
+
+        MediaProp::CATALOGUE     => Filter::DEFAULT ,
+        MediaProp::NATURE        => Filter::DEFAULT ,
+
+        Schema::ENCODING_FORMAT  => Filter::DEFAULT ,
+        Schema::CONTENT_SIZE     => Filter::NUMBER ,
+        Schema::SHA256           => Filter::DEFAULT ,
+        Schema::WIDTH            => Filter::NUMBER ,
+        Schema::HEIGHT           => Filter::NUMBER ,
+        Schema::DURATION         => Filter::DEFAULT ,
+        Schema::UPLOAD_DATE      => Filter::DATETIME ,
+
+        Schema::CONTENT_URL      => Filter::DEFAULT ,
+        Schema::EMBED_URL        => Filter::DEFAULT ,
+
+        Schema::OWNER            => Filter::DEFAULT ,
+        Schema::AUTHOR           => Filter::DEFAULT ,
+        Schema::DATE_CREATED     => Filter::DATETIME ,
+        MediaProp::SOURCE        => Filter::DEFAULT ,
+
+        Schema::LICENSE          => Filter::DEFAULT ,
+        Schema::COPYRIGHT_HOLDER => Filter::DEFAULT ,
+        Schema::CREDIT_TEXT      => Filter::DEFAULT ,
+        Schema::EXPIRES          => Filter::DATETIME ,
+
+        Schema::CREATED          => Filter::DATETIME ,
+        Schema::MODIFIED         => Filter::DATETIME ,
+    ] ;
+}

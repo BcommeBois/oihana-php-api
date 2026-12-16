@@ -44,6 +44,8 @@
             "oihana\\api\\" : "src/oihana/api"
         } ,
         "files" : [
+            "src/oihana/api/medias/helpers/mediaCatalogueCapability.php" ,
+            "src/oihana/api/medias/helpers/mediaFields.php" ,
             "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,
             "src/oihana/api/helpers/emails/resolveSupportEmail.php" ,
             "src/oihana/api/helpers/alerts/alertOrigin.php" ,

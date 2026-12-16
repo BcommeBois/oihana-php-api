@@ -50,6 +50,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media library : catalogues, the record of a media, the rule of reading** (`oihana\api\medias`). A media
+  belongs to one catalogue, and the catalogue holds its rules and decides who reads it. `Catalogue` and `Catalogues`
+  read the `[medias]` section of the configuration once : a catalogue has a `key`, a `name`, the `mimeTypes` it takes
+  (`image/*` for every image), a `maxBytes`, and a `public` rule, `false` by default ; a block that cannot be read —
+  a missing or malformed key, a key declared twice, an empty list of types, a key the catalogue does not know — is
+  refused whole, with the name of the catalogue. `MediasController` (a documents controller) adds
+  `doc.catalogue IN @mediasCatalogues` to every query of its model — a list, a count, the reading of one media —, with
+  the catalogues whose capability the caller holds, `PARAM:catalogue.<key>` on the object of the controller
+  (`mediaCatalogueCapability()`). The rule is closed by default : no user, no enforcer or no capability reads
+  nothing, a media of a catalogue the caller cannot read answers as a media that does not exist, a media whose
+  catalogue is no longer declared is read by nobody, and a filter of the client only narrows the list.
+  `mediaFields()` gives the fields of a media — schema.org `MediaObject`, plus `catalogue`, `nature` (`MediaNature` :
+  hosted, remote, embedded) and `source`, the identity of the file at the service it came from (`MediaSource` :
+  `name`, `identifier`, `dateModified`, `checksum`) —, which an API spreads into its model. Nothing receives a file
+  yet.
+
 - A ceiling of the request body per route : `MaxBodySize` and `MultipartBodyParsing` take a `routes` list, each
   route giving a path and its own `maxBytes`. A route covers its path and every path under it (`/uploads` covers
   `/uploads/42`, never `/uploadsX`), the most precise one wins, and a path no route covers keeps the general
