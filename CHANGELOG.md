@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The media library : `uploadDate` is written as `created` and `modified`.** `MediaRecorder` wrote `uploadDate`,
+  `created` and `modified` with `date( DATE_ATOM )`, in the local time of the server (`2026-12-01T10:00:00+01:00`) ;
+  the model then set `created` and `modified` again, in UTC with milliseconds (`2026-12-01T09:00:00.000Z`) — a
+  record carried two formats. `uploadDate` now comes from `now()` of `oihana/php-core`, in the format of the model,
+  and the way in leaves `created` and `modified` to the model. The injected clock returns that string, no longer a
+  timestamp.
 - `LogsController` never sends the path of a log file or of the log folder to the client. `count()` and `lines()`
   answered a 500 carrying the message of the exception — the absolute path on the server ; the exception now goes
   up to the error handler, which logs it and hides a 5xx unless the error details are on. `lines()` answers 404

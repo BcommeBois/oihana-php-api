@@ -38,9 +38,9 @@ use function oihana\files\storage\hashPath ;
 final class MediaRecorderTest extends TestCase
 {
     /**
-     * The time of the tests : 2027-01-12T08:30:00+00:00.
+     * The time of the tests, as `now()` writes it.
      */
-    private const int NOW = 1799742600 ;
+    private const string NOW = '2027-01-12T08:30:00.000Z' ;
 
     private string $directory ;
 
@@ -175,13 +175,30 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( $hash                    , $record[ Schema::SHA256          ] ) ;
         $this->assertSame( 20                       , $record[ Schema::WIDTH           ] ) ;
         $this->assertSame( 10                       , $record[ Schema::HEIGHT          ] ) ;
-        $this->assertSame( '2027-01-12T08:30:00+00:00' , $record[ Schema::UPLOAD_DATE ] ) ;
-        $this->assertSame( $record[ Schema::UPLOAD_DATE ] , $record[ Schema::CREATED  ] ) ;
-        $this->assertSame( $record[ Schema::UPLOAD_DATE ] , $record[ Schema::MODIFIED ] ) ;
+        $this->assertSame( self::NOW                , $record[ Schema::UPLOAD_DATE     ] ) ;
+        $this->assertArrayNotHasKey( Schema::CREATED  , $record , 'the model dates the record' ) ;
+        $this->assertArrayNotHasKey( Schema::MODIFIED , $record , 'the model dates the record' ) ;
         $this->assertArrayNotHasKey( MediaProp::SOURCE , $record ) ;
 
         $this->assertFileEquals( $file , $this->root . '/' . hashPath( $hash ) ) ;
         $this->assertFileExists( $file , 'the file given is left where it was' ) ;
+    }
+
+    public function testWithoutAClockTheUploadDateIsWrittenAsTheModelWritesItsDates() :void
+    {
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' ] , 4096 ) ] ) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model
+        ) ;
+
+        $recorder->record( 'datasheets' , $this->pdf() , MediaProvenance::GENERATED ) ;
+
+        $uploadDate = $this->model->records[ 0 ][ Schema::UPLOAD_DATE ] ;
+
+        $this->assertIsString( $uploadDate ) ;
+        $this->assertMatchesRegularExpression( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/' , $uploadDate ) ;
     }
 
     public function testADocumentEntersWithoutDimensions() :void

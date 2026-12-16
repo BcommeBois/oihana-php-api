@@ -23,6 +23,7 @@ use org\schema\constants\Schema ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
@@ -70,7 +71,9 @@ final class MediaRecorder
      * @param Catalogues                $catalogues The catalogues.
      * @param Storages                  $storages   The storages of the catalogues.
      * @param InsertModel&ListModel     $model      The model of the collection of the records.
-     * @param callable():int|null       $clock      Returns the current Unix timestamp ; `time()` when null.
+     * @param callable():string|null    $clock      Returns the current date, as `now()` writes it (ISO 8601, UTC, with
+     *                                              milliseconds) — the format of `created` and `modified`, which the
+     *                                              model sets ; `now()` when null.
      */
     public function __construct
     (
@@ -128,7 +131,7 @@ final class MediaRecorder
     /**
      * The injected clock, if any.
      *
-     * @var callable():int|null
+     * @var callable():string|null
      */
     private $clock ;
 
@@ -243,7 +246,7 @@ final class MediaRecorder
 
         $storage->put( $sha256 , $file ) ;
 
-        $now = date( DATE_ATOM , $this->clock !== null ? ( $this->clock )() : time() ) ;
+        $now = $this->clock !== null ? ( $this->clock )() : now() ;
 
         $record =
         [
@@ -256,8 +259,6 @@ final class MediaRecorder
             Schema::CONTENT_SIZE    => $size ,
             Schema::SHA256          => $sha256 ,
             Schema::UPLOAD_DATE     => $now ,
-            Schema::CREATED         => $now ,
-            Schema::MODIFIED        => $now ,
         ] ;
 
         if ( $dimensions !== null )
