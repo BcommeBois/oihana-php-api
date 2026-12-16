@@ -93,4 +93,13 @@ class ConfigManifestLoaderTest extends TestCase
 
         new ConfigManifestLoader()->fromFile( '/no/such/config.manifest.toml' ) ;
     }
+
+    public function testAListWrittenAsAStringBecomesEmpty() :void
+    {
+        $path = $this->writeManifest( 'redact = "password"' ) ;
+
+        $manifest = new ConfigManifestLoader()->fromFile( $path ) ;
+
+        $this->assertFalse( $manifest->shouldRedactLeaf( 'password' ) ) ;
+    }
 }

@@ -9,7 +9,7 @@ use oihana\arango\models\Documents;
 
 use org\schema\constants\Schema;
 
-use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -27,7 +27,7 @@ use PHPUnit\Framework\TestCase;
  * @package tests\oihana\api\commands\auth\traits
  * @author  Marc Alcaraz
  */
-#[CoversNothing]
+#[CoversTrait( AnonymizeArangoDocumentsTrait::class )]
 final class AnonymizeArangoDocumentsTraitTest extends TestCase
 {
     /**

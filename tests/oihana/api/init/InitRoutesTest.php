@@ -64,6 +64,26 @@ class InitRoutesTest extends TestCase
         $this->assertSame( 'initRoutes: 1 route(s) failed: route:missing' , $logger->warnings[ 1 ] ) ;
     }
 
+    public function testAnEmptyRouteListIsLogged() :void
+    {
+        $logger    = new InitRoutesLogger() ;
+        $container = new Container( [ 'routes' => [] , LoggerInterface::class => $logger ] ) ;
+
+        initRoutes( $container , sys_get_temp_dir() . '/init-routes-test-' . getmypid() . '.php' ) ;
+
+        $this->assertSame( [ 'initRoutes failed, the routes enumeration list is empty.' ] , $logger->warnings ) ;
+    }
+
+    public function testAMissingRouteListIsLogged() :void
+    {
+        $logger    = new InitRoutesLogger() ;
+        $container = new Container( [ LoggerInterface::class => $logger ] ) ;
+
+        initRoutes( $container , sys_get_temp_dir() . '/init-routes-test-' . getmypid() . '.php' ) ;
+
+        $this->assertSame( [ 'initRoutes failed, the routes definition not exist in the DI container.' ] , $logger->warnings ) ;
+    }
+
     /**
      * Runs `initRoutes()` on a container holding the given route list, where only `route:a` and
      * `route:b` are defined.

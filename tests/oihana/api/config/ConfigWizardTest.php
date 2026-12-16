@@ -150,4 +150,12 @@ class ConfigWizardTest extends TestCase
         $this->assertSame( [ 'arango.user' , 'arango.password' ] , $w->pathsInSection( $paths , 'arango' ) ) ;
         $this->assertSame( [ 'app.baseUrl' ] , $w->pathsInSection( $paths , 'app' ) ) ;
     }
+
+    public function testCoerceToFloatWhenReferenceIsFloat() :void
+    {
+        $w = $this->wizard() ;
+
+        $this->assertSame( 2.5   , $w->coerce( '2.5' , 1.5 ) ) ;
+        $this->assertSame( 'x2' , $w->coerce( 'x2'  , 1.5 ) ) ; // not a float -> kept as string
+    }
 }

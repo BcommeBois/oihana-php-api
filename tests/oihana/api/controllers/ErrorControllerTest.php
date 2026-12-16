@@ -9,6 +9,7 @@ use Stringable;
 
 use oihana\api\controllers\ErrorController;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -95,6 +96,27 @@ class ErrorControllerTest extends TestCase
         $this->answer( 'HY000' , logger : $logger , loggable : false ) ;
 
         $this->assertSame( [] , $logger->lines ) ;
+    }
+
+    public function testAnUnknownRouteAnswersNotFound() :void
+    {
+        $response = $this->controller()->notFound( new ServerRequestFactory()->createServerRequest( 'GET' , '/nowhere' ) , new Response() ) ;
+        $body     = json_decode( (string) $response->getBody() , true ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $response->getStatusCode() ) ;
+        $this->assertIsArray( $body ) ;
+        $this->assertSame( 'Route not found' , $body[ Output::DETAILS ] ?? null ) ;
+    }
+
+    public function testAMethodNotAllowedNamesTheAllowedOnes() :void
+    {
+        $response = $this->controller()->methodNotAllowed( new ServerRequestFactory()->createServerRequest( 'DELETE' , '/things' ) , new Response() , [ 'GET' , 'POST' ] ) ;
+        $body     = json_decode( (string) $response->getBody() , true ) ;
+
+        $this->assertSame( HttpStatusCode::METHOD_NOT_ALLOWED , $response->getStatusCode() ) ;
+        $this->assertIsArray( $body ) ;
+        $this->assertSame( [ 'GET' , 'POST' ] , $body[ Output::ALLOWED ] ?? null ) ;
+        $this->assertSame( 'Method not allowed' , $body[ Output::DETAILS ] ?? null ) ;
     }
 
     /**

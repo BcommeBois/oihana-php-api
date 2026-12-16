@@ -3,7 +3,7 @@
 namespace tests\oihana\api\commands\auth\traits;
 
 use oihana\api\commands\auth\traits\AuthSeedTrait;
-use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
 use ReflectionException;
 use ReflectionMethod;
@@ -18,7 +18,7 @@ use stdClass;
  * pure: given a seed entry and a stored document, decide which of the
  * three flags need to be (re-)written.
  */
-#[CoversNothing]
+#[CoversTrait( AuthSeedTrait::class )]
 final class AuthSeedTraitFlagsTest extends TestCase
 {
     private object $consumer ;

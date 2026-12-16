@@ -4,10 +4,12 @@ namespace tests\oihana\api\controllers;
 
 use Closure;
 use ReflectionClass;
+use ReflectionProperty;
 use Stringable;
 
 use oihana\api\controllers\LoginController;
 use oihana\api\enums\SessionKey;
+use oihana\controllers\enums\ControllerParam;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\zitadel\enums\ZitadelCookie;
@@ -95,6 +97,34 @@ class LoginControllerTest extends TestCase
         $this->warnings = [] ;
     }
 
+    public function testTheClientIsReadFromTheInit() :void
+    {
+        $controller = new LoginController
+        (
+            ControllerContainer::create() ,
+            [
+                ControllerParam::BASE_URL      => self::BASE_URL ,
+                LoginController::ISSUER        => self::ISSUER ,
+                LoginController::CLIENT_ID     => 'client-1' ,
+                LoginController::PROJECT_ID    => 'project-1' ,
+                LoginController::REDIRECT_URI  => self::BASE_URL . '/signed-in' ,
+            ]
+        ) ;
+
+        $this->assertSame( self::ISSUER                  , $this->property( $controller , 'issuer'      ) ) ;
+        $this->assertSame( 'client-1'                    , $this->property( $controller , 'clientId'    ) ) ;
+        $this->assertSame( 'project-1'                   , $this->property( $controller , 'projectId'   ) ) ;
+        $this->assertSame( self::BASE_URL . '/signed-in' , $this->property( $controller , 'redirectUri' ) ) ;
+    }
+
+    public function testTheCallbackOfThisApiIsTheDefaultRedirect() :void
+    {
+        $controller = new LoginController( ControllerContainer::create() , [ ControllerParam::BASE_URL => self::BASE_URL ] ) ;
+
+        $this->assertSame( ''                          , $this->property( $controller , 'issuer'      ) ) ;
+        $this->assertSame( self::BASE_URL . '/callback' , $this->property( $controller , 'redirectUri' ) ) ;
+    }
+
     protected function tearDown() :void
     {
         $_SESSION = [] ;
@@ -135,6 +165,11 @@ class LoginControllerTest extends TestCase
         }
 
         return $controller->get( $request , new Response() ) ;
+    }
+
+    private function property( LoginController $controller , string $name ) :mixed
+    {
+        return new ReflectionProperty( $controller , $name )->getValue( $controller ) ;
     }
 
     private function recordWarning( string $message ) :void

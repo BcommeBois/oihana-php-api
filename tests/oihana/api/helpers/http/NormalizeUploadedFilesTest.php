@@ -157,4 +157,20 @@ final class NormalizeUploadedFilesTest extends TestCase
     {
         $this->assertSame( [] , normalizeUploadedFiles( [] ) ) ;
     }
+
+    public function testATreeAlreadyUnfoldedIsWalkedAsItIs() :void
+    {
+        $files = normalizeUploadedFiles
+        ([
+            'sides' =>
+            [
+                'front' => [ 'name' => 'front.jpg' , 'type' => 'image/jpeg' , 'tmp_name' => '/tmp/phpA1' , 'error' => UPLOAD_ERR_OK , 'size' => 1024 ] ,
+            ] ,
+        ]) ;
+
+        $front = $files[ 'sides' ][ 'front' ] ?? null ;
+
+        $this->assertInstanceOf( UploadedFile::class , $front ) ;
+        $this->assertSame( 'front.jpg' , $front->getClientFilename() ) ;
+    }
 }

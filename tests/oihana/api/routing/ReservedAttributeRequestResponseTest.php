@@ -2,6 +2,8 @@
 
 namespace tests\oihana\api\routing;
 
+use UnexpectedValueException;
+
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -177,5 +179,19 @@ class ReservedAttributeRequestResponseTest extends TestCase
         $strategy = new ReservedAttributeRequestResponse( reservedRequestAttributes() ) ;
 
         $this->assertTrue( $strategy->isReserved( RequestAttribute::USER_ID ) ) ;
+    }
+
+    public function testACallableThatAnswersNoResponseIsNamed() :void
+    {
+        $this->expectException( UnexpectedValueException::class ) ;
+        $this->expectExceptionMessage( 'The route callable answered string instead of a PSR-7 response.' ) ;
+
+        new ReservedAttributeRequestResponse()
+        (
+            fn() :string => 'not a response' ,
+            $this->request() ,
+            $this->response() ,
+            []
+        ) ;
     }
 }

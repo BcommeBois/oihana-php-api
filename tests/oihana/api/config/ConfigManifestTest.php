@@ -110,4 +110,14 @@ class ConfigManifestTest extends TestCase
         $this->assertFalse( $m->isHidden( 'username' ) ) ; // redacted, but not a keyboard-hidden secret
         $this->assertFalse( $m->isHidden( 'token_name' ) ) ;
     }
+
+    public function testTheMaskingTokenHasADefault() :void
+    {
+        $this->assertSame( ConfigManifest::DEFAULT_REDACTED , new ConfigManifest()->redacted() ) ;
+    }
+
+    public function testTheMaskingTokenCanBeChosen() :void
+    {
+        $this->assertSame( 'hidden' , new ConfigManifest( redacted : 'hidden' )->redacted() ) ;
+    }
 }

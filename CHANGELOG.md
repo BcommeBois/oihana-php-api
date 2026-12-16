@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Their network-free traits (`commands/tests/traits`) stay measured. The test of `AuthTestUserPasswordChangeCommand`
   declares `CoversNothing`, as its class is out of the scope. The coverage is now **44.9 % of the lines**
   (4,694 / 10,458), 33.0 % of the methods and 15.8 % of the classes — the starting point towards 100 %.
+- Testing : the small folders are covered — `twig`, `helpers/payload`, `helpers/routing`, `helpers/http`, `config`,
+  `auth/casbin`, `init`, `routing`, `mail`, `controllers/traits`, and the controllers at the root of `controllers`
+  (API, version, info, login, callback, logout, logs, errors, addressed property). Tests that named a class without
+  measuring it now say what they cover : the tests of `AuthSeedTrait` and `AnonymizeArangoDocumentsTrait` declare
+  `CoversTrait`, the editing test of the configuration commands covers `AbstractConfigEditCommand`. A controller is
+  built in a test through `ControllerContainer`, the smallest container it needs. The coverage is now **48.3 % of the
+  lines** (5,048 / 10,458), 40.8 % of the methods and 30.3 % of the classes. Three branches stay uncovered there : the
+  successful token exchange of `CallbackController` (its HTTP client cannot be given to it) and the `catch` of
+  `LogsController::put()` (nothing it calls throws).
 
 ### Added
 

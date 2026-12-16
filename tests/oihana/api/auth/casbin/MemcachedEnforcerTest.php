@@ -140,6 +140,63 @@ class MemcachedEnforcerTest extends TestCase
         $this->assertStringStartsWith( MemcachedEnforcer::PREFIX . $version->current() . ':' , (string) reset( $keys ) ) ;
     }
 
+    /**
+     * Every write of the policy goes through the same path : the policy is loaded,
+     * the store is written, the version is raised when the policy changed.
+     */
+    public function testEveryWriteRaisesTheVersionWhenThePolicyChanges() :void
+    {
+        $adapter = $this->adapter() ;
+        $cache   = new InMemoryMemcached() ;
+        $version = new PolicyVersion( $cache ) ;
+        $writer  = $this->enforcer( $adapter , $cache , $version ) ;
+        $start   = $version->current() ;
+
+        $this->assertTrue( $writer->addGroupingPolicy( 'user:2' , 'admin' , self::DOMAIN ) ) ;
+        $this->assertTrue( $writer->enforce( 'user:2' , self::DOMAIN , '/me' , 'GET' ) ) ;
+
+        $this->assertTrue( $writer->removeGroupingPolicy( 'user:2' , 'admin' , self::DOMAIN ) ) ;
+        $this->assertFalse( $writer->enforce( 'user:2' , self::DOMAIN , '/me' , 'GET' ) ) ;
+
+        $this->assertTrue( $writer->removePolicy( 'admin' , self::DOMAIN , '/me' , 'GET' , 'allow' ) ) ;
+        $this->assertFalse( $writer->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+
+        $this->assertSame( $start + 3 , $version->current() ) ;
+        $this->assertSame
+        (
+            [
+                'add g, user:2, admin, ' . self::DOMAIN ,
+                'remove g, user:2, admin, ' . self::DOMAIN ,
+                'remove p, admin, ' . self::DOMAIN . ', /me, GET, allow' ,
+            ] ,
+            $adapter->written ,
+        ) ;
+    }
+
+    public function testDeletingAUserRaisesTheVersion() :void
+    {
+        $cache   = new InMemoryMemcached() ;
+        $version = new PolicyVersion( $cache ) ;
+        $writer  = $this->enforcer( $this->adapter() , $cache , $version ) ;
+        $start   = $version->current() ;
+
+        $this->assertTrue( $writer->deleteUser( 'user:1' ) ) ;
+        $this->assertFalse( $writer->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+        $this->assertSame( $start + 1 , $version->current() ) ;
+    }
+
+    public function testDeletingARoleRaisesTheVersion() :void
+    {
+        $cache   = new InMemoryMemcached() ;
+        $version = new PolicyVersion( $cache ) ;
+        $writer  = $this->enforcer( $this->adapter() , $cache , $version ) ;
+        $start   = $version->current() ;
+
+        $this->assertTrue( $writer->deleteRole( 'admin' ) ) ;
+        $this->assertFalse( $writer->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+        $this->assertSame( $start + 1 , $version->current() ) ;
+    }
+
     // ----------------------------------------------------------------- helpers
 
     private function adapter() :ArrayAdapter

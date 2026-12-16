@@ -242,4 +242,22 @@ class ConfigLocalEditorTest extends TestCase
         $this->assertSame( ConfigLocalEditor::NEW_FILE_PERMISSIONS , fileperms( $path ) & 0777 ) ;
         $this->assertSame( 0600 , ConfigLocalEditor::NEW_FILE_PERMISSIONS ) ;
     }
+
+    public function testAnOverlayTomlCannotCarryIsRefusedAndNothingIsWritten() :void
+    {
+        $path = $this->tempName() ;
+
+        try
+        {
+            new ConfigLocalEditor()->save( $path , [ 'app' => [ 'hosts' => [ 'api.example.com' , null ] ] ] ) ;
+            $this->fail( 'an array holding null cannot be written in TOML' ) ;
+        }
+        catch( RuntimeException $exception )
+        {
+            $this->assertStringStartsWith( 'Failed to encode the overlay to TOML: ' , $exception->getMessage() ) ;
+            $this->assertInstanceOf( TomlError::class , $exception->getPrevious() ) ;
+        }
+
+        $this->assertFileDoesNotExist( $path ) ;
+    }
 }

@@ -48,6 +48,11 @@ final class ResponseReasonTest extends TestCase
         $this->assertNull( responseReason( $this->response( '{"status":400,"reason":"limit_out_of_range"}' ) , 20 ) ) ;
     }
 
+    public function testABodyThatCannotBeReadGivesNone() :void
+    {
+        $this->assertNull( responseReason( $this->response( '{"status":400,"reason":"limit_out_of_range"}' ) , 0 ) ) ;
+    }
+
     private function response( string $body ) :Response
     {
         $response = new Response( 400 ) ;

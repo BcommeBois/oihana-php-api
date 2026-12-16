@@ -108,4 +108,23 @@ class ConfigCompilerTest extends TestCase
         file_put_contents( $this->dir . '/broken.php' , '<?php return "not an array" ;' ) ;
         $this->assertNull( ConfigCompiler::load( $this->dir . '/broken.php' ) ) ;
     }
+
+    public function testTheCompiledFileIsGivenTheRequestedGroup() :void
+    {
+        $php   = $this->dir . '/config.php' ;
+        $group = posix_getgrgid( (int) getmygid() ) ;
+        $name  = is_array( $group ) ? (string) $group[ 'name' ] : '' ;
+
+        ConfigCompiler::compile( $this->dir . '/config.toml' , $php , 0640 , $name ) ;
+
+        clearstatcache() ;
+        $this->assertSame( getmygid() , filegroup( $php ) ) ;
+    }
+
+    public function testACompiledFileThatThrowsLoadsAsNull() :void
+    {
+        file_put_contents( $this->dir . '/throwing.php' , '<?php throw new RuntimeException( "broken" ) ;' ) ;
+
+        $this->assertNull( ConfigCompiler::load( $this->dir . '/throwing.php' ) ) ;
+    }
 }

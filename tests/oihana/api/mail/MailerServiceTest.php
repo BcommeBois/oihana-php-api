@@ -8,12 +8,18 @@ use oihana\api\mail\MailerService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Log\LogLevel;
+
 use Symfony\Component\Mailer\Envelope;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\RawMessage;
 
 use Throwable;
+
+use tests\oihana\api\middlewares\RecordingLogger;
 
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
@@ -97,5 +103,69 @@ class MailerServiceTest extends TestCase
         $this->assertInstanceOf( Email::class , $email ) ;
         $this->assertSame( '[STAGING] Acme — Réinitialisation de mot de passe' , $email->getSubject() ) ;
         $this->assertSame( '<p>Marc</p>' , $email->getHtmlBody() ) ;
+    }
+
+    public function testTheRendererGivenIsTheOneReturned() :void
+    {
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader() ) ) ;
+        $service  = new MailerService( $this->createStub( MailerInterface::class ) , $renderer , 'noreply@example.com' ) ;
+
+        $this->assertSame( $renderer , $service->getRenderer() ) ;
+    }
+
+    /**
+     * @throws TransportExceptionInterface
+     */
+    public function testAPreBuiltEmailIsSentAsItIs() :void
+    {
+        $email = new Email()->to( 'alice@example.com' )->subject( 'Raw' )->text( 'Hello' ) ;
+
+        $this->makeService( 'Acme' )->send( $email ) ;
+
+        $this->assertSame( [ $email ] , $this->sent ) ;
+        $this->assertSame( 'Raw' , $email->getSubject() , 'a pre-built email keeps its own subject' ) ;
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function testATransportFailureIsLoggedThenThrownAgain() :void
+    {
+        $mailer = $this->createStub( MailerInterface::class ) ;
+        $mailer->method( 'send' )->willThrowException( new TransportException( 'smtp down' ) ) ;
+
+        $logger   = new RecordingLogger() ;
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'reset.html' => '<p>{{ firstName }}</p>' ] ) ) ) ;
+        $service  = new MailerService( $mailer , $renderer , 'noreply@example.com' , logger : $logger ) ;
+
+        try
+        {
+            $service->sendTemplate( to : 'alice@example.com' , subject : 'Reset' , template : 'reset' , variables : [ 'firstName' => 'Alice' ] ) ;
+            $this->fail( 'the transport failure is thrown again' ) ;
+        }
+        catch( TransportException $exception )
+        {
+            $this->assertSame( 'smtp down' , $exception->getMessage() ) ;
+        }
+
+        $this->assertCount( 1 , $logger->lines ) ;
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'MailerService: transport failure' , $logger->lines[ 0 ][ 'message' ] ) ;
+        $this->assertSame( [ 'to' => 'alice@example.com' , 'template' => 'reset' , 'error' => 'smtp down' ] , $logger->lines[ 0 ][ 'context' ] ) ;
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function testASentEmailIsLogged() :void
+    {
+        $logger   = new RecordingLogger() ;
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'reset.html' => '<p>{{ firstName }}</p>' ] ) ) ) ;
+        $service  = new MailerService( $this->createStub( MailerInterface::class ) , $renderer , 'noreply@example.com' , logger : $logger ) ;
+
+        $service->sendTemplate( to : 'alice@example.com' , subject : 'Reset' , template : 'reset' , variables : [ 'firstName' => 'Alice' ] ) ;
+
+        $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( [ 'to' => 'alice@example.com' , 'template' => 'reset' , 'subject' => 'Reset' ] , $logger->lines[ 0 ][ 'context' ] ) ;
     }
 }

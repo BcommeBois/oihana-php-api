@@ -9,6 +9,11 @@ use DI\Container;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+
+use tests\oihana\api\middlewares\RecordingLogger;
+
 use function oihana\api\init\eagerLoad;
 
 /**
@@ -161,5 +166,21 @@ class EagerLoadTest extends TestCase
         eagerLoad( $container , 'eagers' ) ;
 
         $this->addToAssertionCount( 1 ) ;
+    }
+
+    public function testAFailureIsWrittenToTheLoggerOfTheContainer() :void
+    {
+        $logger    = new RecordingLogger() ;
+        $container = new Container
+        ([
+            LoggerInterface::class => $logger ,
+            'broken'               => fn() => throw new RuntimeException( 'boom' ) ,
+        ]) ;
+
+        eagerLoad( $container , [ 'broken' ] ) ;
+
+        $this->assertCount( 1 , $logger->lines ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'eagerLoad failed for "broken": boom' , $logger->lines[ 0 ][ 'message' ] ) ;
     }
 }

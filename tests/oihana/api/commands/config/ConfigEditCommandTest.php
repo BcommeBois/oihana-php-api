@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\commands\config ;
 
+use oihana\api\commands\config\AbstractConfigEditCommand;
 use oihana\api\commands\config\ConfigInitCommand;
 use oihana\api\config\ConfigLocalEditor;
 use oihana\api\config\ConfigManifest;
@@ -31,7 +32,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * The pure rules underneath (masking, coercion, blank handling, deep set) are
  * covered by ConfigWizardTest / ConfigLocalEditorTest / ConfigManifestTest.
  */
-#[CoversClass( ConfigInitCommand::class )]
+#[CoversClass( AbstractConfigEditCommand::class )]
 class ConfigEditCommandTest extends TestCase
 {
     private function manifest() :ConfigManifest

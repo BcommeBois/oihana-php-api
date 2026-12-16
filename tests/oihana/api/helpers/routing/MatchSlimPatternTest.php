@@ -104,4 +104,13 @@ class MatchSlimPatternTest extends TestCase
             matchSlimPattern( '/users/{id}' , '/totally/other' ) ,
         ) ;
     }
+
+    public function testAPlaceholderMatchingNothingIsLeftOut() :void
+    {
+        $this->assertSame
+        (
+            [ 'section' => 'docs' ] ,
+            matchSlimPattern( '/files/{section}/{path:.*}' , '/files/docs/' ) ,
+        ) ;
+    }
 }
