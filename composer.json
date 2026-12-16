@@ -50,6 +50,7 @@
             "src/oihana/api/helpers/arrays/sameStructure.php" ,
             "src/oihana/api/helpers/http/normalizeUploadedFiles.php" ,
             "src/oihana/api/helpers/http/maskQueryString.php" ,
+            "src/oihana/api/helpers/http/maxBodyBytesFor.php" ,
             "src/oihana/api/helpers/http/readResponseHead.php" ,
             "src/oihana/api/helpers/http/responseListCounts.php" ,
             "src/oihana/api/helpers/http/responseReason.php" ,

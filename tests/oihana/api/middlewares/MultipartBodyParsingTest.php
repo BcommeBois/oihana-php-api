@@ -5,6 +5,7 @@ namespace tests\oihana\api\middlewares ;
 use RequestParseBodyException ;
 
 use oihana\api\enums\ApiReason ;
+use oihana\api\middlewares\MaxBodySize ;
 use oihana\api\middlewares\MultipartBodyParsing ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
@@ -158,6 +159,24 @@ class MultipartBodyParsingTest extends TestCase
         $this->assertSame( [ [ IniOptions::POST_MAX_SIZE => '4096' ] ] , $this->parserCalls ) ;
     }
 
+    public function testThePathOfARouteGivesItsCeilingToPhp() :void
+    {
+        $middleware = $this->createMiddleware( maxBytes: 4096 , routes: [ [ MaxBodySize::PATH => '/uploads' , MaxBodySize::MAX_BYTES => 65536 ] ] ) ;
+
+        $middleware->process( $this->createRequest( 'PUT' , path: '/uploads/a1b2' ) , $this->createHandler() ) ;
+
+        $this->assertSame( [ [ IniOptions::POST_MAX_SIZE => '65536' ] ] , $this->parserCalls ) ;
+    }
+
+    public function testAPathNoRouteCoversKeepsTheGeneralCeiling() :void
+    {
+        $middleware = $this->createMiddleware( maxBytes: 4096 , routes: [ [ MaxBodySize::PATH => '/uploads' , MaxBodySize::MAX_BYTES => 65536 ] ] ) ;
+
+        $middleware->process( $this->createRequest( 'PUT' , path: '/uploadsX/a1b2' ) , $this->createHandler() ) ;
+
+        $this->assertSame( [ [ IniOptions::POST_MAX_SIZE => '4096' ] ] , $this->parserCalls ) ;
+    }
+
     public function testABodyPhpCannotReadIsRefused() :void
     {
         $middleware = $this->createMiddleware( failure: new RequestParseBodyException( 'Missing boundary in multipart/form-data POST data' ) ) ;
@@ -239,6 +258,7 @@ class MultipartBodyParsingTest extends TestCase
      *
      * @param array<array-key, mixed> $fields
      * @param array<array-key, mixed> $files
+     * @param array<mixed>            $routes
      */
     private function createMiddleware
     (
@@ -247,6 +267,7 @@ class MultipartBodyParsingTest extends TestCase
         array                       $fields   = [] ,
         array                       $files    = [] ,
         ?RequestParseBodyException  $failure  = null ,
+        array                       $routes   = [] ,
     )
     :MultipartBodyParsing
     {
@@ -259,6 +280,7 @@ class MultipartBodyParsingTest extends TestCase
 
         $ref->getProperty( 'enabled'  )->setValue( $middleware , $enabled  ) ;
         $ref->getProperty( 'maxBytes' )->setValue( $middleware , $maxBytes ) ;
+        $ref->getProperty( 'routes'   )->setValue( $middleware , $routes   ) ;
         $ref->getProperty( 'parser'   )->setValue( $middleware , static function( array $options ) use ( &$calls , $fields , $files , $failure ) :array
         {
             $calls[] = $options ;
@@ -296,10 +318,11 @@ class MultipartBodyParsingTest extends TestCase
         string $method      = 'PUT' ,
         string $contentType = MediaType::MULTIPART_FORM_DATA . '; boundary=----a1b2' ,
         string $body        = '' ,
+        string $path        = '/appointments/a1b2' ,
     )
     :ServerRequestInterface
     {
-        return new ServerRequestFactory()->createServerRequest( $method , '/appointments/a1b2' )
+        return new ServerRequestFactory()->createServerRequest( $method , $path )
                                          ->withHeader( HttpHeader::CONTENT_TYPE , $contentType )
                                          ->withBody( new StreamFactory()->createStream( $body ) ) ;
     }

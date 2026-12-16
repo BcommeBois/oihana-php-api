@@ -21,6 +21,7 @@ use ReflectionException ;
 
 use Slim\Psr7\Response ;
 
+use function oihana\api\helpers\http\maxBodyBytesFor ;
 use function oihana\middleware\helpers\body\enforceMaxBodySize ;
 
 /**
@@ -34,6 +35,24 @@ use function oihana\middleware\helpers\body\enforceMaxBodySize ;
  * through — that concern belongs to nginx (`client_max_body_size`) and
  * PHP (`post_max_size`), which this middleware complements rather than
  * replaces.
+ *
+ * One ceiling for every route, {@see self::MAX_BYTES}, kept low on purpose :
+ * the routes that must receive larger bodies — the upload of a file — are
+ * given their own ceiling in {@see self::ROUTES}, each covering a path and
+ * every path under it, the most precise one winning (see
+ * {@see maxBodyBytesFor()}). A route badly written is ignored : its path
+ * keeps the general ceiling, never a larger one.
+ *
+ * ```php
+ * $init =
+ * [
+ *     MaxBodySize::MAX_BYTES => 2097152 ,
+ *     MaxBodySize::ROUTES    =>
+ *     [
+ *         [ MaxBodySize::PATH => '/uploads' , MaxBodySize::MAX_BYTES => 20971520 ] ,
+ *     ] ,
+ * ] ;
+ * ```
  *
  * Sits outside Slim's body parser — and outside `RateLimit`, which reads
  * the raw body of the public auth routes — so the rejection happens before
@@ -59,6 +78,7 @@ class MaxBodySize extends Controller implements MiddlewareInterface
      * @param array<string, mixed> $init Supports :
      *                             - {@see self::ENABLED}: bool
      *                             - {@see self::MAX_BYTES}: int (positive)
+     *                             - {@see self::ROUTES}: list of arrays with {@see self::PATH} and {@see self::MAX_BYTES}
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -72,9 +92,11 @@ class MaxBodySize extends Controller implements MiddlewareInterface
 
         $enabled  = $init[ self::ENABLED   ] ?? true ;
         $maxBytes = $init[ self::MAX_BYTES ] ?? self::DEFAULT_MAX_BYTES ;
+        $routes   = $init[ self::ROUTES    ] ?? [] ;
 
         $this->enabled  = is_bool( $enabled ) ? $enabled : true ;
         $this->maxBytes = is_int( $maxBytes ) && $maxBytes > 0 ? $maxBytes : self::DEFAULT_MAX_BYTES ;
+        $this->routes   = is_array( $routes ) ? $routes : [] ;
     }
 
     /**
@@ -94,6 +116,16 @@ class MaxBodySize extends Controller implements MiddlewareInterface
     public const string MAX_BYTES = 'maxBytes' ;
 
     /**
+     * Key of the path of a route, in {@see self::ROUTES}.
+     */
+    public const string PATH = 'path' ;
+
+    /**
+     * Initialization key for the routes given their own ceiling.
+     */
+    public const string ROUTES = 'routes' ;
+
+    /**
      * Whether the middleware is active. When `false`, every request is
      * forwarded to the handler untouched. Break-glass switch.
      */
@@ -105,8 +137,16 @@ class MaxBodySize extends Controller implements MiddlewareInterface
     protected int $maxBytes = self::DEFAULT_MAX_BYTES ;
 
     /**
+     * The routes given their own ceiling, each an array with {@see self::PATH}
+     * and {@see self::MAX_BYTES}.
+     *
+     * @var array<mixed>
+     */
+    protected array $routes = [] ;
+
+    /**
      * Rejects the request with `413 Payload Too Large` when its declared
-     * body size exceeds {@see self::MAX_BYTES}.
+     * body size exceeds the ceiling of its path.
      *
      * @param Request        $request
      * @param RequestHandler $handler
@@ -115,7 +155,14 @@ class MaxBodySize extends Controller implements MiddlewareInterface
      */
     public function process( Request $request , RequestHandler $handler ) : ResponseInterface
     {
-        if( $this->enabled && !enforceMaxBodySize( $request , $this->maxBytes ) )
+        if( !$this->enabled )
+        {
+            return $handler->handle( $request ) ;
+        }
+
+        $maxBytes = maxBodyBytesFor( $request->getUri()->getPath() , $this->routes , $this->maxBytes ) ;
+
+        if( !enforceMaxBodySize( $request , $maxBytes ) )
         {
             return new Response( HttpStatusCode::PAYLOAD_TOO_LARGE ) ;
         }

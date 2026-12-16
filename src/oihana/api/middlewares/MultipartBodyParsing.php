@@ -29,6 +29,7 @@ use oihana\enums\http\MediaType ;
 use oihana\enums\IniOptions ;
 use oihana\enums\Output ;
 
+use function oihana\api\helpers\http\maxBodyBytesFor ;
 use function oihana\api\helpers\http\normalizeUploadedFiles ;
 
 /**
@@ -52,8 +53,9 @@ use function oihana\api\helpers\http\normalizeUploadedFiles ;
  *   authentication — would let anyone have files written to the disk.
  * - A body that is not `multipart/form-data` passes untouched : JSON is read further down by
  *   Slim's `BodyParsingMiddleware`.
- * - The ceiling of `[security.body] maxBytes` is given to PHP (`post_max_size`), the same as
- *   {@see MaxBodySize} enforces first on the `Content-Length`.
+ * - The ceiling of the path is given to PHP (`post_max_size`) : the general one of
+ *   {@see self::MAX_BYTES}, or the one of the most precise route of {@see self::ROUTES} — the
+ *   same as {@see MaxBodySize} enforces first on the `Content-Length`, from the same settings.
  * - A body PHP cannot read is refused : `400 multipart_body_invalid`. In practice, a missing
  *   boundary — a client that wrote `Content-Type: multipart/form-data` by hand, so its library
  *   could not add the `boundary` parameter.
@@ -82,7 +84,8 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
      * @param Container            $container The DI container reference.
      * @param array<string, mixed> $init Supports :
      *                             - {@see self::ENABLED}: bool
- *                             - {@see self::MAX_BYTES}: int (positive)
+     *                             - {@see self::MAX_BYTES}: int (positive)
+     *                             - {@see self::ROUTES}: list of arrays with {@see MaxBodySize::PATH} and {@see MaxBodySize::MAX_BYTES}
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -96,9 +99,11 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
 
         $enabled  = $init[ self::ENABLED   ] ?? true ;
         $maxBytes = $init[ self::MAX_BYTES ] ?? MaxBodySize::DEFAULT_MAX_BYTES ;
+        $routes   = $init[ self::ROUTES    ] ?? [] ;
 
         $this->enabled  = is_bool( $enabled ) ? $enabled : true ;
         $this->maxBytes = is_int( $maxBytes ) && $maxBytes > 0 ? $maxBytes : MaxBodySize::DEFAULT_MAX_BYTES ;
+        $this->routes   = is_array( $routes ) ? $routes : [] ;
         $this->parser   = request_parse_body( ... ) ;
     }
 
@@ -118,13 +123,19 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
     public const array METHODS = [ HttpMethod::DELETE , HttpMethod::PATCH , HttpMethod::PUT ] ;
 
     /**
+     * Initialization key for the routes given their own ceiling — the same as {@see MaxBodySize::ROUTES}.
+     */
+    public const string ROUTES = 'routes' ;
+
+    /**
      * Whether the middleware is active. When `false`, every request is forwarded to the handler
      * untouched. Break-glass switch.
      */
     protected bool $enabled = true ;
 
     /**
-     * Maximum body size in bytes, given to PHP as `post_max_size`.
+     * The general ceiling of the body in bytes, given to PHP as `post_max_size` for a path no route
+     * of {@see self::$routes} covers.
      */
     protected int $maxBytes = MaxBodySize::DEFAULT_MAX_BYTES ;
 
@@ -135,6 +146,14 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
      * @var Closure( array<string, string> ) : array<array-key, mixed>
      */
     protected Closure $parser ;
+
+    /**
+     * The routes given their own ceiling, each an array with {@see MaxBodySize::PATH} and
+     * {@see MaxBodySize::MAX_BYTES}.
+     *
+     * @var array<mixed>
+     */
+    protected array $routes = [] ;
 
     /**
      * Puts the fields and the files of a multipart body on the request, for the methods of
@@ -154,7 +173,7 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
 
         try
         {
-            $parsed = $this->parseBody() ;
+            $parsed = $this->parseBody( maxBodyBytesFor( $request->getUri()->getPath() , $this->routes , $this->maxBytes ) ) ;
         }
         catch( RequestParseBodyException $exception )
         {
@@ -195,16 +214,17 @@ class MultipartBodyParsing extends Controller implements MiddlewareInterface
     }
 
     /**
-     * Reads the multipart body through {@see self::$parser}, under the ceiling of
-     * {@see self::$maxBytes}.
+     * Reads the multipart body through {@see self::$parser}, under the given ceiling.
+     *
+     * @param int $maxBytes The ceiling of the path, in bytes, given to PHP as `post_max_size`.
      *
      * @return array<array-key, mixed> The fields, then the files, as PHP parses them.
      *
      * @throws RequestParseBodyException When PHP cannot read the body : no boundary, a malformed
      *                                   part, a body above the ceiling.
      */
-    protected function parseBody() :array
+    protected function parseBody( int $maxBytes ) :array
     {
-        return ( $this->parser )( [ IniOptions::POST_MAX_SIZE => (string) $this->maxBytes ] ) ;
+        return ( $this->parser )( [ IniOptions::POST_MAX_SIZE => (string) $maxBytes ] ) ;
     }
 }

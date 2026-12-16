@@ -35,13 +35,17 @@ class MaxBodySizeTest extends TestCase
      *
      * @throws \ReflectionException
      */
-    private function createMiddleware( bool $enabled = true , int $maxBytes = 100 ) :MaxBodySize
+    /**
+     * @param array<mixed> $routes
+     */
+    private function createMiddleware( bool $enabled = true , int $maxBytes = 100 , array $routes = [] ) :MaxBodySize
     {
         $ref        = new ReflectionClass( MaxBodySize::class ) ;
         $middleware = $ref->newInstanceWithoutConstructor() ;
 
         $ref->getProperty( 'enabled'  )->setValue( $middleware , $enabled  ) ;
         $ref->getProperty( 'maxBytes' )->setValue( $middleware , $maxBytes ) ;
+        $ref->getProperty( 'routes'   )->setValue( $middleware , $routes   ) ;
 
         return $middleware ;
     }
@@ -58,9 +62,9 @@ class MaxBodySizeTest extends TestCase
         return $handler ;
     }
 
-    private function requestWithContentLength( ?string $value ) :\Psr\Http\Message\ServerRequestInterface
+    private function requestWithContentLength( ?string $value , string $path = '/resource' ) :\Psr\Http\Message\ServerRequestInterface
     {
-        $request = new ServerRequestFactory()->createServerRequest( 'POST' , 'https://example.test/resource' ) ;
+        $request = new ServerRequestFactory()->createServerRequest( 'POST' , 'https://example.test' . $path ) ;
 
         return $value === null ? $request : $request->withHeader( HttpHeader::CONTENT_LENGTH , $value ) ;
     }
@@ -111,6 +115,30 @@ class MaxBodySizeTest extends TestCase
                          ->process( $this->requestWithContentLength( '-1' ) , $this->createHandler() ) ;
 
         $this->assertSame( HttpStatusCode::PAYLOAD_TOO_LARGE , $response->getStatusCode() ) ;
+    }
+
+    public function testTheRouteOfThePathGivesItsCeiling() :void
+    {
+        $middleware = $this->createMiddleware( maxBytes: 100 , routes: [ [ MaxBodySize::PATH => '/uploads' , MaxBodySize::MAX_BYTES => 1000 ] ] ) ;
+
+        $this->assertSame( HttpStatusCode::OK                , $middleware->process( $this->requestWithContentLength( '500'  , '/uploads'    ) , $this->createHandler() )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::OK                , $middleware->process( $this->requestWithContentLength( '1000' , '/uploads/42' ) , $this->createHandler() )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::PAYLOAD_TOO_LARGE , $middleware->process( $this->requestWithContentLength( '1001' , '/uploads/42' ) , $this->createHandler() )->getStatusCode() ) ;
+    }
+
+    public function testAnotherPathKeepsTheGeneralCeiling() :void
+    {
+        $middleware = $this->createMiddleware( maxBytes: 100 , routes: [ [ MaxBodySize::PATH => '/uploads' , MaxBodySize::MAX_BYTES => 1000 ] ] ) ;
+
+        $this->assertSame( HttpStatusCode::PAYLOAD_TOO_LARGE , $middleware->process( $this->requestWithContentLength( '500' , '/orders'   ) , $this->createHandler() )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::PAYLOAD_TOO_LARGE , $middleware->process( $this->requestWithContentLength( '500' , '/uploadsX' ) , $this->createHandler() )->getStatusCode() ) ;
+    }
+
+    public function testABadlyWrittenRouteKeepsTheGeneralCeiling() :void
+    {
+        $middleware = $this->createMiddleware( maxBytes: 100 , routes: [ [ MaxBodySize::PATH => 'uploads' , MaxBodySize::MAX_BYTES => 1000 ] ] ) ;
+
+        $this->assertSame( HttpStatusCode::PAYLOAD_TOO_LARGE , $middleware->process( $this->requestWithContentLength( '500' , '/uploads' ) , $this->createHandler() )->getStatusCode() ) ;
     }
 
     public function testKillSwitchBypassesTheCheck() :void

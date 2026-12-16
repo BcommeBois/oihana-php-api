@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A ceiling of the request body per route : `MaxBodySize` and `MultipartBodyParsing` take a `routes` list, each
+  route giving a path and its own `maxBytes`. A route covers its path and every path under it (`/uploads` covers
+  `/uploads/42`, never `/uploadsX`), the most precise one wins, and a path no route covers keeps the general
+  ceiling. A route badly written is ignored, so a mistake can never open a path wider than intended. Without
+  `routes`, both middlewares behave as before. The rule lives in `maxBodyBytesFor()` (`oihana\api\helpers\http`).
 - The foundation of a PHP REST API, extracted from an application where it was born : application bootstrap,
   middlewares, Zitadel authentication (PKCE and machine-to-machine), Casbin authorization, sessions, audit,
   configuration, mail, and the console commands that administer them.
