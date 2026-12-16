@@ -4,11 +4,19 @@ namespace tests\oihana\api\controllers ;
 
 use ReflectionProperty ;
 
+use GuzzleHttp\Client ;
+use GuzzleHttp\Handler\MockHandler ;
+use GuzzleHttp\HandlerStack ;
+use GuzzleHttp\Middleware ;
+use GuzzleHttp\Psr7\Response as GuzzleResponse ;
+
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use Psr\Http\Message\RequestInterface ;
 use Psr\Http\Message\ResponseInterface ;
+use Psr\Http\Message\ServerRequestInterface as Request ;
 use Psr\Log\LogLevel ;
 
 use Slim\Psr7\Factory\ServerRequestFactory ;
@@ -17,8 +25,11 @@ use Slim\Psr7\Response ;
 use oihana\api\controllers\CallbackController ;
 use oihana\api\enums\SessionKey ;
 use oihana\controllers\enums\ControllerParam ;
+use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\oauth2\OAuth2Parameter ;
+use oihana\zitadel\enums\ZitadelCookie ;
+use oihana\zitadel\enums\ZitadelEndpoint ;
 
 use tests\oihana\api\middlewares\RecordingLogger ;
 
@@ -26,9 +37,9 @@ use tests\oihana\api\middlewares\RecordingLogger ;
  * `GET /callback` : the code of the authorization is exchanged only when the state matches
  * the one of the session, and a failed exchange never shows its cause to the visitor.
  *
- * The exchange itself calls the token endpoint of Zitadel through a client the controller
- * builds : without an issuer, the address is malformed and the client fails at once, with no
- * network — the failure path is all that can be reached here.
+ * The token endpoint of Zitadel is answered by a Guzzle mock handler given to the controller
+ * as its `tokenClient` : nothing reaches the network. Without a client, the controller builds
+ * its own ; without an issuer its address is malformed, and it fails at once.
  *
  * @package tests\oihana\api\controllers
  * @author  Marc Alcaraz
@@ -37,6 +48,13 @@ use tests\oihana\api\middlewares\RecordingLogger ;
 final class CallbackControllerTest extends TestCase
 {
     private const string BASE_URL = 'https://api.example.com' ;
+
+    /**
+     * An id_token whose claims are `{"sub":"Z1","sid":"zitadel-sid"}` : only its payload is read.
+     */
+    private const string ID_TOKEN = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJaMSIsInNpZCI6InppdGFkZWwtc2lkIn0.c2ln' ;
+
+    private const string ISSUER = 'https://auth.example.com' ;
 
     /**
      * @return array<string, array{0: array<string, string>}>
@@ -121,6 +139,116 @@ final class CallbackControllerTest extends TestCase
     }
 
     /**
+     * 🔑 The exchange that works : the code and its PKCE proof are sent, the tokens come back
+     * as two cookies, the id_token is kept for the logout, what the login stored in the
+     * session is consumed, and the browser goes back where it came from.
+     */
+    public function testASuccessfulExchangeSignsTheBrowserIn() :void
+    {
+        $_SESSION[ SessionKey::POST_LOGIN_REDIRECT ] = '/version' ;
+
+        $history  = [] ;
+        $response = $this->exchange
+        (
+            [ $this->tokens( [ 'access_token' => 'AT' , 'refresh_token' => 'RT' , 'id_token' => self::ID_TOKEN , 'expires_in' => 3600 ] ) ] ,
+            $history
+        ) ;
+
+        $this->assertSame( HttpStatusCode::FOUND , $response->getStatusCode() ) ;
+        $this->assertSame( self::BASE_URL . '/version' , $response->getHeaderLine( HttpHeader::LOCATION ) ) ;
+
+        $cookies = $response->getHeader( HttpHeader::SET_COOKIE ) ;
+
+        $this->assertCount( 2 , $cookies ) ;
+        $this->assertStringStartsWith( ZitadelCookie::ACCESS_TOKEN  . '=AT;' , $cookies[ 0 ] ) ;
+        $this->assertStringContainsString( 'Max-Age=3600;' , $cookies[ 0 ] , 'the access token lives as long as Zitadel says' ) ;
+        $this->assertStringStartsWith( ZitadelCookie::REFRESH_TOKEN . '=RT;' , $cookies[ 1 ] ) ;
+        $this->assertStringContainsString( 'Max-Age=2592000;' , $cookies[ 1 ] , 'the refresh token lives as long as the session' ) ;
+
+        $this->assertSame( [ SessionKey::ID_TOKEN => self::ID_TOKEN ] , $_SESSION , 'the id_token is kept, the login state is consumed' ) ;
+
+        $this->assertCount( 1 , $history ) ;
+        $request = $history[ 0 ][ 'request' ] ;
+        $this->assertInstanceOf( RequestInterface::class , $request ) ;
+        $this->assertSame( 'POST' , $request->getMethod() ) ;
+        $this->assertSame( self::ISSUER . ZitadelEndpoint::TOKEN , (string) $request->getUri() ) ;
+
+        parse_str( (string) $request->getBody() , $form ) ;
+
+        $this->assertSame
+        (
+            [
+                'grant_type'    => 'authorization_code' ,
+                'client_id'     => 'client-1' ,
+                'code'          => 'code-1' ,
+                'redirect_uri'  => self::BASE_URL . CallbackController::CALLBACK_PATH ,
+                'code_verifier' => 'verifier-1' ,
+            ] ,
+            $form
+        ) ;
+    }
+
+    public function testWithoutAKeptPathTheBrowserGoesHome() :void
+    {
+        $history  = [] ;
+        $response = $this->exchange( [ $this->tokens( [ 'access_token' => 'AT' , 'refresh_token' => 'RT' ] ) ] , $history ) ;
+
+        $this->assertSame( self::BASE_URL . '/' , $response->getHeaderLine( HttpHeader::LOCATION ) ) ;
+        $this->assertStringContainsString( 'Max-Age=43200;' , $response->getHeader( HttpHeader::SET_COOKIE )[ 0 ] , 'twelve hours when Zitadel says nothing' ) ;
+        $this->assertSame( [ SessionKey::ID_TOKEN => null ] , $_SESSION ) ;
+    }
+
+    /**
+     * The session itself is created by the session creator of `php-zitadel`, essayed there :
+     * here, only that the controller hands it the claims of the id_token, then records the
+     * login of the user it answers.
+     */
+    public function testTheCreatedSessionRecordsTheLoginOfItsUser() :void
+    {
+        $controller = new class( ControllerContainer::create() , [ ControllerParam::BASE_URL => self::BASE_URL , CallbackController::ISSUER => self::ISSUER ] ) extends CallbackController
+        {
+            /** @var list<mixed> */
+            public array $calls = [] ;
+
+            protected function createSession( ?Request $request , ?string $accessToken , ?string $identifier = null , ?string $clientId = null , object|array|null $idTokenClaims = null , ?string $clientIp = null ) :?string
+            {
+                $this->calls[] = [ 'createSession' , $accessToken , $idTokenClaims ] ;
+                return 'U1' ;
+            }
+
+            protected function recordSuccessfulLogin( string $userKey ) :void
+            {
+                $this->calls[] = [ 'recordSuccessfulLogin' , $userKey ] ;
+            }
+        } ;
+
+        $history = [] ;
+        $this->exchange( [ $this->tokens( [ 'access_token' => 'AT' , 'id_token' => self::ID_TOKEN ] ) ] , $history , $controller ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'createSession' , 'AT' , [ 'sub' => 'Z1' , 'sid' => 'zitadel-sid' ] ] ,
+                [ 'recordSuccessfulLogin' , 'U1' ] ,
+            ] ,
+            $controller->calls
+        ) ;
+    }
+
+    public function testATokenEndpointThatRefusesTheCodeFailsTheExchange() :void
+    {
+        $logger  = new RecordingLogger() ;
+        $history = [] ;
+
+        $response = $this->exchange( [ new GuzzleResponse( 400 , [] , '{"error":"invalid_grant"}' ) ] , $history , logger : $logger ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $response->getStatusCode() ) ;
+        $this->assertStringNotContainsString( 'invalid_grant' , (string) $response->getBody() ) ;
+        $this->assertStringContainsString( 'invalid_grant' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
+        $this->assertSame( 'state-1' , $_SESSION[ SessionKey::PKCE_STATE ] , 'nothing of the login is consumed' ) ;
+    }
+
+    /**
      * @param array<string, string> $query
      */
     private function answer( array $query , RecordingLogger $logger ) :ResponseInterface
@@ -137,6 +265,49 @@ final class CallbackControllerTest extends TestCase
         $this->assertInstanceOf( ResponseInterface::class , $response ) ;
 
         return $response ;
+    }
+
+    /**
+     * Runs a valid callback against a token endpoint answering the given responses.
+     *
+     * @param list<GuzzleResponse>         $answers
+     * @param array<int, array<string, mixed>> $history The requests sent, filled by Guzzle.
+     */
+    private function exchange( array $answers , array &$history , ?CallbackController $controller = null , ?RecordingLogger $logger = null ) :ResponseInterface
+    {
+        $stack = HandlerStack::create( new MockHandler( $answers ) ) ;
+        $stack->push( Middleware::history( $history ) ) ;
+
+        $controller ??= new CallbackController
+        (
+            ControllerContainer::create() ,
+            [
+                ControllerParam::BASE_URL     => self::BASE_URL ,
+                CallbackController::ISSUER    => self::ISSUER ,
+                CallbackController::CLIENT_ID => 'client-1' ,
+            ]
+        ) ;
+
+        new ReflectionProperty( CallbackController::class , 'tokenClient' )->setValue( $controller , new Client( [ 'handler' => $stack ] ) ) ;
+        $controller->setLogger( $logger ?? new RecordingLogger() ) ;
+
+        $response = $controller->get
+        (
+            new ServerRequestFactory()->createServerRequest( 'GET' , '/callback' )->withQueryParams( [ OAuth2Parameter::CODE => 'code-1' , OAuth2Parameter::STATE => 'state-1' ] ) ,
+            new Response()
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    private function tokens( array $fields ) :GuzzleResponse
+    {
+        return new GuzzleResponse( 200 , [ 'Content-Type' => 'application/json' ] , (string) json_encode( $fields ) ) ;
     }
 
     private function controller() :CallbackController

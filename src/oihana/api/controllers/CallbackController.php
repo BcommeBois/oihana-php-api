@@ -185,6 +185,13 @@ class CallbackController extends Controller
     protected int $sessionDuration = 2592000 ;
 
     /**
+     * The HTTP client the token endpoint is called with on the exchange of the code, or
+     * null to build the default one. Settable so the exchange can be exercised without a
+     * network.
+     */
+    protected ?Client $tokenClient = null ;
+
+    /**
      * Exchanges the authorization code for OIDC tokens, persists
      * the session, and redirects the browser to the post-login URL.
      *
@@ -228,7 +235,7 @@ class CallbackController extends Controller
         // Exchange code for tokens
         try
         {
-            $client        = new Client([ GuzzleOption::TIMEOUT => 10 ]) ;
+            $client        = $this->tokenClient ?? new Client([ GuzzleOption::TIMEOUT => 10 ]) ;
             $tokenResponse = $client->post( $this->issuer . ZitadelEndpoint::TOKEN ,
             [
                 GuzzleOption::FORM_PARAMS =>

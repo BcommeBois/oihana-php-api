@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `CallbackController` takes the HTTP client of its token exchange from a `tokenClient` property, as
+  `CheckJwtAuthentication` does for the renewal : null builds the default client, so nothing changes in
+  production, and a test gives it a Guzzle mock handler. The successful exchange is now covered — the code and its
+  PKCE proof sent, the two cookies, the id_token kept, the login state consumed, the redirection — and the
+  controllers at the root of `controllers` are fully covered.
+
 ### Fixed
 
 - `LogsController` never sends the path of a log file or of the log folder to the client. `count()` and `lines()`
