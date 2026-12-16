@@ -5,7 +5,7 @@ namespace tests\oihana\api\commands\tests\auth ;
 use ReflectionClass;
 use ReflectionException;
 
-use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
 use Symfony\Component\Console\Input\ArrayInput;
@@ -31,10 +31,14 @@ use oihana\zitadel\enums\ZitadelErrorId;
  *
  * Nothing here reaches the provider : the report alone, fed each shape on purpose.
  *
+ * The command itself is a live end-to-end runner excluded from the coverage
+ * scope (see phpunit.xml `<source><exclude>`), so these checks declare
+ * {@see CoversNothing} rather than targeting the excluded class.
+ *
  * @package tests\oihana\api\commands\tests\auth
  * @author  Marc Alcaraz
  */
-#[CoversClass( AuthTestUserPasswordChangeCommand::class )]
+#[CoversNothing]
 final class AuthTestUserPasswordChangeCommandTest extends TestCase
 {
     /**

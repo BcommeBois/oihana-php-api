@@ -34,6 +34,14 @@
         <include>
             <directory suffix=".php">./src</directory>
         </include>
+        <exclude>
+            <!-- Live end-to-end test commands (API, authentication, SMTP):
+                 run manually against a real API, Zitadel or SMTP server — not unit-testable.
+                 Their network-free traits (commands/tests/traits) stay measured. -->
+            <directory>./src/oihana/api/commands/tests/api</directory>
+            <directory>./src/oihana/api/commands/tests/auth</directory>
+            <file>./src/oihana/api/commands/tests/TestSmtpCommand.php</file>
+        </exclude>
     </source>
 
 </phpunit>

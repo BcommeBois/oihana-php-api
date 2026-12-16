@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The coverage no longer measures the live end-to-end test commands (`commands/tests/api`, `commands/tests/auth`,
+  `TestSmtpCommand`) : they run by hand against a real API, Zitadel or SMTP server, and no unit test can reach them.
+  Their network-free traits (`commands/tests/traits`) stay measured. The test of `AuthTestUserPasswordChangeCommand`
+  declares `CoversNothing`, as its class is out of the scope. The coverage is now **44.9 % of the lines**
+  (4,694 / 10,458), 33.0 % of the methods and 15.8 % of the classes — the starting point towards 100 %.
+
 ### Added
 
 - A ceiling of the request body per route : `MaxBodySize` and `MultipartBodyParsing` take a `routes` list, each
