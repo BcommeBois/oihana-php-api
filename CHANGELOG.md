@@ -50,6 +50,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media library : the only way in of a file, and its storage** (`oihana\api\medias`). `MediaRecorder::record()`
+  is the one path by which a hosted media enters — sent, made by the API or fetched from another source, its
+  `provenance` (`MediaProvenance` : `uploaded`, `generated`, `harvested`). It checks, in order, the catalogue, the
+  weight (before reading the file), the type read in the content (`matchesMimeType()` of `oihana/php-files` : `image/*`
+  never takes SVG), the dimensions of an image read without decoding it and its number of pixels ; then computes the
+  SHA-256 hash, stores the file by its hash in the storage of the catalogue, and writes the record (`catalogue`,
+  `nature`, `provenance`, `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `uploadDate`, `source`, and the
+  key of its `storage`, never returned). The file first, the record after : a stored file without a record is harmless,
+  the opposite would be a loss. A refusal is a `MediaRejectedException` carrying its reason (`MediaRejection`) — nothing
+  stored, no record written ; the fields given cannot write what is measured. `Storages` reads `[[medias.storages]]`
+  (a `disk` driver and its `root`, which must exist) and gives each catalogue its storage. A catalogue gains three keys :
+  `maxPixels` (required when it takes images), `duplicates` (`MediaDuplicates` : `allow` — one more record, the file
+  stored once —, `reuse` — the record that holds the file —, `refuse`) and `storage` (the only one when absent).
+  `mediaFields()` returns `provenance`. `ext-imagick` is suggested, and required by the tests.
 - **The media library : catalogues, the record of a media, the rule of reading** (`oihana\api\medias`). A media
   belongs to one catalogue, and the catalogue holds its rules and decides who reads it. `Catalogue` and `Catalogues`
   read the `[medias]` section of the configuration once : a catalogue has a `key`, a `name`, the `mimeTypes` it takes

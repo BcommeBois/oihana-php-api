@@ -44,7 +44,7 @@ final class MediasControllerTest extends TestCase
     {
         $catalogues = new Catalogues
         ([
-            new Catalogue( 'posters'    , 'Posters'    , [ 'image/*' ]         , 1024 , true ) ,
+            new Catalogue( 'posters'    , 'Posters'    , [ 'image/*' ]         , 1024 , true , 1000000 ) ,
             new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' ] , 1024 ) ,
             new Catalogue( 'invoices'   , 'Invoices'   , [ 'application/pdf' ] , 1024 ) ,
         ]) ;

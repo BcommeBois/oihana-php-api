@@ -26,7 +26,7 @@ final class CataloguesTest extends TestCase
      */
     private static function block( string $key ) :array
     {
-        return [ MediaConfig::KEY => $key , MediaConfig::MIME_TYPES => [ 'image/*' ] , MediaConfig::MAX_BYTES => 1024 ] ;
+        return [ MediaConfig::KEY => $key , MediaConfig::MIME_TYPES => [ 'image/*' ] , MediaConfig::MAX_BYTES => 1024 , MediaConfig::MAX_PIXELS => 1000000 ] ;
     }
 
     public function testNoSectionIsAnEmptyRegister() :void

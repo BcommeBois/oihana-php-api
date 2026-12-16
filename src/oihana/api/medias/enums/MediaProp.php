@@ -25,7 +25,17 @@ class MediaProp
     public const string NATURE = 'nature' ;
 
     /**
+     * How the file entered the media library, one of {@see MediaProvenance}.
+     */
+    public const string PROVENANCE = 'provenance' ;
+
+    /**
      * The identity of the file at the source it came from, with the keys of {@see MediaSource}.
      */
     public const string SOURCE = 'source' ;
+
+    /**
+     * The key of the storage that keeps the file of a hosted media. Internal : never returned.
+     */
+    public const string STORAGE = 'storage' ;
 }

@@ -5,6 +5,8 @@ namespace oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\files\enums\ImageMimeType ;
 
 /**
  * A catalogue of the media library : the rules a set of media shares, and the line that decides who reads them.
@@ -19,6 +21,7 @@ use oihana\api\medias\enums\MediaConfig ;
  *     MediaConfig::NAME       => 'Posters' ,
  *     MediaConfig::MIME_TYPES => [ 'image/*' ] ,
  *     MediaConfig::MAX_BYTES  => 10485760 ,
+ *     MediaConfig::MAX_PIXELS => 40000000 ,
  *     MediaConfig::PUBLIC     => true ,
  * ]) ;
  * ```
@@ -34,21 +37,27 @@ final readonly class Catalogue
     /**
      * Creates a catalogue.
      *
-     * @param string       $key       The identifier : lowercase letters, digits and underscores, starting with a letter.
-     * @param string       $name      The label.
-     * @param list<string> $mimeTypes The types of file it takes (`image/webp`, or `image/*` for every image).
-     * @param int          $maxBytes  The largest file it takes, in bytes.
-     * @param bool         $public    Whether its media may be read without a token, once published.
+     * @param string       $key        The identifier : lowercase letters, digits and underscores, starting with a letter.
+     * @param string       $name       The label.
+     * @param list<string> $mimeTypes  The types of file it takes (`image/webp`, or `image/*` for every image but SVG).
+     * @param int          $maxBytes   The largest file it takes, in bytes.
+     * @param bool         $public     Whether its media may be read without a token, once published.
+     * @param int|null     $maxPixels  The largest image it takes, in pixels (width × height) ; required when it takes images.
+     * @param string       $duplicates What it does with a file it already holds, one of {@see MediaDuplicates}.
+     * @param string|null  $storage    The key of its storage ; null for the only storage declared.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
     public function __construct
     (
-        public string $key ,
-        public string $name ,
-        public array  $mimeTypes ,
-        public int    $maxBytes ,
-        public bool   $public = false
+        public string  $key ,
+        public string  $name ,
+        public array   $mimeTypes ,
+        public int     $maxBytes ,
+        public bool    $public     = false ,
+        public ?int    $maxPixels  = null ,
+        public string  $duplicates = MediaDuplicates::ALLOW ,
+        public ?string $storage    = null
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -78,7 +87,32 @@ final readonly class Catalogue
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must take files of at least one byte, %d given.' , $key , $maxBytes ) ) ;
         }
+
+        if ( $maxPixels !== null && $maxPixels <= 0 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must take images of at least one pixel, %d given.' , $key , $maxPixels ) ) ;
+        }
+
+        if ( $maxPixels === null && $this->takesImages() )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" takes images : it must say the largest it takes, in pixels (maxPixels).' , $key ) ) ;
+        }
+
+        if ( !MediaDuplicates::includes( $duplicates , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" does not know what to do with a duplicate : "%s".' , $key , $duplicates ) ) ;
+        }
+
+        if ( $storage !== null && preg_match( self::KEY_PATTERN , $storage ) !== 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a storage it cannot read : "%s".' , $key , $storage ) ) ;
+        }
     }
+
+    /**
+     * The family of the image types.
+     */
+    public const string IMAGE_FAMILY = 'image/' ;
 
     /**
      * The pattern of the key of a catalogue.
@@ -90,11 +124,14 @@ final readonly class Catalogue
      */
     private const array KEYS =
     [
+        MediaConfig::DUPLICATES ,
         MediaConfig::KEY        ,
         MediaConfig::MAX_BYTES  ,
+        MediaConfig::MAX_PIXELS ,
         MediaConfig::MIME_TYPES ,
         MediaConfig::NAME       ,
         MediaConfig::PUBLIC     ,
+        MediaConfig::STORAGE    ,
     ] ;
 
     /**
@@ -105,7 +142,8 @@ final readonly class Catalogue
     /**
      * Creates a catalogue from one block of the configuration.
      *
-     * The name falls back on the key, `public` on `false` ; every other key is required, and a key the catalogue
+     * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
+     * declared, `maxPixels` on nothing — but it is required when the catalogue takes images ; every other key is required, and a key the catalogue
      * does not know is refused — a misspelled rule would otherwise be dropped in silence.
      *
      * @param array<mixed> $definition The block, with the keys of {@see MediaConfig}.
@@ -133,7 +171,10 @@ final readonly class Catalogue
         $name      = $definition[ MediaConfig::NAME       ] ?? $key ;
         $mimeTypes = $definition[ MediaConfig::MIME_TYPES ] ?? null ;
         $maxBytes  = $definition[ MediaConfig::MAX_BYTES  ] ?? null ;
-        $public    = $definition[ MediaConfig::PUBLIC     ] ?? false ;
+        $public     = $definition[ MediaConfig::PUBLIC     ] ?? false ;
+        $maxPixels  = $definition[ MediaConfig::MAX_PIXELS ] ?? null ;
+        $duplicates = $definition[ MediaConfig::DUPLICATES ] ?? MediaDuplicates::ALLOW ;
+        $storage    = $definition[ MediaConfig::STORAGE    ] ?? null ;
 
         if ( !is_string( $name ) )
         {
@@ -155,6 +196,39 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The "public" rule of the catalogue "%s" must be true or false.' , $key ) ) ;
         }
 
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public ) ;
+        if ( $maxPixels !== null && !is_int( $maxPixels ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The largest image of the catalogue "%s" must be a number of pixels.' , $key ) ) ;
+        }
+
+        if ( !is_string( $duplicates ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "duplicates" rule of the catalogue "%s" must be a string.' , $key ) ) ;
+        }
+
+        if ( $storage !== null && !is_string( $storage ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The storage of the catalogue "%s" must be the key of a storage.' , $key ) ) ;
+        }
+
+        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage ) ;
+    }
+
+    /**
+     * Tells whether the catalogue takes images it must measure : a type `image/…` other than SVG, which has no pixels.
+     *
+     * @return bool
+     */
+    public function takesImages() :bool
+    {
+        foreach ( $this->mimeTypes as $mimeType )
+        {
+            if ( str_starts_with( $mimeType , self::IMAGE_FAMILY ) && $mimeType !== ImageMimeType::SVG )
+            {
+                return true ;
+            }
+        }
+
+        return false ;
     }
 }

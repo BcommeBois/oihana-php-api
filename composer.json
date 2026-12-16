@@ -132,10 +132,12 @@
         "oihana/php-zitadel"         : "dev-main"
     } ,
     "require-dev" : {
+        "ext-imagick"     : "*" ,
         "oihana/php-m2m"  : "^2.0" ,
         "phpunit/phpunit" : "^13"
     } ,
     "suggest" : {
+        "ext-imagick"    : "Required by MediaRecorder for a catalogue that takes images : it measures an image before anything decodes it." ,
         "oihana/php-m2m" : "Required by AuthTestServicePocCommand, AuthTestServiceProbeCommand and AuthTestServicesFullCommand, which test the machine-to-machine access from the client side."
     } ,
     "minimum-stability" : "dev" ,

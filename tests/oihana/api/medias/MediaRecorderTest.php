@@ -1,0 +1,449 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use Imagick ;
+use ImagickPixel ;
+use InvalidArgumentException ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaSource ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\enums\Arango ;
+use oihana\files\exceptions\FileException ;
+use oihana\files\storage\DiskStorage ;
+
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+use function oihana\files\deleteDirectory ;
+use function oihana\files\storage\hashPath ;
+
+/**
+ * The only way in of a hosted media : its checks in order, the file stored before the record, the record it writes.
+ */
+#[CoversClass( MediaRecorder::class )]
+final class MediaRecorderTest extends TestCase
+{
+    /**
+     * The time of the tests : 2027-01-12T08:30:00+00:00.
+     */
+    private const int NOW = 1799742600 ;
+
+    private string $directory ;
+
+    private string $root ;
+
+    /**
+     * The model of the records, in memory.
+     */
+    private MediaRecordsModel $model ;
+
+    protected function setUp() :void
+    {
+        $this->directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'oihana-media-recorder-' . bin2hex( random_bytes( 4 ) ) ;
+        $this->root      = $this->directory . '/storage' ;
+
+        mkdir( $this->root , 0777 , true ) ;
+
+        $this->model = new MediaRecordsModel() ;
+    }
+
+    protected function tearDown() :void
+    {
+        if ( is_dir( $this->directory ) )
+        {
+            deleteDirectory( $this->directory ) ;
+        }
+    }
+
+    /**
+     * The way in, with three catalogues — posters (images), datasheets (PDF and SVG), logos (refuses duplicates) —
+     * and one storage on a disk.
+     */
+    private function recorder( string $duplicates = MediaDuplicates::ALLOW ) :MediaRecorder
+    {
+        return new MediaRecorder
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'posters'    , 'Posters'    , [ 'image/*' ]                           , 4096 , maxPixels : 1000 , duplicates : $duplicates ) ,
+                new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' , 'image/svg+xml' ] , 4096 ) ,
+            ]) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() => self::NOW
+        ) ;
+    }
+
+    /**
+     * A PNG of the test.
+     */
+    private function png( int $width = 20 , int $height = 10 , string $name = 'poster.png' , string $color = 'white' ) :string
+    {
+        $file  = $this->directory . '/' . $name ;
+        $image = new Imagick() ;
+
+        $image->newImage( $width , $height , new ImagickPixel( $color ) ) ;
+        $image->setImageFormat( 'png' ) ;
+        $image->writeImage( $file ) ;
+
+        return $file ;
+    }
+
+    /**
+     * The SHA-256 hash of a file of the test.
+     */
+    private static function hash( string $file ) :string
+    {
+        $hash = hash_file( 'sha256' , $file ) ;
+
+        self::assertIsString( $hash ) ;
+
+        return $hash ;
+    }
+
+    /**
+     * A file of the test, with a content.
+     */
+    private function file( string $content , string $name ) :string
+    {
+        $file = $this->directory . '/' . $name ;
+        file_put_contents( $file , $content ) ;
+
+        return $file ;
+    }
+
+    /**
+     * A small but valid PDF.
+     */
+    private function pdf() :string
+    {
+        return $this->file( "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n" , 'sheet.pdf' ) ;
+    }
+
+    /**
+     * Runs the way in, and returns the reason it refuses the file.
+     *
+     * @param array<string, mixed> $fields
+     */
+    private function rejection( string $catalogue , string $file , array $fields = [] ) :string
+    {
+        try
+        {
+            $this->recorder()->record( $catalogue , $file , MediaProvenance::UPLOADED , $fields ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( $catalogue , $exception->catalogue ) ;
+            return $exception->reason ;
+        }
+
+        $this->fail( 'The file was not refused.' ) ;
+    }
+
+    public function testAnImageEntersWithItsRecord() :void
+    {
+        $file = $this->png() ;
+        $hash = self::hash( $file ) ;
+
+        $media = $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED , [ Schema::NAME => 'Spring fair' ] ) ;
+
+        $this->assertIsObject( $media ) ;
+
+        $record = $this->model->records[ 0 ] ;
+
+        $this->assertSame( 'Spring fair'            , $record[ Schema::NAME            ] ) ;
+        $this->assertSame( 'posters'                , $record[ MediaProp::CATALOGUE    ] ) ;
+        $this->assertSame( MediaNature::HOSTED      , $record[ MediaProp::NATURE       ] ) ;
+        $this->assertSame( MediaProvenance::UPLOADED , $record[ MediaProp::PROVENANCE  ] ) ;
+        $this->assertSame( 'disk'                   , $record[ MediaProp::STORAGE      ] ) ;
+        $this->assertSame( 'image/png'              , $record[ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertSame( filesize( $file )        , $record[ Schema::CONTENT_SIZE    ] ) ;
+        $this->assertSame( $hash                    , $record[ Schema::SHA256          ] ) ;
+        $this->assertSame( 20                       , $record[ Schema::WIDTH           ] ) ;
+        $this->assertSame( 10                       , $record[ Schema::HEIGHT          ] ) ;
+        $this->assertSame( '2027-01-12T08:30:00+00:00' , $record[ Schema::UPLOAD_DATE ] ) ;
+        $this->assertSame( $record[ Schema::UPLOAD_DATE ] , $record[ Schema::CREATED  ] ) ;
+        $this->assertSame( $record[ Schema::UPLOAD_DATE ] , $record[ Schema::MODIFIED ] ) ;
+        $this->assertArrayNotHasKey( MediaProp::SOURCE , $record ) ;
+
+        $this->assertFileEquals( $file , $this->root . '/' . hashPath( $hash ) ) ;
+        $this->assertFileExists( $file , 'the file given is left where it was' ) ;
+    }
+
+    public function testADocumentEntersWithoutDimensions() :void
+    {
+        $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::GENERATED ) ;
+
+        $record = $this->model->records[ 0 ] ;
+
+        $this->assertSame( 'application/pdf' , $record[ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertSame( MediaProvenance::GENERATED , $record[ MediaProp::PROVENANCE ] ) ;
+        $this->assertArrayNotHasKey( Schema::WIDTH  , $record ) ;
+        $this->assertArrayNotHasKey( Schema::HEIGHT , $record ) ;
+    }
+
+    public function testAnSvgNamedInFullEntersWithoutBeingMeasured() :void
+    {
+        $svg = $this->file( '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' , 'icon.svg' ) ;
+
+        $this->recorder()->record( 'datasheets' , $svg , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
+    }
+
+    public function testTheIdentityAtTheSourceIsKept() :void
+    {
+        $source =
+        [
+            MediaSource::NAME          => 'old-library' ,
+            MediaSource::IDENTIFIER    => 'a-12' ,
+            MediaSource::DATE_MODIFIED => '2026-12-01T10:00:00+00:00' ,
+            MediaSource::CHECKSUM      => 'abc' ,
+        ] ;
+
+        $this->recorder()->record( 'posters' , $this->png() , MediaProvenance::HARVESTED , source : $source ) ;
+
+        $this->assertSame( $source , $this->model->records[ 0 ][ MediaProp::SOURCE ] ) ;
+    }
+
+    public function testAnUnknownCatalogueIsRefused() :void
+    {
+        $this->assertSame( MediaRejection::UNKNOWN_CATALOGUE , $this->rejection( 'invoices' , $this->pdf() ) ) ;
+    }
+
+    public function testAnEmptyFileIsRefused() :void
+    {
+        $this->assertSame( MediaRejection::EMPTY , $this->rejection( 'datasheets' , $this->file( '' , 'empty.pdf' ) ) ) ;
+    }
+
+    public function testAFileTooLargeIsRefusedBeforeBeingRead() :void
+    {
+        $this->assertSame( MediaRejection::TOO_LARGE , $this->rejection( 'datasheets' , $this->file( str_repeat( 'a' , 4097 ) , 'large.pdf' ) ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
+    public static function typesNotAllowed() :array
+    {
+        return
+        [
+            'text named as a pdf'         => [ 'datasheets' , 'just some text'                                                               , 'sheet.pdf'  ] ,
+            'html named as a png'         => [ 'posters'    , '<!DOCTYPE html><html><body>hi</body></html>'                                   , 'poster.png' ] ,
+            'an svg in a catalogue image/*' => [ 'posters'  , '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>'           , 'poster.svg' ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'typesNotAllowed' )]
+    public function testATypeTheCatalogueDoesNotTakeIsRefused( string $catalogue , string $content , string $name ) :void
+    {
+        $this->assertSame( MediaRejection::TYPE_NOT_ALLOWED , $this->rejection( $catalogue , $this->file( $content , $name ) ) ) ;
+    }
+
+    public function testAnImageWithTooManyPixelsIsRefused() :void
+    {
+        $this->assertSame( MediaRejection::TOO_MANY_PIXELS , $this->rejection( 'posters' , $this->png( 40 , 30 ) ) ) ;
+    }
+
+    /**
+     * A PNG of 0 × 0 pixel : its content says an image, its dimensions cannot be read.
+     */
+    public function testAnImageThatCannotBeMeasuredIsRefused() :void
+    {
+        $header = 'IHDR' . pack( 'N' , 0 ) . pack( 'N' , 0 ) . "\x08\x02\x00\x00\x00" ;
+        $empty  = "\x89PNG\r\n\x1a\n" . pack( 'N' , 13 ) . $header . pack( 'N' , crc32( $header ) ) ;
+
+        $this->assertSame( MediaRejection::UNREADABLE_IMAGE , $this->rejection( 'posters' , $this->file( $empty , 'empty.png' ) ) ) ;
+    }
+
+    public function testNothingIsStoredWhenAFileIsRefused() :void
+    {
+        $this->rejection( 'posters' , $this->png( 40 , 30 ) ) ;
+
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertSame( [ '.' , '..' ] , scandir( $this->root ) ) ;
+    }
+
+    public function testTheFileIsStoredOnceForTwoRecords() :void
+    {
+        $file = $this->png() ;
+
+        $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+        $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->assertCount( 2 , $this->model->records ) ;
+        $this->assertSame( $this->model->records[ 0 ][ Schema::SHA256 ] , $this->model->records[ 1 ][ Schema::SHA256 ] ) ;
+        $this->assertSame( [] , $this->model->lists , 'the rule allow looks for nothing' ) ;
+    }
+
+    public function testTheRuleReuseReturnsTheRecordThatHoldsTheFile() :void
+    {
+        $file = $this->png() ;
+
+        $first  = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+        $second = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertEquals( $first , $second ) ;
+    }
+
+    public function testTheRuleReuseStoresAgainAFileThatWentMissing() :void
+    {
+        $file = $this->png() ;
+        $hash = self::hash( $file ) ;
+
+        $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        new DiskStorage( $this->root )->delete( $hash ) ;
+
+        $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->assertFileExists( $this->root . '/' . hashPath( $hash ) ) ;
+    }
+
+    public function testTheRuleRefuseRefusesTheSecondEntry() :void
+    {
+        $file = $this->png() ;
+
+        $this->recorder( MediaDuplicates::REFUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->expectException( MediaRejectedException::class ) ;
+
+        try
+        {
+            $this->recorder( MediaDuplicates::REFUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::DUPLICATE , $exception->reason ) ;
+            $this->assertCount( 1 , $this->model->records ) ;
+            throw $exception ;
+        }
+    }
+
+    public function testADuplicateIsLookedForInItsCatalogueByItsHash() :void
+    {
+        $file = $this->png() ;
+
+        $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $binds = (array) $this->model->lists[ 0 ][ Arango::BINDS ] ;
+
+        $this->assertSame( 'posters' , $binds[ MediaRecorder::BIND_CATALOGUE ] ) ;
+        $this->assertSame( self::hash( $file ) , $binds[ MediaRecorder::BIND_SHA256 ] ) ;
+        $this->assertSame( 1 , $this->model->lists[ 0 ][ Arango::LIMIT ] ) ;
+    }
+
+    public function testTheFileStaysStoredWhenTheRecordFails() :void
+    {
+        $file = $this->png() ;
+
+        $this->model->fails = true ;
+
+        try
+        {
+            $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+            $this->fail( 'The record was written.' ) ;
+        }
+        catch ( \RuntimeException $exception )
+        {
+            $this->assertSame( 'The database is down.' , $exception->getMessage() ) ;
+        }
+
+        $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function computedFields() :array
+    {
+        return
+        [
+            'the hash'      => [ [ Schema::SHA256 => 'abc' ] ] ,
+            'the catalogue' => [ [ MediaProp::CATALOGUE => 'datasheets' ] ] ,
+            'the storage'   => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
+            'the width'     => [ [ Schema::WIDTH => 1 ] ] ,
+            'the key'       => [ [ Schema::_KEY => '42' ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'computedFields' )]
+    public function testTheFieldsCannotWriteWhatIsMeasured( array $fields ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->recorder()->record( 'posters' , $this->png() , MediaProvenance::UPLOADED , $fields ) ;
+    }
+
+    public function testAnUnknownProvenanceIsRefused() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->recorder()->record( 'posters' , $this->png() , 'copied' ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function unreadableSources() :array
+    {
+        return
+        [
+            'no name'        => [ [ MediaSource::IDENTIFIER => 'a-12' ] ] ,
+            'no identifier'  => [ [ MediaSource::NAME => 'old-library' ] ] ,
+            'an empty name'  => [ [ MediaSource::NAME => ' ' , MediaSource::IDENTIFIER => 'a-12' ] ] ,
+            'an unknown key' => [ [ MediaSource::NAME => 'old-library' , MediaSource::IDENTIFIER => 'a-12' , 'url' => 'x' ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $source
+     */
+    #[DataProvider( 'unreadableSources' )]
+    public function testAnUnreadableSourceIsRefused( array $source ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->recorder()->record( 'posters' , $this->png() , MediaProvenance::HARVESTED , source : $source ) ;
+    }
+
+    public function testAMissingFileThrows() :void
+    {
+        $this->expectException( FileException::class ) ;
+
+        $this->recorder()->record( 'posters' , $this->directory . '/missing.png' , MediaProvenance::UPLOADED ) ;
+    }
+
+    public function testACatalogueWithoutStorageIsRefusedBeforeTheFileIsRead() :void
+    {
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' ] , 4096 ) ] ) ,
+            new Storages() ,
+            $this->model
+        ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $recorder->record( 'datasheets' , $this->directory . '/missing.pdf' , MediaProvenance::UPLOADED ) ;
+    }
+}

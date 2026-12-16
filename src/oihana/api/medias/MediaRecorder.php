@@ -1,0 +1,364 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaSource ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\files\enums\ImageMimeType ;
+use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+
+use org\schema\constants\Schema ;
+
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\core\strings\key ;
+use function oihana\files\assertFile ;
+use function oihana\files\fileChecksum ;
+use function oihana\files\getMimeType ;
+use function oihana\files\images\getImageDimensions ;
+use function oihana\files\matchesMimeType ;
+use function oihana\files\normalizeMimeType ;
+
+/**
+ * The only way in of a hosted media : every file, wherever it comes from, enters the media library here.
+ *
+ * A file sent by an account, made by the API or fetched from another source goes through the same checks, in
+ * this order, and the first that fails refuses it with a {@see MediaRejectedException} :
+ *
+ * 1. the catalogue exists ;
+ * 2. the file holds something, and weighs no more than the catalogue takes — checked before the file is read ;
+ * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes ;
+ * 4. an image gives its dimensions without being decoded, and has no more pixels than the catalogue takes ;
+ * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
+ * 6. the file is stored by its hash, in the storage of the catalogue ;
+ * 7. the record is written, and returned.
+ *
+ * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
+ * a record without a file would be a loss. The file given is neither moved nor removed : the caller created it,
+ * the caller removes it.
+ *
+ * ```php
+ * $media = $recorder->record
+ * (
+ *     catalogue  : 'posters' ,
+ *     file       : '/tmp/upload-7f3a' ,
+ *     provenance : MediaProvenance::UPLOADED ,
+ *     fields     : [ 'name' => 'Spring fair' ] ,
+ * ) ;
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final class MediaRecorder
+{
+    /**
+     * Creates the way in.
+     *
+     * @param Catalogues                $catalogues The catalogues.
+     * @param Storages                  $storages   The storages of the catalogues.
+     * @param InsertModel&ListModel     $model      The model of the collection of the records.
+     * @param callable():int|null       $clock      Returns the current Unix timestamp ; `time()` when null.
+     */
+    public function __construct
+    (
+        private readonly Catalogues            $catalogues ,
+        private readonly Storages              $storages   ,
+        private readonly InsertModel&ListModel $model      ,
+        ?callable                              $clock = null
+    )
+    {
+        $this->clock = $clock ;
+    }
+
+    /**
+     * The bind variable of the catalogue, when a duplicate is looked for.
+     */
+    public const string BIND_CATALOGUE = 'mediaRecorderCatalogue' ;
+
+    /**
+     * The bind variable of the hash, when a duplicate is looked for.
+     */
+    public const string BIND_SHA256 = 'mediaRecorderSha256' ;
+
+    /**
+     * The properties the way in writes itself : the fields given by the caller can never write them.
+     */
+    public const array COMPUTED =
+    [
+        Schema::_KEY            ,
+        Schema::CONTENT_SIZE    ,
+        Schema::CREATED         ,
+        Schema::ENCODING_FORMAT ,
+        Schema::HEIGHT          ,
+        Schema::MODIFIED        ,
+        Schema::SHA256          ,
+        Schema::UPLOAD_DATE     ,
+        Schema::WIDTH           ,
+        MediaProp::CATALOGUE    ,
+        MediaProp::NATURE       ,
+        MediaProp::PROVENANCE   ,
+        MediaProp::SOURCE       ,
+        MediaProp::STORAGE      ,
+    ] ;
+
+    /**
+     * The keys the identity of a file at its source may hold.
+     */
+    private const array SOURCE_KEYS =
+    [
+        MediaSource::CHECKSUM      ,
+        MediaSource::DATE_MODIFIED ,
+        MediaSource::IDENTIFIER    ,
+        MediaSource::NAME          ,
+    ] ;
+
+    /**
+     * The injected clock, if any.
+     *
+     * @var callable():int|null
+     */
+    private $clock ;
+
+    /**
+     * Lets a file enter the media library, and returns its record.
+     *
+     * @param string                    $catalogue  The key of the catalogue the file enters.
+     * @param string                    $file       The path of the file.
+     * @param string                    $provenance How the file came, one of {@see MediaProvenance}.
+     * @param array<string, mixed>      $fields     The properties the caller gives (`name`, `caption`…) ; none of {@see COMPUTED}.
+     * @param array<string, mixed>|null $source     The identity of the file at the source it came from, with the keys of {@see MediaSource} ; `name` and `identifier` required.
+     *
+     * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
+     *
+     * @throws MediaRejectedException   When the file breaks a rule of its catalogue : nothing is stored, no record is written.
+     * @throws InvalidArgumentException When the provenance, the fields or the source cannot be read, or the catalogue has no storage.
+     * @throws FileException            When the file does not exist or cannot be read.
+     * @throws StorageException         When the file cannot be stored.
+     */
+    public function record
+    (
+        string $catalogue ,
+        string $file ,
+        string $provenance ,
+        array  $fields = [] ,
+        ?array $source = null
+    )
+    :mixed
+    {
+        if ( !MediaProvenance::includes( $provenance , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The provenance "%s" is not one the media library knows.' , $provenance ) ) ;
+        }
+
+        $forbidden = array_intersect( array_map( strval( ... ) , array_keys( $fields ) ) , self::COMPUTED ) ;
+
+        if ( $forbidden !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The media library writes these properties itself : %s.' , implode( ', ' , $forbidden ) ) ) ;
+        }
+
+        $source = $source === null ? null : $this->source( $source ) ;
+
+        $rules = $this->catalogues->get( $catalogue ) ?? throw new MediaRejectedException
+        (
+            MediaRejection::UNKNOWN_CATALOGUE ,
+            $catalogue ,
+            sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
+        ) ;
+
+        $storageKey = $this->storages->keyOf( $rules ) ;
+        $storage    = $this->storages->forCatalogue( $rules ) ;
+
+        assertFile( $file ) ;
+
+        clearstatcache( true , $file ) ;
+
+        $size = (int) filesize( $file ) ;
+
+        if ( $size === 0 )
+        {
+            throw new MediaRejectedException( MediaRejection::EMPTY , $catalogue , 'The file holds nothing.' ) ;
+        }
+
+        if ( $size > $rules->maxBytes )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TOO_LARGE ,
+                $catalogue ,
+                sprintf( 'The file weighs %d bytes, the catalogue "%s" takes %d at most.' , $size , $catalogue , $rules->maxBytes )
+            ) ;
+        }
+
+        $mimeType = normalizeMimeType( getMimeType( $file ) ?? '' ) ;
+
+        if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TYPE_NOT_ALLOWED ,
+                $catalogue ,
+                sprintf( 'The catalogue "%s" does not take the type "%s".' , $catalogue , $mimeType )
+            ) ;
+        }
+
+        $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
+
+        $sha256 = fileChecksum( $file ) ;
+
+        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
+        {
+            $existing = $this->existing( $catalogue , $sha256 ) ;
+
+            if ( $existing !== null )
+            {
+                if ( $rules->duplicates === MediaDuplicates::REFUSE )
+                {
+                    throw new MediaRejectedException
+                    (
+                        MediaRejection::DUPLICATE ,
+                        $catalogue ,
+                        sprintf( 'The catalogue "%s" already holds this file.' , $catalogue )
+                    ) ;
+                }
+
+                $storage->put( $sha256 , $file ) ;
+
+                return $existing ;
+            }
+        }
+
+        $storage->put( $sha256 , $file ) ;
+
+        $now = date( DATE_ATOM , $this->clock !== null ? ( $this->clock )() : time() ) ;
+
+        $record =
+        [
+            ...$fields ,
+            MediaProp::CATALOGUE    => $catalogue ,
+            MediaProp::NATURE       => MediaNature::HOSTED ,
+            MediaProp::PROVENANCE   => $provenance ,
+            MediaProp::STORAGE      => $storageKey ,
+            Schema::ENCODING_FORMAT => $mimeType ,
+            Schema::CONTENT_SIZE    => $size ,
+            Schema::SHA256          => $sha256 ,
+            Schema::UPLOAD_DATE     => $now ,
+            Schema::CREATED         => $now ,
+            Schema::MODIFIED        => $now ,
+        ] ;
+
+        if ( $dimensions !== null )
+        {
+            [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $dimensions ;
+        }
+
+        if ( $source !== null )
+        {
+            $record[ MediaProp::SOURCE ] = $source ;
+        }
+
+        return $this->model->insert( [ Arango::DOC => $record ] ) ;
+    }
+
+    /**
+     * Reads the dimensions of an image, and refuses one that has too many pixels.
+     *
+     * An SVG has no pixels and is not measured ; a type that is not an image is not measured.
+     *
+     * @return array{0: int, 1: int}|null
+     *
+     * @throws MediaRejectedException When the image cannot be measured, or has too many pixels.
+     * @throws FileException          When the file cannot be read.
+     */
+    private function dimensions( Catalogue $rules , string $file , string $mimeType ) :?array
+    {
+        if ( !str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY ) || $mimeType === ImageMimeType::SVG )
+        {
+            return null ;
+        }
+
+        $dimensions = getImageDimensions( $file ) ?? throw new MediaRejectedException
+        (
+            MediaRejection::UNREADABLE_IMAGE ,
+            $rules->key ,
+            sprintf( 'The image of type "%s" cannot be measured.' , $mimeType )
+        ) ;
+
+        [ $width , $height ] = $dimensions ;
+
+        if ( $rules->maxPixels !== null && $width * $height > $rules->maxPixels )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TOO_MANY_PIXELS ,
+                $rules->key ,
+                sprintf( 'The image has %d × %d pixels, the catalogue "%s" takes %d at most.' , $width , $height , $rules->key , $rules->maxPixels )
+            ) ;
+        }
+
+        return $dimensions ;
+    }
+
+    /**
+     * Returns the record of the catalogue that already holds a file, or null.
+     */
+    private function existing( string $catalogue , string $sha256 ) :mixed
+    {
+        $binds = [] ;
+
+        $records = $this->model->list
+        ([
+            Arango::CONDITIONS =>
+            [
+                equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
+                equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256    , $binds , self::BIND_SHA256    ) ) ,
+            ] ,
+            Arango::BINDS => $binds ,
+            Arango::LIMIT => 1 ,
+        ]) ;
+
+        return $records[ 0 ] ?? null ;
+    }
+
+    /**
+     * Checks the identity of a file at its source : only the keys of {@see MediaSource}, a name and an identifier.
+     *
+     * @param array<string, mixed> $source
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException When the identity cannot be read.
+     */
+    private function source( array $source ) :array
+    {
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $source ) ) , self::SOURCE_KEYS ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The source of a media has keys it does not know : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        foreach ( [ MediaSource::NAME , MediaSource::IDENTIFIER ] as $required )
+        {
+            if ( !is_string( $source[ $required ] ?? null ) || trim( $source[ $required ] ) === '' )
+            {
+                throw new InvalidArgumentException( sprintf( 'The source of a media must have a "%s".' , $required ) ) ;
+            }
+        }
+
+        return $source ;
+    }
+}

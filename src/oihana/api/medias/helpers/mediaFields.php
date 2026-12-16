@@ -24,7 +24,7 @@ use org\schema\constants\Schema ;
  * | Rules        | `catalogue`, `nature`                                                                           |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (a remote media), `embedUrl` (an embedded media)                                   |
- * | Origin       | `owner`, `author`, `dateCreated`, `source`                                                      |
+ * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
  *
@@ -69,6 +69,7 @@ function mediaFields( string $path ) :array
         Schema::AUTHOR           => Filter::DEFAULT ,
         Schema::DATE_CREATED     => Filter::DATETIME ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
+        MediaProp::PROVENANCE    => Filter::DEFAULT ,
 
         Schema::LICENSE          => Filter::DEFAULT ,
         Schema::COPYRIGHT_HOLDER => Filter::DEFAULT ,

@@ -6,6 +6,7 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaDuplicates ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -31,6 +32,9 @@ final class CatalogueTest extends TestCase
             MediaConfig::NAME       => 'Posters' ,
             MediaConfig::MIME_TYPES => [ 'image/*' , 'application/pdf' ] ,
             MediaConfig::MAX_BYTES  => 10485760 ,
+            MediaConfig::MAX_PIXELS => 40000000 ,
+            MediaConfig::DUPLICATES => MediaDuplicates::REUSE ,
+            MediaConfig::STORAGE    => 'disk' ,
             MediaConfig::PUBLIC     => true ,
         ] ;
     }
@@ -43,7 +47,71 @@ final class CatalogueTest extends TestCase
         $this->assertSame( 'Posters'                          , $catalogue->name      ) ;
         $this->assertSame( [ 'image/*' , 'application/pdf' ]  , $catalogue->mimeTypes ) ;
         $this->assertSame( 10485760                           , $catalogue->maxBytes  ) ;
+        $this->assertSame( 40000000                           , $catalogue->maxPixels ) ;
+        $this->assertSame( MediaDuplicates::REUSE             , $catalogue->duplicates ) ;
+        $this->assertSame( 'disk'                             , $catalogue->storage   ) ;
         $this->assertTrue( $catalogue->public ) ;
+    }
+
+    public function testADuplicateIsAllowedAndTheStorageIsTheOnlyOneByDefault() :void
+    {
+        $definition = self::posters() ;
+
+        unset( $definition[ MediaConfig::DUPLICATES ] , $definition[ MediaConfig::STORAGE ] ) ;
+
+        $catalogue = Catalogue::fromArray( $definition ) ;
+
+        $this->assertSame( MediaDuplicates::ALLOW , $catalogue->duplicates ) ;
+        $this->assertNull( $catalogue->storage ) ;
+    }
+
+    public function testACatalogueOfImagesMustSayItsLargestImage() :void
+    {
+        $definition = self::posters() ;
+
+        unset( $definition[ MediaConfig::MAX_PIXELS ] ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'maxPixels' ) ;
+
+        Catalogue::fromArray( $definition ) ;
+    }
+
+    /**
+     * @return array<string, array{0: list<string>, 1: bool}>
+     */
+    public static function takenTypes() :array
+    {
+        return
+        [
+            'every image'         => [ [ 'image/*' ]                             , true  ] ,
+            'one image type'      => [ [ 'application/pdf' , 'image/webp' ]      , true  ] ,
+            'svg only'            => [ [ 'image/svg+xml' ]                       , false ] ,
+            'documents only'      => [ [ 'application/pdf' , 'text/plain' ]      , false ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string> $mimeTypes
+     */
+    #[DataProvider( 'takenTypes' )]
+    public function testTellsWhetherItTakesImagesToMeasure( array $mimeTypes , bool $expected ) :void
+    {
+        $catalogue = new Catalogue( 'sheets' , 'Sheets' , $mimeTypes , 1024 , false , $expected ? 100 : null ) ;
+
+        $this->assertSame( $expected , $catalogue->takesImages() ) ;
+    }
+
+    public function testACatalogueWithoutImagesNeedsNoLargestImage() :void
+    {
+        $catalogue = Catalogue::fromArray
+        ([
+            MediaConfig::KEY        => 'datasheets' ,
+            MediaConfig::MIME_TYPES => [ 'application/pdf' , 'image/svg+xml' ] ,
+            MediaConfig::MAX_BYTES  => 1024 ,
+        ]) ;
+
+        $this->assertNull( $catalogue->maxPixels ) ;
     }
 
     public function testTheNameFallsBackOnTheKeyAndTheCatalogueIsClosedByDefault() :void
@@ -101,6 +169,12 @@ final class CatalogueTest extends TestCase
             'a negative largest file' => [ [ ...$posters , MediaConfig::MAX_BYTES => -1 ] ] ,
             'a largest file as text'  => [ [ ...$posters , MediaConfig::MAX_BYTES => '10M' ] ] ,
             'public as text'          => [ [ ...$posters , MediaConfig::PUBLIC => 'yes' ] ] ,
+            'a largest image of zero' => [ [ ...$posters , MediaConfig::MAX_PIXELS => 0 ] ] ,
+            'a largest image as text' => [ [ ...$posters , MediaConfig::MAX_PIXELS => '40M' ] ] ,
+            'an unknown duplicates'   => [ [ ...$posters , MediaConfig::DUPLICATES => 'merge' ] ] ,
+            'duplicates not a string' => [ [ ...$posters , MediaConfig::DUPLICATES => true ] ] ,
+            'a storage not a string'  => [ [ ...$posters , MediaConfig::STORAGE => 42 ] ] ,
+            'a dashed storage'        => [ [ ...$posters , MediaConfig::STORAGE => 'local-disk' ] ] ,
         ] ;
     }
 
