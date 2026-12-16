@@ -304,7 +304,7 @@ class AuthSetupCommand extends Kernel
     {
         if( !$this->memcached )
         {
-            $io->writeln( '  <comment>·</comment> Memcached client not available — remember to run <comment>bun flush</comment> manually.' ) ;
+            $io->writeln( '  <comment>·</comment> Memcached client not available — remember to flush the cache manually.' ) ;
             return ;
         }
 

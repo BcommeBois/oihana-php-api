@@ -342,7 +342,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
             {
                 $io->warning( sprintf
                 (
-                    '%d of %d rows look orphan, more than %d%% : --force refuses to delete that many at once. A classification error is more likely than that many orphans — rebuild rbac with `bun auth:sync:policies` instead.' ,
+                    '%d of %d rows look orphan, more than %d%% : --force refuses to delete that many at once. A classification error is more likely than that many orphans — rebuild rbac with the command that syncs the policies instead.' ,
                     $orphanCount ,
                     $totalRows ,
                     self::FORCE_MAX_ORPHAN_RATIO * 100

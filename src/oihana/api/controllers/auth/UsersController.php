@@ -470,7 +470,7 @@ class UsersController extends DocumentsController
                         $request ,
                         $response ,
                         $id ,
-                        'Superadmin users cannot be modified via the API. The owner can edit through PATCH `/me`; destructive operations are reserved for the `bun auth:superadmin:*` CLI commands.'
+                        'Superadmin users cannot be modified via the API. The owner can edit through PATCH `/me`; destructive operations are reserved for the superadmin console commands.'
                     ) ) !== null
                 )
                 {
@@ -633,7 +633,7 @@ class UsersController extends DocumentsController
                         $request ,
                         $response ,
                         $id ,
-                        'Superadmin users cannot be deleted via the API. Use the dedicated `bun auth:superadmin:delete` CLI command.'
+                        'Superadmin users cannot be deleted via the API. Use the superadmin delete console command.'
                     ) ) !== null
                 )
                 {
@@ -697,7 +697,7 @@ class UsersController extends DocumentsController
                 // the client has just logged the HTTP status of the refusal.
                 if( $this->zitadelClient->deleteUser( $identifier ) === null )
                 {
-                    $this->logger?->warning( "Zitadel deleteUser($identifier) failed — the account may stay on Zitadel (already gone on a 404 : see the preceding `ZitadelClient: DELETE … → HTTP …` line). The Arango deletion goes on ; `bun auth:zitadel:cleanup:orphan:users` removes a leftover account." ) ;
+                    $this->logger?->warning( "Zitadel deleteUser($identifier) failed — the account may stay on Zitadel (already gone on a 404 : see the preceding `ZitadelClient: DELETE … → HTTP …` line). The Arango deletion goes on ; the cleanup command of the orphan Zitadel users removes a leftover account." ) ;
                 }
             }
 

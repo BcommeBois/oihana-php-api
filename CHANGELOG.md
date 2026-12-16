@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The messages of the package no longer name `bun` nor the console commands of the calling project : these
+  belong to the application, which names each command when it builds it. A message says what to do instead.
+  Fourteen strings change : the `details` of four 403 answers of the API about the superadmin (« Use the superadmin
+  delete console command. »), a warning of the log, the header written in the compiled configuration (« Compiled
+  from config.toml — never edit : change the TOML, then compile it again. »), and the console messages of the
+  configuration, setup, superadmin, rbac and live role test commands. `PackageWordingTest` holds the rule : no
+  string of `src/` names `bun` ; the comments are left out.
 - `CallbackController` takes the HTTP client of its token exchange from a `tokenClient` property, as
   `CheckJwtAuthentication` does for the renewal : null builds the default client, so nothing changes in
   production, and a test gives it a Guzzle mock handler. The successful exchange is now covered — the code and its

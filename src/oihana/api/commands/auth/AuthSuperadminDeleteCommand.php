@@ -296,7 +296,7 @@ class AuthSuperadminDeleteCommand extends Kernel
 
             if( !$this->userHoldsRole( $userKey , (string) $superadminRole->_id ) )
             {
-                $io->error( "User $userKey is not a superadmin. Use `bun auth:users:force-delete` for a regular user, or the standard `DELETE /users/{id}` route." ) ;
+                $io->error( "User $userKey is not a superadmin. Delete a regular user with the force-delete command of the users, or the standard `DELETE /users/{id}` route." ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 

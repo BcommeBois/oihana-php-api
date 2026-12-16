@@ -297,12 +297,11 @@ abstract class AbstractConfigEditCommand extends Kernel
     }
 
     /**
-     * Prints the post-edit suggestion: re-render the config. `bun
-     * config:refresh` re-renders `api/configs/config.toml` from the overlay and
-     * ends with a `config:doctor` check — fast, no full project rebuild.
+     * Prints the post-edit suggestion : the overlay only changes the configuration once it
+     * is rendered again and compiled — by the commands of the calling project.
      */
     protected function suggestRefresh( SymfonyStyle $io ) :void
     {
-        $io->note( 'Apply the change — re-render the config (also runs config:doctor):' . PHP_EOL . '  bun config:refresh' ) ;
+        $io->note( 'Apply the change : render the configuration again, then compile it.' ) ;
     }
 }

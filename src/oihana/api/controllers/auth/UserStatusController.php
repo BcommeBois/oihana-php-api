@@ -235,7 +235,7 @@ class UserStatusController extends AddressedPropertyController
                     $request ,
                     $response ,
                     $id ,
-                    'Superadmin users cannot be modified via the API. Use the `bun auth:superadmin:*` CLI commands.'
+                    'Superadmin users cannot be modified via the API. Use the superadmin console commands.'
                 ) ) !== null
             )
             {

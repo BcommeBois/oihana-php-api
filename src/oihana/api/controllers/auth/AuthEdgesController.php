@@ -187,7 +187,7 @@ class AuthEdgesController extends EdgesController
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : 'The superadmin role cannot be removed via the API. Use the dedicated `bun auth:superadmin:delete` CLI command.' ,
+                    details  : 'The superadmin role cannot be removed via the API. Use the superadmin delete console command.' ,
                     options  : [ Output::REASON => ApiReason::SUPERADMIN_IMMUTABLE_VIA_API ]
                 ) ;
             }

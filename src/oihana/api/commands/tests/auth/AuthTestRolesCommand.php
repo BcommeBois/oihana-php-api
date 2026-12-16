@@ -503,7 +503,7 @@ class AuthTestRolesCommand extends Kernel
                 }
                 else
                 {
-                    $io->writeln( '  <comment>~</comment> superadmin has no alternateName yet — run <info>bun auth:materialize</info> to seed it (relabel check skipped)' ) ;
+                    $io->writeln( '  <comment>~</comment> superadmin has no alternateName yet — materialize the seeds to give it one (relabel check skipped)' ) ;
                 }
             }
 
@@ -1253,7 +1253,7 @@ class AuthTestRolesCommand extends Kernel
 
                     if( !$guestIsProtected )
                     {
-                        $io->writeln( '  <comment>·</comment> guest.protected is not true in Arango — skipping default freeze test (run `bun auth:materialize` to propagate the seed)' ) ;
+                        $io->writeln( '  <comment>·</comment> guest.protected is not true in Arango — skipping default freeze test (materialize the seeds to propagate it)' ) ;
                     }
                     else
                     {
@@ -1305,7 +1305,7 @@ class AuthTestRolesCommand extends Kernel
 
                 [ $passed , $errors ] = $this->check( $io , $sysAfter === false , 'system stays false after PATCH attempt (got ' . var_export( $sysAfter , true ) . ')'    , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , $proAfter === false , 'protected stays false after PATCH attempt (got ' . var_export( $proAfter , true ) . ')' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , $defAfter === false , 'default stays false after PATCH attempt (got ' . var_export( $defAfter , true ) . ' — if NULL, check that bun flush cleared api/cache/routes.php after the AQL::FIELDS update)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , $defAfter === false , 'default stays false after PATCH attempt (got ' . var_export( $defAfter , true ) . ' — if NULL, check that the route cache was flushed after the AQL::FIELDS update)' , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , $colAfter === '#777777' , 'cosmetic field still updated alongside the dropped flags (got ' . var_export( $colAfter , true ) . ')' , $passed , $errors ) ;
             }
             else

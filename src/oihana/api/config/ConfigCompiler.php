@@ -34,7 +34,7 @@ class ConfigCompiler
     /**
      * The header of every compiled file.
      */
-    public const string HEADER = '// Compiled from config.toml by `bun config:compile` — never edit : run `bun config:refresh`.' ;
+    public const string HEADER = '// Compiled from config.toml — never edit : change the TOML, then compile it again.' ;
 
     /**
      * Parses the TOML and writes the compiled PHP file, atomically, with the

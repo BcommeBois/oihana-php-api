@@ -180,7 +180,7 @@ class ConfigDoctorCommand extends Kernel
 
         if ( !ConfigCompiler::isFresh( $configPath , $compiledPath ) )
         {
-            $io->warning( 'The compiled configuration ' . $compiledPath . ' is missing or older than the TOML : the API parses the TOML on every request. Run `bun config:compile`.' ) ;
+            $io->warning( 'The compiled configuration ' . $compiledPath . ' is missing or older than the TOML : the API parses the TOML on every request. Compile the configuration again.' ) ;
         }
 
         $this->reportList ( $io , 'Missing required keys' , $missing , 'error' ) ;
