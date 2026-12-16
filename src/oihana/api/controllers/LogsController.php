@@ -4,7 +4,6 @@ namespace oihana\api\controllers;
 
 use DI\DependencyException;
 use DI\NotFoundException;
-use Exception;
 
 use DI\Container;
 
@@ -148,20 +147,18 @@ class LogsController extends Controller
 
     /**
      * Count the number of log files register in the log folder of the application.
+     *
+     * A folder that cannot be read is a server error : it goes up to the error handler,
+     * which logs it and never shows the client the path of the folder.
+     *
      * @param Request|null $request
      * @param Response|null $response
      * @return ?Response
+     * @throws DirectoryException If the log folder cannot be read.
      */
     public function count( ?Request $request = null, ?Response $response = null ) : ?Response
     {
-        try
-        {
-            return $this->success( $request , $response , count( $this->manager->getLoggerFiles() ) ) ;
-        }
-        catch( Exception $e )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , $e->getMessage() );
-        }
+        return $this->success( $request , $response , count( $this->manager->getLoggerFiles() ) ) ;
     }
 
     /**
@@ -226,21 +223,27 @@ class LogsController extends Controller
 
     /**
      * Returns the number of lines of a log file.
+     *
+     * An unknown file is not found, like everywhere else in this controller. A file that
+     * cannot be read is a server error : it goes up to the error handler, which logs it and
+     * never shows the client the path of the file.
+     *
      * @param ?Request $request
      * @param ?Response $response
      * @param array $args
      * @return Response|int The number of items.
+     * @throws FileException If the file cannot be read.
      */
     public function lines( ?Request $request = null , ?Response $response = null , array $args = [] ) :Response|int
     {
-        try
+        $file = $args[ self::ID ] ?? Char::EMPTY ;
+
+        if( !is_file( $this->manager->getFilePath( $file ) ) )
         {
-            return $this->success( $request , $response , $this->manager->countLines( $args[ self::ID ] ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
-        catch( Exception $e )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , $e->getMessage() );
-        }
+
+        return $this->success( $request , $response , $this->manager->countLines( $file ) ) ;
     }
 
     /**
@@ -270,6 +273,10 @@ class LogsController extends Controller
 
     /**
      * Clear the specific log file.
+     *
+     * An unknown file is not found. A file that exists but cannot be cleared — not writable —
+     * is a server error, logged with its path ; the client only reads that it was not cleared.
+     *
      * @param Request|null $request
      * @param Response|null $response
      * @param array $args
@@ -277,16 +284,20 @@ class LogsController extends Controller
      */
     public function put( ?Request $request = null, ?Response $response = null , array $args = []  ) : ?Response
     {
-        try
+        $file = $args[ self::ID ] ?? Char::EMPTY ;
+        $path = $this->manager->getFilePath( $file ) ;
+
+        if( !is_file( $path ) )
         {
-            $cleared = $this->manager->clear( $args[ self::ID ] ?? Char::EMPTY ) ;
-            return $cleared
-                ? $this->success( $request , $response , true )
-                : $this->fail( $request , $response , HttpStatusCode::NOT_FOUND  ) ;
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
-        catch( Exception $e )
+
+        if( !$this->manager->clear( $file ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , $e->getMessage() );
+            $this->logger?->error( 'LogsController: the log file ' . $path . ' cannot be cleared.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The log file cannot be cleared.' ) ;
         }
+
+        return $this->success( $request , $response , true ) ;
     }
 }

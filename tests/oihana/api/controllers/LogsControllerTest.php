@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface ;
 use Psr\Http\Message\ServerRequestInterface ;
+use Psr\Log\LogLevel ;
 
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
@@ -16,8 +17,12 @@ use Twig\Loader\ArrayLoader ;
 
 use oihana\api\controllers\LogsController ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\files\exceptions\DirectoryException ;
+use oihana\files\exceptions\FileException ;
 use oihana\logging\enums\LoggerParam ;
 use oihana\logging\MonoLogManager ;
+
+use tests\oihana\api\middlewares\RecordingLogger ;
 
 /**
  * The log files of the API : listed, counted, read, cleared and deleted, in a folder of their own.
@@ -49,6 +54,7 @@ final class LogsControllerTest extends TestCase
     {
         foreach ( glob( $this->dir . '/log/*' ) ?: [] as $file )
         {
+            chmod( $file , 0644 ) ;
             unlink( $file ) ;
         }
 
@@ -65,12 +71,18 @@ final class LogsControllerTest extends TestCase
         $this->assertSame( 1 , $this->answered( $this->controller()->count( $this->request() , new Response() ) ) ) ;
     }
 
-    public function testAFolderThatCannotBeReadFailsTheCount() :void
+    /**
+     * The failure goes up to the error handler, which hides a 5xx from the client : the
+     * controller never answers the message, and so never the path of the folder.
+     */
+    public function testAFolderThatCannotBeReadGoesUpToTheErrorHandler() :void
     {
         unlink( $this->dir . '/log/' . self::FILE ) ;
         rmdir( $this->dir . '/log' ) ;
 
-        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->statusOf( $this->controller()->count( $this->request() , new Response() ) ) ) ;
+        $this->expectException( DirectoryException::class ) ;
+
+        $this->controller()->count( $this->request() , new Response() ) ;
     }
 
     public function testTheFilesAreListedInTheirTemplate() :void
@@ -97,9 +109,27 @@ final class LogsControllerTest extends TestCase
         $this->assertSame( 2 , $this->answered( $this->controller()->lines( $this->request() , new Response() , [ LogsController::ID => self::FILE ] ) ) ) ;
     }
 
-    public function testTheLinesOfAnUnknownFileCannotBeCounted() :void
+    public function testTheLinesOfAnUnknownFileAreNotFound() :void
     {
-        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->statusOf( $this->controller()->lines( $this->request() , new Response() , [ LogsController::ID => 'missing.log' ] ) ) ) ;
+        $response = $this->controller()->lines( $this->request() , new Response() , [ LogsController::ID => 'missing.log' ] ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->statusOf( $response ) ) ;
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertStringNotContainsString( $this->dir , (string) $response->getBody() ) ;
+    }
+
+    public function testTheLinesOfTheFolderItselfAreNotFound() :void
+    {
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->statusOf( $this->controller()->lines( $this->request() , new Response() ) ) ) ;
+    }
+
+    public function testAFileThatCannotBeReadGoesUpToTheErrorHandler() :void
+    {
+        chmod( $this->dir . '/log/' . self::FILE , 0000 ) ;
+
+        $this->expectException( FileException::class ) ;
+
+        $this->controller()->lines( $this->request() , new Response() , [ LogsController::ID => self::FILE ] ) ;
     }
 
     public function testAFileIsClearedAndKept() :void
@@ -111,6 +141,34 @@ final class LogsControllerTest extends TestCase
     public function testAnUnknownFileCannotBeCleared() :void
     {
         $this->assertSame( HttpStatusCode::NOT_FOUND , $this->statusOf( $this->controller()->put( $this->request() , new Response() , [ LogsController::ID => 'missing.log' ] ) ) ) ;
+    }
+
+    public function testTheFolderItselfCannotBeCleared() :void
+    {
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->statusOf( $this->controller()->put( $this->request() , new Response() ) ) ) ;
+    }
+
+    /**
+     * A file that exists is never « not found » : it could not be cleared, which is the
+     * server's failure. The path goes to the log, never to the client.
+     */
+    public function testAFileThatCannotBeWrittenIsAServerErrorWithoutItsPath() :void
+    {
+        chmod( $this->dir . '/log/' . self::FILE , 0444 ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->controller() ;
+        $controller->setLogger( $logger ) ;
+
+        $response = $controller->put( $this->request() , new Response() , [ LogsController::ID => self::FILE ] ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->statusOf( $response ) ) ;
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertStringContainsString( 'The log file cannot be cleared.' , (string) $response->getBody() ) ;
+        $this->assertStringNotContainsString( $this->dir , (string) $response->getBody() ) ;
+
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertStringContainsString( $this->dir . '/log/' . self::FILE , $logger->lines[ 0 ][ 'message' ] ) ;
     }
 
     public function testAFileIsDeleted() :void

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `LogsController` never sends the path of a log file or of the log folder to the client. `count()` and `lines()`
+  answered a 500 carrying the message of the exception — the absolute path on the server ; the exception now goes
+  up to the error handler, which logs it and hides a 5xx unless the error details are on. `lines()` answers 404
+  for an unknown file, as `get()`, `put()` and `delete()` do. `put()` answered 404 for a file that exists but
+  cannot be cleared : it now answers a 500 with a fixed message, and logs the path ; its `catch`, which nothing
+  could reach, is gone. `LogsController` is fully covered.
+
 ### Changed
 
 - The coverage no longer measures the live end-to-end test commands (`commands/tests/api`, `commands/tests/auth`,
