@@ -21,6 +21,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the ConditionalRequest middleware.
  *
@@ -33,6 +35,24 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class ConditionalRequestTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new ConditionalRequest( ControllerContainer::create() , [ ConditionalRequest::ENABLED => false , ConditionalRequest::ALGO => 'md5' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( 'md5' , $read( 'algo' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new ConditionalRequest( ControllerContainer::create() , [ ConditionalRequest::ENABLED => 'no' , ConditionalRequest::ALGO => 'not-an-algorithm' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( ConditionalRequest::DEFAULT_ALGO , $read( 'algo' ) ) ;
+    }
+
     private const string ALGO = HashAlgorithm::XXH128 ;
 
     /**

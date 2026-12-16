@@ -24,6 +24,8 @@ use ReflectionException;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the SecurityHeaders middleware.
  *
@@ -35,6 +37,67 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class SecurityHeadersTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new SecurityHeaders
+        (
+            ControllerContainer::create() ,
+            [
+                SecurityHeaders::ENABLED                   => false ,
+                SecurityHeaders::COOP_POLICY               => 'unsafe-none' ,
+                SecurityHeaders::CORP_POLICY               => 'cross-origin' ,
+                SecurityHeaders::CSP_DIRECTIVES            => [ 'default-src' => "'none'" ] ,
+                SecurityHeaders::CSP_DIRECTIVES_HTML       => [ 'default-src' => "'self'" ] ,
+                SecurityHeaders::CSP_MODE                  => SecurityHeaders::CSP_MODE_REPORT_ONLY ,
+                SecurityHeaders::FRAME_OPTIONS_POLICY      => 'SAMEORIGIN' ,
+                SecurityHeaders::PERMISSIONS_POLICY_DENIED => [ 'camera' , 3 ] ,
+                SecurityHeaders::REFERRER_POLICY_VALUE     => 'no-referrer' ,
+            ]
+        ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( 'unsafe-none' , $read( 'coopPolicy' ) ) ;
+        $this->assertSame( 'cross-origin' , $read( 'corpPolicy' ) ) ;
+        $this->assertSame( [ 'default-src' => "'none'" ] , $read( 'cspDirectives' ) ) ;
+        $this->assertSame( [ 'default-src' => "'self'" ] , $read( 'cspDirectivesHtml' ) ) ;
+        $this->assertSame( SecurityHeaders::CSP_MODE_REPORT_ONLY , $read( 'cspMode' ) ) ;
+        $this->assertSame( 'SAMEORIGIN' , $read( 'frameOptionsPolicy' ) ) ;
+        $this->assertSame( [ 'camera' ] , $read( 'permissionsPolicyDenied' ) ) ;
+        $this->assertSame( 'no-referrer' , $read( 'referrerPolicyValue' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $init = [] ;
+
+        foreach
+        (
+            [
+                SecurityHeaders::ENABLED , SecurityHeaders::COOP_POLICY , SecurityHeaders::CORP_POLICY , SecurityHeaders::CSP_DIRECTIVES ,
+                SecurityHeaders::CSP_DIRECTIVES_HTML , SecurityHeaders::CSP_MODE , SecurityHeaders::FRAME_OPTIONS_POLICY ,
+                SecurityHeaders::PERMISSIONS_POLICY_DENIED , SecurityHeaders::REFERRER_POLICY_VALUE ,
+            ]
+            as $key
+        )
+        {
+            $init[ $key ] = 42 ;
+        }
+
+        $middleware = new SecurityHeaders( ControllerContainer::create() , $init ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( CrossOriginOpenerPolicy::SAME_ORIGIN , $read( 'coopPolicy' ) ) ;
+        $this->assertSame( CrossOriginResourcePolicy::SAME_SITE , $read( 'corpPolicy' ) ) ;
+        $this->assertSame( [] , $read( 'cspDirectives' ) ) ;
+        $this->assertSame( [] , $read( 'cspDirectivesHtml' ) ) ;
+        $this->assertSame( SecurityHeaders::CSP_MODE_ENFORCED , $read( 'cspMode' ) ) ;
+        $this->assertSame( FrameOptions::DENY , $read( 'frameOptionsPolicy' ) ) ;
+        $this->assertSame( [] , $read( 'permissionsPolicyDenied' ) ) ;
+        $this->assertSame( ReferrerPolicy::STRICT_ORIGIN_WHEN_CROSS_ORIGIN , $read( 'referrerPolicyValue' ) ) ;
+    }
+
     /**
      * Creates a SecurityHeaders middleware with the given configuration.
      * Bypasses the DI-heavy parent constructor.

@@ -17,6 +17,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the ClientIp middleware.
  *
@@ -29,6 +31,26 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class ClientIpTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new ClientIp( ControllerContainer::create() , [ ClientIp::TRUSTED_PROXIES => [ '10.0.0.1' , 42 ] , ClientIp::ALLOW_PRIVATE => false , ClientIp::USE_FORWARDED => true ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertSame( [ '10.0.0.1' ] , $read( 'trustedProxies' ) ) ;
+        $this->assertFalse( $read( 'allowPrivate' ) ) ;
+        $this->assertTrue( $read( 'useForwarded' ) ) ;
+    }
+
+    public function testAMistypedListOfProxiesTrustsNone() :void
+    {
+        $middleware = new ClientIp( ControllerContainer::create() , [ ClientIp::TRUSTED_PROXIES => '10.0.0.1' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertSame( [] , $read( 'trustedProxies' ) ) ;
+        $this->assertTrue( $read( 'allowPrivate' ) ) ;
+        $this->assertFalse( $read( 'useForwarded' ) ) ;
+    }
+
     /**
      * Creates a ClientIp middleware with the given trust config, bypassing
      * the parent constructor.

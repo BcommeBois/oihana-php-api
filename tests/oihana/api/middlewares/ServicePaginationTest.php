@@ -24,6 +24,8 @@ use ReflectionException ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the ServicePagination middleware.
  *
@@ -34,6 +36,16 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class ServicePaginationTest extends TestCase
 {
+    public function testTheConstructorReadsItsBounds() :void
+    {
+        $middleware = new ServicePagination( ControllerContainer::create() , [ ServicePagination::MIN_LIMIT => 5 , ServicePagination::MAX_LIMIT => 50 , ServicePagination::MAX_OFFSET => 100 ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertSame( 5   , $read( 'minLimit'  ) ) ;
+        $this->assertSame( 50  , $read( 'maxLimit'  ) ) ;
+        $this->assertSame( 100 , $read( 'maxOffset' ) ) ;
+    }
+
     /**
      * @return array<string, array{0: array<string, mixed>}>
      */

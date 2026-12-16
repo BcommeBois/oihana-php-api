@@ -19,6 +19,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the TrustedHosts middleware.
  *
@@ -32,6 +34,24 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class TrustedHostsTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new TrustedHosts( ControllerContainer::create() , [ TrustedHosts::ENABLED => false , TrustedHosts::ALLOWED_HOSTS => [ 'api.example.com' , 1 ] ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( [ 'api.example.com' ] , $read( 'allowedHosts' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new TrustedHosts( ControllerContainer::create() , [ TrustedHosts::ENABLED => 'no' , TrustedHosts::ALLOWED_HOSTS => 'api.example.com' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( [] , $read( 'allowedHosts' ) ) ;
+    }
+
     /**
      * Creates a TrustedHosts middleware with the given configuration,
      * bypassing the parent constructor.

@@ -20,6 +20,8 @@ use Slim\Psr7\Factory\ResponseFactory ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the UnderMaintenance middleware.
  *
@@ -29,6 +31,14 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class UnderMaintenanceTest extends TestCase
 {
+    public function testTheConstructorKeepsItsResponseFactory() :void
+    {
+        $factory    = new ResponseFactory() ;
+        $middleware = new UnderMaintenance( $factory , ControllerContainer::create() ) ;
+
+        $this->assertSame( $factory , new ReflectionClass( $middleware )->getProperty( 'responseFactory' )->getValue( $middleware ) ) ;
+    }
+
     /**
      * @param array<string, mixed> $app The `[app]` section.
      */

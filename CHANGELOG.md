@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The middlewares are fully covered. `CheckJwtAuthenticationProcessTest` sends real signed tokens through
+  `process()` — the issuer and the audience, a service and its owner, the session of a user and its lazy creation, the
+  sid of the id_token, the renewal of an expired cookie — where the other essays took its parts one by one.
+  `Authorized`, `LogStatus` and `Retired` get their first essays, and every middleware an essay of its constructor :
+  the settings it reads, and the defaults a mistyped one falls back on.
 - The messages of the package no longer name `bun` nor the console commands of the calling project : these
   belong to the application, which names each command when it builds it. A message says what to do instead.
   Fourteen strings change : the `details` of four 403 answers of the API about the superadmin (« Use the superadmin

@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\middlewares ;
 
+use Closure ;
 use RequestParseBodyException ;
 
 use oihana\api\enums\ApiReason ;
@@ -29,6 +30,8 @@ use Slim\Psr7\Response ;
 
 use function oihana\middleware\helpers\idempotency\idempotencyFingerprint ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the MultipartBodyParsing middleware.
  *
@@ -39,6 +42,27 @@ use function oihana\middleware\helpers\idempotency\idempotencyFingerprint ;
 #[CoversClass( MultipartBodyParsing::class )]
 class MultipartBodyParsingTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettingsAndParsesWithPhp() :void
+    {
+        $middleware = new MultipartBodyParsing( ControllerContainer::create() , [ MultipartBodyParsing::ENABLED => false , MultipartBodyParsing::MAX_BYTES => 1024 , MultipartBodyParsing::ROUTES => [ '/medias' => 4096 ] ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( 1024 , $read( 'maxBytes' ) ) ;
+        $this->assertSame( [ '/medias' => 4096 ] , $read( 'routes' ) ) ;
+        $this->assertInstanceOf( Closure::class , $read( 'parser' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new MultipartBodyParsing( ControllerContainer::create() , [ MultipartBodyParsing::ENABLED => 1 , MultipartBodyParsing::MAX_BYTES => -5 , MultipartBodyParsing::ROUTES => '/medias' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( MaxBodySize::DEFAULT_MAX_BYTES , $read( 'maxBytes' ) ) ;
+        $this->assertSame( [] , $read( 'routes' ) ) ;
+    }
+
     /**
      * The options each call of the parser received.
      *

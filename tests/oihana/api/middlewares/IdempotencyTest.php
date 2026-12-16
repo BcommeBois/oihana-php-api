@@ -9,6 +9,7 @@ use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
+use oihana\middleware\idempotency\IdempotencyDecision ;
 use oihana\middleware\idempotency\IdempotencyRecord ;
 use oihana\middleware\idempotency\IdempotencyStore ;
 use oihana\middleware\idempotency\InMemoryIdempotencyStore ;
@@ -26,6 +27,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the Idempotency middleware.
  *
@@ -35,6 +38,108 @@ use Slim\Psr7\Response ;
 #[CoversClass( Idempotency::class )]
 class IdempotencyTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $store      = new InMemoryIdempotencyStore() ;
+        $middleware = new Idempotency
+        (
+            ControllerContainer::create() ,
+            [
+                Idempotency::ENABLED        => true ,
+                Idempotency::LEASE          => 30 ,
+                Idempotency::REQUIRED_PATHS => [ '/orders' , 1 ] ,
+                Idempotency::STORE          => $store ,
+                Idempotency::TTL            => 60 ,
+            ]
+        ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( 30 , $read( 'lease' ) ) ;
+        $this->assertSame( [ '/orders' ] , $read( 'requiredPaths' ) ) ;
+        $this->assertSame( $store , $read( 'store' ) ) ;
+        $this->assertSame( 60 , $read( 'ttl' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new Idempotency
+        (
+            ControllerContainer::create() ,
+            [
+                Idempotency::ENABLED        => 'true' ,
+                Idempotency::LEASE          => 0 ,
+                Idempotency::REQUIRED_PATHS => '/orders' ,
+                Idempotency::STORE          => 'store' ,
+                Idempotency::TTL            => -1 ,
+            ]
+        ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) , 'only the boolean true turns it on' ) ;
+        $this->assertSame( Idempotency::DEFAULT_LEASE , $read( 'lease' ) ) ;
+        $this->assertSame( [] , $read( 'requiredPaths' ) ) ;
+        $this->assertNull( $read( 'store' ) ) ;
+        $this->assertSame( Idempotency::DEFAULT_TTL , $read( 'ttl' ) ) ;
+    }
+
+    /**
+     * The exception of the action still goes up when the key cannot be released : the
+     * failure of the store is only logged.
+     */
+    public function testAKeyThatCannotBeReleasedIsLoggedAndTheFailureStillGoesUp() :void
+    {
+        $store = new class extends InMemoryIdempotencyStoreProxy
+        {
+            public function release( string $key ) :void
+            {
+                throw new RuntimeException( 'store down' ) ;
+            }
+        } ;
+
+        $logger = $this->createMock( LoggerInterface::class ) ;
+        $logger->expects( $this->once() )->method( 'error' )->with( $this->stringContains( 'could not be released after the action failed — store down' ) ) ;
+
+        $middleware = $this->createMiddleware( $store ) ;
+        new ReflectionClass( Idempotency::class )->getProperty( 'logger' )->setValue( $middleware , $logger ) ;
+
+        $throwing = new class implements RequestHandlerInterface
+        {
+            public function handle( ServerRequestInterface $request ) :ResponseInterface
+            {
+                throw new RuntimeException( 'action failed' ) ;
+            }
+        } ;
+
+        $this->expectExceptionMessage( 'action failed' ) ;
+
+        $middleware->process( $this->createRequest() , $throwing ) ;
+    }
+
+    /**
+     * `proceed()` is open to a subclass : without a store, the response of the action is
+     * returned as it is, with nothing kept.
+     */
+    public function testWithoutAStoreTheActionIsAnsweredAsItIs() :void
+    {
+        $middleware = $this->createMiddleware() ;
+        new ReflectionClass( Idempotency::class )->getProperty( 'store' )->setValue( $middleware , null ) ;
+
+        $response = new ReflectionClass( Idempotency::class )->getMethod( 'proceed' )->invoke
+        (
+            $middleware ,
+            $this->createRequest() ,
+            $this->createHandler() ,
+            new IdempotencyDecision( 'proceed' , self::KEY ) ,
+            [] ,
+            'user-1'
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->calls ) ;
+    }
+
     private const string KEY = '0b9f6c1e-4a7d-4c2a-9e51-3f8d2b7a6c10' ;
 
     private int $calls = 0 ;

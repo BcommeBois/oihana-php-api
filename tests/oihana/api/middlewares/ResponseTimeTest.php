@@ -18,6 +18,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the ResponseTime middleware.
  *
@@ -29,6 +31,28 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class ResponseTimeTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new ResponseTime( ControllerContainer::create() , [ ResponseTime::ENABLED => false , ResponseTime::PRECISION => 0 , ResponseTime::USE_SERVER_TIMING => true , ResponseTime::SERVER_TIMING_METRIC => 'app' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( 0 , $read( 'precision' ) ) ;
+        $this->assertTrue( $read( 'useServerTiming' ) ) ;
+        $this->assertSame( 'app' , $read( 'metric' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new ResponseTime( ControllerContainer::create() , [ ResponseTime::ENABLED => 'no' , ResponseTime::PRECISION => -1 , ResponseTime::USE_SERVER_TIMING => 'yes' , ResponseTime::SERVER_TIMING_METRIC => '' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( 2 , $read( 'precision' ) ) ;
+        $this->assertFalse( $read( 'useServerTiming' ) ) ;
+        $this->assertSame( ResponseTime::DEFAULT_METRIC , $read( 'metric' ) ) ;
+    }
+
     /**
      * @throws \ReflectionException
      */

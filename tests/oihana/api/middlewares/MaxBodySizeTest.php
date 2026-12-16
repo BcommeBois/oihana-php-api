@@ -18,6 +18,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the MaxBodySize middleware.
  *
@@ -29,6 +31,26 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class MaxBodySizeTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new MaxBodySize( ControllerContainer::create() , [ MaxBodySize::ENABLED => false , MaxBodySize::MAX_BYTES => 1024 , MaxBodySize::ROUTES => [ '/medias' => 4096 ] ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( 1024 , $read( 'maxBytes' ) ) ;
+        $this->assertSame( [ '/medias' => 4096 ] , $read( 'routes' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new MaxBodySize( ControllerContainer::create() , [ MaxBodySize::ENABLED => 1 , MaxBodySize::MAX_BYTES => 0 , MaxBodySize::ROUTES => '/medias' ] ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( MaxBodySize::DEFAULT_MAX_BYTES , $read( 'maxBytes' ) ) ;
+        $this->assertSame( [] , $read( 'routes' ) ) ;
+    }
+
     /**
      * Creates a MaxBodySize middleware with the given configuration,
      * bypassing the parent constructor.

@@ -21,6 +21,8 @@ use ReflectionClass ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
+
 /**
  * Tests for the Cors middleware.
  *
@@ -32,6 +34,71 @@ use Slim\Psr7\Response ;
 #[AllowMockObjectsWithoutExpectations]
 class CorsTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettings() :void
+    {
+        $middleware = new Cors
+        (
+            ControllerContainer::create() ,
+            [
+                Cors::ALLOW_CREDENTIALS => true ,
+                Cors::ALLOWED_HEADERS   => [ 'X-Request-Id' , 3 ] ,
+                Cors::ALLOWED_METHODS   => [ 'GET' ] ,
+                Cors::ALLOWED_ORIGINS   => [ 'https://app.example.com' , 5 ] ,
+                Cors::ENABLED           => false ,
+                Cors::EXPOSED_HEADERS   => [ 'X-Total-Count' ] ,
+                Cors::MAX_AGE           => 600 ,
+            ]
+        ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertTrue( $read( 'allowCredentials' ) ) ;
+        $this->assertSame( [ 'X-Request-Id' ] , $read( 'allowedHeaders' ) ) ;
+        $this->assertSame( [ 'GET' ] , $read( 'allowedMethods' ) ) ;
+        $this->assertSame( [ 'https://app.example.com' ] , $read( 'allowedOrigins' ) ) ;
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( [ 'X-Total-Count' ] , $read( 'exposedHeaders' ) ) ;
+        $this->assertSame( 600 , $read( 'maxAge' ) ) ;
+    }
+
+    public function testMistypedSettingsFallBackOnTheDefaults() :void
+    {
+        $middleware = new Cors
+        (
+            ControllerContainer::create() ,
+            [
+                Cors::ALLOW_CREDENTIALS => 'yes' ,
+                Cors::ALLOWED_HEADERS   => 'X-Request-Id' ,
+                Cors::ALLOWED_METHODS   => 'GET' ,
+                Cors::ENABLED           => 'no' ,
+                Cors::EXPOSED_HEADERS   => 'X-Total-Count' ,
+                Cors::MAX_AGE           => '600' ,
+            ]
+        ) ;
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'allowCredentials' ) ) ;
+        $this->assertSame( [] , $read( 'allowedHeaders' ) ) ;
+        $this->assertSame( [] , $read( 'allowedMethods' ) ) ;
+        $this->assertNull( $read( 'allowedOrigins' ) ) ;
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( [] , $read( 'exposedHeaders' ) ) ;
+        $this->assertSame( 0 , $read( 'maxAge' ) ) ;
+    }
+
+    /**
+     * The allowed origins : one origin, a list, or nothing — an empty string or any
+     * other value allows none.
+     */
+    public function testTheAllowedOriginsAreReadAsOneOriginOrAList() :void
+    {
+        foreach( [ [ 'https://app.example.com' , 'https://app.example.com' ] , [ '' , null ] , [ 42 , null ] ] as [ $value , $expected ] )
+        {
+            $middleware = new Cors( ControllerContainer::create() , [ Cors::ALLOWED_ORIGINS => $value ] ) ;
+
+            $this->assertSame( $expected , new ReflectionClass( $middleware )->getProperty( 'allowedOrigins' )->getValue( $middleware ) , var_export( $value , true ) ) ;
+        }
+    }
+
     /**
      * Creates a Cors middleware with the given configuration. Bypasses
      * the DI-heavy parent constructor.

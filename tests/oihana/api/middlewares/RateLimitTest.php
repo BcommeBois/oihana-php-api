@@ -23,6 +23,11 @@ use ReflectionMethod;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+use Slim\Psr7\Stream;
+
+use RuntimeException;
+
+use tests\oihana\api\controllers\ControllerContainer;
 
 /**
  * Tests for the RateLimit middleware.
@@ -34,6 +39,118 @@ use Slim\Psr7\Response;
 #[AllowMockObjectsWithoutExpectations]
 class RateLimitTest extends TestCase
 {
+    public function testTheConstructorReadsItsSettingsAndItsServices() :void
+    {
+        $memcached = $this->createStub( Memcached::class ) ;
+        $call      = new ServiceCall() ;
+
+        $middleware = new RateLimit
+        (
+            ControllerContainer::create( [ 'cache' => $memcached , 'service.call' => $call ] ) ,
+            [
+                RateLimit::MEMCACHED         => 'cache' ,
+                RateLimit::AUTH_PATHS        => [ '/auth/*' ] ,
+                RateLimit::ENABLED           => 1 ,
+                RateLimit::PUBLIC_AUTH_PATHS => [ '/password-reset' ] ,
+                RateLimit::RULES             => [ RateLimit::RULE_DEFAULT => [ RateLimit::LIMIT => 10 , RateLimit::WINDOW => 60 ] ] ,
+                RateLimit::SERVICE_CALL      => 'service.call' ,
+            ]
+        ) ;
+
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertSame( $memcached , $read( 'memcached' ) ) ;
+        $this->assertSame( [ '/auth/*' ] , $read( 'authPaths' ) ) ;
+        $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( [ '/password-reset' ] , $read( 'publicAuthPaths' ) ) ;
+        $this->assertSame( [ RateLimit::RULE_DEFAULT => [ RateLimit::LIMIT => 10 , RateLimit::WINDOW => 60 ] ] , $read( 'rateLimitRules' ) ) ;
+        $this->assertSame( $call , $read( 'serviceCall' ) ) ;
+    }
+
+    public function testWithoutSettingsTheConstructorLimitsNothing() :void
+    {
+        $middleware = new RateLimit( ControllerContainer::create() , [ RateLimit::SERVICE_CALL => 'missing' ] ) ;
+
+        $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
+
+        $this->assertFalse( $read( 'enabled' ) ) ;
+        $this->assertSame( [] , $read( 'rateLimitRules' ) ) ;
+        $this->assertNull( $read( 'serviceCall' ) ) ;
+    }
+
+    /**
+     * A body the e-mail cannot be read from — not readable, not JSON, empty, an e-mail
+     * that is not a string — counts on the address only : the quota of one e-mail never trips.
+     */
+    public function testABodyWithoutAReadableEmailOnlyCountsTheAddress() :void
+    {
+        $writeOnly = new Stream( fopen( 'php://output' , 'w' ) ) ;
+
+        $requests =
+        [
+            'not readable'           => fn() => $this->createJsonRequest()->withBody( $writeOnly ) ,
+            'not JSON'               => function()
+            {
+                $request = ( new ServerRequestFactory() )->createServerRequest( 'POST' , '/password-reset' ) ;
+                $request->getBody()->write( 'email=alice@example.com' ) ;
+                $request->getBody()->rewind() ;
+                return $request->withAttribute( ClientIp::ATTRIBUTE , '127.0.0.1' ) ;
+            } ,
+            'an empty body'          => fn() => ( new ServerRequestFactory() )->createServerRequest( 'POST' , '/password-reset' )->withAttribute( ClientIp::ATTRIBUTE , '127.0.0.1' ) ,
+            'an e-mail not a string' => fn() => $this->createJsonRequest( body: [ 'email' => 42 ] ) ,
+        ] ;
+
+        foreach( $requests as $case => $request )
+        {
+            $this->store = [] ;
+
+            $middleware = $this->createMiddleware
+            (
+                rules:
+                [
+                    RateLimit::RULE_PUBLIC_AUTH =>
+                    [
+                        RateLimit::IP    => [ RateLimit::LIMIT => 10 , RateLimit::WINDOW => 60  ] ,
+                        RateLimit::EMAIL => [ RateLimit::LIMIT => 1  , RateLimit::WINDOW => 300 ] ,
+                    ] ,
+                ] ,
+                publicAuthPaths: [ '/password-reset' ]
+            ) ;
+
+            foreach( [ 1 , 2 ] as $time )
+            {
+                $this->assertSame( 200 , $middleware->process( $request() , $this->createHandler() )->getStatusCode() , "$case, call $time" ) ;
+            }
+        }
+    }
+
+    public function testM2MASubThatIsNotAStringFallsBackToIpKeyed() :void
+    {
+        $fixture    = $this->createServicesModelFixture([ 'service-sub-A' => 'svc-42' ]) ;
+        $middleware = $this->createMiddleware( servicesModel: $fixture->mock ) ;
+
+        $result = $middleware->process( $this->createBearerRequest( $this->forgeJwt([ 'sub' => 42 ]) ) , $this->createHandler() ) ;
+
+        $this->assertEquals( '50' , $result->getHeaderLine( HttpHeader::X_RATELIMIT_LIMIT ) ) ;
+        $this->assertSame( 0 , $fixture->callCount ) ;
+    }
+
+    /**
+     * Services that cannot be read leave the caller on the bucket of its address, and the
+     * miss is cached like an unknown service.
+     */
+    public function testM2MServicesThatCannotBeReadFallBackToIpKeyed() :void
+    {
+        $services = $this->createMock( Documents::class ) ;
+        $services->expects( $this->once() )->method( 'get' )->willThrowException( new RuntimeException( 'Arango down' ) ) ;
+
+        $middleware = $this->createMiddleware( servicesModel: $services ) ;
+        $request    = $this->createBearerRequest( $this->forgeJwt([ 'sub' => 'service-sub-A' ]) ) ;
+
+        $this->assertEquals( '50' , $middleware->process( $request , $this->createHandler() )->getHeaderLine( HttpHeader::X_RATELIMIT_LIMIT ) ) ;
+        $this->assertEquals( '50' , $middleware->process( $request , $this->createHandler() )->getHeaderLine( HttpHeader::X_RATELIMIT_LIMIT ) , 'the second call is answered by the cache' ) ;
+    }
+
     /**
      * In-memory counter storage simulating Memcached.
      */
