@@ -1,0 +1,460 @@
+<?php
+
+namespace tests\oihana\api\controllers\auth;
+
+use oihana\api\controllers\auth\PasswordResetConfirmController;
+use oihana\arango\models\Documents;
+use oihana\zitadel\enums\ZitadelError;
+use oihana\zitadel\enums\ZitadelOutput;
+use oihana\zitadel\ZitadelClient;
+
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\TestCase;
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
+use ReflectionClass;
+
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+
+use stdClass;
+
+/**
+ * Tests for {@see PasswordResetConfirmController}.
+ *
+ * Pins the contract:
+ * - Outcome mapping (success 204 / 400 password_policy / 410 invalid_code /
+ *   502 zitadel_*) — identical to {@see InvitationAcceptPasswordController}
+ *   because the same Zitadel endpoint is proxied.
+ * - Side-effects on success: the matching `password_resets` document is
+ *   marked as `consumed` AND the user's active sessions are revoked inline
+ *   (via {@see \oihana\api\controllers\auth\traits\SessionsRevokerTrait}).
+ * - Side-effects on failure: nothing changes.
+ */
+#[CoversClass( PasswordResetConfirmController::class )]
+#[AllowMockObjectsWithoutExpectations]
+class PasswordResetConfirmControllerTest extends TestCase
+{
+    private function createController
+    (
+        ZitadelClient $zitadelClient ,
+        ?Documents    $passwordResetsModel = null ,
+        ?Documents    $sessionsModel       = null
+    )
+    :PasswordResetConfirmController
+    {
+        $ref        = new ReflectionClass( PasswordResetConfirmController::class ) ;
+        $controller = $ref->newInstanceWithoutConstructor() ;
+
+        $ref->getProperty( 'auditLogsModel'      )->setValue( $controller , null ) ;
+        $ref->getProperty( 'passwordResetsModel' )->setValue( $controller , $passwordResetsModel ) ;
+        $ref->getProperty( 'sessionsModel'       )->setValue( $controller , $sessionsModel ) ;
+        $ref->getProperty( 'zitadelClient'       )->setValue( $controller , $zitadelClient ) ;
+
+        return $controller ;
+    }
+
+    private function createZitadelClient( array $result ) :ZitadelClient
+    {
+        $zitadel = $this->createMock( ZitadelClient::class ) ;
+
+        $zitadel->method( 'setPasswordWithVerificationCode' )->willReturn( $result ) ;
+
+        return $zitadel ;
+    }
+
+    private function createRequest( ?array $body = null ) :ServerRequestInterface
+    {
+        $body ??=
+        [
+            'userId'           => 'zitadel-sub-42' ,
+            'verificationCode' => 'W0UX8R' ,
+            'password'         => 'NewP@ssw0rd!' ,
+        ] ;
+
+        $request = ( new ServerRequestFactory() )->createServerRequest( 'POST' , '/password-reset/confirm' ) ;
+
+        return $request->withParsedBody( $body ) ;
+    }
+
+    private function createPasswordResetsMock
+    (
+        array $listResult   = [] ,
+        bool  $expectUpdate = false
+    )
+    :Documents
+    {
+        $mock = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'update' ])
+            ->getMock() ;
+
+        $mock->method( 'list' )->willReturn( $listResult ) ;
+
+        if( $expectUpdate )
+        {
+            $mock->expects( $this->atLeastOnce() )
+                ->method( 'update' )
+                ->willReturn( new stdClass() ) ;
+        }
+        else
+        {
+            $mock->method( 'update' )->willReturn( new stdClass() ) ;
+        }
+
+        return $mock ;
+    }
+
+    private function createSessionsMock( array $listResult = [] , bool $expectUpdate = false ) :Documents
+    {
+        $mock = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'update' ])
+            ->getMock() ;
+
+        $mock->method( 'list' )->willReturn( $listResult ) ;
+
+        if( $expectUpdate )
+        {
+            $mock->expects( $this->once() )
+                ->method( 'update' )
+                ->willReturn( new stdClass() ) ;
+        }
+        else
+        {
+            $mock->method( 'update' )->willReturn( new stdClass() ) ;
+        }
+
+        return $mock ;
+    }
+
+    private function resetDoc( string $key = 'reset-1' , string $object = '42' ) :stdClass
+    {
+        $r               = new stdClass() ;
+        $r->_key         = $key ;
+        $r->object       = $object ;
+        $r->actionStatus = 'pending' ;
+
+        return $r ;
+    }
+
+    private function sessionDoc( string $key = 's1' ) :stdClass
+    {
+        $s         = new stdClass() ;
+        $s->_key   = $key ;
+        $s->userId = '42' ;
+        $s->active = true ;
+
+        return $s ;
+    }
+
+    private function decodeBody( ResponseInterface $response ) :array
+    {
+        $raw = (string) $response->getBody() ;
+
+        if( $raw === '' )
+        {
+            return [] ;
+        }
+
+        $decoded = json_decode( $raw , true ) ;
+
+        return is_array( $decoded ) ? $decoded : [] ;
+    }
+
+    // =========================================================================
+
+    public function testMissingRequiredFieldReturns400() :void
+    {
+        $zitadel    = $this->createMock( ZitadelClient::class ) ;
+        $controller = $this->createController( $zitadel ) ;
+
+        $response = $controller->post( $this->createRequest([ 'userId' => 'x' ]) , new Response() ) ;
+
+        $this->assertSame( 400 , $response->getStatusCode() ) ;
+        $this->assertSame( 'bad_request' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testSuccessfulSetReturns204AndMarksConsumedAndRevokesSessions() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::success
+        (
+            200 ,
+            (object) [ 'details' => (object) [] ] ,
+            '{"details":{}}'
+        )) ;
+
+        $passwordResetsModel = $this->createPasswordResetsMock
+        (
+            listResult  : [ $this->resetDoc() ] ,
+            expectUpdate: true
+        ) ;
+
+        $sessionsModel = $this->createSessionsMock
+        (
+            listResult  : [ $this->sessionDoc() ] ,
+            expectUpdate: true
+        ) ;
+
+        $controller = $this->createController( $zitadel , $passwordResetsModel , $sessionsModel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 204 , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * 🚨 The reset row is looked up **once** on a successful set.
+     *
+     * It used to be read twice by its token hash : once to stamp it consumed, once to find
+     * whose sessions to revoke. Two queries for one row, on the one path that matters. The
+     * row is now read once and handed to both steps.
+     *
+     * 🔑 The second read was never a bug — the lookup filters on the token hash alone, never
+     * on the status, so it still found the row after it had been stamped. It was a wasted
+     * query, and this pins that it stays gone.
+     */
+    public function testTheResetRowIsReadOnceOnSuccess() :void
+    {
+        $resets = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'update' ])
+            ->getMock() ;
+
+        $resets->expects( $this->once() )
+            ->method( 'list' )
+            ->willReturn([ $this->resetDoc() ]) ;
+
+        $resets->method( 'update' )->willReturn( new stdClass() ) ;
+
+        $controller = $this->createController
+        (
+            $this->createZitadelClient( ZitadelOutput::success
+            (
+                200 ,
+                (object) [ 'details' => (object) [] ] ,
+                '{"details":{}}'
+            )) ,
+            $resets ,
+            $this->createSessionsMock([ $this->sessionDoc() ] , expectUpdate: true )
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 204 , $response->getStatusCode() ) ;
+    }
+
+    public function testSuccessWithoutMatchingResetDocStillReturns204() :void
+    {
+        // Edge case: success path but the password_resets row was already
+        // cleaned up or never existed (defense). 204 still returned, the
+        // markConsumed + session revocation are best-effort no-ops.
+        $zitadel = $this->createZitadelClient( ZitadelOutput::success
+        (
+            200 ,
+            (object) [ 'details' => (object) [] ] ,
+            '{"details":{}}'
+        )) ;
+
+        $passwordResetsModel = $this->createPasswordResetsMock( listResult: [] ) ;
+        $sessionsModel       = $this->createSessionsMock() ;
+
+        $controller = $this->createController( $zitadel , $passwordResetsModel , $sessionsModel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 204 , $response->getStatusCode() ) ;
+    }
+
+    public function testExpiredVerificationCodeMapsTo410AndDoesNotMutate() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            400 ,
+            (object) [ 'message' => 'Code is expired (CODE-QvUQ4P)' ] ,
+            '{"code":9,"message":"Code is expired (CODE-QvUQ4P)","details":[]}'
+        )) ;
+
+        $passwordResetsModel = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'update' ])
+            ->getMock() ;
+
+        $passwordResetsModel->expects( $this->never() )->method( 'update' ) ;
+
+        $sessionsModel = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'update' ])
+            ->getMock() ;
+
+        $sessionsModel->expects( $this->never() )->method( 'update' ) ;
+
+        $controller = $this->createController( $zitadel , $passwordResetsModel , $sessionsModel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+        $this->assertSame( 'invalid_code' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testInvalidVerificationCodeMapsTo410() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            400 ,
+            (object) [ 'message' => 'Code is invalid (CODE-woT0xc)' ] ,
+            '{"code":3,"message":"Code is invalid (CODE-woT0xc)","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+        $this->assertSame( 'invalid_code' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testCodeNotFoundMapsTo410() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            400 ,
+            (object) [ 'message' => 'Code not found (COMMAND-2M9fs)' ] ,
+            '{"code":9,"message":"Code not found (COMMAND-2M9fs)","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+    }
+
+    public function testCodeMessageWithoutIdStillMapsTo410() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            400 ,
+            (object) [ 'message' => 'Code is expired' ] ,
+            '{"code":9,"message":"Code is expired","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+    }
+
+    public function testPasswordPolicyViolationMapsTo400WithZitadelMessage() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            400 ,
+            (object) [ 'message' => 'Password is too short (COMMA-HuJf6)' ] ,
+            '{"code":3,"message":"Password is too short (COMMA-HuJf6)","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 400 , $response->getStatusCode() ) ;
+
+        $body = $this->decodeBody( $response ) ;
+
+        $this->assertSame( 'password_policy' , $body[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'Password is too short (COMMA-HuJf6)' , $body[ 'details' ] ?? null ) ;
+    }
+
+    public function testTransportErrorMapsTo502() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure( ZitadelError::TRANSPORT_ERROR , 0 ) ) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 502 , $response->getStatusCode() ) ;
+        $this->assertSame( 'zitadel_unreachable' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testZitadelUnauthenticatedMapsTo502() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            401 ,
+            (object) [ 'message' => 'unauthenticated' ] ,
+            '{"code":16,"message":"unauthenticated","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 502 , $response->getStatusCode() ) ;
+        $this->assertSame( 'zitadel_unauthenticated' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    /**
+     * 🚨 The other half of the 401 branch, and it was covered by nothing.
+     *
+     * Zitadel answers 401 for two unrelated reasons : the verification code was already
+     * used or has expired — by far the frequent one — or our own service account is no
+     * longer accepted. Only the second is a 502 ; the first is a **410**, because the
+     * person can fix it by asking for a new link. The body tells them apart, and the test
+     * above only pinned the service-account half.
+     */
+    public function testAZitadelRefusalThatIsNotTheServiceAccountMapsTo410() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            401 ,
+            (object) [ 'message' => 'Code is expired' ] ,
+            '{"code":9,"message":"Code is expired","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+        $this->assertSame( 'invalid_code' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    /**
+     * And a 403 travels the same branch as a 401.
+     */
+    public function testAForbiddenFromZitadelMapsTo410TheSameWay() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            403 ,
+            (object) [ 'message' => 'Code is invalid' ] ,
+            '{"code":7,"message":"Code is invalid","details":[]}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 410 , $response->getStatusCode() ) ;
+    }
+
+    public function testZitadel5xxMapsTo502() :void
+    {
+        $zitadel = $this->createZitadelClient( ZitadelOutput::failure
+        (
+            ZitadelError::HTTP_ERROR ,
+            503 ,
+            (object) [ 'message' => 'service unavailable' ] ,
+            '{"code":14,"message":"service unavailable"}'
+        )) ;
+
+        $controller = $this->createController( $zitadel ) ;
+        $response   = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( 502 , $response->getStatusCode() ) ;
+        $this->assertSame( 'zitadel_5xx' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+}

@@ -1,0 +1,260 @@
+<?php
+
+namespace oihana\api\controllers\auth;
+
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use Exception;
+
+use oihana\arango\auth\traits\CasbinSyncTrait;
+use oihana\arango\controllers\DocumentsController;
+use oihana\arango\enums\Arango;
+use oihana\enums\http\HttpStatusCode;
+
+use org\schema\constants\Schema;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+use ReflectionException;
+
+/**
+ * Controller for managing policys with protection enforcement.
+ *
+ * Extends the generic DocumentsController to add business rules:
+ * - Policys marked as `protected: true` cannot be deleted
+ * - Policys marked as `system: true` cannot be deleted or renamed
+ *
+ * Policys are groups of permissions designed for applications (M2M),
+ * similar to how roles group permissions for users.
+ *
+ * @package oihana\api\controllers\auth
+ * @author  Marc Alcaraz
+ */
+class PoliciesController extends DocumentsController
+{
+    /**
+     * Creates a new PoliciesController instance.
+     *
+     * @param Container $container The DI container reference.
+     * @param array     $init      Supports:
+     *                             - {@see self::CASBIN_SYNC}
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeCasbinSync( $init , $container ) ;
+    }
+
+    use CasbinSyncTrait ;
+
+    /**
+     * Deletes one or more policys with protection enforcement.
+     *
+     * @param Request|null $request The PSR-7 request object.
+     * @param Response|null $response The PSR-7 response object.
+     * @param array $args Route placeholders (expects 'id' key).
+     * @param array $init Optional settings for the model layer.
+     *
+     * @return mixed A 403 response if any policy is restricted, otherwise the parent result.
+     */
+    public function delete
+    (
+        ?Request  $request  = null ,
+        ?Response $response = null ,
+        array     $args     = []   ,
+        array     $init     = []
+    )
+    :mixed
+    {
+        try
+        {
+            $error = $this->checkProtection( $args ) ;
+
+            if( $error !== null )
+            {
+                return $this->fail
+                (
+                    request  : $request ,
+                    response : $response ,
+                    code     : HttpStatusCode::FORBIDDEN ,
+                    details  : $error
+                ) ;
+            }
+
+            // The cleanup of Casbin tuples derived from this policy (rbac
+            // rows keyed on every service / role currently attached to it)
+            // is wired automatically via the policies model `beforeDelete`
+            // signal — see CasbinPolicySync::registerPolicyDelete. So every
+            // delete path (HTTP, CLI, raw model call, future cascade) now
+            // cleans `rbac` without requiring controller-side glue.
+            return parent::delete( $request , $response , $args , $init ) ;
+        }
+        catch( Exception $e )
+        {
+            return $this->fail
+            (
+                request  : $request ,
+                response : $response ,
+                code     : HttpStatusCode::INTERNAL_SERVER_ERROR ,
+                details  : $e->getMessage()
+            ) ;
+        }
+    }
+
+    /**
+     * Updates a policy with protection enforcement.
+     *
+     * @param Request|null  $request  The PSR-7 request object.
+     * @param Response|null $response The PSR-7 response object.
+     * @param array         $args     Route placeholders (expects 'id' key).
+     * @param array         $init     Optional settings for the model layer.
+     *
+     * @return mixed A 403 response if restricted, otherwise the parent result.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    public function patch
+    (
+        ?Request  $request  = null ,
+        ?Response $response = null ,
+        array     $args     = []   ,
+        array     $init     = []
+    )
+    :mixed
+    {
+        try
+        {
+            $id = $args[ Arango::ID ] ?? null ;
+
+            if( $id )
+            {
+                $policy = $this->model->get([ Arango::VALUE => $id ]) ;
+
+                if( $policy )
+                {
+                    // Cannot rename a system policy
+                    $body = $request?->getParsedBody() ;
+
+                    if( ( $policy->system ?? false ) && is_array( $body ) && array_key_exists( Schema::NAME , $body ) )
+                    {
+                        return $this->fail
+                        (
+                            request  : $request ,
+                            response : $response ,
+                            code     : HttpStatusCode::FORBIDDEN ,
+                            details  : "Cannot rename the system policy \"$policy->name\""
+                        ) ;
+                    }
+                }
+            }
+
+            return parent::patch( $request , $response , $args , $init ) ;
+        }
+        catch( Exception $e )
+        {
+            return $this->fail
+            (
+                request  : $request ,
+                response : $response ,
+                code     : HttpStatusCode::INTERNAL_SERVER_ERROR ,
+                details  : $e->getMessage()
+            ) ;
+        }
+    }
+
+    /**
+     * Creates a new policy.
+     *
+     * @param Request|null  $request  The PSR-7 request object.
+     * @param Response|null $response The PSR-7 response object.
+     * @param array         $args     Route placeholders.
+     * @param array         $init     Optional settings for the model layer.
+     *
+     * @return mixed The parent result.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    public function post
+    (
+        ?Request  $request  = null ,
+        ?Response $response = null ,
+        array     $args     = []   ,
+        array     $init     = []
+    )
+    :mixed
+    {
+        try
+        {
+            return parent::post( $request , $response , $args , $init ) ;
+        }
+        catch( Exception $e )
+        {
+            return $this->fail
+            (
+                request  : $request ,
+                response : $response ,
+                code     : HttpStatusCode::INTERNAL_SERVER_ERROR ,
+                details  : $e->getMessage()
+            ) ;
+        }
+    }
+
+    // =========================================================================
+    // Private
+    // =========================================================================
+
+    /**
+     * Check if any of the targeted policys are protected or system.
+     *
+     * @param array $args Route arguments containing the document ID(s).
+     *
+     * @return string|null An error message if a policy is restricted, null otherwise.
+     */
+    private function checkProtection( array $args ) :?string
+    {
+        $id = $args[ Arango::ID ] ?? null ;
+
+        if( !$id )
+        {
+            return null ;
+        }
+
+        $ids = is_array( $id ) ? $id : [ $id ] ;
+
+        foreach( $ids as $policyId )
+        {
+            $policy = $this->model->get([ Arango::VALUE => $policyId ]) ;
+
+            if( !$policy )
+            {
+                continue ;
+            }
+
+            if( $policy->protected ?? false )
+            {
+                return "Cannot delete the protected policy \"$policy->name\"" ;
+            }
+
+            if( $policy->system ?? false )
+            {
+                return "Cannot delete the system policy \"$policy->name\"" ;
+            }
+        }
+
+        return null ;
+    }
+}

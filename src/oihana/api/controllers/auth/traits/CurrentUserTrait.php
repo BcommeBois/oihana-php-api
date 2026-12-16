@@ -1,0 +1,146 @@
+<?php
+
+namespace oihana\api\controllers\auth\traits;
+
+use ReflectionException;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+use oihana\arango\auth\traits\models\UsersModelTrait;
+use oihana\arango\clients\exceptions\ArangoException;
+use oihana\arango\enums\Arango;
+use oihana\controllers\enums\Skin;
+use oihana\enums\http\RequestAttribute;
+
+use oihana\exceptions\BindException;
+use oihana\models\interfaces\GetModel;
+
+use org\schema\constants\Schema;
+
+/**
+ * Provides current user resolution and role level helpers for auth controllers.
+ *
+ * Composes {@see UsersModelTrait} for the users model dependency, and exposes
+ * higher-level helpers used by auth controllers and middlewares to:
+ * - Extract the authenticated user ID from the JWT
+ * - Resolve the ArangoDB user _key from the Zitadel identifier
+ * - Get the maximum role level of the current user (for hierarchy enforcement)
+ *
+ * @package oihana\api\controllers\auth\traits
+ * @author  Marc Alcaraz
+ */
+trait CurrentUserTrait
+{
+    use UsersModelTrait ;
+
+    /**
+     * Extracts the current authenticated user ID from the request.
+     *
+     * @param Request|null $request The PSR-7 request.
+     *
+     * @return string|null The Zitadel user ID (sub claim) or null.
+     */
+    protected function getCurrentUserId( ?Request $request ) :?string
+    {
+        $userId = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+
+        return is_string( $userId ) ? $userId : null ;
+    }
+
+    /**
+     * Returns the maximum role level of the currently authenticated user.
+     *
+     * Resolves the user from ArangoDB using the JWT `sub` claim,
+     * fetches all assigned roles with their levels, and returns the
+     * highest level found.
+     *
+     * The optional `$model` parameter lets a sub-controller pass an
+     * explicit users model (typically the `$this->model` initialised
+     * by its base controller — `PropertyController`,
+     * `DocumentsController`, …) instead of relying on the
+     * `$this->usersModel` injected by the trait composition. When
+     * omitted, the fallback to `$this->usersModel` preserves the
+     * historical behaviour for every existing consumer. See memory
+     * `feedback_trait_model_override_pattern`.
+     *
+     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     * @param ?GetModel    $model   Optional users model override. Falls back to `$this->usersModel` when null.
+     *
+     * @return int The maximum role level, or 0 if the user has no roles.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    protected function getCurrentUserMaxLevel( ?Request $request , ?GetModel $model = null ) :int
+    {
+        $model = $model ?? $this->usersModel ?? null ;
+
+        if( !$request || !$model )
+        {
+            return 0 ;
+        }
+
+        $userId = $this->getCurrentUserId( $request ) ;
+
+        if( !$userId )
+        {
+            return 0 ;
+        }
+
+        $user = $model->get
+        ([
+            Arango::KEY   => Schema::IDENTIFIER ,
+            Arango::VALUE => $userId ,
+            Arango::SKIN  => Skin::FULL ,
+        ]) ;
+
+        $roles = is_object( $user ) ? ( $user->roles ?? null ) : null ;
+
+        if( !is_array( $roles ) || $roles === [] )
+        {
+            return 0 ;
+        }
+
+        // 🚨 A level that cannot be read grants nothing : this figure decides which
+        // roles the caller may touch, so an unreadable one counts as zero.
+        $level = fn( mixed $role ) :int => is_object( $role ) && isset( $role->level ) && is_numeric( $role->level ) ? (int) $role->level : 0 ;
+
+        return max( array_map( $level , $roles ) ) ;
+    }
+
+    /**
+     * Resolves the ArangoDB user _key from the Zitadel identifier (JWT sub claim).
+     *
+     * @param string $identifier The Zitadel user ID (sub claim).
+     *
+     * @return string|null The ArangoDB user _key or null.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    protected function resolveUserKey( string $identifier ) :?string
+    {
+        if( !$this->usersModel )
+        {
+            return null ;
+        }
+
+        $user = $this->usersModel->get
+        ([
+            Arango::KEY   => Schema::IDENTIFIER ,
+            Arango::VALUE => $identifier ,
+        ]) ;
+
+        $key = is_object( $user ) ? ( $user->_key ?? null ) : null ;
+
+        return is_string( $key ) ? $key : null ;
+    }
+}

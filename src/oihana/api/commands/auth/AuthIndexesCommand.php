@@ -1,0 +1,589 @@
+<?php
+
+namespace oihana\api\commands\auth ;
+
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use oihana\arango\db\options\indexes\PersistentIndexOptions;
+use oihana\arango\db\options\indexes\TTLIndexOptions;
+use oihana\arango\models\traits\ArangoTrait;
+use oihana\commands\enums\ExitCode;
+use oihana\commands\Kernel;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+use ReflectionException;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Style\SymfonyStyle;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\Invitation;
+use xyz\oihana\schema\auth\OAuthClient;
+use xyz\oihana\schema\auth\PasswordReset;
+use xyz\oihana\schema\auth\Service;
+
+/**
+ * Creates or updates indexes on authentication ArangoDB collections.
+ *
+ * The collection names to operate on are injected via the
+ * `$init[ self::COLLECTIONS ]` map, keyed by the semantic constants
+ * exposed below (e.g. `self::USERS => 'users'`). Only collections
+ * actually present in the map are processed — a project that does not
+ * use `oauth_clients`, for example, can omit the entry and the command
+ * silently skips it. Index specifications themselves stay in the
+ * command because they encode auth-domain knowledge (TTL on session
+ * expiration, unique sparse on user.email, etc.).
+ *
+ * Idempotent : ArangoDB answers an existing index as is, so a re-run prints the same `✓` lines.
+ *
+ * An index ArangoDB refuses — a unique index over duplicated values, a definition clashing with an
+ * existing one — is marked `✗`, its reason written to the API log, and the command exits with a
+ * failure. `bun auth:materialize` chains its steps with `&&`, so it stops there too, before the seeds
+ * are imported : a missing index is never announced as ready.
+ *
+ * Usage:
+ * ```shell
+ * bin/console.php command:auth:indexes
+ * ```
+ *
+ * @package oihana\api\commands\auth
+ * @author  Marc Alcaraz
+ */
+class AuthIndexesCommand extends Kernel
+{
+    /**
+     * Creates a new AuthIndexesCommand instance.
+     *
+     * @param string|null    $name
+     * @param Container|null $container
+     * @param array          $init
+     *
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    public function __construct( ?string $name , ?Container $container = null , array $init = [] )
+    {
+        parent::__construct( $name , $container , $init ) ;
+
+        $this->initializeDatabase( $init , $container ) ;
+
+        $this->collections = $init[ self::COLLECTIONS ] ?? [] ;
+    }
+
+    use ArangoTrait ;
+
+    /**
+     * `$init` key carrying the `[ semantic key => Arango collection name ]` map.
+     */
+    public const string COLLECTIONS = 'collections' ;
+
+    // Semantic keys expected in the COLLECTIONS map. The command
+    // processes only the entries actually present, so a project can
+    // pick the subset it cares about.
+
+    public const string AUDIT_LOGS      = 'auditLogs'      ;
+    public const string INVITATIONS     = 'invitations'    ;
+    public const string OAUTH_CLIENTS   = 'oauthClients'   ;
+    public const string PASSWORD_RESETS = 'passwordResets' ;
+    public const string ROLES           = 'roles'          ;
+    public const string SERVICES        = 'services'       ;
+    public const string SESSIONS        = 'sessions'       ;
+    public const string USERS           = 'users'          ;
+
+    /**
+     * Map of `[ semantic key => Arango collection name ]` populated from
+     * the DI definition. Empty by default — every method below short-
+     * circuits when its key is missing.
+     *
+     * @var array<string, string>
+     */
+    public array $collections = [] ;
+
+    /**
+     * How many indexes failed during the current run.
+     *
+     * @var int
+     */
+    private int $failedIndexes = 0 ;
+
+    /**
+     * Executes the current command.
+     *
+     * An index that cannot be created is marked `✗` and the command exits with a failure — which
+     * also stops a chain such as `bun auth:materialize` before it imports the seeds.
+     *
+     * @throws ReflectionException
+     */
+    protected function execute( InputInterface $input , OutputInterface $output ) :int
+    {
+        [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
+
+        $io->title( 'Auth Indexes' ) ;
+
+        $this->failedIndexes = 0 ;
+
+        $this->createAuditIndexes          ( $io ) ;
+        $this->createInvitationsIndexes    ( $io ) ;
+        $this->createOAuthClientsIndexes   ( $io ) ;
+        $this->createPasswordResetsIndexes ( $io ) ;
+        $this->createRolesIndexes          ( $io ) ;
+        $this->createServicesIndexes       ( $io ) ;
+        $this->createSessionsIndexes       ( $io ) ;
+        $this->createUsersIndexes          ( $io ) ;
+
+        if( $this->failedIndexes > 0 )
+        {
+            $io->error( "$this->failedIndexes index(es) failed — the reason of each is in the API log." ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+
+        $io->success( 'Indexes ready.' ) ;
+
+        return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
+    }
+
+    // =========================================================================
+    // Protected
+    // =========================================================================
+
+    /**
+     * Creates the required indexes for the audit_logs collection.
+     *
+     * - TTL index on purgeAt: auto-delete old audit logs after configured delay
+     * - Persistent index on [agent, created]: fast user activity listing
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createAuditIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::AUDIT_LOGS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Audit indexes' ) ;
+
+        // TTL index: auto-purge old audit logs (purgeAt set by AuditLog middleware)
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->ttlIndex( 'purgeAt' ) ,
+            "TTL index on <comment>$collection.purgeAt</comment>"
+        ) ;
+
+        // Persistent index: fast user activity listing
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ 'agent' , 'created' ] ) ,
+            "Persistent index on <comment>$collection.[agent, created]</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the invitations collection.
+     *
+     * - Persistent unique sparse index on token: fast lookup on /invitations/accept,
+     *   enforces uniqueness of active invitation tokens. Sparse so null tokens
+     *   (SMTP retry state, sentCount=0) do not collide.
+     * - Persistent index on [object, actionStatus]: fast listing of a user's
+     *   pending invitations and admin/history views.
+     *
+     * No TTL index: expired invitations are preserved for audit purposes.
+     * The `actionStatus` field is transitioned to 'expired' lazily on access.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createInvitationsIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::INVITATIONS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Invitations indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Invitation::TOKEN ] , unique: true , sparse: true ) ,
+            "Persistent index on <comment>$collection.token</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::OBJECT , Schema::ACTION_STATUS ] ) ,
+            "Persistent index on <comment>$collection.[object, actionStatus]</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the oauth_clients collection.
+     *
+     * - Persistent unique index on clientId: fast resolution at session creation time,
+     *   enforces the 1-to-1 mapping between Zitadel OIDC client ID and local document.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createOAuthClientsIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::OAUTH_CLIENTS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'OAuth clients indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ OAuthClient::CLIENT_ID ] , unique: true ) ,
+            "Persistent unique index on <comment>$collection.clientId</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the password_resets collection.
+     *
+     * - Persistent unique sparse index on token: fast lookup on /password-reset/accept,
+     *   enforces uniqueness of active reset tokens. Sparse so null tokens
+     *   (rows persisted before the Zitadel call returned the code) do not collide.
+     * - Persistent index on [object, actionStatus]: fast listing of a user's
+     *   pending reset requests, admin/history views, and lazy expiration scans.
+     *
+     * No TTL index: expired resets are preserved for audit purposes. The
+     * `actionStatus` field is transitioned to 'expired' lazily on access,
+     * same convention as the invitations collection.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createPasswordResetsIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::PASSWORD_RESETS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Password resets indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ PasswordReset::TOKEN ] , unique: true , sparse: true ) ,
+            "Persistent index on <comment>$collection.token</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::OBJECT , Schema::ACTION_STATUS ] ) ,
+            "Persistent index on <comment>$collection.[object, actionStatus]</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the roles collection.
+     *
+     * - Persistent unique index on `name`: race-condition guardrail against
+     *   concurrent POST/PATCH operations submitting the same canonical name.
+     *   The application-level check in {@see RolesController::assertUniqueName}
+     *   delivers a clean 409 first; this index ensures the database itself
+     *   refuses a duplicate even if the check is somehow bypassed.
+     *
+     *   Names are stored canonical (trim + lowercase, ASCII regex enforced
+     *   by RoleNameRule), so a plain unique index on the raw value already
+     *   covers case-insensitive uniqueness — no `LOWER()` projection needed.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createRolesIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::ROLES ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Roles indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::NAME ] , unique: true ) ,
+            "Persistent unique index on <comment>$collection.name</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the services collection.
+     *
+     * - Persistent unique sparse index on clientId : enforces the
+     *   1-to-1 mapping between the Zitadel M2M Service-User and the
+     *   local document. Without this, two concurrent POST /services
+     *   bound to the same OIDC client could land in Arango, with
+     *   downstream resolvers (token introspection, M2M routing)
+     *   picking the wrong row. Sparse so service rows created before
+     *   their Zitadel app is provisioned (clientId=null) do not
+     *   collide with each other.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createServicesIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::SERVICES ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Services indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Service::CLIENT_ID ] , unique: true , sparse: true ) ,
+            "Persistent unique index on <comment>$collection.clientId</comment>"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the sessions collection.
+     *
+     * - TTL index on expiresAt: auto-delete expired sessions never revoked (zombies)
+     * - Persistent index on tokenHash: fast session lookup by token
+     * - Persistent index on [userId, clientId, active]: fast listing of user sessions
+     *   per OIDC client (also covers [userId, active] prefix lookups)
+     * - Persistent sparse index on id (Zitadel sid): fast lookup at the
+     *   `isSidRevoked` guardrail in {@see \oihana\api\middlewares\CheckJwtAuthentication::lazyCreateSession()}.
+     *   Sparse so legacy rows missing a sid do not bloat the index ; not
+     *   declared unique to stay tolerant of historical duplicates from
+     *   the Lot 6 backfill (a future audit + migration can promote it to
+     *   unique once duplicates are reconciled).
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createSessionsIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::SESSIONS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Sessions indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->ttlIndex( 'expiresAt' ) ,
+            "TTL index on <comment>$collection.expiresAt</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ 'tokenHash' ] , unique: true , sparse: true ) ,
+            "Persistent index on <comment>$collection.tokenHash</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ 'userId' , 'clientId' , 'active' ] ) ,
+            "Persistent index on <comment>$collection.[userId, clientId, active]</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ 'id' ] , sparse: true ) ,
+            "Persistent sparse index on <comment>$collection.id</comment> (Zitadel sid revocation lookup)"
+        ) ;
+    }
+
+    /**
+     * Creates the required indexes for the users collection.
+     *
+     * - Persistent unique sparse index on email : enforces "one user per
+     *   email address" at the database level. Without this, two POST /users
+     *   with the same email would yield two distinct Arango docs sharing
+     *   one Zitadel identifier (Zitadel deduplicates via findUserByEmail
+     *   but Arango does not), leading to silent state corruption on login
+     *   (SessionCreatorTrait upserts on the first match, the other doc
+     *   becomes a ghost). Sparse so anonymised users (email=null) do not
+     *   collide with each other.
+     *
+     * - Persistent unique sparse index on identifier : enforces the
+     *   1-to-1 mapping between Zitadel user id and local document. Sparse
+     *   for the same anonymisation reason and so legacy users imported
+     *   without an identifier (test fixtures, edge cases) do not collide.
+     *
+     * Idempotent : if the collection already has duplicate values when
+     * the index is first created, ArangoDB returns an error pinpointing
+     * the duplicates — clean them up manually then re-run the command.
+     *
+     * @param SymfonyStyle $io
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    protected function createUsersIndexes( SymfonyStyle $io ) :void
+    {
+        $collection = $this->collections[ self::USERS ] ?? null ;
+
+        if( !$collection )
+        {
+            return ;
+        }
+
+        $io->section( 'Users indexes' ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::EMAIL ] , unique: true , sparse: true ) ,
+            "Persistent unique index on <comment>$collection.email</comment>"
+        ) ;
+
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::IDENTIFIER ] , unique: true , sparse: true ) ,
+            "Persistent unique index on <comment>$collection.identifier</comment>"
+        ) ;
+    }
+
+    // =========================================================================
+    // Private
+    // =========================================================================
+
+    /**
+     * Builds a persistent index definition with optional unique / sparse flags.
+     *
+     * @param array $fields  Index fields, in order.
+     * @param bool  $unique  Whether the index should reject duplicates.
+     * @param bool  $sparse  Whether the index should ignore null values.
+     *
+     * @return PersistentIndexOptions
+     */
+    private function persistentIndex( array $fields , bool $unique = false , bool $sparse = false ) :PersistentIndexOptions
+    {
+        $index         = new PersistentIndexOptions() ;
+        $index->fields = $fields ;
+        $index->unique = $unique ;
+        $index->sparse = $sparse ;
+        return $index ;
+    }
+
+    /**
+     * Builds a TTL index definition that expires immediately at the
+     * timestamp held in the configured field. Auth-side TTLs always use
+     * `expireAfter = 0` because the document carries an absolute expiry
+     * timestamp ; the field naming (purgeAt / expiresAt) makes the
+     * intent explicit.
+     *
+     * @param string $field
+     *
+     * @return TTLIndexOptions
+     */
+    private function ttlIndex( string $field ) :TTLIndexOptions
+    {
+        $index              = new TTLIndexOptions() ;
+        $index->fields      = [ $field ] ;
+        $index->expireAfter = 0 ;
+        return $index ;
+    }
+
+    /**
+     * Creates an index on the given collection and says how it went : `✓` when ArangoDB answers the
+     * index, `✗` when it does not.
+     *
+     * An index that already exists with the same definition is answered as is by ArangoDB, so a
+     * re-run prints `✓` again. The library catches a refusal — a unique index over duplicated values,
+     * an index clashing with another definition — writes it to the API log as a warning and answers
+     * `null` : that is the `✗`, counted in {@see self::$failedIndexes}.
+     *
+     * @param SymfonyStyle                           $io
+     * @param string                                 $collection
+     * @param PersistentIndexOptions|TTLIndexOptions $index
+     * @param string                                 $label
+     *
+     * @return bool Whether the index exists after the call.
+     *
+     * @throws ReflectionException
+     */
+    private function tryCreateIndex( SymfonyStyle $io , string $collection , PersistentIndexOptions|TTLIndexOptions $index , string $label ) :bool
+    {
+        if( $this->createIndex( $collection , $index ) )
+        {
+            $io->writeln( "  <info>✓</info> $label" ) ;
+            return true ;
+        }
+
+        $this->failedIndexes++ ;
+        $io->writeln( "  <error>✗</error> $label — see the API log for the reason" ) ;
+        return false ;
+    }
+}

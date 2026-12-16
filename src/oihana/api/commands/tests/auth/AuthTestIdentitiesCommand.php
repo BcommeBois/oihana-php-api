@@ -1,0 +1,477 @@
+<?php
+
+namespace oihana\api\commands\tests\auth ;
+
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
+use oihana\api\commands\tests\auth\traits\ApiClientTrait;
+use oihana\api\commands\tests\auth\traits\ApiTestHousekeepingTrait;
+use oihana\api\commands\tests\auth\traits\ApiTestLockTrait;
+
+use oihana\arango\enums\Arango;
+use oihana\api\commands\tests\traits\ArangoTestFixturesTrait;
+use oihana\arango\models\traits\ArangoTrait;
+use oihana\commands\enums\ExitCode;
+use oihana\commands\Kernel;
+use oihana\api\commands\tests\traits\ApiTestRateLimitTrait;
+use oihana\memcached\traits\MemcachedInitTrait;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Style\SymfonyStyle;
+
+use Throwable;
+
+/**
+ * Integration test for the business-identity link surface
+ * (`/users/{id}/identities` + `/me/identities`).
+ *
+ * Increment 1 — seller case (no `worksFor`) :
+ * - attach   `POST /users/{id}/identities/{personKey}`
+ * - duplicate `POST` → 409
+ * - read     `GET /users/{id}/identities` (subject.id + additionalType, worksFor null)
+ * - read     `GET /me/identities` (read-only shape)
+ * - detach   `DELETE /users/{id}/identities/{personKey}`
+ *
+ * Increment 2 (later) — customer-contact case : a fake organization + a
+ * `customer_has_employee` edge, asserting `subject.worksFor` resolves INBOUND.
+ *
+ * Uses throwaway fixtures (an ephemeral user via `sendInvitation=false`, a fake
+ * `people` person inserted directly — people has no write route), all cleaned
+ * up ; a start-of-run sweep removes any `__test_*` residue.
+ *
+ * Usage :
+ * ```shell
+ * bin/console.php command:auth:test:identities --token <access_token>
+ * ```
+ *
+ * @package oihana\api\commands\tests\auth
+ * @author  Marc Alcaraz
+ */
+class AuthTestIdentitiesCommand extends Kernel
+{
+    /**
+     * Creates a new AuthTestIdentitiesCommand instance.
+     *
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    public function __construct( ?string $name , ?Container $container = null , array $init = [] )
+    {
+        parent::__construct( $name , $container , $init ) ;
+
+        $this->initializeApiClient( $init ) ;
+        $this->initializeDatabase ( $init , $container ) ;
+        $this->initializeMemcached( $init , $container ) ;
+
+        $this->peopleModel               = is_string( $init[ self::PEOPLE_MODEL ]               ?? null ) ? $init[ self::PEOPLE_MODEL ]               : null ;
+        $this->peopleCollection          = is_string( $init[ self::PEOPLE_COLLECTION ]          ?? null ) ? $init[ self::PEOPLE_COLLECTION ]          : null ;
+        $this->userHasIdentityCollection = is_string( $init[ self::USER_HAS_IDENTITY_COLLECTION ] ?? null ) ? $init[ self::USER_HAS_IDENTITY_COLLECTION ] : null ;
+        $this->organizationsCollection      = is_string( $init[ self::ORGANIZATIONS_COLLECTION ]      ?? null ) ? $init[ self::ORGANIZATIONS_COLLECTION ]      : null ;
+        $this->customerHasEmployeeCollection = is_string( $init[ self::CUSTOMER_HAS_EMPLOYEE_COLLECTION ] ?? null ) ? $init[ self::CUSTOMER_HAS_EMPLOYEE_COLLECTION ] : null ;
+    }
+
+    use ApiAssertionsTrait       ,
+        ApiClientTrait           ,
+        ApiTestHousekeepingTrait ,
+        ApiTestLockTrait         ,
+        ApiTestRateLimitTrait    ,
+        ArangoTestFixturesTrait  ,
+        ArangoTrait              ,
+        MemcachedInitTrait       ;
+
+    /**
+     * Initialization key for the people Documents model (insert / remove a
+     * throwaway person to link as a business identity).
+     */
+    public const string PEOPLE_MODEL = 'peopleModel' ;
+
+    /**
+     * Initialization key for the `people` collection name (AQL sweep).
+     */
+    public const string PEOPLE_COLLECTION = 'peopleCollection' ;
+
+    /**
+     * Initialization key for the `user_has_identity` collection name (sweep + checks).
+     */
+    public const string USER_HAS_IDENTITY_COLLECTION = 'userHasIdentityCollection' ;
+
+    /**
+     * Initialization key for the `organizations` collection name (fake customer org).
+     */
+    public const string ORGANIZATIONS_COLLECTION = 'organizationsCollection' ;
+
+    /**
+     * Initialization key for the `customer_has_employee` collection name (the
+     * INBOUND edge that resolves `worksFor`).
+     */
+    public const string CUSTOMER_HAS_EMPLOYEE_COLLECTION = 'customerHasEmployeeCollection' ;
+
+    /**
+     * The people Documents model id.
+     */
+    protected ?string $peopleModel = null ;
+
+    /**
+     * The `people` collection name.
+     */
+    protected ?string $peopleCollection = null ;
+
+    /**
+     * The `user_has_identity` collection name.
+     */
+    protected ?string $userHasIdentityCollection = null ;
+
+    /**
+     * The `organizations` collection name.
+     */
+    protected ?string $organizationsCollection = null ;
+
+    /**
+     * The `customer_has_employee` collection name.
+     */
+    protected ?string $customerHasEmployeeCollection = null ;
+
+    /**
+     * Configures the current command.
+     */
+    protected function configure() :void
+    {
+        $this->configureApiClientOptions() ;
+    }
+
+    /**
+     * Executes the current command.
+     */
+    protected function execute( InputInterface $input , OutputInterface $output ) :int
+    {
+        [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
+
+        $io->title( 'Business Identities Integration Test' ) ;
+
+        if ( !$this->acquireFixturesLock( $input , $output ) )
+        {
+            return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
+        }
+
+        $client = $this->buildApiClient( $input , $io ) ;
+
+        if( $client === null )
+        {
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+
+        $this->resetRateLimitCounters( $io ) ;
+
+        // Self-heal : remove any leftover `__test_*` artifact from a previous run.
+        $io->section( 'Step 0 — Housekeeping (sweep leftover test artifacts)' ) ;
+        $this->sweepTestUsers     ( $client , $io ) ;
+        $this->sweepArangoTestData( $io ) ;
+        $io->writeln( '  <info>✓</info> housekeeping done' ) ;
+
+        $io->writeln( '' ) ;
+
+        $cleanup   = [] ;
+        $errors    = 0 ;
+        $passed    = 0 ;
+        $sellerKey = null ; // hoisted : fake person dropped in the cleanup section
+
+        try
+        {
+            $suffix      = bin2hex( random_bytes( 4 ) ) ;
+            $sellerType  = 'https://schema.oihana.xyz/TestSeller' ;
+            $sellerId    = "__test_seller_$suffix" ;
+
+            // ----- Step 1 — Create an ephemeral target user
+            $io->section( 'Step 1 — Create an ephemeral user (POST /users, sendInvitation=false)' ) ;
+
+            $userEmail = "__test_identities_$suffix@example.com" ;
+            [ $createdUser , $userStatus , $userRaw ] = $this->apiPostVerbose( $client , '/users' ,
+            [
+                'givenName' => 'Test' , 'familyName' => "Identities$suffix" ,
+                'email' => $userEmail , 'sendInvitation' => false ,
+            ]) ;
+            $userKey = is_array( $createdUser ) ? ( $createdUser[ '_key' ] ?? null ) : null ;
+
+            if( !$userKey )
+            {
+                $userKey = $this->resolveUserKeyByEmail( $client , $userEmail ) ;
+            }
+
+            [ $passed , $errors ] = $this->check( $io , $userStatus >= 200 && $userStatus < 300 && $userKey !== null , "POST /users (status=$userStatus, _key=$userKey)" , $passed , $errors ) ;
+
+            if( !$userKey )
+            {
+                $io->writeln( '  <comment>  response body:</comment> ' . substr( $userRaw , 0 , 400 ) ) ;
+                $io->error( 'Cannot continue — user creation failed' ) ;
+
+                return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+            }
+
+            $cleanup[] = [ 'DELETE' , "/users/$userKey" ] ;
+
+            // ----- Step 2 — Insert a fake seller person (no worksFor)
+            $io->section( 'Step 2 — Insert a fake seller person' ) ;
+
+            if( $this->peopleModel !== null )
+            {
+                try
+                {
+                    $inserted = $this->container->get( $this->peopleModel )->insert
+                    ([
+                        Arango::DOC =>
+                        [
+                            'id'             => $sellerId ,
+                            'givenName'      => 'Test' ,
+                            'familyName'     => "Seller$suffix" ,
+                            'additionalType' => $sellerType ,
+                        ] ,
+                    ]) ;
+
+                    $sellerKey = is_object( $inserted ) ? ( $inserted->_key ?? null ) : null ;
+                }
+                catch( Throwable $e )
+                {
+                    $io->writeln( '  <comment>  insert error:</comment> ' . $e->getMessage() ) ;
+                }
+            }
+
+            [ $passed , $errors ] = $this->check( $io , $sellerKey !== null , "fake seller person inserted (_key=$sellerKey)" , $passed , $errors ) ;
+
+            if( $sellerKey === null )
+            {
+                $io->error( 'Cannot continue — fake person insertion failed' ) ;
+            }
+            else
+            {
+                // ----- Step 3 — Attach the identity
+                $io->section( 'Step 3 — Attach identity (POST /users/{id}/identities/{personKey})' ) ;
+
+                $attachStatus = $this->apiPostStatus( $client , "/users/$userKey/identities/$sellerKey" , [] ) ;
+                [ $passed , $errors ] = $this->check( $io , $attachStatus >= 200 && $attachStatus < 300 , "POST attach (status=$attachStatus)" , $passed , $errors ) ;
+
+                // ----- Step 4 — Duplicate attach → 409
+                $io->section( 'Step 4 — Duplicate attach → 409' ) ;
+
+                $dupStatus = $this->apiPostStatus( $client , "/users/$userKey/identities/$sellerKey" , [] ) ;
+                [ $passed , $errors ] = $this->check( $io , $dupStatus === 409 , "duplicate attach → 409 (got $dupStatus)" , $passed , $errors ) ;
+
+                // ----- Step 5 — Read the user's identities
+                $io->section( 'Step 5 — Read identities (GET /users/{id}/identities)' ) ;
+
+                $identities = $this->apiGet( $client , "/users/$userKey/identities" ) ;
+                $identities = is_array( $identities ) ? $identities : [] ;
+
+                $first   = $identities[ 0 ] ?? null ;
+                $subject = is_array( $first ) ? ( $first[ 'subject' ] ?? null ) : null ;
+                $subject = is_array( $subject ) ? $subject : [] ;
+
+                [ $passed , $errors ] = $this->check( $io , count( $identities ) >= 1 , 'one identity attached' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'id' ]             ?? null ) === $sellerId   , "subject.id == $sellerId" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'additionalType' ] ?? null ) === $sellerType , 'subject.additionalType matches' , $passed , $errors ) ;
+                // The seller pivot reads subject._key — assert the projection exposes it.
+                [ $passed , $errors ] = $this->check( $io , !empty( $subject[ '_key' ] ?? null ) , 'subject._key present (seller pivot key)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , empty( $subject[ 'worksFor' ] ?? null ) , 'subject.worksFor is empty for a seller (no inbound edge)' , $passed , $errors ) ;
+
+                // ----- Step 6 — Read the caller's own identities (shape only)
+                // The caller (the token owner) usually has no business identity,
+                // so the body is null/empty rather than a populated list — both
+                // are a valid "endpoint responds, no error" shape. The populated
+                // shape is already asserted on /users/{id}/identities (Step 5).
+                $io->section( 'Step 6 — Read own identities (GET /me/identities)' ) ;
+
+                [ $meIdentities , $meStatus ] = $this->apiGetVerbose( $client , '/me/identities' ) ;
+                [ $passed , $errors ] = $this->check( $io , $meStatus === 200 && ( $meIdentities === null || is_array( $meIdentities ) ) , "GET /me/identities returns 200 (array or empty, status=$meStatus)" , $passed , $errors ) ;
+
+                // ----- Step 7 — Detach the identity
+                $io->section( 'Step 7 — Detach identity (DELETE /users/{id}/identities/{personKey})' ) ;
+
+                $detachStatus = $this->apiDeleteStatus( $client , "/users/$userKey/identities/$sellerKey" ) ;
+                [ $passed , $errors ] = $this->check( $io , $detachStatus >= 200 && $detachStatus < 300 , "DELETE detach (status=$detachStatus)" , $passed , $errors ) ;
+
+                $after = $this->apiGet( $client , "/users/$userKey/identities" ) ;
+                $after = is_array( $after ) ? $after : [] ;
+                [ $passed , $errors ] = $this->check( $io , count( $after ) === 0 , 'identity removed after detach' , $passed , $errors ) ;
+            }
+
+            // =====================================================
+            // Customer-contact case — worksFor resolved INBOUND
+            // =====================================================
+
+            $contactType = 'https://schema.oihana.xyz/TestContact' ;
+            $orgType     = 'https://schema.oihana.xyz/TestCustomer' ;
+            $contactId   = "__test_contact_$suffix" ;
+            $orgId       = "__test_org_$suffix" ;
+
+            // ----- Step 8 — Fake org + fake contact + customer_has_employee edge
+            $io->section( 'Step 8 — Insert a fake customer org + contact + customer_has_employee edge' ) ;
+
+            $orgKey     = $this->insertTestDocument( $this->organizationsCollection , [ 'id' => $orgId , 'name' => "Test Org $suffix" , 'additionalType' => $orgType ] ) ;
+            $contactKey = null ;
+
+            if( $this->peopleModel !== null )
+            {
+                try
+                {
+                    $inserted = $this->container->get( $this->peopleModel )->insert
+                    ([
+                        Arango::DOC => [ 'id' => $contactId , 'givenName' => 'Test' , 'familyName' => "Contact$suffix" , 'additionalType' => $contactType ] ,
+                    ]) ;
+                    $contactKey = is_object( $inserted ) ? ( $inserted->_key ?? null ) : null ;
+                }
+                catch( Throwable $e )
+                {
+                    $io->writeln( '  <comment>  contact insert error:</comment> ' . $e->getMessage() ) ;
+                }
+            }
+
+            // Edge direction : customer_has_employee { _from: org , _to: person } —
+            // worksFor is resolved by traversing it INBOUND from the person.
+            $edgeOk = ( $orgKey && $contactKey )
+                && $this->insertEdge( $this->customerHasEmployeeCollection , "organizations/$orgKey" , "people/$contactKey" ) ;
+
+            [ $passed , $errors ] = $this->check( $io , $orgKey && $contactKey && $edgeOk , "fake org ($orgKey) + contact ($contactKey) + edge inserted" , $passed , $errors ) ;
+
+            if( $userKey && $contactKey && $edgeOk )
+            {
+                // ----- Step 9 — Attach the customer-contact identity
+                $io->section( 'Step 9 — Attach the customer-contact identity' ) ;
+
+                $attach2 = $this->apiPostStatus( $client , "/users/$userKey/identities/$contactKey" , [] ) ;
+                [ $passed , $errors ] = $this->check( $io , $attach2 >= 200 && $attach2 < 300 , "POST attach contact (status=$attach2)" , $passed , $errors ) ;
+
+                // ----- Step 10 — worksFor resolves INBOUND to the org
+                $io->section( 'Step 10 — worksFor resolved INBOUND (GET /users/{id}/identities)' ) ;
+
+                $ids2     = $this->apiGet( $client , "/users/$userKey/identities" ) ;
+                $ids2     = is_array( $ids2 ) ? $ids2 : [] ;
+                $worksFor = null ;
+                $found    = false ;
+
+                foreach( $ids2 as $entry )
+                {
+                    $subj = is_array( $entry ) ? ( $entry[ 'subject' ] ?? null ) : null ;
+
+                    if( is_array( $subj ) && ( $subj[ 'id' ] ?? null ) === $contactId )
+                    {
+                        $found    = true ;
+                        $worksFor = is_array( $subj[ 'worksFor' ] ?? null ) ? $subj[ 'worksFor' ] : [] ;
+                        break ;
+                    }
+                }
+
+                [ $passed , $errors ] = $this->check( $io , $found , "contact identity present (subject.id == $contactId)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $worksFor[ 'id' ] ?? null ) === $orgId , "subject.worksFor resolved INBOUND (worksFor.id == $orgId)" , $passed , $errors ) ;
+                // The customer pivot reads worksFor._key — assert the projection exposes it.
+                [ $passed , $errors ] = $this->check( $io , !empty( $worksFor[ '_key' ] ?? null ) , 'subject.worksFor._key present (customer pivot key)' , $passed , $errors ) ;
+
+                // ----- Step 11 — Detach the customer-contact identity
+                $io->section( 'Step 11 — Detach the customer-contact identity' ) ;
+
+                $detach2 = $this->apiDeleteStatus( $client , "/users/$userKey/identities/$contactKey" ) ;
+                [ $passed , $errors ] = $this->check( $io , $detach2 >= 200 && $detach2 < 300 , "DELETE detach contact (status=$detach2)" , $passed , $errors ) ;
+            }
+        }
+        catch( Throwable $e )
+        {
+            $io->error( 'Unexpected error : ' . $e->getMessage() ) ;
+            $errors++ ;
+        }
+
+        // ----- Cleanup
+        $io->section( 'Cleanup' ) ;
+
+        // The ephemeral user goes through the API (cascades Zitadel + Casbin +
+        // its user_has_identity edges).
+        foreach( array_reverse( $cleanup ) as [ $method , $path ] )
+        {
+            try
+            {
+                $response = $client->request( $method , $path ) ;
+                $status   = $response->getStatusCode() ;
+                $icon     = $status < 300 ? '<info>✓</info>' : '<comment>·</comment>' ;
+                $io->writeln( "  $icon $method $path → $status" ) ;
+            }
+            catch( Throwable $e )
+            {
+                $io->writeln( "  <comment>·</comment> $method $path → " . $e->getMessage() ) ;
+            }
+        }
+
+        // The Arango-only fixtures (fake people / orgs + now-dangling edges) have
+        // no HTTP write route — the prefix sweep is the catch-all teardown.
+        $this->sweepArangoTestData( $io ) ;
+        $io->writeln( '  <info>✓</info> Arango fixtures swept' ) ;
+
+        // ----- Summary
+        $io->writeln( '' ) ;
+
+        if( $errors === 0 )
+        {
+            $io->success( "All $passed tests passed!" ) ;
+        }
+        else
+        {
+            $io->warning( "$passed passed, $errors failed" ) ;
+        }
+
+        return $this->endCommand( $input , $output , $errors === 0 ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
+    }
+
+    // =========================================================================
+    // Private — Arango fixtures & sweep
+    // =========================================================================
+
+
+    /**
+     * Inserts an edge `{ _from , _to }` into an edge collection via AQL.
+     *
+     * @return bool `true` on success.
+     */
+    private function insertEdge( ?string $collection , string $from , string $to ) : bool
+    {
+        if( $collection === null )
+        {
+            return false ;
+        }
+
+        try
+        {
+            $this->getDocuments
+            (
+                'INSERT { _from: @from , _to: @to } INTO @@collection' ,
+                [ '@collection' => $collection , 'from' => $from , 'to' => $to ] ,
+                [] ,
+                true
+            ) ;
+
+            return true ;
+        }
+        catch( Throwable )
+        {
+            return false ;
+        }
+    }
+
+    /**
+     * Sweeps the Arango-only test residue with no HTTP write route : fake people
+     * + organizations (`id` starting with `__test_`) and the now-dangling
+     * `user_has_identity` / `customer_has_employee` edges (source or target gone).
+     */
+    private function sweepArangoTestData( SymfonyStyle $io ) : void
+    {
+        $this->sweepTestPrefixed( $io , $this->peopleCollection , self::TEST_PREFIX ) ;
+        $this->sweepTestPrefixed( $io , $this->organizationsCollection , self::TEST_PREFIX ) ;
+        $this->sweepDanglingEdges( $io , $this->userHasIdentityCollection ) ;
+        $this->sweepDanglingEdges( $io , $this->customerHasEmployeeCollection ) ;
+    }
+
+}

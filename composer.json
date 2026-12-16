@@ -1,0 +1,140 @@
+{
+    "name" : "oihana/php-api" ,
+    "type" : "library" ,
+    "description" : "Foundation of a PHP REST API built on Slim 4 — authentication, authorization, security middlewares, configuration and console tooling. Part of the Oihana PHP ecosystem." ,
+    "keywords" : [
+        "php" ,
+        "slim4" ,
+        "rest-api" ,
+        "api-framework" ,
+        "authentication" ,
+        "authorization" ,
+        "zitadel" ,
+        "casbin" ,
+        "rbac" ,
+        "middleware" ,
+        "arangodb" ,
+        "oihana"
+    ] ,
+    "homepage" : "https://github.com/BcommeBois/oihana-php-api" ,
+    "license" : "MPL-2.0" ,
+    "authors" : [
+        {
+            "name"     : "Marc Alcaraz" ,
+            "email"    : "marc@ooop.fr" ,
+            "homepage" : "https://www.ooop.fr" ,
+            "role"     : "Project Founder, Lead Developer."
+        }
+    ] ,
+    "support" : {
+        "email"  : "marc@ooop.fr" ,
+        "issues" : "https://github.com/BcommeBois/oihana-php-api/issues" ,
+        "source" : "https://github.com/BcommeBois/oihana-php-api"
+    } ,
+    "scripts" : {
+        "test"        : "./vendor/bin/phpunit" ,
+        "coverage"    : "XDEBUG_MODE=coverage ./vendor/bin/phpunit --coverage-text --coverage-clover build/coverage/clover.xml --coverage-html build/coverage/html" ,
+        "coverage:md" : [
+            "@coverage" ,
+            "php tools/clover-to-markdown.php build/coverage/clover.xml build/coverage/COVERAGE.md"
+        ]
+    } ,
+    "autoload" : {
+        "psr-4" : {
+            "oihana\\api\\" : "src/oihana/api"
+        } ,
+        "files" : [
+            "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,
+            "src/oihana/api/helpers/emails/resolveSupportEmail.php" ,
+            "src/oihana/api/helpers/alerts/alertOrigin.php" ,
+            "src/oihana/api/helpers/arrays/sameStructure.php" ,
+            "src/oihana/api/helpers/http/normalizeUploadedFiles.php" ,
+            "src/oihana/api/helpers/http/maskQueryString.php" ,
+            "src/oihana/api/helpers/http/readResponseHead.php" ,
+            "src/oihana/api/helpers/http/responseListCounts.php" ,
+            "src/oihana/api/helpers/http/responseReason.php" ,
+            "src/oihana/api/helpers/http/statusLogLevel.php" ,
+            "src/oihana/api/helpers/i18n/i18nFilter.php" ,
+            "src/oihana/api/helpers/i18n/i18nLeaves.php" ,
+            "src/oihana/api/helpers/payload/referenceKey.php" ,
+            "src/oihana/api/helpers/payload/routeArgument.php" ,
+            "src/oihana/api/helpers/session/buildSessionCookieParams.php" ,
+            "src/oihana/api/helpers/session/needsPhpSession.php" ,
+            "src/oihana/api/helpers/listeners/needsWriteListeners.php" ,
+            "src/oihana/api/helpers/routing/casbinCanonicalisePath.php" ,
+            "src/oihana/api/helpers/routing/casbinRoutePattern.php" ,
+            "src/oihana/api/helpers/routing/expandOptionalSegments.php" ,
+            "src/oihana/api/helpers/routing/findSlimClosingBrace.php" ,
+            "src/oihana/api/helpers/routing/matchPathPattern.php" ,
+            "src/oihana/api/helpers/routing/matchSlimPattern.php" ,
+            "src/oihana/api/helpers/routing/normalizeUrlPath.php" ,
+            "src/oihana/api/helpers/routing/reservedRequestAttributes.php" ,
+            "src/oihana/api/helpers/routing/slimToCasbinPattern.php" ,
+            "src/oihana/api/helpers/routing/slimToRegex.php" ,
+            "src/oihana/api/helpers/urls/isSafeRedirectPath.php" ,
+            "src/oihana/api/helpers/zitadel/zitadelStateIsActive.php" ,
+            "src/oihana/api/helpers/zitadel/zitadelStateIsDisabled.php" ,
+            "src/oihana/api/init/applicationMiddlewares.php" ,
+            "src/oihana/api/init/eagerLoad.php" ,
+            "src/oihana/api/init/initMiddlewares.php" ,
+            "src/oihana/api/init/initRoutes.php" ,
+            "src/oihana/api/mail/helpers/buildSmtpDsn.php" ,
+            "src/oihana/api/mail/helpers/getMailer.php"
+        ]
+    } ,
+    "autoload-dev" : {
+        "psr-4" : {
+            "tests\\oihana\\api\\" : "tests/oihana/api"
+        }
+    } ,
+    "require" : {
+        "php"                        : ">=8.4" ,
+        "ext-intl"                   : "*" ,
+        "ext-mbstring"               : "*" ,
+        "ext-memcached"              : "*" ,
+        "ext-posix"                  : "*" ,
+        "casbin/casbin"              : "^4.0" ,
+        "devium/toml"                : "^1.0" ,
+        "firebase/php-jwt"           : "^7.0" ,
+        "guzzlehttp/guzzle"          : "^7.10" ,
+        "middlewares/trailing-slash" : "^2.1" ,
+        "php-di/slim-bridge"         : "^3.4" ,
+        "psr/simple-cache"           : "^3.0" ,
+        "slim/csrf"                  : "^1.5.0" ,
+        "slim/http-cache"            : "^1.2.0" ,
+        "slim/psr7"                  : "^1.8.0" ,
+        "slim/slim"                  : "^4.15.2" ,
+        "slim/twig-view"             : "^3.4" ,
+        "somnambulist/validation"    : "^1.12" ,
+        "symfony/console"            : "^8.0" ,
+        "symfony/lock"               : "^8.0" ,
+        "symfony/mailer"             : "^8.0" ,
+        "oihana/php-arango"          : "dev-main" ,
+        "oihana/php-auth"            : "dev-main" ,
+        "oihana/php-commands"        : "dev-main" ,
+        "oihana/php-controllers"     : "dev-main" ,
+        "oihana/php-core"            : "dev-main" ,
+        "oihana/php-enums"           : "dev-main" ,
+        "oihana/php-exceptions"      : "dev-main" ,
+        "oihana/php-files"           : "dev-main" ,
+        "oihana/php-http"            : "dev-main" ,
+        "oihana/php-init"            : "dev-main" ,
+        "oihana/php-logging"         : "dev-main" ,
+        "oihana/php-memcached"       : "dev-main" ,
+        "oihana/php-middleware"      : "dev-main" ,
+        "oihana/php-models"          : "dev-main" ,
+        "oihana/php-reflect"         : "dev-main" ,
+        "oihana/php-schema"          : "dev-main" ,
+        "oihana/php-standards"       : "dev-main" ,
+        "oihana/php-zitadel"         : "dev-main"
+    } ,
+    "require-dev" : {
+        "oihana/php-m2m"  : "^2.0" ,
+        "phpunit/phpunit" : "^13"
+    } ,
+    "suggest" : {
+        "oihana/php-m2m" : "Required by AuthTestServicePocCommand, AuthTestServiceProbeCommand and AuthTestServicesFullCommand, which test the machine-to-machine access from the client side."
+    } ,
+    "minimum-stability" : "dev" ,
+    "prefer-stable" : true
+}

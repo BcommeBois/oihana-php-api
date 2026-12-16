@@ -1,0 +1,129 @@
+<?php
+
+namespace oihana\api\controllers\auth;
+
+use ReflectionException;
+
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\arango\clients\exceptions\ArangoException ;
+use oihana\arango\enums\Arango;
+use oihana\controllers\Controller;
+use oihana\controllers\enums\Skin;
+use oihana\enums\http\HttpStatusCode;
+use oihana\exceptions\BindException;
+
+use org\schema\constants\Schema;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+/**
+ * Returns a single property of the currently authenticated user.
+ *
+ * Mirrors the generic `PropertyController` pattern (which resolves the user
+ * from `$args[Schema::ID]`) but adapted to the `/me/*` routes which resolve
+ * the user from the JWT subject claim.
+ *
+ * Typical usage:
+ *
+ *   - `GET /me/roles`       → `$user->roles`        (edges hydrated, skin FULL of the parent)
+ *   - `GET /me/permissions` → `$user->permissions`  (direct permissions via `user_has_permissions`)
+ *
+ * The controller reuses the users model's FULL skin to hydrate the requested
+ * property — no AQL is written here, the skin configuration of the `users`
+ * collection drives what gets returned.
+ *
+ * For the Casbin-deduplicated union of roles + direct permissions, use
+ * `MePermissionsController` on `/me/permissions/effective` instead — this
+ * controller is purely DB-level.
+ *
+ * @package oihana\api\controllers\auth
+ * @author  Marc Alcaraz
+ */
+class MePropertyController extends Controller
+{
+    /**
+     * Creates a new MePropertyController instance.
+     *
+     * @param Container $container
+     * @param array     $init Supports:
+     *                        - {@see self::USERS_MODEL}: Documents model for `users`
+     *                        - {@see self::PROPERTY}: name of the user property to expose
+     *
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeUsersModel( $init , $container ) ;
+        $this->property = (string) ( $init[ self::PROPERTY ] ?? '' ) ;
+    }
+
+    use CurrentUserTrait ;
+
+    /**
+     * Initialization key for the target property name (e.g. `Prop::ROLES`, `Prop::PERMISSIONS`).
+     */
+    public const string PROPERTY = 'property' ;
+
+    /**
+     * The target property name on the user document.
+     */
+    protected string $property = '' ;
+
+    /**
+     * Returns only the configured property of the current user.
+     *
+     * @param Request|null  $request
+     * @param Response|null $response
+     *
+     * @return mixed
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function get( ?Request $request = null , ?Response $response = null ) :mixed
+    {
+        $userId = $this->getCurrentUserId( $request ) ;
+
+        if( !$userId )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNAUTHORIZED , 'Authentication required' ) ;
+        }
+
+        if( !$this->usersModel || $this->property === '' )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Users model or property not configured' ) ;
+        }
+
+        $user = $this->usersModel->get
+        ([
+            Arango::KEY   => Schema::IDENTIFIER ,
+            Arango::VALUE => $userId ,
+            Arango::SKIN  => Skin::FULL ,
+        ]) ;
+
+        if( !$user )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
+        }
+
+        $value = $user->{ $this->property } ?? null ;
+
+        return $this->success( $request , $response , $value ) ;
+    }
+}
