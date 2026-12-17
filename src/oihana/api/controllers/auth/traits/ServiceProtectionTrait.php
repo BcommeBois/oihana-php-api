@@ -2,7 +2,10 @@
 
 namespace oihana\api\controllers\auth\traits;
 
+use oihana\api\controllers\traits\DeletedIdsTrait;
 use oihana\arango\enums\Arango;
+
+use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * Shared trait for service immutability checks (admin + self-service).
@@ -20,28 +23,25 @@ use oihana\arango\enums\Arango;
  */
 trait ServiceProtectionTrait
 {
+    use DeletedIdsTrait ;
+
     /**
      * Returns a 403-suitable reason string when any of the targeted services
      * is marked `protected`, null otherwise.
      *
-     * @param array  $args Route arguments (expects `Arango::ID`, scalar or list).
-     * @param string $verb The verb the caller would apply (e.g. `delete`,
-     *                     `deactivate`). Surfaces in the failure message.
+     * The targeted services are those of the route id, otherwise those of the
+     * `id` query parameter — the ids the generic delete removes.
+     *
+     * @param Request|null $request The PSR-7 request, whose `id` query parameter lists the ids without a route id.
+     * @param array        $args    Route arguments (expects `Arango::ID`, scalar or list).
+     * @param string       $verb    The verb the caller would apply (e.g. `delete`,
+     *                              `deactivate`). Surfaces in the failure message.
      *
      * @return string|null The reason, or null when free to proceed.
      */
-    private function getProtectionReason( array $args , string $verb = 'modify' ) :?string
+    private function getProtectionReason( ?Request $request , array $args , string $verb = 'modify' ) :?string
     {
-        $id = $args[ Arango::ID ] ?? null ;
-
-        if( !$id )
-        {
-            return null ;
-        }
-
-        $ids = is_array( $id ) ? $id : [ $id ] ;
-
-        foreach( $ids as $serviceId )
+        foreach( $this->deletedIds( $request , $args ) as $serviceId )
         {
             $service = $this->model->get([ Arango::VALUE => $serviceId ]) ;
 

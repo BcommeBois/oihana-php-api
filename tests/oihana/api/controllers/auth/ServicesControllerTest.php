@@ -656,6 +656,25 @@ final class ServicesControllerTest extends TestCase
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected service "fictional-service"' ) ;
     }
 
+    /**
+     * 🚨 A protected service named by the `id` query parameter is refused like one named by
+     * the route : neither Zitadel nor the row is touched.
+     */
+    public function testDeletingAProtectedServiceNamedByTheQueryStringAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( protected : true ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->never() )->method( 'deleteServiceAccount' ) ;
+
+        $request  = $this->request( 'DELETE' , '/services' )->withQueryParams( [ Arango::ID => self::SERVICE_KEY ] ) ;
+        $response = $this->built( $model , $zitadel )->delete( $request , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected service "fictional-service"' ) ;
+    }
+
     public function testDeletingALinkedServiceRemovesItsZitadelAccountThenItsRow() :void
     {
         $order = [] ;

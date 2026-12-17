@@ -11,6 +11,8 @@ use org\schema\constants\Schema;
 use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
 
+use Slim\Psr7\Factory\ServerRequestFactory;
+
 use xyz\oihana\schema\auth\Service;
 
 /**
@@ -44,12 +46,12 @@ final class ServiceProtectionTraitTest extends TestCase
 
     public function testNoIdIsNothingToProtect() :void
     {
-        $this->assertNull( $this->fixture()->getProtectionReason( [] , 'delete' ) ) ;
+        $this->assertNull( $this->fixture()->getProtectionReason( null , [] , 'delete' ) ) ;
     }
 
     public function testAServiceThatIsNotProtectedIsFree() :void
     {
-        $this->assertNull( $this->fixture()->getProtectionReason( [ Arango::ID => self::FREE_KEY ] , 'delete' ) ) ;
+        $this->assertNull( $this->fixture()->getProtectionReason( null , [ Arango::ID => self::FREE_KEY ] , 'delete' ) ) ;
     }
 
     public function testAProtectedServiceIsRefusedByItsName() :void
@@ -57,7 +59,7 @@ final class ServiceProtectionTraitTest extends TestCase
         $this->assertSame
         (
             'Cannot deactivate the protected service "fictional-service"' ,
-            $this->fixture()->getProtectionReason( [ Arango::ID => self::PROTECTED_KEY ] , 'deactivate' )
+            $this->fixture()->getProtectionReason( null , [ Arango::ID => self::PROTECTED_KEY ] , 'deactivate' )
         ) ;
     }
 
@@ -69,7 +71,7 @@ final class ServiceProtectionTraitTest extends TestCase
         $this->assertSame
         (
             'Cannot modify the protected service "' . self::NAMELESS_KEY . '"' ,
-            $this->fixture()->getProtectionReason( [ Arango::ID => self::NAMELESS_KEY ] )
+            $this->fixture()->getProtectionReason( null , [ Arango::ID => self::NAMELESS_KEY ] )
         ) ;
     }
 
@@ -77,12 +79,28 @@ final class ServiceProtectionTraitTest extends TestCase
     {
         $fixture = $this->fixture() ;
 
-        $this->assertNull( $fixture->getProtectionReason( [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY ] ] , 'delete' ) ) ;
+        $this->assertNull( $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY ] ] , 'delete' ) ) ;
 
         $this->assertSame
         (
             'Cannot delete the protected service "fictional-service"' ,
-            $fixture->getProtectionReason( [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY , self::PROTECTED_KEY ] ] , 'delete' )
+            $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY , self::PROTECTED_KEY ] ] , 'delete' )
+        ) ;
+    }
+
+    /**
+     * Without a route id, the services named by the `id` query parameter are checked.
+     */
+    public function testTheIdsOfTheQueryStringAreChecked() :void
+    {
+        $request = new ServerRequestFactory()
+            ->createServerRequest( 'DELETE' , '/services' )
+            ->withQueryParams( [ Arango::ID => self::FREE_KEY . ',' . self::PROTECTED_KEY ] ) ;
+
+        $this->assertSame
+        (
+            'Cannot delete the protected service "fictional-service"' ,
+            $this->fixture()->getProtectionReason( $request , [] , 'delete' )
         ) ;
     }
 

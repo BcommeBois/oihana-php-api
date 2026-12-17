@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The protection of the services reads the ids of the query string.** `ServiceProtectionTrait::getProtectionReason()`
+  checked the id of the route only : with `RouteFlag::DELETE_MULTIPLE`, `DELETE /services?id=…` removed a protected
+  service from Zitadel and from the collection. It reads the ids through `DeletedIdsTrait`, as the roles and the
+  policies do, and takes the request as its first argument.
+
 - **The protection of the roles and the policies reads the ids of the query string.** `RolesController::delete()` and
   `PoliciesController::delete()` checked the id of the route only, while the generic delete also removes the ids of
   `?id=1,2` when the route is mounted with `RouteFlag::DELETE_MULTIPLE` : `DELETE /roles?id=…` removed a protected

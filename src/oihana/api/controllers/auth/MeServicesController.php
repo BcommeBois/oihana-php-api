@@ -358,7 +358,7 @@ class MeServicesController extends DocumentsController
                 return $error ;
             }
 
-            $protectionError = $this->getProtectionReason( $args , 'delete' ) ;
+            $protectionError = $this->getProtectionReason( $request , $args , 'delete' ) ;
 
             if( $protectionError !== null )
             {
@@ -448,7 +448,7 @@ class MeServicesController extends DocumentsController
 
             if( $isDeactivate )
             {
-                $protectionError = $this->getProtectionReason( $args , 'deactivate' ) ;
+                $protectionError = $this->getProtectionReason( $request , $args , 'deactivate' ) ;
 
                 if( $protectionError !== null )
                 {

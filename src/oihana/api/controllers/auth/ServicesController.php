@@ -366,7 +366,7 @@ class ServicesController extends DocumentsController
     {
         try
         {
-            $error = $this->getProtectionReason( $args , 'delete' ) ;
+            $error = $this->getProtectionReason( $request , $args , 'delete' ) ;
 
             if( $error !== null )
             {
@@ -451,7 +451,7 @@ class ServicesController extends DocumentsController
 
             if( $isDeactivate )
             {
-                $error = $this->getProtectionReason( $args , 'deactivate' ) ;
+                $error = $this->getProtectionReason( $request , $args , 'deactivate' ) ;
 
                 if( $error !== null )
                 {
