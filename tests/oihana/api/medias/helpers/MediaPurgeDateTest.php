@@ -16,8 +16,14 @@ final class MediaPurgeDateTest extends TestCase
 {
     public function testTheDayOfThePurge() :void
     {
-        $this->assertSame( '2027-02-11T09:30:00.000Z' , mediaPurgeDate( '2027-01-12T09:30:00.000Z' , 30 ) ) ;
-        $this->assertSame( '2027-01-13T09:30:00.000Z' , mediaPurgeDate( '2027-01-12T09:30:00.000Z' , 1  ) ) ;
+        $this->assertSame( '2027-02-11T09:30:00Z' , mediaPurgeDate( '2027-01-12T09:30:00Z' , 30 ) ) ;
+        $this->assertSame( '2027-01-13T09:30:00Z' , mediaPurgeDate( '2027-01-12T09:30:00Z' , 1  ) ) ;
+    }
+
+    public function testTheDayOfThePurgeIsWrittenToTheSecondWhateverTheDayOfTheTrash() :void
+    {
+        $this->assertSame( '2027-02-11T09:30:00Z' , mediaPurgeDate( '2027-01-12T09:30:00.000Z'      , 30 ) ) ;
+        $this->assertSame( '2027-02-11T08:30:00Z' , mediaPurgeDate( '2027-01-12T09:30:00.750+01:00' , 30 ) ) ;
     }
 
     public function testAnUnreadableDayGivesNothing() :void

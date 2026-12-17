@@ -267,15 +267,15 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
     {
         $result =
         [
-            (object) [ MediaProp::CATALOGUE => 'posters'  , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ,
-            (object) [ MediaProp::CATALOGUE => 'archives' , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ,
+            (object) [ MediaProp::CATALOGUE => 'posters'  , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
+            (object) [ MediaProp::CATALOGUE => 'archives' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
         ] ;
 
         $init = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
 
         new ReflectionMethod( MediasController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
 
-        $this->assertSame( '2027-02-11T09:30:00.000Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } ) ;
+        $this->assertSame( '2027-02-11T09:30:00Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } , 'the form of trashed, to the second' ) ;
         $this->assertNull( $result[ 1 ]->{ MediaProp::PURGE_DATE } , 'a catalogue no longer declared' ) ;
     }
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
+  form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
+  (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`
+  or later). Its value does not change, only its form.
 - The rule of the catalogues of `MediasController` moves to `CatalogueRuleTrait`, for the controllers of the media
   library to share it : the register of the catalogues and its option (`initializeCatalogues()`), the catalogues the
   caller may read (`readableCatalogues()`), the condition `doc.catalogue IN @<bind>` (`addCatalogueRule()`), a
