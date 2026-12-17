@@ -6,7 +6,11 @@ use oihana\api\controllers\auth\InvitationValidateController;
 use oihana\api\controllers\auth\enums\InvitationValidateReason;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
+use oihana\models\enums\ModelParam;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LogLevel;
 use ReflectionException;
 use Psr\Log\AbstractLogger;
 use Stringable;
@@ -25,6 +29,9 @@ use Slim\Psr7\Response;
 
 use Somnambulist\Components\Validation\Factory as Validator;
 
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
+
 /**
  * Tests for {@see InvitationValidateController}.
  *
@@ -37,6 +44,12 @@ use Somnambulist\Components\Validation\Factory as Validator;
  *
  * The token never gets consumed at this step — that only happens at
  * the SET step (`POST /invitations/accept-password`).
+ *
+ * The inviter name is a nicety : an invitation without an agent, an agent
+ * that cannot be found and a lookup that throws all answer an empty name
+ * and never break the validation. An invitation without an end time
+ * answers zero seconds left. A lookup of the invitation that throws is a
+ * `500` with the `error` reason, logged as a warning.
  */
 #[CoversClass( InvitationValidateController::class )]
 #[AllowMockObjectsWithoutExpectations]
@@ -595,5 +608,119 @@ class InvitationValidateControllerTest extends TestCase
                 $this->lines[] = $level . ' ' . $message ;
             }
         } ;
+    }
+
+    /**
+     * The controller built by its real constructor takes its default redirect from the init
+     * array ; an invitation without an agent nor an end time is valid, signed by nobody, with
+     * no second left to count.
+     */
+    public function testAnInvitationWithoutAgentNorEndTimeAnswersAnEmptyInviterAndNoDelay() :void
+    {
+        $controller = new InvitationValidateController
+        (
+            ControllerContainer::create() ,
+            [
+                ModelParam::MODEL                          => $this->createInvitationsMock( [ $this->invitationDoc( endTime: '' , agent: '' ) ] ) ,
+                InvitationValidateController::USERS_MODEL  => $this->createUsersMock( $this->invitedUserDoc() ) ,
+                InvitationValidateController::REDIRECT_URL => 'https://app.example.com/login' ,
+            ]
+        ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+
+        $data = $this->decode( $result )[ Output::RESULT ] ?? [] ;
+
+        $this->assertSame( ''                              , $data[ 'inviterName'  ] ?? null ) ;
+        $this->assertSame( 0                               , $data[ 'expiresInSec' ] ?? null ) ;
+        $this->assertSame( 'https://app.example.com/login' , $data[ 'redirectUrl'  ] ?? null ) ;
+    }
+
+    /**
+     * @throws ReflectionException
+     */
+    public function testWithoutAResponseNothingIsAnswered() :void
+    {
+        $this->assertNull( $this->createController()->get( $this->createRequest( 'xyz' ) , null ) ) ;
+    }
+
+    /**
+     * @throws ReflectionException
+     */
+    public function testAnInviterThatCannotBeFoundAnswersAnEmptyName() :void
+    {
+        $controller = $this->createController
+        (
+            invitationsModel : $this->createInvitationsMock( [ $this->invitationDoc( agent: 'ghost' ) ] ) ,
+            usersModel       : $this->createUsersMock( $this->invitedUserDoc() )
+        ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertSame( '' , $this->decode( $result )[ Output::RESULT ][ 'inviterName' ] ?? null ) ;
+    }
+
+    /**
+     * @throws ReflectionException
+     */
+    public function testAnInviterLookupThatThrowsAnswersAnEmptyNameAndKeepsTheValidation() :void
+    {
+        $users = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' ])
+            ->getMock() ;
+
+        $invited = $this->invitedUserDoc() ;
+
+        $users->method( 'get' )->willReturnCallback
+        (
+            function( array $args ) use ( $invited ) :?object
+            {
+                if( ( $args[ Arango::VALUE ] ?? '' ) === self::INVITER_KEY )
+                {
+                    throw new RuntimeException( 'database down' ) ;
+                }
+
+                return $invited ;
+            }
+        ) ;
+
+        $controller = $this->createController
+        (
+            invitationsModel : $this->createInvitationsMock( [ $this->invitationDoc() ] ) ,
+            usersModel       : $users
+        ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertSame( '' , $this->decode( $result )[ Output::RESULT ][ 'inviterName' ] ?? null ) ;
+    }
+
+    /**
+     * @throws ReflectionException
+     */
+    public function testALookupThatThrowsIsAServerErrorWithTheErrorReason() :void
+    {
+        $invitations = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' ])
+            ->getMock() ;
+
+        $invitations->method( 'list' )->willThrowException( new RuntimeException( 'database down' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->createController( invitationsModel: $invitations ) ;
+        $controller->setLogger( $logger ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( InvitationValidateReason::ERROR , $this->decode( $result )[ Output::REASON ] ?? null ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Invitation validate flow failed: database down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
 }

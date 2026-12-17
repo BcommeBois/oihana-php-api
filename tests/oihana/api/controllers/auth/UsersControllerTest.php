@@ -4,14 +4,23 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\UsersController;
 use oihana\api\controllers\auth\UsersInviteController;
+use oihana\api\enums\ApiReason;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
+use oihana\enums\Output;
 use oihana\files\enums\FileMimeType;
+use oihana\models\enums\ModelParam;
 use oihana\zitadel\ZitadelClient;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\business\UserProfile;
+use xyz\oihana\schema\auth\Role;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -25,6 +34,7 @@ use Psr\Log\LogLevel;
 use Closure;
 use ReflectionClass;
 use ReflectionMethod;
+use RuntimeException;
 use Stringable;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -34,10 +44,22 @@ use Somnambulist\Components\Validation\Factory as Validator;
 
 use stdClass;
 
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
+
 /**
  * Tests for the UsersController: Zitadel sync, role assignment, and level enforcement.
  *
- * Uses reflection to bypass the heavy DI constructor and inject mocked dependencies.
+ * Uses reflection to bypass the heavy DI constructor and inject mocked dependencies ;
+ * the constructor itself is essayed once, on a container holding the dependencies
+ * its init names.
+ *
+ * Beyond the Zitadel and role steps, the essays walk every guard of the three
+ * verbs in their order — the profile-based creation and the email collision of
+ * POST, the self-edit exemption, the superadmin immutability and the level
+ * hierarchy of PATCH, the self-delete and level guards of DELETE — and the
+ * mapping of an unexpected failure to an error response instead of an uncaught
+ * exception.
  */
 #[CoversClass( UsersController::class )]
 #[AllowMockObjectsWithoutExpectations]
@@ -127,7 +149,7 @@ class UsersControllerTest extends TestCase
             ->getMock() ;
 
         $user = new stdClass() ;
-        $user->roles = [ (object) [ 'level' => $maxLevel ] ] ;
+        $user->roles = [ (object) [ Role::LEVEL => $maxLevel ] ] ;
 
         $mock->method( 'get' )->willReturn( $user ) ;
 
@@ -319,7 +341,7 @@ class UsersControllerTest extends TestCase
         return $this->createRolesModel
         ([
             // No `_id` : the roles model does not project it.
-            'superadmin' => (object) [ '_key' => 'sa' , 'name' => 'superadmin' , 'level' => 1000 ] ,
+            'superadmin' => (object) [ '_key' => 'sa' , 'name' => 'superadmin' , Role::LEVEL => 1000 ] ,
         ]) ;
     }
 
@@ -440,7 +462,7 @@ class UsersControllerTest extends TestCase
 
     public function testPostWithHigherLevelRoleReturnsForbidden() :void
     {
-        $adminRole = (object) [ '_key' => 'r1' , 'name' => 'admin' , 'level' => 100 ] ;
+        $adminRole = (object) [ '_key' => 'r1' , 'name' => 'admin' , Role::LEVEL => 100 ] ;
 
         $rolesModel = $this->createRolesModel([ 'r1' => $adminRole ]) ;
         $usersModel = $this->createUsersModelWithLevel( 50 ) ;
@@ -482,7 +504,7 @@ class UsersControllerTest extends TestCase
 
     public function testPostWithEqualLevelRoleDoesNotReturnForbidden() :void
     {
-        $editorRole = (object) [ '_key' => 'r2' , 'name' => 'editor' , 'level' => 50 ] ;
+        $editorRole = (object) [ '_key' => 'r2' , 'name' => 'editor' , Role::LEVEL => 50 ] ;
 
         $model      = $this->createDocumentsMock( insertResult: (object) [ '_key' => '10' ] ) ;
         $rolesModel = $this->createRolesModel([ 'r2' => $editorRole ]) ;
@@ -874,7 +896,7 @@ class UsersControllerTest extends TestCase
         $controller = $this->createController
         (
             model:      $this->createModelThatNeverInserts() ,
-            rolesModel: $this->createRolesModel([ 'r1' => (object) [ '_key' => 'r1' , 'name' => 'admin' , 'level' => 100 ] ]) ,
+            rolesModel: $this->createRolesModel([ 'r1' => (object) [ '_key' => 'r1' , 'name' => 'admin' , Role::LEVEL => 100 ] ]) ,
             usersModel: $this->createUsersModelWithLevel( 50 )
         ) ;
 
@@ -1058,5 +1080,481 @@ class UsersControllerTest extends TestCase
             [ 'givenName' => 'Jeanne-Marie' ] ,
             $current
         ) ;
+    }
+
+    // =========================================================================
+    // Constructor
+    // =========================================================================
+
+    /**
+     * Every dependency is read from the container by the id its init key names.
+     */
+    public function testTheConstructorWiresTheDependenciesFromTheInit() :void
+    {
+        $model      = $this->createDocumentsMock() ;
+        $rolesModel = $this->createRolesModel([]) ;
+        $usersModel = $this->createUsersModelWithLevel( 100 ) ;
+        $profiles   = $this->createRolesModel([]) ;
+        $zitadel    = $this->createZitadelClient() ;
+
+        $controller = new UsersController
+        (
+            ControllerContainer::create
+            ([
+                'users'    => $model ,
+                'roles'    => $rolesModel ,
+                'lookup'   => $usersModel ,
+                'profiles' => $profiles ,
+                'zitadel'  => $zitadel ,
+            ]) ,
+            [
+                ModelParam::MODEL                                => 'users' ,
+                UsersController::ROLES_MODEL                     => 'roles' ,
+                UsersController::USERS_MODEL                     => 'lookup' ,
+                UsersController::USER_PROFILES_MODEL             => 'profiles' ,
+                UsersController::ZITADEL_CLIENT                  => 'zitadel' ,
+                UsersController::DEFAULT_ROLE                    => 'member' ,
+                UsersController::LEVEL_HIERARCHY_BYPASS_SUBJECT  => 'users:bypass.level.hierarchy' ,
+            ]
+        ) ;
+
+        $properties = new ReflectionClass( $controller ) ;
+
+        $this->assertSame( $model      , $controller->model ) ;
+        $this->assertSame( $rolesModel , $properties->getProperty( 'rolesModel'        )->getValue( $controller ) ) ;
+        $this->assertSame( $usersModel , $properties->getProperty( 'usersModel'        )->getValue( $controller ) ) ;
+        $this->assertSame( $profiles   , $properties->getProperty( 'userProfilesModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $zitadel    , $properties->getProperty( 'zitadelClient'     )->getValue( $controller ) ) ;
+        $this->assertSame( 'member'    , $properties->getProperty( 'defaultRole'       )->getValue( $controller ) ) ;
+        $this->assertSame( 'users:bypass.level.hierarchy' , $properties->getProperty( 'levelHierarchyBypassSubject' )->getValue( $controller ) ) ;
+        $this->assertNull( $properties->getProperty( 'userHasIdentity' )->getValue( $controller ) ) ;
+    }
+
+    /**
+     * Without the authorization stack, no field-level authorizer is built.
+     */
+    public function testNoAuthorizerIsBuiltWithoutTheAuthorizationStack() :void
+    {
+        $this->assertNull( $this->createController()->authorizerForRequest( $this->createAuthRequest( 'GET' , '/me' ) ) ) ;
+    }
+
+    // =========================================================================
+    // POST : profile-based creation
+    // =========================================================================
+
+    public function testPostWithAProfileButNoOwnerAnswers422() :void
+    {
+        $controller = $this->createController( model: $this->createModelThatNeverInserts() ) ;
+
+        $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , [ ...$this->newUserBody() , UsersController::PROFILE_KEY => 'seller' ] ) , new Response() ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , '"profile" and "owner" must be provided together.' ) ;
+    }
+
+    public function testPostWithAProfileAndRolesAnswers422() :void
+    {
+        $controller = $this->createProfileController( model: $this->createModelThatNeverInserts() ) ;
+
+        $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , [ ...$this->profileUserBody() , UsersController::ROLES_KEY => [ 'role-admin' ] ] ) , new Response() ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , '"profile" and "roles" are mutually exclusive — the profile already sets the role.' ) ;
+    }
+
+    /**
+     * The profile sets the role of the new user, and its owner becomes the
+     * account's business identity ; neither key reaches the stored document.
+     */
+    public function testPostWithAProfileAssignsItsRoleAndLinksItsOwner() :void
+    {
+        $insertedDoc = null ;
+
+        $userHasRoles = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+        $userHasRoles->expects( $this->once() )->method( 'insertEdge' )->with( '40' , 'role-seller' ) ;
+
+        $userHasIdentity = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+        $userHasIdentity->expects( $this->once() )->method( 'insertEdge' )->with( '40' , 'person-alice' ) ;
+
+        $controller = $this->createProfileController
+        (
+            model:           $this->createInsertCapturingModel( $insertedDoc , '40' ) ,
+            userHasRoles:    $userHasRoles ,
+            userHasIdentity: $userHasIdentity ,
+        ) ;
+
+        $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , $this->profileUserBody() ) , new Response() ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertIsArray( $insertedDoc ) ;
+        $this->assertArrayNotHasKey( UsersController::PROFILE_KEY , $insertedDoc ) ;
+        $this->assertArrayNotHasKey( UsersController::OWNER_KEY   , $insertedDoc ) ;
+        $this->assertSame( 'zid-alice' , $insertedDoc[ Schema::IDENTIFIER ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // POST : email collision, failures, missing model
+    // =========================================================================
+
+    public function testPostWithAnEmailAlreadyTakenAnswers409() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'insert' ])
+            ->getMock() ;
+
+        $model->expects( $this->once() )->method( 'list' )->willReturn( [ (object) [ Schema::_KEY => '7' ] ] ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $result = $this->createController( model: $model , zitadelClient: $this->createZitadelClient() )->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
+
+        $this->assertFailure
+        (
+            $result ,
+            HttpStatusCode::CONFLICT ,
+            'A user already exists with email "jeanne.martin@example.com". Use POST /users/{id}/invite to re-send an invitation to that account instead of creating a new one.'
+        ) ;
+    }
+
+    /**
+     * An unexpected failure is answered, never thrown out of the controller.
+     */
+    public function testPostWhenTheBaseFailsAnswers500() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' , 'insert' ])
+            ->getMock() ;
+
+        $model->expects( $this->once() )->method( 'list' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $result = $this->createController( model: $model , zitadelClient: $this->createZitadelClient() )->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    /**
+     * Without a users model, no collision can be found : the creation goes on to
+     * the next check.
+     */
+    public function testPostWithoutAModelFindsNoCollision() :void
+    {
+        $result = $this->createController()->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+    }
+
+    /**
+     * When the full re-read of the new user fails, the lean insert answer is kept
+     * and the failure is warned.
+     */
+    public function testPostKeepsTheInsertAnswerWhenTheFullReadFails() :void
+    {
+        $created = (object) [ Schema::_KEY => '41' ] ;
+
+        $model = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' , 'insert' , 'list' ])
+            ->getMock() ;
+
+        $model->method( 'list' )->willReturn( [] ) ;
+        $model->method( 'insert' )->willReturn( $created ) ;
+        $model->method( 'get' )->willReturnCallback( function( array $init ) use ( $created ) :object
+        {
+            if( array_key_exists( Arango::KEY , $init ) )
+            {
+                throw new RuntimeException( 'the base is down' ) ;
+            }
+
+            return $created ;
+        }) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->createController
+        (
+            model:         $model ,
+            zitadelClient: $this->createZitadelClient( found: (object) [ 'id' => 'zid-41' ] ) ,
+            rolesModel:    $this->createRolesModel([]) ,
+            usersModel:    $this->createUsersModelWithLevel( 1000 ) ,
+        ) ;
+
+        $controller->setLogger( $logger ) ;
+
+        $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , [ ...$this->newUserBody() , UsersController::SEND_INVITATION_KEY => false ] ) , new Response() ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertSame( '41' , json_decode( (string) $result->getBody() , true )[ 'result' ][ Schema::_KEY ] ?? null ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'refetchHydratedUser(41) failed: the base is down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // PATCH : guards
+    // =========================================================================
+
+    /**
+     * A user editing their own record is exempt from the superadmin and level
+     * guards : the request reaches the generic update, which answers here that
+     * the document does not exist.
+     */
+    public function testPatchOfOneselfSkipsTheGuards() :void
+    {
+        $self = (object) [ Schema::_KEY => '5' , Schema::IDENTIFIER => 'test-user-id' , User::MAX_LEVEL => 1000 ] ;
+
+        $controller = $this->createController
+        (
+            model:        $this->createDocumentsMock( existResult: false ) ,
+            userHasRoles: $this->createUserHasRolesEdgesWithCount( 1 ) ,
+            rolesModel:   $this->createSuperadminRolesModel() ,
+            usersModel:   $this->createUsersModelServing( $self , callerLevel: 1 ) ,
+        ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users/5' , [ Schema::DESCRIPTION => 'Editor' ] ) , new Response() , [ Arango::ID => '5' ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    public function testPatchOfASuperadminAnswers403() :void
+    {
+        $target = (object) [ Schema::_KEY => '6' , Schema::IDENTIFIER => 'zid-bob' ] ;
+
+        $controller = $this->createController
+        (
+            model:        $this->createModelThatNeverUpdates() ,
+            userHasRoles: $this->createUserHasRolesEdgesWithCount( 1 ) ,
+            rolesModel:   $this->createSuperadminRolesModel() ,
+            usersModel:   $this->createUsersModelServing( $target , callerLevel: 1000 ) ,
+        ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users/6' , [ Schema::DESCRIPTION => 'Editor' ] ) , new Response() , [ Arango::ID => '6' ] ) ;
+
+        $this->assertReason( $result , HttpStatusCode::FORBIDDEN , ApiReason::SUPERADMIN_IMMUTABLE_VIA_API ) ;
+    }
+
+    public function testPatchOfAUserAtOrAboveTheCallerAnswers403() :void
+    {
+        $target = (object) [ Schema::_KEY => '6' , Schema::IDENTIFIER => 'zid-bob' , User::MAX_LEVEL => 100 ] ;
+
+        $controller = $this->createController
+        (
+            model:      $this->createModelThatNeverUpdates() ,
+            usersModel: $this->createUsersModelServing( $target , callerLevel: 50 ) ,
+        ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users/6' , [ Schema::DESCRIPTION => 'Editor' ] ) , new Response() , [ Arango::ID => '6' ] ) ;
+
+        $body = $this->assertReason( $result , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION ) ;
+
+        $this->assertSame( 50  , $body[ UsersController::ACTOR_LEVEL  ] ?? null ) ;
+        $this->assertSame( 100 , $body[ UsersController::TARGET_LEVEL ] ?? null ) ;
+    }
+
+    /**
+     * A name change of a linked user without the Zitadel client stops before the
+     * generic update.
+     */
+    public function testPatchOfANameWithoutZitadelAnswers503() :void
+    {
+        $self = (object) [ Schema::_KEY => '5' , Schema::IDENTIFIER => 'test-user-id' , Schema::GIVEN_NAME => 'Alice' ] ;
+
+        $controller = $this->createController
+        (
+            model:      $this->createModelThatNeverUpdates() ,
+            usersModel: $this->createUsersModelServing( $self , callerLevel: 1 ) ,
+        ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users/5' , [ Schema::GIVEN_NAME => 'Alicia' ] ) , new Response() , [ Arango::ID => '5' ] ) ;
+
+        $this->assertReason( $result , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
+    }
+
+    /**
+     * Without an id there is no target to guard : the generic update answers.
+     */
+    public function testPatchWithoutIdIsLeftToTheGenericUpdate() :void
+    {
+        $usersModel = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getMock() ;
+        $usersModel->expects( $this->never() )->method( 'get' ) ;
+
+        $controller = $this->createController
+        (
+            model:      $this->createDocumentsMock( existResult: false ) ,
+            usersModel: $usersModel ,
+        ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users' , [ Schema::DESCRIPTION => 'Editor' ] ) , new Response() ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    public function testPatchWhenTheBaseFailsAnswers500() :void
+    {
+        $usersModel = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getMock() ;
+        $usersModel->expects( $this->once() )->method( 'get' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+
+        $controller = $this->createController( model: $this->createModelThatNeverUpdates() , usersModel: $usersModel ) ;
+
+        $result = $controller->patch( $this->createAuthRequest( 'PATCH' , '/users/6' , [ Schema::DESCRIPTION => 'Editor' ] ) , new Response() , [ Arango::ID => '6' ] ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    // =========================================================================
+    // DELETE : guards
+    // =========================================================================
+
+    public function testDeleteWithoutIdAnswers400() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'delete' ])->getMock() ;
+        $model->expects( $this->never() )->method( 'get' ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $result = $this->createController( model: $model )->delete( $this->createAuthRequest( 'DELETE' , '/users' ) , new Response() ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::BAD_REQUEST , 'No document ID provided.' ) ;
+    }
+
+    public function testDeleteOfOneselfAnswers403() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'delete' ])->getMock() ;
+        $model->method( 'get' )->willReturn( (object) [ Schema::_KEY => '5' , Schema::IDENTIFIER => 'test-user-id' ] ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $result = $this->createController( model: $model )->delete( $this->createAuthRequest( 'DELETE' , '/users/5' ) , new Response() , [ Arango::ID => '5' ] ) ;
+
+        $this->assertReason( $result , HttpStatusCode::FORBIDDEN , ApiReason::CANNOT_DELETE_SELF ) ;
+    }
+
+    public function testDeleteOfAUserAtOrAboveTheCallerAnswers403() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'delete' ])->getMock() ;
+        $model->method( 'get' )->willReturn( (object) [ Schema::_KEY => '6' , Schema::IDENTIFIER => 'zid-bob' , User::MAX_LEVEL => 100 ] ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $controller = $this->createController( model: $model , usersModel: $this->createUsersModelWithLevel( 50 ) ) ;
+
+        $result = $controller->delete( $this->createAuthRequest( 'DELETE' , '/users/6' ) , new Response() , [ Arango::ID => '6' ] ) ;
+
+        $this->assertReason( $result , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION ) ;
+    }
+
+    public function testDeleteWhenTheBaseFailsAnswers500() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'delete' ])->getMock() ;
+        $model->expects( $this->once() )->method( 'get' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $result = $this->createController( model: $model )->delete( $this->createAuthRequest( 'DELETE' , '/users/6' ) , new Response() , [ Arango::ID => '6' ] ) ;
+
+        $this->assertFailure( $result , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the guards
+    // =========================================================================
+
+    /**
+     * A refusal : its status and its `reason`, written as JSON. Returns the decoded body.
+     *
+     * @return array<string, mixed>
+     */
+    private function assertReason( mixed $result , int $status , string $reason ) :array
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertSame( $status , $result->getStatusCode() ) ;
+
+        $body = json_decode( (string) $result->getBody() , true ) ;
+
+        $this->assertIsArray( $body ) ;
+        $this->assertSame( $reason , $body[ Output::REASON ] ?? null ) ;
+
+        return $body ;
+    }
+
+    /**
+     * A users model on which neither the existence probe nor the write may run.
+     */
+    private function createModelThatNeverUpdates() :Documents
+    {
+        $model = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'exist' , 'update' ])
+            ->getMock() ;
+
+        $model->expects( $this->never() )->method( 'exist' ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        return $model ;
+    }
+
+    /**
+     * A controller set up for a creation from the `seller` profile, owned by Alice :
+     * the profile, the person, the role it sets, a caller above it, and Zitadel.
+     */
+    private function createProfileController
+    (
+        Documents $model ,
+        ?Edges    $userHasRoles    = null ,
+        ?Edges    $userHasIdentity = null ,
+    )
+    :UsersController
+    {
+        $controller = $this->createController
+        (
+            model:         $model ,
+            zitadelClient: $this->createZitadelClient( found: (object) [ 'id' => 'zid-alice' , 'state' => 'USER_STATE_INITIAL' ] ) ,
+            userHasRoles:  $userHasRoles ,
+            rolesModel:    $this->createRolesModel([ 'role-seller' => (object) [ Schema::_KEY => 'role-seller' , Schema::NAME => 'seller' , Role::LEVEL => 10 ] ]) ,
+            usersModel:    $this->createUsersModelWithLevel( 100 ) ,
+        ) ;
+
+        $properties = new ReflectionClass( UsersController::class ) ;
+
+        $properties->getProperty( 'userProfilesModel' )->setValue( $controller , $this->createRolesModel([ 'seller' => (object) [ 'role' => 'role-seller' , UserProfile::EXPECTED_TYPE => 'Employee' ] ]) ) ;
+        $properties->getProperty( 'peopleModel'       )->setValue( $controller , $this->createRolesModel([ 'person-alice' => (object) [ 'additionalType' => 'Employee' ] ]) ) ;
+        $properties->getProperty( 'userHasIdentity'   )->setValue( $controller , $userHasIdentity ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * A users model serving the caller (read by identifier) with a single role of
+     * the given level, and the given target otherwise.
+     */
+    private function createUsersModelServing( object $target , int $callerLevel ) :Documents
+    {
+        $mock = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' ])
+            ->getMock() ;
+
+        $mock->method( 'get' )->willReturnCallback( fn( array $init ) :object =>
+            ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER
+                ? (object) [ User::ROLES => [ (object) [ Role::LEVEL => $callerLevel ] ] ]
+                : $target
+        ) ;
+
+        return $mock ;
+    }
+
+    /**
+     * The body of Alice Martin, created from the `seller` profile, without invitation.
+     *
+     * @return array<string, mixed>
+     */
+    private function profileUserBody() :array
+    {
+        return
+        [
+            Schema::GIVEN_NAME                   => 'Alice' ,
+            Schema::FAMILY_NAME                  => 'Martin' ,
+            Schema::EMAIL                        => 'alice.martin@example.com' ,
+            UsersController::PROFILE_KEY         => 'seller' ,
+            UsersController::OWNER_KEY           => 'person-alice' ,
+            UsersController::SEND_INVITATION_KEY => false ,
+        ] ;
     }
 }

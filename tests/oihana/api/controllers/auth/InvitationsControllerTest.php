@@ -3,18 +3,27 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\InvitationsController;
+use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\models\enums\ModelParam;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Log\LogLevel;
+
 use ReflectionClass;
+use RuntimeException;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 use stdClass;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
  * Tests for {@see InvitationsController}, focused on the cancel-side
@@ -28,6 +37,11 @@ use stdClass;
  * the assertions below verify that `delete()` and `deleteAll()` invoke
  * it on the correct user reference, and skip gracefully when no user
  * reference is available.
+ *
+ * The controller built by its real constructor is essayed too, on the
+ * answers that do not reach the mirror : a missing id is a bad request, and
+ * a model that refuses to read is a server error that leaves a warning
+ * behind, for one invitation as for all of them.
  */
 #[CoversClass( InvitationsController::class )]
 #[AllowMockObjectsWithoutExpectations]
@@ -216,5 +230,79 @@ class InvitationsControllerTest extends TestCase
 
         $this->assertSame( 200 , $result->getStatusCode() ) ;
         $this->assertSame( [ 'user-1' , 'user-2' ] , $touched ) ;
+    }
+
+    public function testTheControllerIsBuiltWithItsUsersModel() :void
+    {
+        $users = $this->createStub( Documents::class ) ;
+
+        $controller = $this->construct( $this->createStub( Documents::class ) , $users ) ;
+
+        $this->assertSame( $users , new ReflectionClass( InvitationsController::class )->getProperty( 'usersModel' )->getValue( $controller ) ) ;
+    }
+
+    public function testCancellingWithoutAnIdIsABadRequest() :void
+    {
+        $controller = $this->construct( $this->createStub( Documents::class ) ) ;
+
+        $result = $controller->delete( $this->createDeleteRequest() , new Response() , [] ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $result->getStatusCode() ) ;
+    }
+
+    public function testACancellationThatFailsIsAServerErrorAndIsLogged() :void
+    {
+        $invitations = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' ])
+            ->getMock() ;
+
+        $invitations->method( 'get' )->willThrowException( new RuntimeException( 'database down' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->construct( $invitations ) ;
+        $controller->setLogger( $logger ) ;
+
+        $result = $controller->delete( $this->createDeleteRequest() , new Response() , [ Arango::ID => 'inv-1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Failed to cancel invitation: database down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    public function testCancellingEveryInvitationThatFailsIsAServerErrorAndIsLogged() :void
+    {
+        $invitations = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'list' ])
+            ->getMock() ;
+
+        $invitations->method( 'list' )->willThrowException( new RuntimeException( 'database down' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->construct( $invitations ) ;
+        $controller->setLogger( $logger ) ;
+
+        $request = new ServerRequestFactory()->createServerRequest( 'DELETE' , '/invitations' ) ;
+        $result  = $controller->deleteAll( $request , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Failed to cancel all invitations: database down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    /**
+     * The controller, built by its real constructor.
+     */
+    private function construct( Documents $invitations , ?Documents $users = null ) :InvitationsController
+    {
+        return new InvitationsController
+        (
+            ControllerContainer::create() ,
+            [
+                ModelParam::MODEL                  => $invitations ,
+                InvitationsController::USERS_MODEL => $users ,
+            ]
+        ) ;
     }
 }

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The users, the invitations and the change of e-mail are covered : `UsersController`, `UserStatusController`,
+  `UsersInviteController`, the `Invitation*` controllers, `MeEmailController`, `UsersEmailController`, and the traits
+  `EmailChangeTrait`, `UsersProfileCreationTrait`, `LevelHierarchyGuardTrait`, `UsersZitadelSyncTrait`,
+  `UsersRoleAssignmentTrait`, `UsersInvitationTrait`. Every constructor is built with its real keys ; the Zitadel
+  client, the models and the mailer are stand-ins. Only the « last superadmin » branch of `UsersController::delete()`
+  stays uncovered : the superadmin guard before it already answers every superadmin.
 - The middlewares are fully covered. `CheckJwtAuthenticationProcessTest` sends real signed tokens through
   `process()` — the issuer and the audience, a service and its owner, the session of a user and its lazy creation, the
   sid of the id_token, the renewal of an expired cookie — where the other essays took its parts one by one.

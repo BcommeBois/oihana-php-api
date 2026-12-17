@@ -3,6 +3,11 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\InvitationAcceptPasswordController;
+use oihana\api\controllers\auth\enums\InvitationAcceptPasswordOutcome;
+use oihana\arango\enums\Arango;
+use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\ZitadelClient;
@@ -14,12 +19,20 @@ use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LogLevel;
 
 use ReflectionClass;
 
 use ReflectionException;
+use RuntimeException;
+
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
+
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Tests for {@see InvitationAcceptPasswordController}.
@@ -36,6 +49,11 @@ use Slim\Psr7\Response;
  * (`CODE-QvUQ4P`, `CODE-woT0xc`, `COMMAND-2M9fs`) extracted from the
  * production response body — see {@see \oihana\zitadel\enums\ZitadelErrorId}
  * for the catalogue and the source-repo audit notes.
+ *
+ * The last case builds the controller with its real constructor, an audit
+ * model that records its entries and a Zitadel client that throws : the
+ * caller gets a `502`, the journal an error, and the audit one entry — none
+ * of them carrying the password.
  */
 #[CoversClass( InvitationAcceptPasswordController::class )]
 #[AllowMockObjectsWithoutExpectations]
@@ -356,5 +374,63 @@ class InvitationAcceptPasswordControllerTest extends TestCase
         $response   = $controller->post( $this->createRequest() , new Response() ) ;
 
         $this->assertSame( 410 , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * A Zitadel client that throws is a `502` : the error is logged, and the attempt is
+     * audited without the password nor the code.
+     *
+     * @throws Exception
+     */
+    public function testAZitadelClientThatThrowsIsABadGatewayLoggedAndAudited() :void
+    {
+        $zitadel = $this->createMock( ZitadelClient::class ) ;
+        $zitadel->expects( $this->once() )
+                ->method( 'setPasswordWithVerificationCode' )
+                ->willThrowException( new RuntimeException( 'connection reset' ) ) ;
+
+        $audits = [] ;
+
+        $auditLogs = $this->getMockBuilder( Documents::class )
+                          ->disableOriginalConstructor()
+                          ->onlyMethods([ 'insert' ])
+                          ->getMock() ;
+
+        $auditLogs->expects( $this->once() )
+                  ->method( 'insert' )
+                  ->willReturnCallback( function( array $init ) use ( &$audits ) :object
+                  {
+                      $audits[] = $init[ Arango::DOC ] ;
+                      return (object) $init[ Arango::DOC ] ;
+                  }) ;
+
+        $controller = new InvitationAcceptPasswordController
+        (
+            ControllerContainer::create() ,
+            [
+                InvitationAcceptPasswordController::AUDIT_LOGS_MODEL => $auditLogs ,
+                InvitationAcceptPasswordController::ZITADEL_CLIENT   => $zitadel ,
+            ]
+        ) ;
+
+        $logger = new RecordingLogger() ;
+        $controller->setLogger( $logger ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $response->getStatusCode() ) ;
+        $this->assertSame( InvitationAcceptPasswordOutcome::ERROR , $this->decodeBody( $response )[ Output::REASON ] ?? null ) ;
+
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertStringContainsString( 'connection reset' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
+
+        $this->assertCount( 1 , $audits ) ;
+        $this->assertSame( InvitationAcceptPasswordOutcome::ERROR , $audits[ 0 ][ Oihana::OUTCOME     ] ?? null ) ;
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY            , $audits[ 0 ][ Oihana::STATUS_CODE ] ?? null ) ;
+
+        $written = json_encode( [ $audits , $logger->lines ] ) ;
+
+        $this->assertStringNotContainsString( 'NewP@ssw0rd!' , (string) $written , 'The password is never written.' ) ;
+        $this->assertStringNotContainsString( 'W0UX8R'       , (string) $written , 'The code is never written.' ) ;
     }
 }
