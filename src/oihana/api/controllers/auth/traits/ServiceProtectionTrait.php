@@ -109,13 +109,13 @@ trait ServiceProtectionTrait
     /**
      * The 403 answered when one of the targeted services is protected against the verb.
      *
-     * @param Request|null $request The PSR-7 request.
-     * @param Response|null $response The PSR-7 response the route received.
-     * @param array<string, mixed> $args Route arguments (expects `Arango::ID`, scalar or list).
-     * @param string $verb The verb the caller would apply, written in the refusal.
+     * @param Request|null         $request  The PSR-7 request.
+     * @param Response|null        $response The PSR-7 response the route received.
+     * @param array<string, mixed> $args     Route arguments (expects `Arango::ID`, scalar or list).
+     * @param string               $verb     The verb the caller would apply, written in the refusal.
      *
      * @return Response|null The refusal, or null when no targeted service is protected.
-     * 
+     *
      * @throws ArangoException
      * @throws BindException
      * @throws ContainerExceptionInterface
