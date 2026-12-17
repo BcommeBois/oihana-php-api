@@ -18,9 +18,10 @@ class MediaCapability
     use ConstantsTrait ;
 
     /**
-     * Reads the original file of a media whose catalogue makes copies — a whole capability, not a prefix : it is
-     * checked as `FIELDS:content.original`, for every catalogue. Without it, only the copies of such a media are read ;
-     * the original of a catalogue without copies is read by every reader of the catalogue.
+     * Reads the original file of a media that has copies — an image of pixels of a catalogue that makes copies —, a
+     * whole capability, not a prefix : it is checked as `FIELDS:content.original`, for every catalogue. Without it, only
+     * the copies of such a media are read ; the original of a media without copies — of a catalogue without copies, or
+     * an SVG, a file that is no image — is read by every reader of its catalogue.
      */
     public const string CONTENT_ORIGINAL = 'content.original' ;
 

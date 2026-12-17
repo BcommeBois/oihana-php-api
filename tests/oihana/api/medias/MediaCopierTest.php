@@ -248,6 +248,31 @@ final class MediaCopierTest extends TestCase
         $this->assertSame( $jpeg->key , $copier->copy( self::photos() , 'disk' , $opaque , ImageMimeType::JPEG , 'thumb' , 'image/gif' )->key , 'the fallback made is read again' ) ;
     }
 
+    public function testAJpegCopyTheCatalogueMakesNeverTurnsATransparentImageIntoAJpegFallback() :void
+    {
+        $transparent = $this->storeImage( 800 , 600 , 'transparent' , 'png' ) ;
+        $catalogue   = self::photos( formats : [ ImageFormat::WEBP , ImageFormat::JPEG ] ) ;
+        $copier      = $this->copier( $catalogue ) ;
+
+        $jpeg     = $copier->copy( $catalogue , 'disk' , $transparent , ImageMimeType::PNG , 'thumb' , 'image/jpeg' ) ;
+        $fallback = $copier->copy( $catalogue , 'disk' , $transparent , ImageMimeType::PNG , 'thumb' , 'image/gif'  ) ;
+
+        $this->assertSame( ImageFormat::JPEG , $jpeg->format , 'a reader of JPEG gets the JPEG the catalogue makes' ) ;
+        $this->assertSame( ImageFormat::PNG  , $fallback->format , 'the fallback keeps the transparency' ) ;
+        $this->assertSame( ImageFormat::PNG  , $copier->copy( $catalogue , 'disk' , $transparent , ImageMimeType::PNG , 'thumb' , 'image/gif' )->format , 'the fallback made is read again' ) ;
+    }
+
+    public function testAJpegCopyTheCatalogueMakesStillGivesTheJpegFallbackOfAnOpaqueImage() :void
+    {
+        $opaque    = $this->storeImage( 800 , 600 ) ;
+        $catalogue = self::photos( formats : [ ImageFormat::WEBP , ImageFormat::JPEG ] ) ;
+        $copier    = $this->copier( $catalogue ) ;
+
+        $jpeg = $copier->copy( $catalogue , 'disk' , $opaque , ImageMimeType::JPEG , 'thumb' , 'image/jpeg' ) ;
+
+        $this->assertSame( $jpeg->key , $copier->copy( $catalogue , 'disk' , $opaque , ImageMimeType::JPEG , 'thumb' , 'image/gif' )->key ) ;
+    }
+
     public function testTheKeyChangesWithWhatMakesTheCopy() :void
     {
         $copier = $this->copier() ;

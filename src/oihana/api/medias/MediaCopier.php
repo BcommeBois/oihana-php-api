@@ -195,7 +195,7 @@ final class MediaCopier
 
         [ $originals , $copies ] = $this->storagesOf( $storage ) ;
 
-        $format = $this->negotiate( $catalogue , $accept ) ?? $this->fallback( $originals , $copies , $sha256 , $box , $catalogue->quality ) ;
+        $format = $this->negotiate( $catalogue , $accept ) ?? $this->fallback( $catalogue , $originals , $copies , $sha256 , $box ) ;
         $key    = $this->key( $sha256 , $box , $format , $catalogue->quality ) ;
 
         if ( !$copies->has( $key ) )
@@ -399,14 +399,17 @@ final class MediaCopier
      * The format of a copy for a reader who accepts none of the catalogue : the fallback already made, or the one the
      * image asks for — PNG when it has transparency, JPEG otherwise.
      *
+     * A copy already made tells the fallback only in a format the catalogue does not make : a JPEG copy of a catalogue
+     * that makes JPEG says nothing of the transparency of its image.
+     *
      * @throws ImagickException When the original cannot be read.
      * @throws StorageException When the original is missing.
      */
-    private function fallback( Storage $originals , Storage $copies , string $sha256 , MediaSize $size , int $quality ) :string
+    private function fallback( Catalogue $catalogue , Storage $originals , Storage $copies , string $sha256 , MediaSize $size ) :string
     {
         foreach ( [ self::FALLBACK_TRANSPARENT , self::FALLBACK_OPAQUE ] as $format )
         {
-            if ( $copies->has( $this->key( $sha256 , $size , $format , $quality ) ) )
+            if ( !in_array( $format , $catalogue->formats , true ) && $copies->has( $this->key( $sha256 , $size , $format , $catalogue->quality ) ) )
             {
                 return $format ;
             }

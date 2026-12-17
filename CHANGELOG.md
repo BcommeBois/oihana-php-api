@@ -24,9 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`imageHasAlpha()`), JPEG for another ; made in the request when it is missing ; its key as `ETag`, with
   `Vary: Accept` and a `Content-Disposition` named after the record with the extension of the copy. A size the catalogue
   does not declare, or a media without copies — a catalogue `none` or without sizes, an SVG, a PDF — answers `422`,
-  `reason` = `unknownSize` (`MediaRejection::UNKNOWN_SIZE`). The original of a media whose catalogue makes copies asks
-  in addition for `FIELDS:content.original` (`MediaCapability::CONTENT_ORIGINAL`), else `403` ; the original of another
-  catalogue is read as before.
+  `reason` = `unknownSize` (`MediaRejection::UNKNOWN_SIZE`). The original of a media that has copies — an image of
+  pixels of a catalogue that makes copies — asks in addition for `FIELDS:content.original`
+  (`MediaCapability::CONTENT_ORIGINAL`), else `403` ; the original of a media without copies is read as before.
 - Every record of a hosted image whose catalogue makes copies lists them under `thumbnail` (`mediaThumbnail()`) :
   `name`, `width`, `height` — computed from those of the original, nothing read on the disk — and `contentUrl` ; no
   format, which the reader chooses.
@@ -233,6 +233,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The fallback of a transparent image.** A reader who accepts no format of a catalogue that makes JPEG copies got the
+  JPEG copy of a transparent image, its transparency lost : `MediaCopier` took any copy already made in a fallback
+  format for the fallback itself. A copy already made now tells the fallback only in a format the catalogue does not
+  make ; otherwise the image is read, and a transparent one gets its PNG.
+- **The original of a media without copies.** An SVG or a file that is no image, in a catalogue that makes copies,
+  asked for `FIELDS:content.original` to be read, and had no copy to be read in instead : no other reader could read it.
+  Only the original of a media that has copies — an image of pixels (`mediaHasPixels()`) — is now kept behind the
+  capability.
 - **The date of a photo whose camera writes no offset.** Such a camera gives the hour of its clock only
   (`2026-07-14T16:45:12`), which a reader takes for an hour in UTC. The way in (`MediaRecorder`) now reads it in its
   timezone — a new argument `timezone` of its constructor, the one of PHP when null, refused when PHP does not know it —

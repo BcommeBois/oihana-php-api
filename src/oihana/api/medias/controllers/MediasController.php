@@ -98,7 +98,8 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *
  * An image of a catalogue that makes copies ({@see Catalogue::hasCopies()}) is read in its named sizes : its record
  * lists them under `thumbnail` ({@see mediaThumbnail()}), and {@see content()} returns them (`?size=thumb`). Its
- * original is then read only by a caller who holds `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL}.
+ * original is then read only by a caller who holds `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL}. A media of such
+ * a catalogue that has no copies — an SVG, a file that is no image — keeps its original open to every reader.
  *
  * Its routes of its own :
  *
@@ -350,8 +351,9 @@ class MediasController extends DocumentsController
      *    recorded type, `Cache-Control: private, no-cache` (so {@see ConditionalRequest} does not read the file to
      *    hash it) and a `Content-Disposition` named after the record ({@see mediaContentDisposition()}).
      *
-     * The original of a media whose catalogue makes copies asks in addition for `FIELDS:`
-     * {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`.
+     * The original of a media that has copies — an image of pixels ({@see mediaHasPixels()}) of a catalogue that makes
+     * copies — asks in addition for `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`. A media
+     * without copies keeps its original open : it has nothing else to be read in.
      *
      * With `?size=<name>`, a copy is returned instead ({@see MediaCopier::copy()}) — in the first format of the
      * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
@@ -415,7 +417,7 @@ class MediasController extends DocumentsController
             return $this->copy( $request , $response , $rules , $key , $name , $mimeType , $sha256 , $storageKey , $size ) ;
         }
 
-        if ( $rules?->hasCopies() === true && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
+        if ( $rules?->hasCopies() === true && mediaHasPixels( $mimeType ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
         }

@@ -65,7 +65,7 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
             (
                 'photos' ,
                 'Photos' ,
-                [ 'image/*' ] ,
+                [ 'image/*' , 'application/pdf' ] ,
                 1048576 ,
                 maxPixels : 1000000 ,
                 sizes     : [ new MediaSize( 'thumb' , 8 , 8 , ImageFit::COVER ) , new MediaSize( 'medium' , 10 ) ] ,
@@ -206,6 +206,14 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
         $this->assertSame( 403 , $this->content( [ 'catalogue.photos' ] , $photo )->getStatusCode() ) ;
         $this->assertSame( 200 , $this->content( [ 'catalogue.photos' , self::CONTENT_ORIGINAL ] , $photo )->getStatusCode() ) ;
         $this->assertSame( 200 , $this->content( [ 'catalogue.posters' ] , $poster )->getStatusCode() , 'a catalogue without copies keeps its original open' ) ;
+    }
+
+    public function testAMediaWithoutCopiesOfACatalogueWithCopiesKeepsItsOriginalOpen() :void
+    {
+        $sheet = $this->record( 'photos' , $this->pdf() ) ;
+
+        $this->assertSame( 200 , $this->content( [ 'catalogue.photos' ] , $sheet )->getStatusCode() , 'a file that has no copies has nothing else to be read in' ) ;
+        $this->assertSame( 422 , $this->content( [ 'catalogue.photos' ] , $sheet , [ 'size' => 'thumb' ] )->getStatusCode() ) ;
     }
 
     public function testACopyThatCannotBeMadeIsAFailure() :void
