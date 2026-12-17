@@ -11,12 +11,19 @@ use org\schema\constants\Schema;
 use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
 
+use oihana\enums\http\HttpStatusCode;
+
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
 use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response as SlimResponse;
 
 use xyz\oihana\schema\auth\Service;
 
 /**
- * Named fixture exposing the trait's private check, its services model given.
+ * Named fixture exposing the trait's private methods, its services model given. Its `fail()`
+ * stands for the one of a controller : it writes the code and the details on the response.
  */
 class ServiceProtectionFixture
 {
@@ -27,7 +34,25 @@ class ServiceProtectionFixture
      */
     public function __construct( public Documents $model ) {}
 
-    use ServiceProtectionTrait { getProtectionReason as public ; }
+    use ServiceProtectionTrait
+    {
+        getProtectionReason    as public ;
+        isDeactivation         as public ;
+        refuseProtectedService as public ;
+    }
+
+    /**
+     * The refusal of a controller, reduced to its code and its details.
+     *
+     * @param Request|null    $request  The PSR-7 request.
+     * @param Response|null   $response The PSR-7 response.
+     * @param string|int|null $code     The HTTP status.
+     * @param string|null     $details  The details of the refusal.
+     */
+    public function fail( ?Request $request , ?Response $response , string|int|null $code = 400 , ?string $details = null ) :?Response
+    {
+        return $response?->withStatus( (int) $code )->withHeader( 'X-Details' , (string) $details ) ;
+    }
 }
 
 /**
@@ -46,12 +71,12 @@ final class ServiceProtectionTraitTest extends TestCase
 
     public function testNoIdIsNothingToProtect() :void
     {
-        $this->assertNull( $this->fixture()->getProtectionReason( null , [] , 'delete' ) ) ;
+        $this->assertNull( $this->fixture()->getProtectionReason( null , [] , ServiceProtectionFixture::VERB_DELETE ) ) ;
     }
 
     public function testAServiceThatIsNotProtectedIsFree() :void
     {
-        $this->assertNull( $this->fixture()->getProtectionReason( null , [ Arango::ID => self::FREE_KEY ] , 'delete' ) ) ;
+        $this->assertNull( $this->fixture()->getProtectionReason( null , [ Arango::ID => self::FREE_KEY ] , ServiceProtectionFixture::VERB_DELETE ) ) ;
     }
 
     public function testAProtectedServiceIsRefusedByItsName() :void
@@ -59,7 +84,7 @@ final class ServiceProtectionTraitTest extends TestCase
         $this->assertSame
         (
             'Cannot deactivate the protected service "fictional-service"' ,
-            $this->fixture()->getProtectionReason( null , [ Arango::ID => self::PROTECTED_KEY ] , 'deactivate' )
+            $this->fixture()->getProtectionReason( null , [ Arango::ID => self::PROTECTED_KEY ] , ServiceProtectionFixture::VERB_DEACTIVATE )
         ) ;
     }
 
@@ -79,12 +104,12 @@ final class ServiceProtectionTraitTest extends TestCase
     {
         $fixture = $this->fixture() ;
 
-        $this->assertNull( $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY ] ] , 'delete' ) ) ;
+        $this->assertNull( $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY ] ] , ServiceProtectionFixture::VERB_DELETE ) ) ;
 
         $this->assertSame
         (
             'Cannot delete the protected service "fictional-service"' ,
-            $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY , self::PROTECTED_KEY ] ] , 'delete' )
+            $fixture->getProtectionReason( null , [ Arango::ID => [ self::UNKNOWN_KEY , self::FREE_KEY , self::PROTECTED_KEY ] ] , ServiceProtectionFixture::VERB_DELETE )
         ) ;
     }
 
@@ -100,8 +125,40 @@ final class ServiceProtectionTraitTest extends TestCase
         $this->assertSame
         (
             'Cannot delete the protected service "fictional-service"' ,
-            $this->fixture()->getProtectionReason( $request , [] , 'delete' )
+            $this->fixture()->getProtectionReason( $request , [] , ServiceProtectionFixture::VERB_DELETE )
         ) ;
+    }
+
+    /**
+     * A body deactivates the service when it sets `active` to a false value ; a body without
+     * `active`, or one that activates, does not.
+     */
+    public function testABodyDeactivatesWhenItSetsActiveToFalse() :void
+    {
+        $fixture = $this->fixture() ;
+
+        $this->assertTrue ( $fixture->isDeactivation( [ Schema::ACTIVE => false ] ) ) ;
+        $this->assertTrue ( $fixture->isDeactivation( [ Schema::ACTIVE => 0     ] ) ) ;
+        $this->assertFalse( $fixture->isDeactivation( [ Schema::ACTIVE => true  ] ) ) ;
+        $this->assertFalse( $fixture->isDeactivation( [ Schema::NAME   => 'x'   ] ) ) ;
+        $this->assertFalse( $fixture->isDeactivation( null ) ) ;
+    }
+
+    /**
+     * A protected service is refused with a 403 written on the response received ; a free
+     * one is let through.
+     */
+    public function testAProtectedServiceIsRefusedWithA403() :void
+    {
+        $fixture  = $this->fixture() ;
+        $response = new SlimResponse() ;
+
+        $refusal = $fixture->refuseProtectedService( null , $response , [ Arango::ID => self::PROTECTED_KEY ] , ServiceProtectionFixture::VERB_DEACTIVATE ) ;
+
+        $this->assertSame( HttpStatusCode::FORBIDDEN , $refusal?->getStatusCode() ) ;
+        $this->assertSame( 'Cannot deactivate the protected service "fictional-service"' , $refusal?->getHeaderLine( 'X-Details' ) ) ;
+
+        $this->assertNull( $fixture->refuseProtectedService( null , $response , [ Arango::ID => self::FREE_KEY ] , ServiceProtectionFixture::VERB_DELETE ) ) ;
     }
 
     /**

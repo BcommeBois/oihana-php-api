@@ -463,6 +463,22 @@ final class MeServicesControllerTest extends TestCase
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot deactivate the protected service "fictional-service"' ) ;
     }
 
+    /**
+     * The protection guards the deactivation only : renaming one's own protected service is written.
+     */
+    public function testRenamingOwnProtectedServiceWritesTheEdit() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $this->service( protected : true ) ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'update' )->willReturn( $this->service( protected : true ) ) ;
+
+        $response = $this->built( $model )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::NAME => 'renamed' ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
     public function testDeactivatingOwnServiceWritesTheEdit() :void
     {
         $written = null ;

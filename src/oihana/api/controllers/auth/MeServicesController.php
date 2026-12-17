@@ -358,17 +358,11 @@ class MeServicesController extends DocumentsController
                 return $error ;
             }
 
-            $protectionError = $this->getProtectionReason( $request , $args , 'delete' ) ;
+            $refusal = $this->refuseProtectedService( $request , $response , $args , self::VERB_DELETE ) ;
 
-            if( $protectionError !== null )
+            if( $refusal !== null )
             {
-                return $this->fail
-                (
-                    request  : $request ,
-                    response : $response ,
-                    code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $protectionError
-                ) ;
+                return $refusal ;
             }
 
             // Delete from Zitadel
@@ -443,23 +437,13 @@ class MeServicesController extends DocumentsController
                 return $error ;
             }
 
-            $body         = $request?->getParsedBody() ;
-            $isDeactivate = is_array( $body ) && array_key_exists( 'active' , $body ) && !$body[ 'active' ] ;
+            $refusal = $this->isDeactivation( $request?->getParsedBody() )
+                     ? $this->refuseProtectedService( $request , $response , $args , self::VERB_DEACTIVATE )
+                     : null ;
 
-            if( $isDeactivate )
+            if( $refusal !== null )
             {
-                $protectionError = $this->getProtectionReason( $request , $args , 'deactivate' ) ;
-
-                if( $protectionError !== null )
-                {
-                    return $this->fail
-                    (
-                        request  : $request ,
-                        response : $response ,
-                        code     : HttpStatusCode::FORBIDDEN ,
-                        details  : $protectionError
-                    ) ;
-                }
+                return $refusal ;
             }
 
             return parent::patch( $request , $response , $args , $init ) ;

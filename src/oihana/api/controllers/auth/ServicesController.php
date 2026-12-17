@@ -366,17 +366,11 @@ class ServicesController extends DocumentsController
     {
         try
         {
-            $error = $this->getProtectionReason( $request , $args , 'delete' ) ;
+            $refusal = $this->refuseProtectedService( $request , $response , $args , self::VERB_DELETE ) ;
 
-            if( $error !== null )
+            if( $refusal !== null )
             {
-                return $this->fail
-                (
-                    request  : $request ,
-                    response : $response ,
-                    code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $error
-                ) ;
+                return $refusal ;
             }
 
             // Delete from Zitadel before ArangoDB
@@ -447,22 +441,14 @@ class ServicesController extends DocumentsController
         try
         {
             $body         = $request?->getParsedBody() ;
-            $isDeactivate = is_array( $body ) && array_key_exists( 'active' , $body ) && !$body[ 'active' ] ;
+            $isDeactivate = $this->isDeactivation( $body ) ;
+            $refusal      = $isDeactivate
+                          ? $this->refuseProtectedService( $request , $response , $args , self::VERB_DEACTIVATE )
+                          : null ;
 
-            if( $isDeactivate )
+            if( $refusal !== null )
             {
-                $error = $this->getProtectionReason( $request , $args , 'deactivate' ) ;
-
-                if( $error !== null )
-                {
-                    return $this->fail
-                    (
-                        request  : $request ,
-                        response : $response ,
-                        code     : HttpStatusCode::FORBIDDEN ,
-                        details  : $error
-                    ) ;
-                }
+                return $refusal ;
             }
 
             if( is_array( $body ) && array_key_exists( self::FIELD_EXPIRES_AT , $body ) )

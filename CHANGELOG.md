@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The refusal of a protected service is written once. `ServiceProtectionTrait` gains `isDeactivation()` and
+  `refuseProtectedService()`, and names its verbs `VERB_DELETE`, `VERB_DEACTIVATE` and `VERB_MODIFY` ;
+  `ServicesController` and `MeServicesController` call them in `patch()` and `delete()`, where the same eighteen
+  lines were written four times. No behaviour changes.
 - The services, the roles, the policies, `/me`, the passwords and the sessions are covered : `ServicesController`,
   `MeServicesController`, `UserServicesController`, `RolesController`, `PoliciesController`, `PermissionsController`,
   `AuthEdgesController`, `MeController`, `MePropertyController`, `MePermissionsController`, the `*Activities` and
