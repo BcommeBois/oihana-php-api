@@ -257,6 +257,37 @@ final class EmailChangeTraitTest extends TestCase
         $this->assertSame( [] , $this->written ) ;
     }
 
+    /**
+     * Sending the current address back while a change waits means « I keep my address » :
+     * the pending change is cancelled, and the identity provider set back on the current
+     * address, which kills the code sent to the other one.
+     */
+    public function testTheCurrentAddressCancelsAPendingChange() :void
+    {
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->once() )->method( 'setEmail' )->with( self::IDENTIFIER , self::OLD_EMAIL )->willReturn( ZitadelOutput::success( HttpStatusCode::OK ) ) ;
+
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel )->apply( self::KEY , self::OLD_EMAIL ) ;
+
+        $this->assertTrue( $result[ 'ok' ] ) ;
+        $this->assertCount( 1 , $this->written ) ;
+        $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL                 ] ) ;
+        $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_SINCE           ] ) ;
+        $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_CODE_HASH       ] ) ;
+        $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_CODE_EXPIRES_AT ] ) ;
+    }
+
+    public function testTheCurrentAddressAnswersARefusedCancellationAsABadGateway() :void
+    {
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'setEmail' )->willReturn( ZitadelOutput::failure( ZitadelError::HTTP_ERROR , HttpStatusCode::NOT_FOUND ) ) ;
+
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel )->apply( self::KEY , self::OLD_EMAIL ) ;
+
+        $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_ROLLBACK_FAILED ) ;
+        $this->assertSame( [] , $this->written ) ;
+    }
+
     public function testAnAddressHeldByAnotherAccountIsAConflict() :void
     {
         $users = $this->users( $this->alice() , [ Schema::EMAIL => (object) [ Schema::_KEY => '77' ] ] ) ;

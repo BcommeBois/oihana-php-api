@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The current address cancels a pending change of e-mail.** `EmailChangeTrait::applyEmailChange()` answered
+  `200` without doing anything when the address asked for was the current one, even while a change was pending : the
+  identity provider kept the other address, and the confirmation link sent to it — a public route — stayed valid. A
+  person who typed a wrong address, then sent their own back to keep it, left the owner of the wrong address able to
+  take over the e-mail of the account. That request now cancels the pending change through `cancelEmailChange()`,
+  as its documentation said : the identity provider is set back on the current address, which kills the code, and
+  the `pendingEmail*` columns are cleared. The errors are those of the cancellation (`502`
+  `zitadel_rollback_failed`, `503` `zitadel_not_configured`). Without a pending change, nothing changes.
 - **The media library : `uploadDate` is written as `created` and `modified`.** `MediaRecorder` wrote `uploadDate`,
   `created` and `modified` with `date( DATE_ATOM )`, in the local time of the server (`2026-12-01T10:00:00+01:00`) ;
   the model then set `created` and `modified` again, in UTC with milliseconds (`2026-12-01T09:00:00.000Z`) — a

@@ -5,6 +5,8 @@ namespace oihana\api\controllers\auth\traits;
 use DateInvalidTimeZoneException;
 use DateMalformedStringException;
 use IntlDateFormatter;
+use oihana\arango\db\enums\AQL;
+use oihana\exceptions\ValidationException;
 use ReflectionException;
 use Throwable;
 
@@ -162,9 +164,11 @@ trait EmailChangeTrait
      *    on failure (validation, conflict, Zitadel error). The
      *    controller forwards these directly to {@see fail()}.
      *
-     * Idempotent: if `$newEmail` equals `$user->email`, the call
-     * succeeds without touching Zitadel or Arango (returns the user
-     * with `pendingEmail = null`).
+     * Current address: if `$newEmail` equals `$user->email`, nothing
+     * is requested. Without a pending change the call succeeds without
+     * touching Zitadel or Arango ; with one, the pending change is
+     * cancelled through {@see cancelEmailChange()} — the person keeps
+     * the address, so the code sent to the other one must die with it.
      *
      * Re-request: if the user already has a `pendingEmail`, this call
      * silently overwrites it. The previous code becomes invalid as
@@ -204,10 +208,11 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
         }
 
-        // Idempotent — same as current email = no-op.
         if( strtolower( (string) ( $user->email ?? '' ) ) === $newEmail )
         {
-            return [ 'ok' => true , 'user' => $user ] ;
+            return empty( $user->{ User::PENDING_EMAIL } ?? null )
+                 ? [ 'ok' => true , 'user' => $user ]
+                 : $this->cancelEmailChange( $userKey ) ;
         }
 
         // Uniqueness check across the whole user collection (active or
@@ -266,7 +271,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            Arango::DOC   =>
+            AQL::DOC   =>
             [
                 User::PENDING_EMAIL                 => $newEmail ,
                 User::PENDING_EMAIL_SINCE           => $now ,
@@ -380,7 +385,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            Arango::DOC   =>
+            AQL::DOC      =>
             [
                 User::PENDING_EMAIL                 => null ,
                 User::PENDING_EMAIL_SINCE           => null ,
@@ -521,7 +526,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            Arango::DOC   =>
+            AQL::DOC      =>
             [
                 Schema::EMAIL                         => $newEmail ,
                 User::PENDING_EMAIL                 => null ,
@@ -756,7 +761,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            Arango::DOC   =>
+            AQL::DOC      =>
             [
                 Schema::EMAIL                       => $newEmail ,
                 User::PENDING_EMAIL                 => null ,
@@ -834,7 +839,7 @@ trait EmailChangeTrait
             ([
                 Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $userKey ,
-                Arango::DOC   =>
+                AQL::DOC      =>
                 [
                     User::INVITATION_STATUS => InvitationStatus::CANCELLED ,
                     Schema::MODIFIED        => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
@@ -1029,6 +1034,7 @@ trait EmailChangeTrait
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     private function resolveUserByIdentifier( string $identifier ) :?object
     {
@@ -1052,11 +1058,14 @@ trait EmailChangeTrait
     }
 
     /**
-     * @throws NotFoundExceptionInterface
-     * @throws ReflectionException
-     * @throws ContainerExceptionInterface
+     * @param string $userKey
+     * @return object|null
      * @throws ArangoException
      * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function resolveUserByKey(string $userKey ) :?object
     {
