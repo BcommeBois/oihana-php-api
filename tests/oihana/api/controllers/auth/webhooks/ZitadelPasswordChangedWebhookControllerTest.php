@@ -2,12 +2,20 @@
 
 namespace tests\oihana\api\controllers\auth\webhooks;
 
+use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\webhooks\ZitadelPasswordChangedWebhookController;
+use oihana\api\enums\Config;
 use oihana\api\mail\MailerService;
 use oihana\api\webhooks\WebhookIdempotency;
 use oihana\api\webhooks\ZitadelSignatureVerifier;
 use oihana\arango\models\Documents;
+use oihana\arango\enums\Arango;
 use oihana\enums\HashAlgorithm;
+use oihana\enums\http\HttpStatusCode;
+
+use org\schema\constants\Schema;
+
+use Memcached;
 
 use RuntimeException;
 
@@ -16,8 +24,12 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 use ReflectionClass;
+use ReflectionProperty;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
@@ -26,6 +38,9 @@ use Slim\Psr7\Response;
 use Somnambulist\Components\Validation\Factory as Validator;
 
 use stdClass;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
  * Tests for {@see ZitadelPasswordChangedWebhookController}.
@@ -45,6 +60,16 @@ use stdClass;
 class ZitadelPasswordChangedWebhookControllerTest extends TestCase
 {
     private const string SECRET = 'webhook-test-secret' ;
+
+    /**
+     * The service id the signature verifier is registered under in the container.
+     */
+    private const string VERIFIER_SERVICE = 'webhooks.zitadel.verifier' ;
+
+    /**
+     * The service id the idempotency reservation is registered under in the container.
+     */
+    private const string IDEMPOTENCY_SERVICE = 'webhooks.idempotency' ;
 
     private function controller
     (
@@ -477,5 +502,242 @@ class ZitadelPasswordChangedWebhookControllerTest extends TestCase
         $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
 
         $this->assertSame( 200 , $result->getStatusCode() ) ;
+    }
+
+    // =========================================================================
+    // The real constructor
+    // =========================================================================
+
+    /**
+     * The constructor resolves the verifier and the idempotency reservation by their service
+     * id, wires the models, the cache and the mailer, and reads the sender's identity, which
+     * the mail then carries.
+     */
+    public function testTheConstructorWiresItsDependenciesAndTheMailIdentity() :void
+    {
+        $idempotency = $this->idempotencyMock() ;
+        $variables   = null ;
+
+        $mailer = $this->mailerMock() ;
+        $mailer->expects( $this->once() )->method( 'sendTemplate' )->willReturnCallback
+        (
+            function( string $to , string $subject , string $template , array $vars = [] ) use ( &$variables ) :void
+            {
+                $variables = $vars ;
+            }
+        ) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                ZitadelPasswordChangedWebhookController::IDEMPOTENCY    => self::IDEMPOTENCY_SERVICE ,
+                ZitadelPasswordChangedWebhookController::USERS_MODEL    => $this->usersMock( $this->userDoc( email: 'alice@example.com' , givenName: 'Alice' ) ) ,
+                ZitadelPasswordChangedWebhookController::SESSIONS_MODEL => $this->sessionsMock() ,
+                ZitadelPasswordChangedWebhookController::MAILER         => $mailer ,
+                ZitadelPasswordChangedWebhookController::EMAIL_CONFIG   =>
+                [
+                    Config::LOGO_URL      => 'https://app.example.com/logo.png' ,
+                    Config::COMPANY_NAME  => 'Example' ,
+                    Config::LOGIN_URL     => 'https://app.example.com/login' ,
+                    Config::SUPPORT_EMAIL => 'support@example.com' ,
+                ] ,
+            ] ,
+            new RecordingLogger() ,
+            [ self::IDEMPOTENCY_SERVICE => $idempotency ]
+        ) ;
+
+        $this->assertSame( $idempotency , new ReflectionProperty( $controller , 'idempotency' )->getValue( $controller ) ) ;
+
+        $body   = $this->payload() ;
+        $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+
+        $this->assertSame( 'Example'                          , $variables[ 'companyName'  ] ?? null ) ;
+        $this->assertSame( 'https://app.example.com/logo.png'  , $variables[ 'logoUrl'      ] ?? null ) ;
+        $this->assertSame( 'https://app.example.com/login'     , $variables[ 'loginUrl'     ] ?? null ) ;
+        $this->assertSame( 'support@example.com'               , $variables[ 'supportEmail' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // The remaining branches
+    // =========================================================================
+
+    /**
+     * Without a response nothing is answered ; without a request the answer is a 500.
+     */
+    public function testWithoutRequestOrResponse() :void
+    {
+        $controller = $this->controller() ;
+
+        $this->assertNull( $controller->post( $this->request( $this->payload() ) , null ) ) ;
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $controller->post( null , new Response() )->getStatusCode() ) ;
+    }
+
+    /**
+     * An unreadable body is an empty one : once signed, it is still a malformed payload.
+     */
+    public function testAnUnreadableBodyIsAMalformedPayload() :void
+    {
+        $stream = $this->createStub( StreamInterface::class ) ;
+        $stream->method( 'isReadable' )->willReturn( false ) ;
+
+        $request = $this->request( '' , $this->signatureFor( '' ) )->withBody( $stream ) ;
+
+        $result = $this->controller()->post( $request , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $result->getStatusCode() ) ;
+    }
+
+    /**
+     * Without a users model, the user cannot be resolved : the event is acknowledged.
+     */
+    public function testWithoutUsersModelTheEventIsAcknowledged() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [] , $logger ) ;
+
+        $body   = $this->payload() ;
+        $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertSame( 'user_not_found' , $logger->lines[ 0 ][ 'context' ][ 'outcome' ] ) ;
+    }
+
+    /**
+     * A failure while handling the event answers 500, so Zitadel retries, and is logged.
+     */
+    public function testAFailureAnswers500SoThatZitadelRetries() :void
+    {
+        $users = $this->createStub( Documents::class ) ;
+        $users->method( 'get' )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [ ZitadelPasswordChangedWebhookController::USERS_MODEL => $users ] , $logger ) ;
+
+        $body   = $this->payload() ;
+        $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Zitadel password-changed webhook failed: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+        $this->assertSame( 'error' , $logger->lines[ 1 ][ 'context' ][ 'outcome' ] ) ;
+    }
+
+    // =========================================================================
+    // The keep-current-session reservation
+    // =========================================================================
+
+    /**
+     * The session reserved by `/me/password` is kept, and its reservation is consumed.
+     */
+    public function testTheReservedSessionIsKeptAndTheReservationConsumed() :void
+    {
+        $key = MePasswordController::KEEP_SESSION_KEY_PREFIX . '12345' ;
+
+        $memcached = $this->createMock( Memcached::class ) ;
+        $memcached->expects( $this->once() )->method( 'get'    )->with( $key )->willReturn( 's1' ) ;
+        $memcached->expects( $this->once() )->method( 'delete' )->with( $key ) ;
+
+        $this->assertSame( [ 's2' ] , $this->revokedWith( $memcached ) ) ;
+    }
+
+    /**
+     * Without a reservation, every session is revoked.
+     */
+    public function testWithoutReservationEverySessionIsRevoked() :void
+    {
+        $memcached = $this->createMock( Memcached::class ) ;
+        $memcached->expects( $this->once()  )->method( 'get'    )->willReturn( false ) ;
+        $memcached->expects( $this->never() )->method( 'delete' ) ;
+
+        $this->assertSame( [ 's1' , 's2' ] , $this->revokedWith( $memcached ) ) ;
+    }
+
+    /**
+     * A cache that fails is logged, and every session is revoked.
+     */
+    public function testAFailingCacheIsLoggedAndEverySessionRevoked() :void
+    {
+        $memcached = $this->createStub( Memcached::class ) ;
+        $memcached->method( 'get' )->willThrowException( new RuntimeException( 'cache down' ) ) ;
+
+        $logger = new RecordingLogger() ;
+
+        $this->assertSame( [ 's1' , 's2' ] , $this->revokedWith( $memcached , $logger ) ) ;
+
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Keep-current-session reservation lookup failed for 12345: cache down' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the real constructor
+    // =========================================================================
+
+    /**
+     * Runs the happy path with the given cache over two active sessions, and answers the keys
+     * of the sessions it revoked.
+     *
+     * @param Memcached            $memcached The cache.
+     * @param RecordingLogger|null $logger    The logger, if the test reads it.
+     *
+     * @return list<string>
+     */
+    private function revokedWith( Memcached $memcached , ?RecordingLogger $logger = null ) :array
+    {
+        $revoked  = [] ;
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $sessions->method( 'list' )->willReturn([ (object) [ Schema::_KEY => 's1' ] , (object) [ Schema::_KEY => 's2' ] ]) ;
+        $sessions->method( 'update' )->willReturnCallback
+        (
+            function( array $init ) use ( &$revoked ) :object
+            {
+                $revoked[] = $init[ Arango::VALUE ] ;
+                return new stdClass() ;
+            }
+        ) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                ZitadelPasswordChangedWebhookController::MEMCACHED      => $memcached ,
+                ZitadelPasswordChangedWebhookController::USERS_MODEL    => $this->usersMock( $this->userDoc() ) ,
+                ZitadelPasswordChangedWebhookController::SESSIONS_MODEL => $sessions ,
+            ] ,
+            $logger ?? new RecordingLogger()
+        ) ;
+
+        $body   = $this->payload() ;
+        $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+
+        return $revoked ;
+    }
+
+    /**
+     * A controller built through its real constructor : the signature verifier is resolved
+     * from the container by its service id, as the definitions wire it.
+     *
+     * @param array<string, mixed> $init     The initialization keys.
+     * @param RecordingLogger      $logger   The logger.
+     * @param array<string, mixed> $services More services of the container.
+     */
+    private function wiredController( array $init , RecordingLogger $logger , array $services = [] ) :ZitadelPasswordChangedWebhookController
+    {
+        $container = ControllerContainer::create
+        (
+            $services +
+            [
+                LoggerInterface::class => $logger ,
+                self::VERIFIER_SERVICE => new ZitadelSignatureVerifier( self::SECRET ) ,
+            ]
+        ) ;
+
+        return new ZitadelPasswordChangedWebhookController
+        (
+            $container ,
+            $init + [ ZitadelPasswordChangedWebhookController::SIGNATURE_VERIFIER => self::VERIFIER_SERVICE ]
+        ) ;
     }
 }

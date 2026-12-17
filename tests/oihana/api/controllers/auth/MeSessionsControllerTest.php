@@ -5,20 +5,32 @@ namespace tests\oihana\api\controllers\auth;
 use oihana\api\controllers\auth\MeSessionsController;
 use oihana\api\middlewares\CheckJwtAuthentication;
 use oihana\arango\db\enums\AQL;
+use oihana\arango\enums\Arango;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\models\Documents;
 use oihana\arango\models\enums\filters\FilterParam;
 use oihana\controllers\enums\ControllerParam;
 use oihana\enums\HashAlgorithm;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
+use oihana\enums\Param;
+use oihana\models\enums\ModelParam;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\ZitadelClient;
 use xyz\oihana\schema\auth\Session;
+
+use org\schema\constants\Schema;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Log\LoggerInterface;
+
 use ReflectionClass;
+use ReflectionMethod;
+use ReflectionProperty;
+use RuntimeException;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
@@ -26,6 +38,9 @@ use Slim\Psr7\Response;
 use Somnambulist\Components\Validation\Factory as Validator;
 
 use stdClass;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
  * Tests for the MeSessionsController: delete and deleteAll.
@@ -551,5 +566,307 @@ class MeSessionsControllerTest extends TestCase
 
         $this->assertSame( 'not-json' , $request->getQueryParams()[ ControllerParam::FILTER ] ) ;
         $this->assertArrayNotHasKey( AQL::CONDITIONS , $init ) ;
+    }
+
+    public function testInjectCurrentFilterIsNoOpWithoutRequest() :void
+    {
+        $init = $this->invokeInject( $this->createController() , null ) ;
+
+        $this->assertSame( [] , $init ) ;
+    }
+
+    /**
+     * A filter that is valid JSON but not an object nor a list — a bare string — is ignored.
+     */
+    public function testInjectCurrentFilterIgnoresAScalarJson() :void
+    {
+        $init = $this->invokeInject( $this->createController() , $this->createRequestWithFilter( '"current"' ) ) ;
+
+        $this->assertArrayNotHasKey( AQL::CONDITIONS , $init ) ;
+    }
+
+    // =========================================================================
+    // The real constructor
+    // =========================================================================
+
+    /**
+     * The constructor wires the users model, the sessions model and the client.
+     */
+    public function testTheConstructorWiresItsDependencies() :void
+    {
+        $sessions = $this->createDocumentsMock() ;
+        $users    = $this->createDocumentsMock() ;
+        $zitadel  = $this->createZitadelClientMock() ;
+
+        $controller = $this->wiredController
+        ([
+            ModelParam::MODEL                     => $sessions ,
+            MeSessionsController::SESSIONS_MODEL  => $sessions ,
+            MeSessionsController::USERS_MODEL     => $users ,
+            MeSessionsController::ZITADEL_CLIENT  => $zitadel ,
+        ]) ;
+
+        $this->assertSame( $sessions , new ReflectionProperty( $controller , 'sessionsModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $users    , new ReflectionProperty( $controller , 'usersModel'    )->getValue( $controller ) ) ;
+        $this->assertSame( $zitadel  , new ReflectionProperty( $controller , 'zitadelClient' )->getValue( $controller ) ) ;
+    }
+
+    // =========================================================================
+    // delete() — the remaining branches
+    // =========================================================================
+
+    public function testDeleteReturns404WhenTheUserIsUnknown() :void
+    {
+        $controller = $this->createController( usersModel: $this->createDocumentsMock() ) ;
+        $result     = $controller->delete( $this->createRequest( 'zitadel-123' ) , new Response() , [ Param::ID => 's1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    public function testDeleteReturns404WhenTheSessionIsUnknown() :void
+    {
+        $controller = $this->createController
+        (
+            sessionsModel : $this->createDocumentsMock() ,
+            usersModel    : $this->createDocumentsMock( getResult: $this->userObject() )
+        ) ;
+
+        $result = $controller->delete( $this->createRequest( 'zitadel-123' ) , new Response() , [ Param::ID => 's1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    /**
+     * A session that cannot be read answers 500 and is logged.
+     */
+    public function testDeleteAnswers500WhenTheSessionCannotBeRead() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                ModelParam::MODEL                 => $this->failingModel() ,
+                MeSessionsController::USERS_MODEL => $this->createDocumentsMock( getResult: $this->userObject() ) ,
+            ] ,
+            $logger
+        ) ;
+
+        $result = $controller->delete( $this->createRequest( 'zitadel-123' ) , new Response() , [ Param::ID => 's1' ] ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( 'Failed to revoke session: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    // =========================================================================
+    // deleteAll() — the remaining branches
+    // =========================================================================
+
+    public function testDeleteAllReturns404WhenTheUserIsUnknown() :void
+    {
+        $controller = $this->createController( usersModel: $this->createDocumentsMock() ) ;
+        $result     = $controller->deleteAll( $this->createRequest( 'zitadel-123' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    /**
+     * The session named by the JWT middleware is kept ; and when the tokens cannot be cut,
+     * the revocation is still answered and the failure logged.
+     */
+    public function testDeleteAllKeepsTheSessionOfTheRequestAndLogsAFailedCut() :void
+    {
+        $updated  = [] ;
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $sessions->method( 'list' )->willReturn([ (object) [ Schema::_KEY => 's1' ] , (object) [ Schema::_KEY => 's2' ] ]) ;
+        $sessions->method( 'update' )->willReturnCallback
+        (
+            function( array $init ) use ( &$updated ) :object
+            {
+                $updated[] = $init[ Arango::VALUE ] ;
+                return new stdClass() ;
+            }
+        ) ;
+
+        $users = $this->createStub( Documents::class ) ;
+        $users->method( 'get'    )->willReturn( $this->userObject() ) ;
+        $users->method( 'update' )->willThrowException( new RuntimeException( 'write refused' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                MeSessionsController::SESSIONS_MODEL => $sessions ,
+                MeSessionsController::USERS_MODEL    => $users ,
+            ] ,
+            $logger
+        ) ;
+
+        $request = $this->createRequest( 'zitadel-123' )->withAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY , 's1' ) ;
+        $result  = $controller->deleteAll( $request , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertSame( [ 's2' ] , $updated , 'The session of the request must be kept.' ) ;
+        $this->assertStringContainsString
+        (
+            'UserTokensRevokerTrait reported a failure for user 42' ,
+            $logger->lines[ array_key_last( $logger->lines ) ][ 'message' ]
+        ) ;
+    }
+
+    /**
+     * An unexpected failure of the revocation answers 500 and is logged.
+     */
+    public function testDeleteAllAnswers500OnAnUnexpectedFailure() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = new class
+        (
+            ControllerContainer::create([ LoggerInterface::class => $logger ]) ,
+            [ MeSessionsController::USERS_MODEL => $this->createDocumentsMock( getResult: $this->userObject() ) ]
+        )
+        extends MeSessionsController
+        {
+            protected function revokeActiveSessions( string $userKey , ?string $excludeSessionKey = null , ?string $reason = null , bool $anonymize = false ) :int
+            {
+                throw new RuntimeException( 'revocation refused' ) ;
+            }
+        } ;
+
+        $result = $controller->deleteAll( $this->createRequest( 'zitadel-123' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( 'Failed to revoke all sessions: revocation refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    // =========================================================================
+    // deleteCurrent() — the remaining branches
+    // =========================================================================
+
+    /**
+     * A current session that cannot be read answers 500 and is logged.
+     */
+    public function testDeleteCurrentAnswers500WhenTheSessionCannotBeRead() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [ ModelParam::MODEL => $this->failingModel() ] , $logger ) ;
+
+        $request = $this->createRequest( 'zitadel-123' )->withAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY , 's1' ) ;
+        $result  = $controller->deleteCurrent( $request , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( 'Failed to revoke current session: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * When the session of the token cannot be looked up, the failure is logged and there is
+     * no current session to revoke.
+     */
+    public function testDeleteCurrentAnswers404WhenTheTokenLookupFails() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [ ModelParam::MODEL => $this->failingModel() ] , $logger ) ;
+
+        $result = $controller->deleteCurrent( $this->createRequest( 'zitadel-123' , 'mytoken' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+        $this->assertSame( 'Failed to resolve current session key: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * Without a request there is no token, hence no hash — a guard no route reaches, every
+     * route answering 401 first, so it is called directly.
+     */
+    public function testNoRequestHasNoTokenHash() :void
+    {
+        $controller = $this->createController() ;
+
+        $this->assertNull( new ReflectionMethod( $controller , 'getCurrentTokenHash' )->invoke( $controller , null ) ) ;
+    }
+
+    // =========================================================================
+    // list()
+    // =========================================================================
+
+    public function testListReturns401WhenNotAuthenticated() :void
+    {
+        $result = $this->wiredController( [] )->list( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::UNAUTHORIZED , $result->getStatusCode() ) ;
+    }
+
+    public function testListReturns404WhenTheUserIsUnknown() :void
+    {
+        $controller = $this->wiredController([ MeSessionsController::USERS_MODEL => $this->createDocumentsMock() ]) ;
+        $result     = $controller->list( $this->createRequest( 'zitadel-123' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    /**
+     * The listing is narrowed to the sessions of the caller, and the session carrying the
+     * caller's token is flagged as the current one.
+     */
+    public function testListIsNarrowedToTheCallerAndFlagsTheCurrentSession() :void
+    {
+        $captured = null ;
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'foundRows' ])->getMock() ;
+        $sessions->expects( $this->once() )->method( 'list' )->willReturnCallback
+        (
+            function( array $init ) use ( &$captured ) :array
+            {
+                $captured = $init ;
+
+                return
+                [
+                    (object) [ Schema::_KEY => 's1' , Session::TOKEN_HASH => hash( HashAlgorithm::SHA256 , 'mytoken' ) ] ,
+                    (object) [ Schema::_KEY => 's2' , Session::TOKEN_HASH => hash( HashAlgorithm::SHA256 , 'another' ) ] ,
+                ] ;
+            }
+        ) ;
+
+        $sessions->method( 'foundRows' )->willReturn( 2 ) ;
+
+        $controller = $this->wiredController
+        ([
+            ModelParam::MODEL                 => $sessions ,
+            MeSessionsController::USERS_MODEL => $this->createDocumentsMock( getResult: $this->userObject() ) ,
+        ]) ;
+
+        $result = $controller->list( $this->createRequest( 'zitadel-123' , 'mytoken' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        $this->assertStringContainsString( Session::USER_ID , json_encode( $captured[ Arango::FILTER ] ?? null ) ) ;
+
+        $documents = json_decode( (string) $result->getBody() , true )[ Output::RESULT ] ?? [] ;
+
+        $this->assertSame( [ true , false ] , array_column( $documents , Session::CURRENT ) ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the real constructor
+    // =========================================================================
+
+    /**
+     * A model whose read fails.
+     */
+    private function failingModel() :Documents
+    {
+        $model = $this->createStub( Documents::class ) ;
+        $model->method( 'get' )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+
+        return $model ;
+    }
+
+    /**
+     * A controller built through its real constructor.
+     *
+     * @param array<string, mixed>  $init   The initialization keys.
+     * @param RecordingLogger|null $logger The logger the container hands over, if any.
+     */
+    private function wiredController( array $init , ?RecordingLogger $logger = null ) :MeSessionsController
+    {
+        $entries = $logger !== null ? [ LoggerInterface::class => $logger ] : [] ;
+
+        return new MeSessionsController( ControllerContainer::create( $entries ) , $init ) ;
     }
 }

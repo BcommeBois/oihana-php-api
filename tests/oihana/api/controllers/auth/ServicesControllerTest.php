@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\controllers\auth;
 
+use Casbin\Enforcer;
 use Closure;
 use RuntimeException;
 use Stringable;
@@ -10,10 +11,15 @@ use oihana\api\controllers\auth\ServicesController;
 use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\arango\models\Edges;
+use oihana\enums\Output;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\http\RequestAttribute;
 use oihana\files\enums\FileMimeType;
 use oihana\zitadel\ZitadelClient;
+
+use org\schema\constants\Schema;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -22,6 +28,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LogLevel;
 
@@ -31,6 +38,17 @@ use ReflectionMethod;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\Response;
+
+use tests\oihana\api\controllers\ControllerContainer;
+
+use xyz\oihana\schema\auth\Keyfile;
+use xyz\oihana\schema\auth\Permission;
+use xyz\oihana\schema\auth\Policy;
+use xyz\oihana\schema\auth\Role;
+use xyz\oihana\schema\auth\Service;
+use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\constants\Oihana;
+use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
  * Guards the Zitadel failures of the admin services surface : none passes in silence.
@@ -49,10 +67,18 @@ use Slim\Psr7\Response;
 #[AllowMockObjectsWithoutExpectations]
 final class ServicesControllerTest extends TestCase
 {
-    private const string SERVICE_KEY = '100001' ;
-    private const string USER_ID     = '200001' ;
-    private const string OLD_KEY_ID  = '300001' ;
-    private const string NEW_KEY_ID  = '300002' ;
+    private const string SERVICE_KEY    = '100001' ;
+    private const string UNKNOWN_KEY    = '100002' ;
+    private const string USER_ID        = '200001' ;
+    private const string OLD_KEY_ID     = '300001' ;
+    private const string NEW_KEY_ID     = '300002' ;
+    private const string PROJECT_ID     = '400001' ;
+    private const string CALLER_KEY     = '500001' ;
+    private const string OWNER_KEY      = '500002' ;
+    private const string CALLER_ID      = '600001' ;
+    private const string POLICY_KEY     = '700001' ;
+    private const string API_KEY        = '800001' ;
+    private const string API_IDENTIFIER = 'fictional-api' ;
 
     /**
      * What Zitadel answered when it refused — must reach the log, never the response.
@@ -440,7 +466,427 @@ final class ServicesControllerTest extends TestCase
         ] ;
     }
 
+    // ---------------------------------------------------------------- creation through the constructor
+
+    /**
+     * The whole creation, the controller built by its constructor : the API named by its identifier,
+     * the caller written as the creator over a forged one, the default duration applied, the policy
+     * checked then attached, and the keyfile served with its connection settings, trailing slashes removed.
+     */
+    public function testACompleteCreationWritesTheRowAttachesThePolicyAndServesTheKeyfile() :void
+    {
+        $inserted = null ;
+
+        $model = $this->model() ;
+        $model->expects( $this->once() )->method( 'insert' )->willReturnCallback( function( array $init ) use ( &$inserted ) :object
+        {
+            $inserted = $init[ Arango::DOC ] ?? null ;
+            return $this->service( identifier : null ) ;
+        }) ;
+        $model->method( 'get'    )->willReturn( $this->service( identifier : null ) ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $edges = $this->edges() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->with( self::SERVICE_KEY , self::POLICY_KEY ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->once() )->method( 'createMachineUser' )->with( ServicesController::ZITADEL_SERVICE_PREFIX . self::SERVICE_KEY , 'fictional-service' )->willReturn( (object) [ Oihana::USER_ID => self::USER_ID ] ) ;
+        $zitadel->method( 'grantUserOnProject' )->willReturn( (object) [] ) ;
+        $zitadel->method( 'createUserKey'      )->willReturn( $this->mintedKey() ) ;
+
+        $controller = $this->built
+        (
+            $model ,
+            $zitadel ,
+            [
+                ServicesController::APIS_MODEL           => $this->apis() ,
+                ServicesController::DEFAULT_EXPIRATION   => 'P1Y' ,
+                ServicesController::ENFORCER             => Enforcer::class ,
+                ServicesController::POLICIES_MODEL       => $this->policies() ,
+                ServicesController::SERVICE_HAS_POLICIES => $edges ,
+                ServicesController::USERS_MODEL          => $this->users( callerLevel : 50 , ownerLevel : 10 ) ,
+            ] ,
+            [ Enforcer::class => $this->enforcer( [ [ 'n_' . self::CALLER_ID , '' , '/things' , 'GET' , 'allow' ] ] ) ]
+        ) ;
+
+        $response = $controller->post
+        (
+            $this->request
+            (
+                'POST' ,
+                '/services' ,
+                [
+                    Schema::NAME        => 'fictional-service' ,
+                    Schema::IS_PART_OF  => self::API_IDENTIFIER ,
+                    Schema::OWNER       => self::OWNER_KEY ,
+                    Service::CREATED_BY => 'forged' ,
+                    Service::POLICIES   => [ self::POLICY_KEY ] ,
+                ]
+            ) ,
+            new Response()
+        ) ;
+
+        $this->assertKeyfileServed( $response ) ;
+
+        $keyfile = $this->servedKeyfile( $response ) ;
+
+        $this->assertSame( 'https://auth.example.com' , $keyfile[ Keyfile::ISSUER       ] ?? null ) ;
+        $this->assertSame( 'https://api.example.com'  , $keyfile[ Keyfile::API_BASE_URL ] ?? null ) ;
+        $this->assertSame( self::PROJECT_ID           , $keyfile[ Keyfile::AUDIENCE     ] ?? null ) ;
+
+        $this->assertIsArray( $inserted ) ;
+        $this->assertSame( self::API_KEY   , $inserted[ Schema::IS_PART_OF  ] ?? null ) ;
+        $this->assertSame( self::CALLER_ID , $inserted[ Service::CREATED_BY ] ?? null ) ;
+        $this->assertIsString( $inserted[ Service::EXPIRES_AT ] ?? null ) ;
+        $this->assertGreaterThan( strtotime( '+364 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;
+        $this->assertLessThan   ( strtotime( '+367 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;
+    }
+
+    /**
+     * An explicit duration is resolved into a date ; the default duration is not consulted.
+     */
+    public function testACreationWithADurationStoresADateToCome() :void
+    {
+        $inserted = $this->insertedBy( [ Schema::NAME => 'fictional-service' , Service::EXPIRES_AT => 'P30D' ] ) ;
+
+        $this->assertIsString( $inserted[ Service::EXPIRES_AT ] ?? null ) ;
+        $this->assertGreaterThan( strtotime( '+29 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;
+        $this->assertLessThan   ( strtotime( '+31 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;
+    }
+
+    /**
+     * No expiration in the body and no default duration : the service is written without one, and
+     * a body with no name is created on Zitadel as `unnamed`.
+     */
+    public function testACreationWithoutExpirationNorDefaultStoresNone() :void
+    {
+        $inserted = $this->insertedBy( [ Service::EXPIRES_AT => '' ] , expectedName : 'unnamed' ) ;
+
+        $this->assertArrayNotHasKey( Service::EXPIRES_AT , $inserted ) ;
+        $this->assertArrayNotHasKey( Service::CREATED_BY , $inserted , 'no caller, no creator' ) ;
+    }
+
+    public function testACreationForAnOwnerWhoOutranksTheCallerAnswers403AndWritesNothing() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $controller = $this->built( $model , $this->zitadel() , [ ServicesController::USERS_MODEL => $this->users( callerLevel : 10 , ownerLevel : 50 ) ] ) ;
+
+        $response = $controller->post( $this->request( 'POST' , '/services' , [ Schema::NAME => 'fictional-service' , Schema::OWNER => self::OWNER_KEY ] ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot act on a user whose role level is greater than or equal to yours' ) ;
+        $this->assertSame( ApiReason::LEVEL_HIERARCHY_VIOLATION , $this->decoded( $response )[ Output::REASON ] ?? null ) ;
+    }
+
+    /**
+     * An unknown owner is not the guard's business : the body validation reports it.
+     */
+    public function testACreationForAnUnknownOwnerLeavesTheLevelGuardOut() :void
+    {
+        $inserted = $this->insertedBy
+        (
+            [ Schema::NAME => 'fictional-service' , Schema::OWNER => self::OWNER_KEY ] ,
+            init : [ ServicesController::USERS_MODEL => $this->users( callerLevel : 10 , ownerLevel : null ) ]
+        ) ;
+
+        $this->assertSame( self::OWNER_KEY , $inserted[ Schema::OWNER ] ?? null ) ;
+    }
+
+    public function testACreationWithAPolicyTheCallerDoesNotHoldAnswers403AndWritesNothing() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $controller = $this->built
+        (
+            $model ,
+            $this->zitadel() ,
+            [
+                ServicesController::ENFORCER       => Enforcer::class ,
+                ServicesController::POLICIES_MODEL => $this->policies() ,
+            ] ,
+            [ Enforcer::class => $this->enforcer( [] ) ]
+        ) ;
+
+        $response = $controller->post( $this->request( 'POST' , '/services' , [ Schema::NAME => 'fictional-service' , Service::POLICIES => [ self::POLICY_KEY ] ] ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'You do not have permission "things:list" required by policy "fictional-policy"' ) ;
+    }
+
+    public function testACreationTheDatabaseDoesNotWriteIsNeverSentToZitadel() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'insert' )->willReturn( null ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->never() )->method( 'createMachineUser' ) ;
+
+        $response = $this->built( $model , $zitadel )->post( $this->request( 'POST' , '/services' , [ Schema::NAME => 'fictional-service' ] ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The document was not created' ) ;
+    }
+
+    public function testACreationWhoseApiLookupThrowsAnswers500() :void
+    {
+        $apis = $this->documentsWith( [ 'get' ] ) ;
+        $apis->method( 'get' )->willThrowException( new RuntimeException( 'fictional read failure' ) ) ;
+
+        $controller = $this->built( $this->model() , $this->zitadel() , [ ServicesController::APIS_MODEL => $apis ] ) ;
+
+        $response = $controller->post( $this->request( 'POST' , '/services' , [ Schema::NAME => 'fictional-service' , Schema::IS_PART_OF => self::API_IDENTIFIER ] ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    // ---------------------------------------------------------------- deletion through the constructor
+
+    public function testDeletingAProtectedServiceAnswers403AndDeletesNothing() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( protected : true ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $response = $this->built( $model , $this->zitadel() )->delete( $this->request( 'DELETE' , '/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected service "fictional-service"' ) ;
+    }
+
+    public function testDeletingALinkedServiceRemovesItsZitadelAccountThenItsRow() :void
+    {
+        $order = [] ;
+
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $this->service() ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'delete' )->willReturnCallback( function() use ( &$order ) :object
+        {
+            $order[] = 'row' ;
+            return $this->service() ;
+        }) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->once() )->method( 'deleteServiceAccount' )->with( self::USER_ID )->willReturnCallback( function() use ( &$order ) :bool
+        {
+            $order[] = 'zitadel' ;
+            return true ;
+        }) ;
+
+        $response = $this->built( $model , $zitadel )->delete( $this->request( 'DELETE' , '/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( [ 'zitadel' , 'row' ] , $order ) ;
+        $this->assertLogged( LogLevel::INFO , 'Zitadel Service Account deleted' ) ;
+    }
+
+    /**
+     * Several services at once : an id no row answers is skipped, the others are deleted.
+     */
+    public function testDeletingSeveralServicesSkipsTheUnknownOnes() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturnCallback( fn( array $init ) :?object => ( $init[ Arango::VALUE ] ?? null ) === self::SERVICE_KEY ? $this->service() : null ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->method( 'delete' )->willReturn( [ $this->service() ] ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->once() )->method( 'deleteServiceAccount' )->with( self::USER_ID )->willReturn( true ) ;
+
+        $response = $this->built( $model , $zitadel )->delete
+        (
+            $this->request( 'DELETE' , '/services' ) ,
+            new Response() ,
+            [ Arango::ID => [ self::SERVICE_KEY , self::UNKNOWN_KEY ] ]
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( [ self::SERVICE_KEY ] , $this->decoded( $response )[ Output::RESULT ] ?? null ) ;
+    }
+
+    public function testDeletingWithoutAnIdAnswers400() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'get' ) ;
+
+        $response = $this->built( $model , $this->zitadel() )->delete( $this->request( 'DELETE' , '/services' ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::BAD_REQUEST , 'No document ID provided.' ) ;
+    }
+
+    public function testAZitadelDeletionThatThrowsIsLoggedAndTheRowIsStillDeleted() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $this->service() ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'delete' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'deleteServiceAccount' )->willThrowException( new RuntimeException( 'fictional transport failure' ) ) ;
+
+        $response = $this->built( $model , $zitadel )->delete( $this->request( 'DELETE' , '/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertLogged( LogLevel::WARNING , 'stays on Zitadel: fictional transport failure' ) ;
+    }
+
+    public function testADeletionWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->built( $this->failingModel() , $this->zitadel() )->delete( $this->request( 'DELETE' , '/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    // ---------------------------------------------------------------- edition through the constructor
+
+    public function testDeactivatingAProtectedServiceAnswers403AndWritesNothing() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( protected : true ) ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $response = $this->built( $model , null )->patch( $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Schema::ACTIVE => false ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot deactivate the protected service "fictional-service"' ) ;
+    }
+
+    /**
+     * A deactivation writes its audit fields once the edit succeeded : when, by whom, and why.
+     */
+    public function testADeactivationWritesWhoDisabledTheServiceAndWhy() :void
+    {
+        $updates = [] ;
+
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->expects( $this->exactly( 2 ) )->method( 'update' )->willReturnCallback( function( array $init ) use ( &$updates ) :object
+        {
+            $updates[] = $init ;
+            return $this->service() ;
+        }) ;
+
+        $response = $this->built( $model , null )->patch
+        (
+            $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Schema::ACTIVE => false , Service::DISABLED_REASON => 'fictional-reason' ] ) ,
+            new Response() ,
+            [ Arango::ID => self::SERVICE_KEY ]
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+
+        $audit = $updates[ 1 ] ?? [] ;
+
+        $this->assertSame( Schema::_KEY     , $audit[ Arango::KEY   ] ?? null ) ;
+        $this->assertSame( self::SERVICE_KEY , $audit[ Arango::VALUE ] ?? null ) ;
+        $this->assertSame( self::CALLER_ID   , $audit[ Arango::DOC   ][ Service::DISABLED_BY     ] ?? null ) ;
+        $this->assertSame( 'fictional-reason' , $audit[ Arango::DOC  ][ Service::DISABLED_REASON ] ?? null ) ;
+        $this->assertIsString( $audit[ Arango::DOC ][ Service::DISABLED_AT ] ?? null ) ;
+    }
+
+    /**
+     * The audit write is best-effort : when it fails, the deactivation stands and the failure is
+     * logged. With no reason in the body, the reason is the default one.
+     */
+    public function testADeactivationWhoseAuditWriteFailsIsLoggedAndStands() :void
+    {
+        $updates = [] ;
+
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->method( 'update' )->willReturnCallback( function( array $init ) use ( &$updates ) :object
+        {
+            $updates[] = $init ;
+
+            if( count( $updates ) > 1 )
+            {
+                throw new RuntimeException( 'fictional write failure' ) ;
+            }
+
+            return $this->service() ;
+        }) ;
+
+        $response = $this->built( $model , null )->patch
+        (
+            $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Schema::ACTIVE => false ] ) ,
+            new Response() ,
+            [ Arango::ID => self::SERVICE_KEY ]
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( SessionRevocationReason::ADMIN_REVOKED , $updates[ 1 ][ Arango::DOC ][ Service::DISABLED_REASON ] ?? null ) ;
+        $this->assertLogged( LogLevel::WARNING , 'Failed to write disable audit fields on service ' . self::SERVICE_KEY . ': fictional write failure' ) ;
+    }
+
+    public function testAnEditWithADurationWritesADateToCome() :void
+    {
+        $written = null ;
+
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'update' )->willReturnCallback( function( array $init ) use ( &$written ) :object
+        {
+            $written = $init[ Arango::DOC ] ?? null ;
+            return $this->service() ;
+        }) ;
+
+        $response = $this->built( $model , null )->patch
+        (
+            $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Service::EXPIRES_AT => 'P30D' ] ) ,
+            new Response() ,
+            [ Arango::ID => self::SERVICE_KEY ]
+        ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertIsArray( $written ) ;
+        $this->assertIsString( $written[ Service::EXPIRES_AT ] ?? null ) ;
+        $this->assertGreaterThan( time() , strtotime( $written[ Service::EXPIRES_AT ] ) ) ;
+    }
+
+    public function testADeactivationWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->built( $this->failingModel() , null )->patch
+        (
+            $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Schema::ACTIVE => false ] ) ,
+            new Response() ,
+            [ Arango::ID => self::SERVICE_KEY ]
+        ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    public function testARotationWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->rotate( $this->built( $this->failingModel() , $this->zitadel() ) ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * The `apis` model : the fictional API is found by its identifier, never by a `_key`.
+     */
+    private function apis() :Documents&MockObject
+    {
+        $apis = $this->documentsWith( [ 'get' ] ) ;
+
+        $apis->method( 'get' )->willReturnCallback
+        (
+            fn( array $init ) :?object => ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER
+                ? (object) [ Schema::_KEY => self::API_KEY ]
+                : null
+        ) ;
+
+        return $apis ;
+    }
 
     /**
      * A failure : its status, its `details`, a single JSON envelope, and nothing Zitadel said.
@@ -456,22 +902,6 @@ final class ServicesControllerTest extends TestCase
         $this->assertIsArray( $body , 'the failure must be a single JSON envelope' ) ;
         $this->assertSame( $details , $body[ 'details' ] ?? null ) ;
         $this->assertStringNotContainsString( 'fictional refusal' , $raw ) ;
-    }
-
-    /**
-     * The refusal of an unreadable `expiresAt` : 400, its reason, its message under the field.
-     */
-    private function assertUnreadableExpiration( mixed $response ) :void
-    {
-        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
-        $this->assertSame( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
-
-        $body = json_decode( (string) $response->getBody() , true ) ;
-
-        $this->assertIsArray( $body ) ;
-        $this->assertSame( ApiReason::EXPIRATION_INVALID , $body[ 'reason' ] ?? null ) ;
-        $this->assertIsString( $body[ 'details' ] ?? null ) ;
-        $this->assertSame( $body[ 'details' ] , $body[ 'errors' ][ 'expiresAt' ] ?? null ) ;
     }
 
     /**
@@ -510,6 +940,49 @@ final class ServicesControllerTest extends TestCase
     }
 
     /**
+     * The refusal of an unreadable `expiresAt` : 400, its reason, its message under the field.
+     */
+    private function assertUnreadableExpiration( mixed $response ) :void
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
+
+        $body = json_decode( (string) $response->getBody() , true ) ;
+
+        $this->assertIsArray( $body ) ;
+        $this->assertSame( ApiReason::EXPIRATION_INVALID , $body[ 'reason' ] ?? null ) ;
+        $this->assertIsString( $body[ 'details' ] ?? null ) ;
+        $this->assertSame( $body[ 'details' ] , $body[ 'errors' ][ 'expiresAt' ] ?? null ) ;
+    }
+
+    /**
+     * A controller built by its constructor, with its Zitadel settings — trailing slashes included —
+     * and a recording logger.
+     *
+     * @param array<string, mixed> $init    The init entries on top of the model, the client and the settings.
+     * @param array<string, mixed> $entries The container entries the init names, such as the enforcer.
+     */
+    private function built( Documents $model , ?ZitadelClient $zitadel , array $init = [] , array $entries = [] ) :ServicesController
+    {
+        $controller = new ServicesController
+        (
+            ControllerContainer::create( $entries ) ,
+            [
+                Arango::MODEL                          => $model ,
+                ServicesController::API_BASE_URL       => 'https://api.example.com/' ,
+                ServicesController::ZITADEL_CLIENT     => $zitadel ,
+                ServicesController::ZITADEL_ISSUER     => 'https://auth.example.com/' ,
+                ServicesController::ZITADEL_PROJECT_ID => self::PROJECT_ID ,
+            ]
+            + $init
+        ) ;
+
+        $controller->setLogger( $this->logger() ) ;
+
+        return $controller ;
+    }
+
+    /**
      * Calls the protected end of a creation, as `post()` does after a successful insert.
      */
     private function completeServiceCreation( ServicesController $controller , ResponseInterface $created ) :mixed
@@ -536,17 +1009,9 @@ final class ServicesControllerTest extends TestCase
         $reflection->getProperty( 'zitadelClient'    )->setValue( $controller , $zitadel ) ;
         $reflection->getProperty( 'apiBaseUrl'       )->setValue( $controller , 'https://api.example.com' ) ;
         $reflection->getProperty( 'zitadelIssuer'    )->setValue( $controller , 'https://auth.example.com' ) ;
-        $reflection->getProperty( 'zitadelProjectId' )->setValue( $controller , '400001' ) ;
+        $reflection->getProperty( 'zitadelProjectId' )->setValue( $controller , self::PROJECT_ID ) ;
 
-        $controller->setLogger( new class( $this->record( ... ) ) extends AbstractLogger
-        {
-            public function __construct( private readonly Closure $record ) {}
-
-            public function log( $level , string|Stringable $message , array $context = [] ) :void
-            {
-                ( $this->record )( $level , (string) $message ) ;
-            }
-        }) ;
+        $controller->setLogger( $this->logger() ) ;
 
         return $controller ;
     }
@@ -559,6 +1024,20 @@ final class ServicesControllerTest extends TestCase
         $body = json_encode( [ 'status' => 'success' , 'result' => [ '_key' => self::SERVICE_KEY , 'name' => 'fictional-service' ] ] ) ;
 
         return new Response()->withBody( new StreamFactory()->createStream( (string) $body ) ) ;
+    }
+
+    /**
+     * The JSON body of a response, as an array.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function decoded( mixed $response ) :array
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+
+        $body = json_decode( (string) $response->getBody() , true ) ;
+
+        return is_array( $body ) ? $body : [] ;
     }
 
     private function deleteServiceFromZitadel( ServicesController $controller , object $service ) :void
@@ -582,6 +1061,107 @@ final class ServicesControllerTest extends TestCase
     }
 
     /**
+     * A Documents model whose given methods are doubled.
+     *
+     * @param list<string> $methods The doubled methods.
+     */
+    private function documentsWith( array $methods ) :Documents&MockObject
+    {
+        return $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods( $methods )
+            ->getMock() ;
+    }
+
+    /**
+     * The `service_has_policies` edges model.
+     */
+    private function edges() :Edges&MockObject
+    {
+        return $this->getMockBuilder( Edges::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods( [ 'insertEdge' ] )
+            ->getMock() ;
+    }
+
+    /**
+     * A Casbin enforcer granting the caller the given permission rows.
+     *
+     * @param list<list<string>> $permissions The rows `[ subject , domain , object , action , effect ]`.
+     */
+    private function enforcer( array $permissions ) :Enforcer
+    {
+        $enforcer = $this->createStub( Enforcer::class ) ;
+
+        $enforcer->method( 'getImplicitPermissionsForUser' )->willReturn( $permissions ) ;
+
+        return $enforcer ;
+    }
+
+    /**
+     * The services model, every lookup throwing.
+     */
+    private function failingModel() :Documents&MockObject
+    {
+        $model = $this->model() ;
+
+        $model->method( 'get' )->willThrowException( new RuntimeException( 'fictional read failure' ) ) ;
+
+        return $model ;
+    }
+
+    /**
+     * Posts the body as an anonymous caller, Zitadel accepting, and returns the document handed to the insert.
+     *
+     * @param array<string, mixed> $body         The request body.
+     * @param string               $expectedName The name the Machine User must be created with.
+     * @param array<string, mixed> $init         The init entries of the controller.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function insertedBy( array $body , string $expectedName = 'fictional-service' , array $init = [] ) :array
+    {
+        $inserted = null ;
+
+        $model = $this->model() ;
+        $model->method( 'insert' )->willReturnCallback( function( array $init ) use ( &$inserted ) :object
+        {
+            $inserted = $init[ Arango::DOC ] ?? null ;
+            return $this->service( identifier : null ) ;
+        }) ;
+        $model->method( 'get'    )->willReturn( $this->service( identifier : null ) ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->once() )->method( 'createMachineUser' )->with( $this->anything() , $expectedName )->willReturn( (object) [ Oihana::USER_ID => self::USER_ID ] ) ;
+        $zitadel->method( 'grantUserOnProject' )->willReturn( (object) [] ) ;
+        $zitadel->method( 'createUserKey'      )->willReturn( $this->mintedKey() ) ;
+
+        $response = $this->built( $model , $zitadel , $init )->post( $this->request( 'POST' , '/services' , $body , caller : null ) , new Response() ) ;
+
+        $this->assertKeyfileServed( $response ) ;
+        $this->assertIsArray( $inserted ) ;
+
+        return $inserted ;
+    }
+
+    /**
+     * A logger keeping its lines in `$records`.
+     */
+    private function logger() :AbstractLogger
+    {
+        return new class( $this->record( ... ) ) extends AbstractLogger
+        {
+            public function __construct( private readonly Closure $record ) {}
+
+            public function log( $level , string|Stringable $message , array $context = [] ) :void
+            {
+                ( $this->record )( $level , (string) $message ) ;
+            }
+        } ;
+    }
+
+    /**
      * A key as `ZitadelClient::createUserKey()` returns it.
      */
     private function mintedKey() :object
@@ -597,6 +1177,41 @@ final class ServicesControllerTest extends TestCase
                 'userId' => self::USER_ID ,
             ] ,
         ] ;
+    }
+
+    /**
+     * The services model of a controller built by its constructor : every call a route makes is doubled.
+     */
+    private function model() :Documents&MockObject
+    {
+        return $this->documentsWith( [ 'delete' , 'exist' , 'get' , 'insert' , 'update' ] ) ;
+    }
+
+    /**
+     * The `policies` model : one policy granting the listing of the things.
+     */
+    private function policies() :Documents&MockObject
+    {
+        $policies = $this->documentsWith( [ 'get' ] ) ;
+
+        $policies->method( 'get' )->willReturn
+        (
+            (object)
+            [
+                Schema::NAME        => 'fictional-policy' ,
+                Policy::PERMISSIONS =>
+                [
+                    (object)
+                    [
+                        Permission::SUBJECT => 'things:list' ,
+                        Permission::OBJECT  => '/things' ,
+                        Permission::ACTION  => 'GET' ,
+                    ] ,
+                ] ,
+            ]
+        ) ;
+
+        return $policies ;
     }
 
     /**
@@ -622,6 +1237,18 @@ final class ServicesControllerTest extends TestCase
         $this->records[] = [ 'level' => $level , 'message' => $message ] ;
     }
 
+    /**
+     * A request, its body parsed, sent by the caller unless told otherwise.
+     *
+     * @param array<string, mixed>|null $body The parsed body.
+     */
+    private function request( string $method , string $path , ?array $body = null , ?string $caller = self::CALLER_ID ) :ServerRequestInterface
+    {
+        $request = new ServerRequestFactory()->createServerRequest( $method , $path )->withParsedBody( $body ) ;
+
+        return $caller === null ? $request : $request->withAttribute( RequestAttribute::USER_ID , $caller ) ;
+    }
+
     private function rotate( ServicesController $controller ) :mixed
     {
         $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/services/' . self::SERVICE_KEY . '/rotate-key' ) ;
@@ -630,19 +1257,54 @@ final class ServicesControllerTest extends TestCase
     }
 
     /**
+     * The keyfile a success carries.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function servedKeyfile( mixed $response ) :array
+    {
+        $keyfile = $this->decoded( $response )[ Output::RESULT ][ Service::KEYFILE ] ?? null ;
+
+        return is_array( $keyfile ) ? $keyfile : [] ;
+    }
+
+    /**
      * A service document, linked to Zitadel unless told otherwise.
      */
-    private function service( ?string $identifier = self::USER_ID ) :object
+    private function service( ?string $identifier = self::USER_ID , bool $protected = false ) :object
     {
         return (object)
         [
-            '_key'       => self::SERVICE_KEY ,
-            'name'       => 'fictional-service' ,
-            'identifier' => $identifier ,
-            'keyId'      => self::OLD_KEY_ID ,
-            'clientId'   => self::OLD_KEY_ID ,
-            'protected'  => false ,
+            Schema::_KEY       => self::SERVICE_KEY ,
+            Schema::NAME       => 'fictional-service' ,
+            Schema::IDENTIFIER => $identifier ,
+            Service::KEY_ID    => self::OLD_KEY_ID ,
+            Service::CLIENT_ID => self::OLD_KEY_ID ,
+            Service::PROTECTED => $protected ,
         ] ;
+    }
+
+    /**
+     * The `users` model : the caller found by its identifier, the owner by its `_key`, each with one role.
+     *
+     * @param int      $callerLevel The level of the caller's role.
+     * @param int|null $ownerLevel  The level of the owner's role, null when no owner exists.
+     */
+    private function users( int $callerLevel , ?int $ownerLevel ) :Documents&MockObject
+    {
+        $users = $this->documentsWith( [ 'get' ] ) ;
+
+        $users->method( 'get' )->willReturnCallback( function( array $init ) use ( $callerLevel , $ownerLevel ) :?object
+        {
+            if( ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER )
+            {
+                return (object) [ Schema::_KEY => self::CALLER_KEY , User::ROLES => [ (object) [ Role::LEVEL => $callerLevel ] ] ] ;
+            }
+
+            return $ownerLevel === null ? null : (object) [ Schema::_KEY => self::OWNER_KEY , User::ROLES => [ (object) [ Role::LEVEL => $ownerLevel ] ] ] ;
+        }) ;
+
+        return $users ;
     }
 
     /**
@@ -657,4 +1319,5 @@ final class ServicesControllerTest extends TestCase
 
         return $zitadel ;
     }
+
 }

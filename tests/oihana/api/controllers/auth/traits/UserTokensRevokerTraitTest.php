@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\controllers\auth\traits;
 
+use ReflectionMethod;
 use RuntimeException;
 use stdClass;
 
@@ -20,6 +21,9 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+
+use tests\oihana\api\middlewares\RecordingLogger;
 
 use xyz\oihana\schema\auth\User;
 
@@ -46,6 +50,16 @@ class UserTokensRevokerFixture
     public function callRevoke( string $userKey ) :bool
     {
         return $this->revokeAllUserTokens( $userKey ) ;
+    }
+
+    /**
+     * Replaces the delays, in milliseconds, slept between two unlock attempts.
+     *
+     * @param array<int, int> $delays The delays.
+     */
+    public function setUnlockRetryDelays( array $delays ) :void
+    {
+        $this->unlockRetryDelaysMs = $delays ;
     }
 
     public function setUsersModel( ?Documents $model ) :void
@@ -331,6 +345,77 @@ class UserTokensRevokerTraitTest extends TestCase
         $fixture->setZitadelClient( $zitadel    ) ;
 
         $this->assertFalse( $fixture->callRevoke( 'u-1' ) ) ;
+    }
+
+    /**
+     * Between two failed unlock attempts the trait waits the configured delay — never after
+     * the last one.
+     */
+    public function testWaitsBetweenTwoUnlockAttempts() :void
+    {
+        $usersModel = $this->createUsersModelMock() ;
+        $usersModel->method( 'get'    )->willReturn( $this->userObject( 'zid-1' ) ) ;
+        $usersModel->method( 'update' )->willReturn( null ) ;
+
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->method( 'lockUser' )->willReturn( $this->rawSuccess() ) ;
+        $zitadel->expects( $this->exactly( 2 ) )->method( 'unlockUser' )->willReturn( $this->rawFailure( 503 ) ) ;
+
+        $fixture = new UserTokensRevokerFixture() ;
+        $fixture->setUsersModel        ( $usersModel ) ;
+        $fixture->setZitadelClient     ( $zitadel    ) ;
+        $fixture->setUnlockRetryDelays ( [ 1 , 1 ]   ) ;
+
+        $start = hrtime( true ) ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+
+        $this->assertGreaterThanOrEqual( 1_000_000 , hrtime( true ) - $start , 'One delay of 1 ms must have been slept.' ) ;
+    }
+
+    /**
+     * A user that cannot be read is logged, and the Zitadel cut is skipped for want of an
+     * identifier : the local cutoff is still stamped.
+     */
+    public function testAnUnreadableUserIsLoggedAndTheLocalCutoffStillApplies() :void
+    {
+        $usersModel = $this->createUsersModelMock() ;
+        $usersModel->method( 'get' )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+        $usersModel->expects( $this->once() )->method( 'update' ) ;
+
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->expects( $this->never() )->method( 'lockUser' ) ;
+
+        $logger = new RecordingLogger() ;
+
+        $fixture = new UserTokensRevokerFixture() ;
+        $fixture->setUsersModel   ( $usersModel ) ;
+        $fixture->setZitadelClient( $zitadel    ) ;
+        $fixture->logger = $logger ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+
+        $this->assertSame
+        (
+            'revokeAllUserTokens: failed to load user u-1 to resolve Zitadel identifier: read refused' ,
+            $logger->lines[ 0 ][ 'message' ]
+        ) ;
+
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+    }
+
+    /**
+     * The three private steps guard themselves against what `revokeAllUserTokens()` already
+     * checks — a missing client or a missing model. No public path reaches these guards, so
+     * they are called directly.
+     */
+    public function testThePrivateStepsGuardThemselvesWithoutTheirDependencies() :void
+    {
+        $fixture = new UserTokensRevokerFixture() ;
+
+        $this->assertFalse( new ReflectionMethod( $fixture , 'attemptUnlockWithRetry'   )->invoke( $fixture , 'zid-1' ) ) ;
+        $this->assertNull ( new ReflectionMethod( $fixture , 'resolveUserIdentifier'    )->invoke( $fixture , 'u-1'   ) ) ;
+        $this->assertFalse( new ReflectionMethod( $fixture , 'stampTokensInvalidBefore' )->invoke( $fixture , 'u-1'   ) ) ;
     }
 
     // -----------------------------------------------------------

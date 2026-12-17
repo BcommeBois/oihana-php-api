@@ -5,21 +5,37 @@ namespace tests\oihana\api\controllers\auth;
 use Casbin\Enforcer;
 
 use oihana\api\controllers\auth\AuthEdgesController;
+use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
+use oihana\enums\Output;
 
+use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\Permission;
+use xyz\oihana\schema\auth\Role;
+use xyz\oihana\schema\auth\User;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\MockObject\Exception;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 use ReflectionClass;
 
 use ReflectionException;
 use ReflectionMethod;
+use RuntimeException;
 use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+
+use tests\oihana\api\controllers\ControllerContainer;
 
 /**
  * Tests for AuthEdgesController policy and template assignment validation.
@@ -34,6 +50,21 @@ class AuthEdgesControllerTest extends TestCase
 {
     private const string USER_ID = 'test-user-id' ;
     private const string DOMAIN  = 'api' ;
+
+    /**
+     * The `_key` of the source vertex of the route.
+     */
+    private const string ROLE_KEY = '300001' ;
+
+    /**
+     * The `_key` of the target vertex of the route.
+     */
+    private const string TARGET_KEY = '400001' ;
+
+    /**
+     * A caller id made of digits, that Casbin reads behind a prefix.
+     */
+    private const string NUMERIC_CALLER = '600001' ;
 
     /**
      * Build an AuthEdgesController with the given mode and collaborators, bypassing the DI constructor.
@@ -392,5 +423,444 @@ class AuthEdgesControllerTest extends TestCase
         $body = json_decode( (string) $result->getBody() , true ) ;
 
         $this->assertSame( 'the base is down' , $body[ 'details' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // Constructor
+    // =========================================================================
+
+    /**
+     * Every dependency is read from the container by the id its init key names.
+     */
+    public function testTheConstructorWiresTheDependenciesFromTheInit() :void
+    {
+        $enforcer               = $this->createStub( Enforcer::class ) ;
+        $usersModel             = $this->usersModelOfLevel( 10 ) ;
+        $policyPermissionsEdges = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'getOutboundVertices' ])->getMock() ;
+
+        $controller = new AuthEdgesController
+        (
+            ControllerContainer::create
+            ([
+                Enforcer::class => $enforcer ,
+                'users'         => $usersModel ,
+                'policyEdges'   => $policyPermissionsEdges ,
+            ]) ,
+            [
+                AuthEdgesController::DOMAIN                   => self::DOMAIN ,
+                AuthEdgesController::VALIDATION_MODE          => AuthEdgesController::MODE_POLICY ,
+                AuthEdgesController::ENFORCER                 => Enforcer::class ,
+                AuthEdgesController::USERS_MODEL              => 'users' ,
+                AuthEdgesController::POLICY_PERMISSIONS_EDGES => 'policyEdges' ,
+            ]
+        ) ;
+
+        $properties = new ReflectionClass( $controller ) ;
+
+        $this->assertSame( self::DOMAIN                       , $properties->getProperty( 'domain'                 )->getValue( $controller ) ) ;
+        $this->assertSame( AuthEdgesController::MODE_POLICY   , $properties->getProperty( 'validationMode'         )->getValue( $controller ) ) ;
+        $this->assertSame( $enforcer                          , $properties->getProperty( 'enforcer'               )->getValue( $controller ) ) ;
+        $this->assertSame( $usersModel                        , $properties->getProperty( 'usersModel'             )->getValue( $controller ) ) ;
+        $this->assertSame( $policyPermissionsEdges            , $properties->getProperty( 'policyPermissionsEdges' )->getValue( $controller ) ) ;
+    }
+
+    public function testTheConstructorDefaultsToThePermissionMode() :void
+    {
+        $controller = new AuthEdgesController( ControllerContainer::create() ) ;
+        $properties = new ReflectionClass( $controller ) ;
+
+        $this->assertSame( AuthEdgesController::MODE_PERMISSION , $properties->getProperty( 'validationMode' )->getValue( $controller ) ) ;
+        $this->assertSame( '' , $properties->getProperty( 'domain' )->getValue( $controller ) ) ;
+        $this->assertNull( $properties->getProperty( 'policyPermissionsEdges' )->getValue( $controller ) ) ;
+    }
+
+    // =========================================================================
+    // POST : MODE_PERMISSION
+    // =========================================================================
+
+    /**
+     * Without target, nothing is validated : the generic creation answers that
+     * the target is missing.
+     */
+    public function testPostWithoutTargetIsLeftToTheGenericCreation() :void
+    {
+        $response = $this->edgesController()->post( $this->callerRequest( 'POST' ) , new Response() , [ Schema::ID => self::ROLE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::BAD_REQUEST , 'Missing source ID or target ID' ) ;
+    }
+
+    public function testPostAPermissionAsAnAnonymousCallerIsRefused() :void
+    {
+        $request  = new ServerRequestFactory()->createServerRequest( 'POST' , '/roles/1/permissions/2' ) ;
+        $response = $this->edgesController( enforcer : $this->enforcerHolding( [] ) )->post( $request , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Authentication required' ) ;
+    }
+
+    /**
+     * An unknown permission is left to the generic creation, which answers 404.
+     */
+    public function testPostAnUnknownPermissionIsLeftToTheGenericCreation() :void
+    {
+        $response = $this->edgesController( enforcer : $this->enforcerHolding( [] ) )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Target document "' . self::TARGET_KEY . '" does not exist' ) ;
+    }
+
+    /**
+     * 🚨 A caller cannot grant a permission they do not hold : the pair of the
+     * permission is looked for among their own, made safe for Casbin.
+     */
+    public function testPostAPermissionTheCallerDoesNotHoldIsRefused() :void
+    {
+        $enforcer = $this->createMock( Enforcer::class ) ;
+
+        $enforcer->expects( $this->once() )
+                 ->method( 'getImplicitPermissionsForUser' )
+                 ->with( 'n_' . self::NUMERIC_CALLER , self::DOMAIN )
+                 ->willReturn
+                 ([
+                     [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ,
+                     [ 'role_1' , self::DOMAIN , 'roles' ] ,
+                 ]) ;
+
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $request  = $this->callerRequest( 'POST' , self::NUMERIC_CALLER ) ;
+        $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'DELETE' ) ) , enforcer : $enforcer )->post( $request , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot assign permission "' . self::TARGET_KEY . '" — you do not possess it' ) ;
+    }
+
+    public function testPostAPermissionTheCallerHoldsIsCreated() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
+
+        $enforcer = $this->enforcerHolding([ [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ]) ;
+        $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'GET' ) ) , enforcer : $enforcer )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * A permission without pair is matched against the empty pair : a caller
+     * holding no such tuple cannot grant it.
+     */
+    public function testPostAPermissionWithoutPairIsRefusedToACallerWithoutEmptyTuple() :void
+    {
+        $enforcer = $this->enforcerHolding([ [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ]) ;
+        $response = $this->edgesController( to : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY ] ) , enforcer : $enforcer )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::FORBIDDEN , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Without enforcer, the permission mode does not judge : the generic creation goes on.
+     */
+    public function testPostWithoutEnforcerIsNotJudged() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+
+        $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'GET' ) ) )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * 🚨 The permissions of the caller that cannot be read do not let the edge through.
+     */
+    public function testPostAnswers500WhenThePermissionsOfTheCallerCannotBeRead() :void
+    {
+        $enforcer = $this->createStub( Enforcer::class ) ;
+        $enforcer->method( 'getImplicitPermissionsForUser' )->willThrowException( new RuntimeException( 'the policies are down' ) ) ;
+
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'GET' ) ) , enforcer : $enforcer )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the policies are down' ) ;
+    }
+
+    /**
+     * An unknown validation mode judges nothing.
+     */
+    public function testAnUnknownModeJudgesNothing() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+
+        $response = $this->edgesController( mode : 'unknown' , edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'GET' ) ) , enforcer : $this->enforcerHolding( [] ) )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    // =========================================================================
+    // MODE_POLICY : the other paths
+    // =========================================================================
+
+    public function testPolicyModeWithoutEnforcerJudgesNothing() :void
+    {
+        $controller = $this->createController() ;
+
+        $this->setProperty( new ReflectionClass( AuthEdgesController::class ) , $controller , 'enforcer' , null ) ;
+
+        $this->assertNull( $this->invokeValidate( $controller , 'any' ) ) ;
+    }
+
+    /**
+     * A traversal that answers no list judges nothing.
+     */
+    public function testPolicyModeWithUnreadablePermissionsJudgesNothing() :void
+    {
+        $policyPermissionsEdges = static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'getOutboundVertices' ])->getStub() ;
+        $policyPermissionsEdges->method( 'getOutboundVertices' )->willReturn( null ) ;
+
+        $controller = $this->createController() ;
+
+        $this->setProperty( new ReflectionClass( AuthEdgesController::class ) , $controller , 'policyPermissionsEdges' , $policyPermissionsEdges ) ;
+
+        $this->assertNull( $this->invokeValidate( $controller , 'unreadable' ) ) ;
+    }
+
+    /**
+     * A contained permission without pair, or that is not a document, is skipped.
+     */
+    public function testPolicyModeSkipsAPermissionWithoutPair() :void
+    {
+        $controller = $this->createController
+        (
+            policyPermissions :
+            [
+                'malformed' =>
+                [
+                    null ,
+                    (object) [ Schema::_KEY => 'no-pair' ] ,
+                    [ Permission::OBJECT => 'users' ] ,
+                ] ,
+            ] ,
+        ) ;
+
+        $this->assertNull( $this->invokeValidate( $controller , 'malformed' ) ) ;
+    }
+
+    /**
+     * A missing permission without `_key` is named by its pair.
+     */
+    public function testPolicyModeNamesAMissingPermissionWithoutKeyByItsPair() :void
+    {
+        $controller = $this->createController
+        (
+            policyPermissions : [ 'admin' => [ [ Permission::OBJECT => 'users' , Permission::ACTION => 'DELETE' ] ] ] ,
+        ) ;
+
+        $this->assertSame( 'Cannot assign policy "admin" — you do not possess the contained permission "users:DELETE"' , $this->invokeValidate( $controller , 'admin' ) ) ;
+    }
+
+    // =========================================================================
+    // MODE_ROLE_LEVEL
+    // =========================================================================
+
+    /**
+     * Without the roles model, neither the superadmin guard nor the level judge :
+     * the generic deletion goes on and removes the edge.
+     */
+    public function testDeleteWithoutRolesModelIsNotJudged() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->method( 'existEdge' )->willReturn( true ) ;
+        $edges->expects( $this->once() )->method( 'deleteEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
+
+        $response = $this->edgesController( mode : AuthEdgesController::MODE_ROLE_LEVEL , edges : $edges , withTo : false )->delete( $this->callerRequest( 'DELETE' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * A role without readable name is not the superadmin role ; within the level
+     * of the caller, its removal goes on.
+     */
+    public function testDeleteARoleWithoutNameWithinTheLevelOfTheCaller() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->method( 'existEdge' )->willReturn( true ) ;
+        $edges->expects( $this->once() )->method( 'deleteEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
+
+        $controller = $this->edgesController
+        (
+            mode       : AuthEdgesController::MODE_ROLE_LEVEL ,
+            edges      : $edges ,
+            to         : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY , Schema::NAME => 42 , Role::LEVEL => 50 ] ) ,
+            usersModel : $this->usersModelOfLevel( 50 ) ,
+        ) ;
+
+        $response = $controller->delete( $this->callerRequest( 'DELETE' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * 🚨 A caller cannot assign a role above their own level.
+     */
+    public function testPostARoleAboveTheLevelOfTheCallerIsRefused() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $controller = $this->edgesController
+        (
+            mode       : AuthEdgesController::MODE_ROLE_LEVEL ,
+            edges      : $edges ,
+            to         : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY , Schema::NAME => 'director' , Role::LEVEL => 500 ] ) ,
+            usersModel : $this->usersModelOfLevel( 100 ) ,
+        ) ;
+
+        $response = $controller->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot assign role "director" (level 500 exceeds your maximum 100)' ) ;
+    }
+
+    /**
+     * An unknown role is left to the generic creation, which answers 404.
+     */
+    public function testPostAnUnknownRoleIsLeftToTheGenericCreation() :void
+    {
+        $response = $this->edgesController( mode : AuthEdgesController::MODE_ROLE_LEVEL )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Target document "' . self::TARGET_KEY . '" does not exist' ) ;
+    }
+
+    public function testPostWithoutRolesModelIsNotJudged() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+
+        $response = $this->edgesController( mode : AuthEdgesController::MODE_ROLE_LEVEL , edges : $edges , withTo : false )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the paths above
+    // =========================================================================
+
+    /**
+     * Asserts a failure response with its status and details.
+     */
+    private function assertFailure( ?ResponseInterface $response , int $code , string $details ) :void
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( $code , $response->getStatusCode() ) ;
+        $this->assertSame( $details , json_decode( (string) $response->getBody() , true )[ Output::DETAILS ] ?? null ) ;
+    }
+
+    /**
+     * A request carrying the authenticated caller.
+     */
+    private function callerRequest( string $method , string $callerId = self::USER_ID ) :ServerRequestInterface
+    {
+        return new ServerRequestFactory()->createServerRequest( $method , '/roles/' . self::ROLE_KEY . '/permissions/' . self::TARGET_KEY )
+                                         ->withAttribute( RequestAttribute::USER_ID , $callerId ) ;
+    }
+
+    /**
+     * Builds the controller through its constructor, the dependencies given by container ids.
+     *
+     * @param string         $mode       The validation mode.
+     * @param Edges|null     $edges      The edges model ; one that writes nothing by default.
+     * @param Documents|null $to         The target vertices ; none known by default.
+     * @param Enforcer|null  $enforcer   The Casbin enforcer.
+     * @param Documents|null $usersModel The users model.
+     * @param bool           $withTo     Whether the target vertices are wired at all.
+     */
+    private function edgesController
+    (
+        string     $mode       = AuthEdgesController::MODE_PERMISSION ,
+        ?Edges     $edges      = null ,
+        ?Documents $to         = null ,
+        ?Enforcer  $enforcer   = null ,
+        ?Documents $usersModel = null ,
+        bool       $withTo     = true ,
+    )
+    :AuthEdgesController
+    {
+        $entries =
+        [
+            Edges::class => $edges ?? $this->edgesModel() ,
+            'to'         => $to    ?? $this->targetModel( null ) ,
+            'users'      => $usersModel ,
+            'enforcer'   => $enforcer ,
+        ] ;
+
+        return new AuthEdgesController
+        (
+            ControllerContainer::create( array_filter( $entries ) ) ,
+            [
+                AuthEdgesController::EDGES           => Edges::class ,
+                AuthEdgesController::TO              => $withTo ? 'to' : null ,
+                AuthEdgesController::ENFORCER        => 'enforcer' ,
+                AuthEdgesController::USERS_MODEL     => 'users' ,
+                AuthEdgesController::DOMAIN          => self::DOMAIN ,
+                AuthEdgesController::VALIDATION_MODE => $mode ,
+            ]
+        ) ;
+    }
+
+    /**
+     * An edges model double.
+     */
+    private function edgesModel() :Edges
+    {
+        return $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' , 'existEdge' , 'deleteEdge' ])->getMock() ;
+    }
+
+    /**
+     * An enforcer answering the given tuples as the implicit permissions of anyone.
+     *
+     * @param array<int, array> $tuples The Casbin tuples.
+     */
+    private function enforcerHolding( array $tuples ) :Enforcer
+    {
+        $enforcer = $this->createStub( Enforcer::class ) ;
+        $enforcer->method( 'getImplicitPermissionsForUser' )->willReturn( $tuples ) ;
+
+        return $enforcer ;
+    }
+
+    /**
+     * The route placeholders : the source vertex and the target vertex.
+     *
+     * @return array<string, string>
+     */
+    private function routeArgs() :array
+    {
+        return [ Schema::ID => self::ROLE_KEY , AuthEdgesController::TARGET_ID => self::TARGET_KEY ] ;
+    }
+
+    /**
+     * A target vertices model : the given document is read, and exists, when given.
+     */
+    private function targetModel( ?object $document ) :Documents
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'exist' ])->getStub() ;
+
+        $model->method( 'get'   )->willReturn( $document ) ;
+        $model->method( 'exist' )->willReturn( $document !== null ) ;
+
+        return $model ;
+    }
+
+    /**
+     * A users model answering a caller of the given level.
+     */
+    private function usersModelOfLevel( int $level ) :Documents
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+        $model->method( 'get' )->willReturn( (object) [ User::ROLES => [ (object) [ Role::LEVEL => $level ] ] ] ) ;
+
+        return $model ;
     }
 }

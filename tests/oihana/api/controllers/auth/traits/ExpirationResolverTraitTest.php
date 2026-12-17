@@ -90,6 +90,16 @@ class ExpirationResolverTraitTest extends TestCase
         $this->assertNull( $this->fixture()->resolveExpiresAt( 'not-a-date' ) ) ;
     }
 
+    /**
+     * `PT1.5S` reads as an ISO 8601 duration — a decimal fraction on the last component — but
+     * `DateInterval` refuses it : nothing is resolved.
+     */
+    public function testADurationDateIntervalCannotReadReturnsNull() :void
+    {
+        $this->assertNull( $this->fixture()->resolveExpiresAt( 'PT1.5S' ) ) ;
+        $this->assertNull( $this->fixture( 'PT1.5S' )->resolveExpiresAt( null ) ) ;
+    }
+
     public function testNonStringInputReturnsNull() :void
     {
         $this->assertNull( $this->fixture()->resolveExpiresAt( 12345 ) ) ;

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The services, the roles, the policies, `/me`, the passwords and the sessions are covered : `ServicesController`,
+  `MeServicesController`, `UserServicesController`, `RolesController`, `PoliciesController`, `PermissionsController`,
+  `AuthEdgesController`, `MeController`, `MePropertyController`, `MePermissionsController`, the `*Activities` and
+  `*PermissionsEffective` controllers, the `MePassword*`, `PasswordReset*`, `PublicPasswordReset` and
+  `UsersPasswordReset` controllers, `MeSessionsController`, `UsersSessionsController`, the webhook
+  `ZitadelPasswordChanged`, and the traits they use. Every constructor is built with its real keys ; the Zitadel
+  client, the models, the enforcer and the mailer are stand-ins. Two defensive `catch` stay uncovered, no input
+  reaching them : the missing source of randomness in `PublicPasswordResetController::simulateDelay()`, and a date
+  that `ExpirationResolverTrait` validates and `DateTime` then refuses.
 - The loops that only look for an element are written with the functions of PHP 8.4 : `array_any()` in
   `Catalogue::takesImages()`, `zitadelStateIsDisabled()`, `AuditLog::isExcluded()`, `Idempotency::isRequired()`,
   the allowed IPs of `CheckJwtAuthentication`, and three checks of the live auth test commands ; `array_all()` in

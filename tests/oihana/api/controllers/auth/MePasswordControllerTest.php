@@ -7,6 +7,9 @@ use Memcached;
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\enums\MePasswordChangeOutcome;
 use oihana\api\middlewares\CheckJwtAuthentication;
+use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\enums\http\RequestAttribute;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
@@ -18,11 +21,18 @@ use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 use ReflectionClass;
+use ReflectionProperty;
+use RuntimeException;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
  * Tests for {@see MePasswordController}.
@@ -582,5 +592,90 @@ class MePasswordControllerTest extends TestCase
         $response = $controller->post( $this->createRequest() , new Response() ) ;
 
         $this->assertSame( 502 , $response->getStatusCode() ) ;
+    }
+
+    // =========================================================================
+    // The real constructor and the failures of the flow
+    // =========================================================================
+
+    /**
+     * The constructor wires the audit model, the cache and the client.
+     */
+    public function testTheConstructorWiresItsDependencies() :void
+    {
+        $audit     = $this->createStub( Documents::class ) ;
+        $memcached = $this->createStub( Memcached::class ) ;
+        $zitadel   = $this->createStub( ZitadelClient::class ) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                MePasswordController::AUDIT_LOGS_MODEL => $audit ,
+                MePasswordController::MEMCACHED        => $memcached ,
+                MePasswordController::ZITADEL_CLIENT   => $zitadel ,
+            ] ,
+            new RecordingLogger()
+        ) ;
+
+        $this->assertSame( $audit     , new ReflectionProperty( $controller , 'auditLogsModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $memcached , $controller->memcached ) ;
+        $this->assertSame( $zitadel   , new ReflectionProperty( $controller , 'zitadelClient'  )->getValue( $controller ) ) ;
+    }
+
+    /**
+     * A client that throws answers 502 with the `error` outcome, and is logged.
+     */
+    public function testAThrowingClientAnswers502() :void
+    {
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $zitadel->method( 'setPasswordWithCurrentPassword' )->willThrowException( new RuntimeException( 'connection reset' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [ MePasswordController::ZITADEL_CLIENT => $zitadel ] , $logger ) ;
+
+        $response = $controller->post( $this->createRequest( sessionKey: null ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $response->getStatusCode() ) ;
+        $this->assertSame( MePasswordChangeOutcome::ERROR , $this->decodeBody( $response )[ Output::REASON ] ?? null ) ;
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Me password-change flow failed: connection reset' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * A cache that refuses the reservation is logged, and the password change still goes
+     * through.
+     */
+    public function testAFailedReservationIsLoggedAndTheChangeStillGoes() :void
+    {
+        $memcached = $this->createStub( Memcached::class ) ;
+        $memcached->method( 'set' )->willThrowException( new RuntimeException( 'cache down' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                MePasswordController::MEMCACHED      => $memcached ,
+                MePasswordController::ZITADEL_CLIENT => $this->createZitadelClient( ZitadelOutput::success( HttpStatusCode::OK ) ) ,
+            ] ,
+            $logger
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Keep-current-session reservation failed for ' . self::IDENTIFIER . ': cache down' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * A controller built through its real constructor, its logger handed over by the
+     * container.
+     *
+     * @param array<string, mixed> $init   The initialization keys.
+     * @param RecordingLogger      $logger The logger.
+     */
+    private function wiredController( array $init , RecordingLogger $logger ) :MePasswordController
+    {
+        return new MePasswordController( ControllerContainer::create([ LoggerInterface::class => $logger ]) , $init ) ;
     }
 }

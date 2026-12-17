@@ -2,18 +2,28 @@
 
 namespace tests\oihana\api\controllers\auth;
 
+use Casbin\Enforcer;
+use RuntimeException;
+
 use oihana\api\controllers\auth\MeServicesController;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\arango\models\Edges;
+use oihana\arango\models\enums\filters\FilterComparator;
+use oihana\arango\models\enums\filters\FilterParam;
+use oihana\enums\Output;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\files\enums\FileMimeType;
 use oihana\zitadel\ZitadelClient;
 
+use org\schema\constants\Schema;
+
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
@@ -23,6 +33,14 @@ use ReflectionClass;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+
+use tests\oihana\api\controllers\ControllerContainer;
+
+use xyz\oihana\schema\auth\Keyfile;
+use xyz\oihana\schema\auth\Permission;
+use xyz\oihana\schema\auth\Policy;
+use xyz\oihana\schema\auth\Service;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Guards the order of the checks on the self-service surface when Zitadel is not configured.
@@ -40,7 +58,12 @@ final class MeServicesControllerTest extends TestCase
 {
     private const string CALLER_ID   = '600001' ;
     private const string CALLER_KEY  = '500001' ;
+    private const string DOMAIN      = 'fictional-domain' ;
+    private const string NEW_KEY_ID  = '300002' ;
+    private const string OTHER_KEY   = '500002' ;
+    private const string POLICY_KEY  = '700001' ;
     private const string SERVICE_KEY = '100001' ;
+    private const string USER_ID     = '200001' ;
 
     public function testCreationWithoutZitadelAnswers503AndWritesNothing() :void
     {
@@ -69,7 +92,7 @@ final class MeServicesControllerTest extends TestCase
 
     public function testRotatingTheServiceOfSomeoneElseAnswers403BeforeTheZitadelCheck() :void
     {
-        $model = $this->documents( $this->service( owner : '500002' ) ) ;
+        $model = $this->documents( $this->service( owner : self::OTHER_KEY ) ) ;
 
         $request  = $this->request( 'POST' , '/me/services/' . self::SERVICE_KEY . '/rotate-key' ) ;
         $response = $this->controller( $model )->rotateKey( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
@@ -96,7 +119,364 @@ final class MeServicesControllerTest extends TestCase
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
     }
 
+    // ---------------------------------------------------------------- quota
+
+    public function testTheQuotaComesFromTheSettings() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'list' )->willReturn( [ $this->service() , $this->service() ] ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->built( $model , [ MeServicesController::SELF_SERVICE_QUOTA => 2 ] )->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Maximum services limit reached (2). Delete an existing service before creating a new one.' ) ;
+    }
+
+    /**
+     * A quota that is not a positive integer is ignored : the default one applies.
+     */
+    public function testAQuotaThatIsNotAPositiveIntegerKeepsTheDefault() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'list' )->willReturn( array_fill( 0 , 5 , $this->service() ) ) ;
+
+        $response = $this->built( $model , [ MeServicesController::SELF_SERVICE_QUOTA => '2' ] )->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Maximum services limit reached (5). Delete an existing service before creating a new one.' ) ;
+    }
+
+    /**
+     * Reached through reflection : the constructor never sets a quota below 1, so only a subclass can
+     * switch it off.
+     */
+    public function testASwitchedOffQuotaCountsNothing() :void
+    {
+        $model = $this->creatingModel() ;
+        $model->expects( $this->never() )->method( 'list' ) ;
+
+        $controller = $this->built( $model ) ;
+
+        new ReflectionClass( MeServicesController::class )->getProperty( 'selfServiceQuota' )->setValue( $controller , 0 ) ;
+
+        $this->assertKeyfileServed( $controller->post( $this->creation() , new Response() ) ) ;
+    }
+
+    // ---------------------------------------------------------------- list and read
+
+    public function testListingAsAnUnknownCallerAnswers401() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'list' ) ;
+
+        $response = $this->built( $model , users : $this->users( null ) )->list( $this->request( 'GET' , '/me/services' ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+    }
+
+    public function testTheListIsScopedToTheCaller() :void
+    {
+        $listed = null ;
+
+        $model = $this->model() ;
+        $model->expects( $this->once() )->method( 'list' )->willReturnCallback( function( array $init ) use ( &$listed ) :array
+        {
+            $listed = $init ;
+            return [ $this->service() ] ;
+        }) ;
+
+        $response = $this->built( $model )->list( $this->request( 'GET' , '/me/services' ) , new Response() ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame
+        (
+            [ FilterParam::KEY => Schema::OWNER , FilterParam::OP => FilterComparator::EQ , FilterParam::VAL => self::CALLER_KEY ] ,
+            $listed[ Arango::FILTER ] ?? null
+        ) ;
+    }
+
+    public function testReadingTheServiceOfSomeoneElseAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( owner : self::OTHER_KEY ) ) ;
+
+        $response = $this->built( $model )->get( $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+    }
+
+    public function testReadingAnUnknownServiceAnswers404() :void
+    {
+        $response = $this->built( $this->model() )->get( $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Service not found' ) ;
+    }
+
+    /**
+     * No id in the route reads as no caller : the same 401 as an unknown one.
+     */
+    public function testReadingWithoutAnIdAnswers401() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'get' ) ;
+
+        $response = $this->built( $model )->get( $this->request( 'GET' , '/me/services' ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+    }
+
+    public function testReadingOwnServiceAnswersIt() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service() ) ;
+
+        $response = $this->built( $model )->get( $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( self::SERVICE_KEY , $this->decoded( $response )[ Output::RESULT ][ Schema::_KEY ] ?? null ) ;
+    }
+
+    // ---------------------------------------------------------------- creation through the constructor
+
+    public function testCreatingAsAnUnknownCallerAnswers401() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->built( $model , users : $this->users( null ) )->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+    }
+
+    public function testCreatingWithoutPoliciesAnswers400() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->built( $model )->post( $this->creation( [] ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::BAD_REQUEST , 'Request must contain a non-empty "policies" array' ) ;
+    }
+
+    public function testCreatingWithoutTheRightToCreateAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $enforcer = $this->createMock( Enforcer::class ) ;
+        $enforcer->expects( $this->once() )->method( 'enforce' )->with( 'n_' . self::CALLER_ID , self::DOMAIN , '/me/services' , 'POST' )->willReturn( false ) ;
+
+        $response = $this->built( $model , [ MeServicesController::ENFORCER => Enforcer::class ] , [ Enforcer::class => $enforcer ] )->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Permission denied for service creation' ) ;
+    }
+
+    public function testCreatingWithAPolicyTheCallerDoesNotHoldAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'list' )->willReturn( [] ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->built
+        (
+            $model ,
+            [
+                MeServicesController::ENFORCER       => Enforcer::class ,
+                MeServicesController::POLICIES_MODEL => $this->policies() ,
+            ] ,
+            [ Enforcer::class => $this->enforcer( [] ) ]
+        )
+        ->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'You do not have permission "things:list" required by policy "fictional-policy"' ) ;
+    }
+
+    /**
+     * The owner, the state and the creator are the server's, whatever the body says ; the policies
+     * are not written on the row but attached as edges, then the keyfile is served.
+     */
+    public function testACreationWritesTheCallerAsOwnerAndAttachesThePolicies() :void
+    {
+        $inserted = null ;
+
+        $model = $this->creatingModel() ;
+        $model->method( 'list'   )->willReturn( [] ) ;
+        $model->method( 'insert' )->willReturnCallback( function( array $init ) use ( &$inserted ) :object
+        {
+            $inserted = $init[ Arango::DOC ] ?? null ;
+            return $this->service() ;
+        }) ;
+
+        $edges = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' ] )->getMock() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->with( self::SERVICE_KEY , self::POLICY_KEY ) ;
+
+        $response = $this->built
+        (
+            $model ,
+            [
+                MeServicesController::ENFORCER             => Enforcer::class ,
+                MeServicesController::POLICIES_MODEL       => $this->policies() ,
+                MeServicesController::SERVICE_HAS_POLICIES => $edges ,
+            ] ,
+            [ Enforcer::class => $this->enforcer( [ [ 'n_' . self::CALLER_ID , self::DOMAIN , '/things' , 'GET' , 'allow' ] ] ) ]
+        )
+        ->post
+        (
+            $this->creation
+            (
+                [ self::POLICY_KEY ] ,
+                [ Schema::OWNER => self::OTHER_KEY , Schema::ACTIVE => false , Service::CREATED_BY => 'forged' ]
+            ) ,
+            new Response()
+        ) ;
+
+        $this->assertKeyfileServed( $response ) ;
+        $this->assertIsArray( $inserted ) ;
+        $this->assertSame( self::CALLER_KEY , $inserted[ Schema::OWNER       ] ?? null ) ;
+        $this->assertTrue( $inserted[ Schema::ACTIVE ] ?? null ) ;
+        $this->assertSame( self::CALLER_ID  , $inserted[ Service::CREATED_BY ] ?? null ) ;
+        $this->assertArrayNotHasKey( Service::POLICIES , $inserted ) ;
+    }
+
+    public function testACreationWhoseQuotaCountThrowsAnswers500() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'list' )->willThrowException( new RuntimeException( 'fictional read failure' ) ) ;
+
+        $response = $this->built( $model )->post( $this->creation() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    // ---------------------------------------------------------------- deletion through the constructor
+
+    public function testDeletingTheServiceOfSomeoneElseAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( owner : self::OTHER_KEY ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $response = $this->built( $model )->delete( $this->request( 'DELETE' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+    }
+
+    public function testDeletingOwnProtectedServiceAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( protected : true ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $response = $this->built( $model )->delete( $this->request( 'DELETE' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected service "fictional-service"' ) ;
+    }
+
+    public function testDeletingOwnServiceRemovesItsZitadelAccountThenItsRow() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $this->service() ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'delete' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->createMock( ZitadelClient::class ) ;
+        $zitadel->expects( $this->once() )->method( 'deleteServiceAccount' )->with( self::USER_ID )->willReturn( true ) ;
+
+        $response = $this->built( $model , [ MeServicesController::ZITADEL_CLIENT => $zitadel ] )->delete( $this->request( 'DELETE' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( self::SERVICE_KEY , $this->decoded( $response )[ Output::RESULT ] ?? null ) ;
+    }
+
+    public function testADeletionWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->built( $this->failingModel() )->delete( $this->request( 'DELETE' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    // ---------------------------------------------------------------- edition through the constructor
+
+    public function testEditingTheServiceOfSomeoneElseAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( owner : self::OTHER_KEY ) ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $response = $this->built( $model )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::NAME => 'renamed' ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+    }
+
+    public function testDeactivatingOwnProtectedServiceAnswers403() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( $this->service( protected : true ) ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $response = $this->built( $model )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::ACTIVE => false ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot deactivate the protected service "fictional-service"' ) ;
+    }
+
+    public function testDeactivatingOwnServiceWritesTheEdit() :void
+    {
+        $written = null ;
+
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $this->service() ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $this->once() )->method( 'update' )->willReturnCallback( function( array $init ) use ( &$written ) :object
+        {
+            $written = $init[ Arango::DOC ] ?? null ;
+            return $this->service() ;
+        }) ;
+
+        $response = $this->built( $model )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::ACTIVE => false ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( [ Schema::ACTIVE => false ] , $written ) ;
+    }
+
+    public function testAnEditWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->built( $this->failingModel() )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::ACTIVE => false ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
+    public function testARotationWhoseLookupThrowsAnswers500() :void
+    {
+        $response = $this->built( $this->failingModel() )->rotateKey( $this->request( 'POST' , '/me/services/' . self::SERVICE_KEY . '/rotate-key' ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * A Zitadel client accepting the three calls of a creation.
+     */
+    private function acceptingZitadel() :ZitadelClient&Stub
+    {
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+
+        $zitadel->method( 'createMachineUser'  )->willReturn( (object) [ Oihana::USER_ID => self::USER_ID ] ) ;
+        $zitadel->method( 'grantUserOnProject' )->willReturn( (object) [] ) ;
+        $zitadel->method( 'createUserKey'      )->willReturn
+        (
+            (object)
+            [
+                Service::KEY_ID  => self::NEW_KEY_ID ,
+                Service::KEYFILE => [ Keyfile::KEY_ID => self::NEW_KEY_ID , Keyfile::KEY => 'fictional-private-key' ] ,
+            ]
+        ) ;
+
+        return $zitadel ;
+    }
 
     private function assertFailure( mixed $response , int $status , string $details ) :void
     {
@@ -107,6 +487,42 @@ final class MeServicesControllerTest extends TestCase
 
         $this->assertIsArray( $body ) ;
         $this->assertSame( $details , $body[ 'details' ] ?? null ) ;
+    }
+
+    /**
+     * A success carrying the new key : its `keyId`, and the private key of its keyfile.
+     */
+    private function assertKeyfileServed( mixed $response ) :void
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+
+        $result = $this->decoded( $response )[ Output::RESULT ] ?? [] ;
+
+        $this->assertSame( self::NEW_KEY_ID , $result[ Service::KEY_ID ] ?? null ) ;
+        $this->assertSame( 'fictional-private-key' , $result[ Service::KEYFILE ][ Keyfile::KEY ] ?? null ) ;
+    }
+
+    /**
+     * A controller built by its constructor : the services model, the caller resolving to `CALLER_KEY`
+     * unless told otherwise, and a Zitadel client accepting a creation.
+     *
+     * @param array<string, mixed> $init    The init entries on top of the defaults.
+     * @param array<string, mixed> $entries The container entries the init names, such as the enforcer.
+     */
+    private function built( Documents $model , array $init = [] , array $entries = [] , ?Documents $users = null ) :MeServicesController
+    {
+        return new MeServicesController
+        (
+            ControllerContainer::create( $entries ) ,
+            $init +
+            [
+                Arango::MODEL                        => $model ,
+                MeServicesController::DOMAIN         => self::DOMAIN ,
+                MeServicesController::USERS_MODEL    => $users ?? $this->users( (object) [ Schema::_KEY => self::CALLER_KEY ] ) ,
+                MeServicesController::ZITADEL_CLIENT => $this->acceptingZitadel() ,
+            ]
+        ) ;
     }
 
     /**
@@ -133,6 +549,45 @@ final class MeServicesControllerTest extends TestCase
     }
 
     /**
+     * The services model of a creation that goes through : the row written, read back and linked.
+     */
+    private function creatingModel() :Documents&MockObject
+    {
+        $model = $this->model() ;
+
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+        $model->method( 'insert' )->willReturn( $this->service() ) ;
+
+        return $model ;
+    }
+
+    /**
+     * A creation request of the caller : its policies, and the given fields.
+     *
+     * @param list<string>         $policies The policies of the body.
+     * @param array<string, mixed> $fields   The other fields of the body.
+     */
+    private function creation( array $policies = [ self::POLICY_KEY ] , array $fields = [] ) :ServerRequestInterface
+    {
+        return $this->request( 'POST' , '/me/services' )->withParsedBody( [ Schema::NAME => 'fictional-service' , Service::POLICIES => $policies ] + $fields ) ;
+    }
+
+    /**
+     * The JSON body of a response, as an array.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function decoded( mixed $response ) :array
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+
+        $body = json_decode( (string) $response->getBody() , true ) ;
+
+        return is_array( $body ) ? $body : [] ;
+    }
+
+    /**
      * The services model, `get()` answering the given document.
      */
     private function documents( ?object $service = null ) :Documents&MockObject
@@ -147,6 +602,66 @@ final class MeServicesControllerTest extends TestCase
         return $model ;
     }
 
+    /**
+     * A Casbin enforcer letting the caller create, and granting it the given permission rows.
+     *
+     * @param list<list<string>> $permissions The rows `[ subject , domain , object , action , effect ]`.
+     */
+    private function enforcer( array $permissions ) :Enforcer&Stub
+    {
+        $enforcer = $this->createStub( Enforcer::class ) ;
+
+        $enforcer->method( 'enforce' )->willReturn( true ) ;
+        $enforcer->method( 'getImplicitPermissionsForUser' )->willReturn( $permissions ) ;
+
+        return $enforcer ;
+    }
+
+    /**
+     * The services model, every lookup throwing.
+     */
+    private function failingModel() :Documents&MockObject
+    {
+        $model = $this->model() ;
+
+        $model->method( 'get' )->willThrowException( new RuntimeException( 'fictional read failure' ) ) ;
+
+        return $model ;
+    }
+
+    /**
+     * The services model of a controller built by its constructor : every call a route makes is doubled.
+     */
+    private function model() :Documents&MockObject
+    {
+        return $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods( [ 'delete' , 'exist' , 'foundRows' , 'get' , 'insert' , 'list' , 'update' ] )
+            ->getMock() ;
+    }
+
+    /**
+     * The `policies` model : one policy granting the listing of the things.
+     */
+    private function policies() :Documents&Stub
+    {
+        $policies = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'get' ] )->getStub() ;
+
+        $policies->method( 'get' )->willReturn
+        (
+            (object)
+            [
+                Schema::NAME        => 'fictional-policy' ,
+                Policy::PERMISSIONS =>
+                [
+                    (object) [ Permission::SUBJECT => 'things:list' , Permission::OBJECT => '/things' , Permission::ACTION => 'GET' ] ,
+                ] ,
+            ]
+        ) ;
+
+        return $policies ;
+    }
+
     private function request( string $method , string $path ) :ServerRequestInterface
     {
         return new ServerRequestFactory()
@@ -155,17 +670,30 @@ final class MeServicesControllerTest extends TestCase
     }
 
     /**
-     * A service document linked to Zitadel, owned by the caller unless told otherwise.
+     * A service document linked to Zitadel, owned by the caller unless told otherwise, not protected unless told so.
      */
-    private function service( string $owner = self::CALLER_KEY ) :object
+    private function service( string $owner = self::CALLER_KEY , bool $protected = false ) :object
     {
         return (object)
         [
-            '_key'       => self::SERVICE_KEY ,
-            'name'       => 'fictional-service' ,
-            'identifier' => '200001' ,
-            'owner'      => $owner ,
-            'protected'  => false ,
+            Schema::_KEY       => self::SERVICE_KEY ,
+            Schema::NAME       => 'fictional-service' ,
+            Schema::IDENTIFIER => self::USER_ID ,
+            Schema::OWNER      => $owner ,
+            Service::PROTECTED => $protected ,
         ] ;
     }
+
+    /**
+     * The `users` model, answering the given user to any read.
+     */
+    private function users( ?object $user ) :Documents&Stub
+    {
+        $users = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'get' ] )->getStub() ;
+
+        $users->method( 'get' )->willReturn( $user ) ;
+
+        return $users ;
+    }
+
 }

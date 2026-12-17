@@ -3,7 +3,11 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\PasswordResetConfirmController;
+use oihana\api\controllers\auth\enums\PasswordResetConfirmOutcome;
+use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\ZitadelClient;
@@ -14,13 +18,22 @@ use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 use ReflectionClass;
+use ReflectionProperty;
+use RuntimeException;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 use stdClass;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
+
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Tests for {@see PasswordResetConfirmController}.
@@ -456,5 +469,123 @@ class PasswordResetConfirmControllerTest extends TestCase
 
         $this->assertSame( 502 , $response->getStatusCode() ) ;
         $this->assertSame( 'zitadel_5xx' , $this->decodeBody( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // The real constructor and the failures of the flow
+    // =========================================================================
+
+    /**
+     * The constructor wires the audit, password-resets and sessions models and the client.
+     */
+    public function testTheConstructorWiresItsDependencies() :void
+    {
+        $audit    = $this->createStub( Documents::class ) ;
+        $resets   = $this->createPasswordResetsMock() ;
+        $sessions = $this->createSessionsMock() ;
+        $zitadel  = $this->createStub( ZitadelClient::class ) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                PasswordResetConfirmController::AUDIT_LOGS_MODEL      => $audit ,
+                PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $resets ,
+                PasswordResetConfirmController::SESSIONS_MODEL        => $sessions ,
+                PasswordResetConfirmController::ZITADEL_CLIENT        => $zitadel ,
+            ] ,
+            new RecordingLogger()
+        ) ;
+
+        $this->assertSame( $audit    , new ReflectionProperty( $controller , 'auditLogsModel'      )->getValue( $controller ) ) ;
+        $this->assertSame( $resets   , new ReflectionProperty( $controller , 'passwordResetsModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $sessions , new ReflectionProperty( $controller , 'sessionsModel'       )->getValue( $controller ) ) ;
+        $this->assertSame( $zitadel  , new ReflectionProperty( $controller , 'zitadelClient'       )->getValue( $controller ) ) ;
+    }
+
+    /**
+     * A client that throws answers 502 with the `error` outcome : the failure is logged and
+     * audited, and nothing is consumed.
+     */
+    public function testAThrowingClientAnswers502AndIsAudited() :void
+    {
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $zitadel->method( 'setPasswordWithVerificationCode' )->willThrowException( new RuntimeException( 'connection reset' ) ) ;
+
+        $resets = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $resets->expects( $this->never() )->method( 'update' ) ;
+
+        $audited = null ;
+        $audit   = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'insert' ])->getMock() ;
+        $audit->expects( $this->once() )->method( 'insert' )->willReturnCallback
+        (
+            function( array $init ) use ( &$audited ) :object
+            {
+                $audited = $init[ Arango::DOC ] ;
+                return (object) $audited ;
+            }
+        ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                PasswordResetConfirmController::AUDIT_LOGS_MODEL      => $audit ,
+                PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $resets ,
+                PasswordResetConfirmController::ZITADEL_CLIENT        => $zitadel ,
+            ] ,
+            $logger
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $response->getStatusCode() ) ;
+        $this->assertSame( PasswordResetConfirmOutcome::ERROR , $this->decodeBody( $response )[ Output::REASON ] ?? null ) ;
+
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Password-reset confirm flow failed: connection reset' , $logger->lines[ 0 ][ 'message' ] ) ;
+
+        $this->assertSame( PasswordResetConfirmOutcome::ERROR  , $audited[ Oihana::OUTCOME     ] ?? null ) ;
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY         , $audited[ Oihana::STATUS_CODE ] ?? null ) ;
+        $this->assertSame( PasswordResetConfirmController::EVENT , $audited[ Oihana::EVENT     ] ?? null ) ;
+    }
+
+    /**
+     * A row that cannot be stamped consumed is logged, and the password change still answers
+     * 204 : Zitadel has already recorded it.
+     */
+    public function testAFailedConsumeIsLoggedAndTheChangeStillSucceeds() :void
+    {
+        $resets = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $resets->method( 'list' )->willReturn([ $this->resetDoc() ]) ;
+        $resets->expects( $this->once() )->method( 'update' )->willThrowException( new RuntimeException( 'write refused' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $resets ,
+                PasswordResetConfirmController::SESSIONS_MODEL        => $this->createSessionsMock( [ $this->sessionDoc() ] , true ) ,
+                PasswordResetConfirmController::ZITADEL_CLIENT        => $this->createZitadelClient( ZitadelOutput::success( HttpStatusCode::OK ) ) ,
+            ] ,
+            $logger
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Failed to mark password_reset reset-1 as consumed: write refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * A controller built through its real constructor, its logger handed over by the
+     * container.
+     *
+     * @param array<string, mixed> $init   The initialization keys.
+     * @param RecordingLogger      $logger The logger.
+     */
+    private function wiredController( array $init , RecordingLogger $logger ) :PasswordResetConfirmController
+    {
+        return new PasswordResetConfirmController( ControllerContainer::create([ LoggerInterface::class => $logger ]) , $init ) ;
     }
 }

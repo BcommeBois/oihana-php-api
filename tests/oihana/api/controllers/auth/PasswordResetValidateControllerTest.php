@@ -5,7 +5,14 @@ namespace tests\oihana\api\controllers\auth;
 use oihana\api\controllers\auth\PasswordResetValidateController;
 use oihana\api\controllers\auth\enums\PasswordResetValidateReason;
 use oihana\arango\models\Documents;
+use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
+use oihana\models\enums\ModelParam;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use ReflectionProperty;
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 use ReflectionException;
 use Psr\Log\AbstractLogger;
 use Stringable;
@@ -467,5 +474,86 @@ class PasswordResetValidateControllerTest extends TestCase
                 $this->lines[] = $level . ' ' . $message ;
             }
         } ;
+    }
+
+    // =========================================================================
+    // The real constructor and the remaining branches
+    // =========================================================================
+
+    /**
+     * The constructor wires the password-resets model and the users model.
+     */
+    public function testTheConstructorWiresItsModels() :void
+    {
+        $resets = $this->createPasswordResetsMock() ;
+        $users  = $this->createUsersMock() ;
+
+        $controller = $this->wiredController
+        ([
+            ModelParam::MODEL                                       => $resets ,
+            PasswordResetValidateController::PASSWORD_RESETS_MODEL  => $resets ,
+            PasswordResetValidateController::USERS_MODEL            => $users ,
+        ]) ;
+
+        $this->assertSame( $resets , new ReflectionProperty( $controller , 'passwordResetsModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $users  , new ReflectionProperty( $controller , 'usersModel'          )->getValue( $controller ) ) ;
+    }
+
+    /**
+     * Without a response there is nothing to answer with.
+     */
+    public function testWithoutAResponseNothingIsAnswered() :void
+    {
+        $this->assertNull( $this->wiredController( [] )->get( $this->createRequest( 'xyz' ) , null ) ) ;
+    }
+
+    /**
+     * A status the contract does not know is answered as an invalid status, never echoed.
+     *
+     * @throws ReflectionException
+     */
+    public function testAnUnknownStatusIsAnInvalidStatus() :void
+    {
+        $controller = $this->createController
+        (
+            passwordResetsModel : $this->createPasswordResetsMock([ $this->resetDoc( status: 'archived' ) ]) ,
+            usersModel          : $this->createUsersMock()
+        ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::GONE , $result->getStatusCode() ) ;
+        $this->assertSame( PasswordResetValidateReason::INVALID_STATUS , $this->decode( $result )[ Output::REASON ] ?? null ) ;
+    }
+
+    /**
+     * A read that fails answers 500 with the `error` reason, and is logged.
+     */
+    public function testAFailingReadAnswers500() :void
+    {
+        $resets = $this->createStub( Documents::class ) ;
+        $resets->method( 'list' )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController( [ PasswordResetValidateController::PASSWORD_RESETS_MODEL => $resets ] , $logger ) ;
+
+        $result = $controller->get( $this->createRequest( 'xyz' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
+        $this->assertSame( PasswordResetValidateReason::ERROR , $this->decode( $result )[ Output::REASON ] ?? null ) ;
+        $this->assertSame( 'Password-reset validate flow failed: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * A controller built through its real constructor.
+     *
+     * @param array<string, mixed>  $init   The initialization keys.
+     * @param RecordingLogger|null $logger The logger the container hands over, if any.
+     */
+    private function wiredController( array $init , ?RecordingLogger $logger = null ) :PasswordResetValidateController
+    {
+        $entries = $logger !== null ? [ LoggerInterface::class => $logger ] : [] ;
+
+        return new PasswordResetValidateController( ControllerContainer::create( $entries ) , $init ) ;
     }
 }

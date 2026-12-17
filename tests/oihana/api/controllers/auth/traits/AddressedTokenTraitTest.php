@@ -162,6 +162,17 @@ final class AddressedTokenTraitTest extends TestCase
         $this->assertFalse( $harness->expired( (object) [ 'endTime' => 'not a date' ] ) ) ;
     }
 
+    /**
+     * A deadline that is neither a scalar nor a stringable object cannot be read : the token
+     * has not run out, rather than refusing a good link over a malformed row.
+     */
+    public function testADeadlineThatIsNotAStringIsNotRunOut() :void
+    {
+        $harness = $this->harness() ;
+
+        $this->assertFalse( $harness->expired( (object) [ Schema::END_TIME => [ '2020-01-01T00:00:00Z' ] ] ) ) ;
+    }
+
     // ----------------------------------------------------------------- helpers
 
     /**

@@ -19,7 +19,13 @@ use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
+use ReflectionMethod;
+use RuntimeException;
+
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+
+use tests\oihana\api\middlewares\RecordingLogger;
 
 use stdClass;
 
@@ -681,5 +687,77 @@ class SessionsRevokerTraitTest extends TestCase
         ]) ;
 
         $this->assertTrue( $fixture->revokeOneSession( 's-1' , null , 'zid-1' ) ) ;
+    }
+
+    // =========================================================================
+    // Failures and skipped rows
+    // =========================================================================
+
+    /**
+     * A row without an Arango key cannot be written : it is skipped and not counted.
+     */
+    public function testRevokeActiveSessionsSkipsRowsWithoutKey() :void
+    {
+        $orphan = new stdClass() ;
+
+        $sessions = $this->createSessionsMock() ;
+        $sessions->expects( $this->once() )->method( 'list'   )->willReturn([ $orphan , $this->buildSessionRow( 's-1' ) ]) ;
+        $sessions->expects( $this->once() )->method( 'update' ) ;
+
+        $fixture = $this->createFixture( $sessions ) ;
+
+        $this->assertSame( 1 , $fixture->revokeActiveSessions( 'u-1' ) ) ;
+    }
+
+    /**
+     * A refused read is logged and answered `0` : the caller is never interrupted.
+     */
+    public function testRevokeActiveSessionsLogsAndAnswersZeroWhenTheReadFails() :void
+    {
+        $sessions = $this->createSessionsMock() ;
+        $sessions->expects( $this->once()  )->method( 'list'   )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+        $sessions->expects( $this->never() )->method( 'update' ) ;
+
+        $logger          = new RecordingLogger() ;
+        $fixture         = $this->createFixture( $sessions ) ;
+        $fixture->logger = $logger ;
+
+        $this->assertSame( 0 , $fixture->revokeActiveSessions( 'u-1' ) ) ;
+
+        $this->assertCount( 1 , $logger->lines ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Failed to revoke active sessions for user u-1: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * A refused write of one session is logged and answered `false`.
+     */
+    public function testRevokeOneSessionLogsAndAnswersFalseWhenTheWriteFails() :void
+    {
+        $sessions = $this->createSessionsMock() ;
+        $sessions->expects( $this->once() )->method( 'update' )->willThrowException( new RuntimeException( 'write refused' ) ) ;
+
+        $logger          = new RecordingLogger() ;
+        $fixture         = $this->createFixture( $sessions ) ;
+        $fixture->logger = $logger ;
+
+        $this->assertFalse( $fixture->revokeOneSession( 's-1' ) ) ;
+
+        $this->assertCount( 1 , $logger->lines ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Failed to revoke session s-1: write refused' , $logger->lines[ 0 ][ 'message' ] ) ;
+    }
+
+    /**
+     * The write guards itself against a missing model, although both callers check it first :
+     * no public path reaches this guard, so it is called directly.
+     */
+    public function testWriteRevocationWithoutSessionsModelWritesNothing() :void
+    {
+        $fixture = $this->createFixture() ;
+
+        new ReflectionMethod( $fixture , 'writeRevocation' )->invoke( $fixture , 's-1' , '2026-01-01T00:00:00Z' , null ) ;
+
+        $this->assertNull( $fixture->logger ) ;
     }
 }

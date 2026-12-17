@@ -6,10 +6,22 @@ use oihana\api\controllers\auth\RolesController;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
+use oihana\enums\Output;
 
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\arango\models\Edges;
+use oihana\auth\enums\RoleLevel;
+use oihana\controllers\enums\Skin;
+use oihana\exceptions\http\Error409;
 use oihana\files\enums\FileMimeType;
+use oihana\models\enums\ModelParam;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\Role;
+use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\constants\Oihana;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -17,8 +29,11 @@ use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 use ReflectionClass;
+use RuntimeException;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
@@ -26,6 +41,9 @@ use Slim\Psr7\Response;
 use Somnambulist\Components\Validation\Factory as Validator;
 
 use stdClass;
+
+use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
  * Tests for the RolesController protection and level enforcement logic.
@@ -469,5 +487,438 @@ class RolesControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::NOT_ACCEPTABLE , $response->getStatusCode() ) ;
         $this->assertIsArray( $body ) ;
         $this->assertSame( 'This route answers in JSON only' , $body[ 'details' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // Constructor
+    // =========================================================================
+
+    /**
+     * Every dependency is read from the container by the id its init key names,
+     * and the default role and the top level come from the init.
+     */
+    public function testTheConstructorWiresTheDependenciesFromTheInit() :void
+    {
+        $model              = $this->rolesModel() ;
+        $usersModel         = $this->usersModelOfLevel( 100 ) ;
+        $roleHasPermissions = $this->roleHasPermissions() ;
+
+        $controller = new RolesController
+        (
+            ControllerContainer::create
+            ([
+                'roles'       => $model ,
+                'users'       => $usersModel ,
+                'permissions' => $roleHasPermissions ,
+            ]) ,
+            [
+                ModelParam::MODEL                    => 'roles' ,
+                RolesController::USERS_MODEL          => 'users' ,
+                RolesController::ROLE_HAS_PERMISSIONS => 'permissions' ,
+                RolesController::DEFAULT_ROLE         => 'member' ,
+                RolesController::MAX_LEVEL            => '500' ,
+            ]
+        ) ;
+
+        $properties = new ReflectionClass( $controller ) ;
+
+        $this->assertSame( $model              , $controller->model ) ;
+        $this->assertSame( $usersModel         , $properties->getProperty( 'usersModel'         )->getValue( $controller ) ) ;
+        $this->assertSame( $roleHasPermissions , $properties->getProperty( 'roleHasPermissions' )->getValue( $controller ) ) ;
+        $this->assertSame( 'member'            , $properties->getProperty( 'defaultRole'        )->getValue( $controller ) ) ;
+        $this->assertSame( 500                 , $properties->getProperty( 'maxLevel'           )->getValue( $controller ) ) ;
+    }
+
+    public function testTheConstructorFallsBackOnTheGuestRoleAndTheDefaultTopLevel() :void
+    {
+        $controller = new RolesController( ControllerContainer::create() , [ ModelParam::MODEL => $this->rolesModel() ] ) ;
+        $properties = new ReflectionClass( $controller ) ;
+
+        $this->assertSame( 'guest'                 , $properties->getProperty( 'defaultRole' )->getValue( $controller ) ) ;
+        $this->assertSame( RoleLevel::MAX_DEFAULT  , $properties->getProperty( 'maxLevel'    )->getValue( $controller ) ) ;
+        $this->assertNull( $properties->getProperty( 'roleHasPermissions' )->getValue( $controller ) ) ;
+    }
+
+    // =========================================================================
+    // DELETE : the other paths
+    // =========================================================================
+
+    /**
+     * Without route id, no role is checked : the generic deletion answers that
+     * nothing was named.
+     */
+    public function testDeleteWithoutIdIsLeftToTheGenericDeletion() :void
+    {
+        $response = $this->constructController( $this->rolesModel() )->delete( $this->createAuthRequest( 'DELETE' , '/roles' ) , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::BAD_REQUEST , 'No document ID provided.' ) ;
+    }
+
+    /**
+     * An unknown role among several is skipped, and the protected one after it is
+     * still refused.
+     */
+    public function testDeleteSkipsAnUnknownRoleAndChecksTheNextOne() :void
+    {
+        $model = $this->rolesModel( fn( array $init ) :?stdClass => ( $init[ Arango::VALUE ] ?? null ) === '2' ? $this->createRole( '2' , 'owner' , level: 10 , protected: true ) : null ) ;
+
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $response = $this->constructController( $model )->delete( $this->createAuthRequest( 'DELETE' , '/roles' ) , new Response() , [ Arango::ID => [ '1' , '2' ] ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected role "owner"' ) ;
+    }
+
+    /**
+     * 🚨 A caller whose level cannot be read deletes nothing.
+     */
+    public function testDeleteAnswers500WhenTheLevelOfTheCallerCannotBeRead() :void
+    {
+        $model = $this->rolesModel() ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $response = $this->constructController( $model , $this->failingUsersModel() )->delete( $this->createAuthRequest( 'DELETE' , '/roles/3' ) , new Response() , [ Arango::ID => '3' ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    // =========================================================================
+    // PATCH : the protected role and the CLI-only flags
+    // =========================================================================
+
+    public function testPatchTheLevelOfAProtectedRoleReturnsForbidden() :void
+    {
+        $model = $this->rolesModel( fn() :stdClass => $this->createRole( '2' , 'owner' , level: 10 , protected: true ) ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $request  = $this->createAuthRequest( 'PATCH' , '/roles/2' , [ Oihana::LEVEL => 20 ] ) ;
+        $response = $this->constructController( $model )->patch( $request , new Response() , [ Arango::ID => '2' ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot change the level of the protected role "owner"' ) ;
+    }
+
+    public function testPatchTheDefaultFlagOfAProtectedRoleReturnsForbidden() :void
+    {
+        $model = $this->rolesModel( fn() :stdClass => $this->createRole( '2' , 'owner' , level: 10 , protected: true ) ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $request  = $this->createAuthRequest( 'PATCH' , '/roles/2' , [ Oihana::DEFAULT => true ] ) ;
+        $response = $this->constructController( $model )->patch( $request , new Response() , [ Arango::ID => '2' ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot change the default flag of the protected role "owner"' ) ;
+    }
+
+    /**
+     * 🚨 The three CLI-only flags are dropped from the body before the write : a
+     * sneaky `system: true` never escalates a regular role.
+     */
+    public function testPatchDropsTheCliOnlyFlagsBeforeTheWrite() :void
+    {
+        $written = null ;
+
+        $model = $this->rolesModel( fn() :stdClass => $this->createRole( '3' , 'editor' , level: 50 ) ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+
+        $model->expects( $this->once() )->method( 'update' )->willReturnCallback
+        (
+            function( array $init ) use ( &$written ) :stdClass
+            {
+                $written = (array) ( $init[ Arango::DOC ] ?? [] ) ;
+                return $this->createRole( '3' , 'editor' , level: 50 ) ;
+            }
+        ) ;
+
+        $body =
+        [
+            'color'           => '#FF0000' ,
+            Oihana::SYSTEM    => true ,
+            Oihana::PROTECTED => true ,
+            Oihana::DEFAULT   => true ,
+        ] ;
+
+        $response = $this->constructController( $model )->patch( $this->createAuthRequest( 'PATCH' , '/roles/3' , $body ) , new Response() , [ Arango::ID => '3' ] ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertIsArray( $written ) ;
+        $this->assertArrayNotHasKey( Oihana::SYSTEM    , $written ) ;
+        $this->assertArrayNotHasKey( Oihana::PROTECTED , $written ) ;
+        $this->assertArrayNotHasKey( Oihana::DEFAULT   , $written ) ;
+    }
+
+    public function testPatchAnswers500WhenTheRoleCannotBeRead() :void
+    {
+        $model = $this->rolesModel( fn() => throw new RuntimeException( 'the base is down' ) ) ;
+
+        $response = $this->constructController( $model )->patch( $this->createAuthRequest( 'PATCH' , '/roles/3' , [ 'color' => '#FF0000' ] ) , new Response() , [ Arango::ID => '3' ] ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    // =========================================================================
+    // POST : the identifier and the default permissions
+    // =========================================================================
+
+    /**
+     * The new role gets its prefixed identifier, and every permission of the
+     * default role that carries a `_key` is copied to it — one already linked is
+     * not an error.
+     */
+    public function testPostPinsTheIdentifierAndCopiesTheDefaultPermissions() :void
+    {
+        $model = $this->creationModel
+        ([
+            (object) [ Schema::_KEY => 'p1' ] ,
+            (object) [ Schema::NAME => 'without-key' ] ,
+            (object) [ Schema::_KEY => 'p2' ] ,
+        ]) ;
+
+        $model->expects( $this->once() )
+              ->method( 'update' )
+              ->with([ Arango::KEY => Schema::_KEY , Arango::VALUE => '10' , Arango::DOC => [ Schema::IDENTIFIER => RolesController::IDENTIFIER_PREFIX . '10' ] ]) ;
+
+        $linked = [] ;
+
+        $roleHasPermissions = $this->roleHasPermissions() ;
+
+        $roleHasPermissions->expects( $this->exactly( 2 ) )->method( 'insertEdge' )->willReturnCallback
+        (
+            function( string $from , string $to ) use ( &$linked ) :?object
+            {
+                $linked[] = [ $from , $to ] ;
+
+                if( $to === 'p2' )
+                {
+                    throw new Error409() ;
+                }
+
+                return (object) [] ;
+            }
+        ) ;
+
+        $logger   = new RecordingLogger() ;
+        $response = $this->constructController( $model , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( [ [ '10' , 'p1' ] , [ '10' , 'p2' ] ] , $linked ) ;
+        $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Copied 3 permissions from "guest" to new role "10"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    /**
+     * A pin that fails is logged, and the default permissions are still copied.
+     */
+    public function testPostLogsAPinThatFailsAndStillCopiesThePermissions() :void
+    {
+        $model = $this->creationModel([ (object) [ Schema::_KEY => 'p1' ] ]) ;
+        $model->method( 'update' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+
+        $roleHasPermissions = $this->roleHasPermissions() ;
+        $roleHasPermissions->expects( $this->once() )->method( 'insertEdge' )->with( '10' , 'p1' ) ;
+
+        $logger   = new RecordingLogger() ;
+        $response = $this->constructController( $model , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Failed to pin identifier on role "10": the base is down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    /**
+     * A default role without permissions copies nothing, and says so.
+     */
+    public function testPostWithADefaultRoleWithoutPermissionsCopiesNothing() :void
+    {
+        $roleHasPermissions = $this->roleHasPermissions() ;
+        $roleHasPermissions->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $logger   = new RecordingLogger() ;
+        $response = $this->constructController( $this->creationModel( [] ) , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( 'No permissions to copy from default role "guest"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    /**
+     * Without the edges model, the default role is not even read.
+     */
+    public function testPostWithoutEdgesModelCopiesNothing() :void
+    {
+        $reads = [] ;
+
+        $model = $this->creationModel( [] , $reads ) ;
+
+        $response = $this->constructController( $model )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertNotContains( 'guest' , $reads ) ;
+    }
+
+    /**
+     * 🚨 A caller whose level cannot be read creates nothing.
+     */
+    public function testPostAnswers500WhenTheLevelOfTheCallerCannotBeRead() :void
+    {
+        $model = $this->rolesModel() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->constructController( $model , $this->failingUsersModel() )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+    }
+
+    /**
+     * A uniqueness check that cannot read is logged and lets the creation go on :
+     * the unique index on `name` is left to refuse a duplicate.
+     */
+    public function testPostGoesOnWhenTheUniquenessCheckCannotRead() :void
+    {
+        $model = $this->rolesModel
+        (
+            fn( array $init ) :?object => match( true )
+            {
+                ( $init[ Arango::KEY ] ?? null ) === Schema::NAME => throw new RuntimeException( 'the base is down' ) ,
+                default                                           => $this->createRole( '10' , 'viewer' , level: 10 ) ,
+            } ,
+            inserted : $this->createRole( '10' , 'viewer' , level: 10 )
+        ) ;
+
+        $logger   = new RecordingLogger() ;
+        $response = $this->constructController( $model , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertSame( 'Uniqueness check failed for role name "viewer": the base is down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the paths above
+    // =========================================================================
+
+    /**
+     * Asserts a failure response with its status and details.
+     */
+    private function assertFailure( ?ResponseInterface $response , int $code , string $details ) :void
+    {
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( $code , $response->getStatusCode() ) ;
+        $this->assertSame( $details , json_decode( (string) $response->getBody() , true )[ Output::DETAILS ] ?? null ) ;
+    }
+
+    /**
+     * Builds the controller through its constructor, the dependencies given as instances.
+     *
+     * @param Documents          $model              The roles model.
+     * @param Documents|null     $usersModel         The users model ; a caller of the top level by default.
+     * @param Edges|null         $roleHasPermissions The role → permissions edges.
+     * @param LoggerInterface|null $logger           The logger.
+     */
+    private function constructController
+    (
+        Documents        $model                      ,
+        ?Documents       $usersModel         = null  ,
+        ?Edges           $roleHasPermissions = null  ,
+        ?LoggerInterface $logger             = null
+    )
+    :RolesController
+    {
+        return new RolesController
+        (
+            ControllerContainer::create( $logger ? [ LoggerInterface::class => $logger ] : [] ) ,
+            [
+                ModelParam::MODEL                     => $model ,
+                RolesController::USERS_MODEL          => $usersModel ?? $this->usersModelOfLevel( RoleLevel::MAX_DEFAULT ) ,
+                RolesController::ROLE_HAS_PERMISSIONS => $roleHasPermissions ,
+            ]
+        ) ;
+    }
+
+    /**
+     * A roles model for a creation : the name `viewer` is free, the new role `10`
+     * reads back, and the default role `guest` holds the given permissions.
+     *
+     * @param array<int, object> $permissions The permissions of the default role.
+     * @param array<int, mixed>  $reads       Filled with the value of every read.
+     */
+    private function creationModel( array $permissions , ?array &$reads = null ) :Documents
+    {
+        $reads = [] ;
+
+        return $this->rolesModel
+        (
+            function( array $init ) use ( $permissions , &$reads ) :?object
+            {
+                $value   = $init[ Arango::VALUE ] ?? null ;
+                $reads[] = $value ;
+
+                return match( true )
+                {
+                    $value === 'guest' && ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL => (object) [ Schema::NAME => 'guest' , Role::PERMISSIONS => $permissions ] ,
+                    $value === '10'                                                         => $this->createRole( '10' , 'viewer' , level: 10 ) ,
+                    default                                                                 => null ,
+                } ;
+            } ,
+            inserted : $this->createRole( '10' , 'viewer' , level: 10 )
+        ) ;
+    }
+
+    /**
+     * The creation request of the role `viewer`, its name sent untrimmed.
+     */
+    private function creationRequest() :ServerRequestInterface
+    {
+        return $this->createAuthRequest( 'POST' , '/roles' , [ Schema::NAME => ' Viewer ' , Oihana::LEVEL => 10 ] ) ;
+    }
+
+    /**
+     * A users model whose reads fail.
+     */
+    private function failingUsersModel() :Documents
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+        $model->method( 'get' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+
+        return $model ;
+    }
+
+    /**
+     * A role → permissions edges double.
+     */
+    private function roleHasPermissions() :Edges
+    {
+        return $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+    }
+
+    /**
+     * A roles model double, its reads answered by the given callback when any.
+     *
+     * @param callable|null $get      What a read answers.
+     * @param object|null   $inserted What an insertion answers.
+     */
+    private function rolesModel( ?callable $get = null , ?object $inserted = null ) :Documents
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'exist' , 'delete' , 'update' , 'insert' ])->getMock() ;
+
+        if( $get !== null )
+        {
+            $model->method( 'get' )->willReturnCallback( $get ) ;
+        }
+
+        if( $inserted !== null )
+        {
+            $model->method( 'insert' )->willReturn( $inserted ) ;
+        }
+
+        return $model ;
+    }
+
+    /**
+     * A users model answering a caller of the given level.
+     */
+    private function usersModelOfLevel( int $level ) :Documents
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+        $model->method( 'get' )->willReturn( (object) [ User::ROLES => [ (object) [ Role::LEVEL => $level ] ] ] ) ;
+
+        return $model ;
     }
 }

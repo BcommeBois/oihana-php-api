@@ -13,6 +13,11 @@ use oihana\api\controllers\auth\InvitationAcceptPasswordController;
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\PasswordResetConfirmController;
 use oihana\api\controllers\auth\traits\ZitadelPasswordOutcomeTrait;
+use oihana\enums\http\HttpStatusCode;
+use oihana\zitadel\enums\ZitadelError;
+use oihana\zitadel\enums\ZitadelOutcome;
+use oihana\zitadel\enums\ZitadelOutput;
+use oihana\zitadel\traits\ZitadelOutcomeTrait;
 
 /**
  * The translation of a Zitadel answer is written once, and no surface takes it back.
@@ -130,5 +135,103 @@ final class ZitadelPasswordOutcomeTraitTest extends TestCase
             new ReflectionClass( MePasswordController::class )->getMethod( 'zitadelRefusalOutcome' )->getFileName() ,
             '/me must keep the default : a refusal from Zitadel is not something its caller can fix.'
         ) ;
+    }
+
+    /**
+     * A surface that keeps both hooks at their default reads a bare 400 as a policy
+     * violation, forwarding Zitadel's own message verbatim.
+     */
+    public function testWithoutItsOwnHookABadRequestIsAPolicyViolation() :void
+    {
+        $outcome = $this->defaultSurface()->map
+        (
+            ZitadelOutput::failure
+            (
+                ZitadelError::HTTP_ERROR ,
+                HttpStatusCode::BAD_REQUEST ,
+                (object) [ ZitadelOutcome::MESSAGE => 'Password is too short' ] ,
+                '{"message":"Password is too short"}'
+            )
+        ) ;
+
+        $this->assertSame
+        (
+            ZitadelOutcome::create( HttpStatusCode::BAD_REQUEST , 'policy' , 'Password is too short' ) ,
+            $outcome
+        ) ;
+    }
+
+    /**
+     * Without any message in the body, the policy violation carries the generic one.
+     */
+    public function testABadRequestWithoutAMessageCarriesTheGenericOne() :void
+    {
+        $outcome = $this->defaultSurface()->map
+        (
+            ZitadelOutput::failure( ZitadelError::HTTP_ERROR , HttpStatusCode::BAD_REQUEST )
+        ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $outcome[ ZitadelOutcome::CODE ] ) ;
+        $this->assertSame( 'policy' , $outcome[ ZitadelOutcome::OUTCOME ] ) ;
+        $this->assertSame( 'Password rejected by identity provider.' , $outcome[ ZitadelOutcome::MESSAGE ] ) ;
+    }
+
+    /**
+     * Without its own hook, a 401/403 stays the 502 of the service account.
+     */
+    public function testWithoutItsOwnHookARefusalStaysAGatewayError() :void
+    {
+        $outcome = $this->defaultSurface()->map
+        (
+            ZitadelOutput::failure( ZitadelError::HTTP_ERROR , HttpStatusCode::FORBIDDEN , null , '{"message":"denied"}' )
+        ) ;
+
+        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $outcome[ ZitadelOutcome::CODE ] ) ;
+        $this->assertSame( 'unauthenticated' , $outcome[ ZitadelOutcome::OUTCOME ] ) ;
+    }
+
+    // ----------------------------------------------------------------- helpers
+
+    /**
+     * A surface composing the trait and keeping the default of both hooks, its vocabulary
+     * being the names of the branches.
+     */
+    private function defaultSurface() :object
+    {
+        return new class
+        {
+            use ZitadelOutcomeTrait ,
+                ZitadelPasswordOutcomeTrait ;
+
+            /**
+             * Translates an answer of the client.
+             *
+             * @param array<array-key, mixed> $result The answer of the client.
+             *
+             * @return array{ code: int , message: ?string , outcome: string }
+             */
+            public function map( array $result ) :array
+            {
+                return $this->mapZitadelOutcome( $result ) ;
+            }
+
+            /**
+             * The six shared codes, named after their branch.
+             *
+             * @return array<string, string>
+             */
+            protected function zitadelOutcomes() :array
+            {
+                return
+                [
+                    'success'         => 'success' ,
+                    'unreachable'     => 'unreachable' ,
+                    'serverError'     => 'serverError' ,
+                    'unauthenticated' => 'unauthenticated' ,
+                    'passwordPolicy'  => 'policy' ,
+                    'other'           => 'other' ,
+                ] ;
+            }
+        } ;
     }
 }
