@@ -2,6 +2,7 @@
 
 namespace oihana\api\controllers\auth\traits;
 
+use oihana\exceptions\ValidationException;
 use ReflectionException;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -66,15 +67,10 @@ trait CurrentUserTrait
      * `feedback_trait_model_override_pattern`.
      *
      * @param Request|null $request The current PSR-7 request containing JWT attributes.
-     * @param ?GetModel    $model   Optional users model override. Falls back to `$this->usersModel` when null.
+     * @param ?GetModel $model Optional users model override. Falls back to `$this->usersModel` when null.
      *
      * @return int The maximum role level, or 0 if the user has no roles.
      *
-     * @throws ArangoException
-     * @throws BindException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     * @throws ReflectionException
      */
     protected function getCurrentUserMaxLevel( ?Request $request , ?GetModel $model = null ) :int
     {
@@ -116,7 +112,11 @@ trait CurrentUserTrait
     /**
      * Resolves the ArangoDB user _key from the Zitadel identifier (JWT sub claim).
      *
-     * @param string $identifier The Zitadel user ID (sub claim).
+     * A missing identifier — a request with no authenticated caller — resolves to
+     * no user, so `resolveUserKey( $this->getCurrentUserId( $request ) )` answers
+     * null instead of failing on the type.
+     *
+     * @param string|null $identifier The Zitadel user ID (sub claim), or null.
      *
      * @return string|null The ArangoDB user _key or null.
      *
@@ -125,10 +125,11 @@ trait CurrentUserTrait
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
-    protected function resolveUserKey( string $identifier ) :?string
+    protected function resolveUserKey( ?string $identifier ) :?string
     {
-        if( !$this->usersModel )
+        if( $identifier === null || $identifier === '' || !$this->usersModel )
         {
             return null ;
         }

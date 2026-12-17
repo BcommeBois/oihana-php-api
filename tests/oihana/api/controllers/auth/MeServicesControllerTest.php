@@ -213,16 +213,58 @@ final class MeServicesControllerTest extends TestCase
     }
 
     /**
-     * No id in the route reads as no caller : the same 401 as an unknown one.
+     * No id in the route is a malformed request : 400, before any read of the services.
      */
-    public function testReadingWithoutAnIdAnswers401() :void
+    public function testReadingWithoutAnIdAnswers400() :void
     {
         $model = $this->model() ;
         $model->expects( $this->never() )->method( 'get' ) ;
 
         $response = $this->built( $model )->get( $this->request( 'GET' , '/me/services' ) , new Response() ) ;
 
-        $this->assertFailure( $response , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+        $this->assertFailure( $response , HttpStatusCode::BAD_REQUEST , 'Missing service id' ) ;
+    }
+
+    /**
+     * A request without an authenticated caller is answered 401 by the list, the creation
+     * and the reading, instead of failing on the type of the missing identifier.
+     */
+    public function testEveryRouteWithoutACallerAnswers401() :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'get' ) ;
+
+        $controller = $this->built( $model ) ;
+        $anonymous  = fn( ServerRequestInterface $request ) :ServerRequestInterface => $request->withoutAttribute( RequestAttribute::USER_ID ) ;
+
+        $this->assertFailure( $controller->list( $anonymous( $this->request( 'GET' , '/me/services' ) ) , new Response() ) , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+        $this->assertFailure( $controller->post( $anonymous( $this->creation() ) , new Response() ) , HttpStatusCode::UNAUTHORIZED , 'User not found' ) ;
+        $this->assertFailure
+        (
+            $controller->get( $anonymous( $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ,
+            HttpStatusCode::UNAUTHORIZED ,
+            'User not found'
+        ) ;
+    }
+
+    /**
+     * A refusal of the ownership check is written on the response the route received : its
+     * headers are kept.
+     */
+    public function testARefusalKeepsTheHeadersOfTheReceivedResponse() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturn( null ) ;
+
+        $response = $this->built( $model )->get
+        (
+            $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) ,
+            new Response()->withHeader( 'X-Request-Id' , 'fictional-request' ) ,
+            [ Arango::ID => self::SERVICE_KEY ]
+        ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Service not found' ) ;
+        $this->assertSame( 'fictional-request' , $response->getHeaderLine( 'X-Request-Id' ) ) ;
     }
 
     public function testReadingOwnServiceAnswersIt() :void

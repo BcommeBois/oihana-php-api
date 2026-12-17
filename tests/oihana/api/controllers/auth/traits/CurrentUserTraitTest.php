@@ -163,6 +163,20 @@ final class CurrentUserTraitTest extends TestCase
         $this->assertSame( self::CALLER_KEY , new CurrentUserFixture()->withUsersModel( $model )->resolveUserKey( self::CALLER_ID ) ) ;
     }
 
+    /**
+     * A missing or empty identifier resolves to nothing, without reading the users.
+     */
+    public function testAMissingIdentifierResolvesToNothingWithoutAnyRead() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getMock() ;
+        $model->expects( $this->never() )->method( 'get' ) ;
+
+        $fixture = new CurrentUserFixture()->withUsersModel( $model ) ;
+
+        $this->assertNull( $fixture->resolveUserKey( null ) ) ;
+        $this->assertNull( $fixture->resolveUserKey( ''   ) ) ;
+    }
+
     public function testAnUnknownUserOrANonStringKeyResolvesToNothing() :void
     {
         $this->assertNull( new CurrentUserFixture()->withUsersModel( $this->usersModel( null ) )->resolveUserKey( self::CALLER_ID ) ) ;

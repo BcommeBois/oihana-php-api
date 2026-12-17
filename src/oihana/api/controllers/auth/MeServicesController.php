@@ -20,6 +20,7 @@ use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 
+use oihana\exceptions\ValidationException;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
 use function oihana\core\strings\key;
@@ -121,6 +122,7 @@ class MeServicesController extends DocumentsController
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     public function list
     (
@@ -158,6 +160,7 @@ class MeServicesController extends DocumentsController
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     public function get
     (
@@ -168,7 +171,7 @@ class MeServicesController extends DocumentsController
     )
     :mixed
     {
-        $error = $this->checkOwnership( $request , $args ) ;
+        $error = $this->checkOwnership( $request , $response , $args ) ;
 
         if( $error !== null )
         {
@@ -348,7 +351,7 @@ class MeServicesController extends DocumentsController
     {
         try
         {
-            $error = $this->checkOwnership( $request , $args ) ;
+            $error = $this->checkOwnership( $request , $response , $args ) ;
 
             if( $error !== null )
             {
@@ -433,7 +436,7 @@ class MeServicesController extends DocumentsController
     {
         try
         {
-            $error = $this->checkOwnership( $request , $args ) ;
+            $error = $this->checkOwnership( $request , $response , $args ) ;
 
             if( $error !== null )
             {
@@ -497,7 +500,7 @@ class MeServicesController extends DocumentsController
     {
         try
         {
-            $error = $this->checkOwnership( $request , $args ) ;
+            $error = $this->checkOwnership( $request , $response , $args ) ;
 
             if( $error !== null )
             {
@@ -574,37 +577,49 @@ class MeServicesController extends DocumentsController
     /**
      * Checks that the service belongs to the current user.
      *
-     * @param Request|null $request The PSR-7 request.
-     * @param array $args Route arguments (expects 'id' key).
+     * Every refusal is written on the response the route received : 401 without a
+     * known caller, 400 without a service id, 404 for an unknown service, 403 for
+     * the service of someone else.
      *
-     * @return Response|null A 403 response if not owned, null if OK.
+     * @param Request|null $request The PSR-7 request.
+     * @param Response|null $response The PSR-7 response the route received.
+     * @param array $args Route arguments (expects the `id` key).
+     *
+     * @return Response|null The refusal, or null when the caller owns the service.
      *
      * @throws ArangoException
      * @throws BindException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
-    private function checkOwnership( ?Request $request , array $args ) :?Response
+    private function checkOwnership( ?Request $request , ?Response $response , array $args ) :?Response
     {
         $userKey = $this->resolveUserKey( $this->getCurrentUserId( $request ) ) ;
-        $id      = $args[ Arango::ID ] ?? null ;
 
-        if( !$userKey || !$id )
+        if( !$userKey )
         {
-            return $this->fail( request: $request , response: new \Slim\Psr7\Response() , code: HttpStatusCode::UNAUTHORIZED , details: 'User not found' ) ;
+            return $this->fail( request: $request , response: $response , code: HttpStatusCode::UNAUTHORIZED , details: 'User not found' ) ;
+        }
+
+        $id = $args[ Arango::ID ] ?? null ;
+
+        if( !$id )
+        {
+            return $this->fail( request: $request , response: $response , code: HttpStatusCode::BAD_REQUEST , details: 'Missing service id' ) ;
         }
 
         $service = $this->model->get([ Arango::VALUE => $id ]) ;
 
         if( !$service )
         {
-            return $this->fail( request: $request , response: new \Slim\Psr7\Response() , code: HttpStatusCode::NOT_FOUND , details: 'Service not found' ) ;
+            return $this->fail( request: $request , response: $response , code: HttpStatusCode::NOT_FOUND , details: 'Service not found' ) ;
         }
 
         if( ( $service->owner ?? null ) !== $userKey )
         {
-            return $this->fail( request: $request , response: new \Slim\Psr7\Response() , code: HttpStatusCode::FORBIDDEN , details: 'This service does not belong to you' ) ;
+            return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'This service does not belong to you' ) ;
         }
 
         return null ;

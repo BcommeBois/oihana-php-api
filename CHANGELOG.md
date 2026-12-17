@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MeServicesController` answers `401` to a request without an authenticated caller, where it failed on a `TypeError` :
+  `CurrentUserTrait::resolveUserKey()` takes `?string` and resolves `null` or `''` to no user. Its ownership check
+  answers `400` « Missing service id » without an id — it answered `401` « User not found » — and writes every refusal
+  on the response the route received.
+
 - **A service is no longer created without expiration from a duration the server cannot add.** `PT1.5S` or
   `P99999999999999999999Y` matched the ISO 8601 syntax, then `resolveExpiresAt()` refused them and `ServicesController`
   dropped the field : `POST` created a service that never expires, `PATCH` answered `200` and changed nothing. Both
