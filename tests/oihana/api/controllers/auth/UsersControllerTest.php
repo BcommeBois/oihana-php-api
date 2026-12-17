@@ -473,7 +473,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'  => 'John' ,
             'familyName' => 'Doe' ,
-            'email'      => 'john@test.com' ,
+            'email'      => 'john@example.com' ,
             'roles'      => [ 'r1' ] ,
         ]) ;
 
@@ -493,7 +493,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'  => 'John' ,
             'familyName' => 'Doe' ,
-            'email'      => 'john@test.com' ,
+            'email'      => 'john@example.com' ,
             'roles'      => [ 'nonexistent' ] ,
         ]) ;
 
@@ -530,7 +530,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'  => 'Jane' ,
             'familyName' => 'Doe' ,
-            'email'      => 'jane@test.com' ,
+            'email'      => 'jane@example.com' ,
             'roles'      => [ 'r2' ] ,
         ]) ;
 
@@ -585,7 +585,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'  => 'Iris' ,
             'familyName' => 'Doe' ,
-            'email'      => 'iris@test.com' ,
+            'email'      => 'iris@example.com' ,
         ]) ;
 
         $controller->post( $request , new Response() ) ;
@@ -616,7 +616,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'      => 'Jack' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'jack@test.com' ,
+            'email'          => 'jack@example.com' ,
             'sendInvitation' => true ,
         ]) ;
 
@@ -646,7 +646,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'      => 'Karl' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'karl@test.com' ,
+            'email'          => 'karl@example.com' ,
             'sendInvitation' => false ,
         ]) ;
 
@@ -668,7 +668,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'      => 'Lina' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'lina@test.com' ,
+            'email'          => 'lina@example.com' ,
             'sendInvitation' => 'yes' ,
         ]) ;
 
@@ -711,7 +711,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'      => 'Maya' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'maya@test.com' ,
+            'email'          => 'maya@example.com' ,
             'sendInvitation' => false ,
         ]) ;
 
@@ -786,22 +786,22 @@ class UsersControllerTest extends TestCase
         $controller = $this->createController
         (
             model:         $this->createInsertCapturingModel( $insertedDoc ) ,
-            zitadelClient: $this->createZitadelClient( found: (object) [ 'id' => 'zid-eric' , 'state' => 'USER_STATE_ACTIVE' ] ) ,
+            zitadelClient: $this->createZitadelClient( found: (object) [ 'id' => 'zid-erin' , 'state' => 'USER_STATE_ACTIVE' ] ) ,
             rolesModel:    $this->createRolesModel([]) ,
             usersModel:    $this->createUsersModelWithLevel( 1000 ) ,
         ) ;
 
         $request = $this->createAuthRequest( 'POST' , '/users' ,
         [
-            'givenName'  => 'Eric' ,
+            'givenName'  => 'Erin' ,
             'familyName' => 'Doe' ,
-            'email'      => 'eric@test.com' ,
+            'email'      => 'erin@example.com' ,
         ]) ;
 
         $controller->post( $request , new Response() ) ;
 
         $this->assertIsArray( $insertedDoc ) ;
-        $this->assertSame( 'zid-eric' , $insertedDoc[ 'identifier' ] ?? null ) ;
+        $this->assertSame( 'zid-erin' , $insertedDoc[ 'identifier' ] ?? null ) ;
     }
 
     /**
@@ -818,7 +818,7 @@ class UsersControllerTest extends TestCase
         $controller = $this->createController
         (
             model:                 $this->createInsertCapturingModel( $insertedDoc ) ,
-            zitadelClient:         $this->createZitadelClient( found: (object) [ 'id' => 'zid-eric' , 'state' => 'USER_STATE_ACTIVE' ] ) ,
+            zitadelClient:         $this->createZitadelClient( found: (object) [ 'id' => 'zid-erin' , 'state' => 'USER_STATE_ACTIVE' ] ) ,
             rolesModel:            $this->createRolesModel([]) ,
             usersModel:            $this->createUsersModelWithLevel( 1000 ) ,
             usersInviteController: $inviteSpy ,
@@ -826,9 +826,9 @@ class UsersControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'POST' , '/users' ,
         [
-            'givenName'      => 'Eric' ,
+            'givenName'      => 'Erin' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'eric@test.com' ,
+            'email'          => 'erin@example.com' ,
             'sendInvitation' => true ,
         ]) ;
 
@@ -859,7 +859,7 @@ class UsersControllerTest extends TestCase
         [
             'givenName'      => 'Bob' ,
             'familyName'     => 'Doe' ,
-            'email'          => 'bob@test.com' ,
+            'email'          => 'bob@example.com' ,
             'sendInvitation' => true ,
         ]) ;
 

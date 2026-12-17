@@ -80,15 +80,15 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
  * export SUPERADMIN_ACTOR_TOKEN=eyJhbGc...
  *
  * # Preview without writing
- * bin/console.php command:auth:superadmin:delete --user-key=89412333 \
+ * bin/console.php command:auth:superadmin:delete --user-key=100003 \
  *     --reason="Départ X — turnover Q2 2026" --dry-run
  *
  * # Apply
- * bin/console.php command:auth:superadmin:delete --user-key=89412333 \
+ * bin/console.php command:auth:superadmin:delete --user-key=100003 \
  *     --reason="Départ X — turnover Q2 2026" --yes
  *
  * # Skip the Zitadel step (OIDC already cleaned)
- * bin/console.php command:auth:superadmin:delete --user-key=89412333 \
+ * bin/console.php command:auth:superadmin:delete --user-key=100003 \
  *     --reason="Compte Zitadel déjà supprimé" --no-zitadel --yes
  * ```
  *

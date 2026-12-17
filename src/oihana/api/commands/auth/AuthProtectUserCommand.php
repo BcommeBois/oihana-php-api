@@ -40,17 +40,17 @@ use org\schema\constants\Schema;
  * Typical use :
  *
  * ```shell
- * # Protect Marc by email
- * bin/console.php command:auth:protect:user --email=marc@ooopener.com
+ * # Protect Alice by email
+ * bin/console.php command:auth:protect:user --email=alice@example.com
  *
  * # Protect by Arango _key
- * bin/console.php command:auth:protect:user --user-key=72488862
+ * bin/console.php command:auth:protect:user --user-key=100001
  *
  * # Lift the protection
- * bin/console.php command:auth:protect:user --email=marc@ooopener.com --unprotect
+ * bin/console.php command:auth:protect:user --email=alice@example.com --unprotect
  *
  * # Preview without writing
- * bin/console.php command:auth:protect:user --email=marc@ooopener.com --dry-run
+ * bin/console.php command:auth:protect:user --email=alice@example.com --dry-run
  * ```
  *
  * @package oihana\api\commands\auth

@@ -45,9 +45,9 @@ use Throwable;
  * Typical use :
  *
  * ```shell
- * bin/console.php command:auth:users:force-delete --key 74253919
- * bin/console.php command:auth:users:force-delete --key 74253919 --yes
- * bin/console.php command:auth:users:force-delete --key 74253919 --no-zitadel --yes
+ * bin/console.php command:auth:users:force-delete --key 100002
+ * bin/console.php command:auth:users:force-delete --key 100002 --yes
+ * bin/console.php command:auth:users:force-delete --key 100002 --no-zitadel --yes
  * ```
  *
  * @package oihana\api\commands\auth

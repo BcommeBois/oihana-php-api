@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   library to share it : the register of the catalogues and its option (`initializeCatalogues()`), the catalogues the
   caller may read (`readableCatalogues()`), the condition `doc.catalogue IN @<bind>` (`addCatalogueRule()`), a
   capability of the caller (`granted()`) and the key of a route (`keyOf()`). No behaviour changes.
+- The usage examples of `AuthProtectUserCommand`, `AuthUsersForceDeleteCommand` and `AuthSuperadminDeleteCommand` take a
+  fictional email and fictional keys, and `UsersControllerTest` writes its emails under `example.com`, a domain reserved
+  for examples, where it used `test.com`.
 - The commands of the accounts and of Zitadel are covered : `auth:superadmin:create`, `auth:superadmin:delete`,
   `auth:protect:user`, `auth:users:force-delete`, the two Zitadel orphan cleanups, the OAuth clients sync, the drop
   of the applications, the three backfills, `auth:invitations:resync` and `auth:setup`. Each runs its `execute()`
