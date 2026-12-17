@@ -46,6 +46,7 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
     private const string ACTOR_KEY         = '100001' ;
     private const string ACTOR_ZITADEL_ID  = '310000000000000101' ;
     private const string AUDIT_KEY         = '300001' ;
+    private const string EAGER_SERVICE     = 'listenersProbe' ;
     private const string REASON            = 'Account duplicated during a migration' ;
     private const string ROLE_ID           = 'roles/200001' ;
     private const string TARGET_KEY        = '100002' ;
@@ -434,6 +435,59 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
     }
 
     /**
+     * The services of the `eagers` init key are resolved just before the document is deleted : their factories
+     * wire the listeners that cascade the deletion to the edges and to the Casbin rows.
+     */
+    public function testTheEagerServicesAreResolvedBeforeTheDeletion() :void
+    {
+        $this->actAs( self::ACTOR_ZITADEL_ID ) ;
+
+        $calls = [] ;
+
+        $container = new Container() ;
+        $container->set( self::EAGER_SERVICE , function() use ( &$calls ) :stdClass
+        {
+            $calls[] = 'eagers' ;
+            return new stdClass() ;
+        }) ;
+
+        $users = $this->usersMock() ;
+        $users->expects( $this->once() )
+              ->method( 'delete' )
+              ->willReturnCallback( function() use ( &$calls ) { $calls[] = 'user' ; return null ; } ) ;
+
+        [ $status , $output ] = $this->deleteSuperadmin
+        (
+            $this->wiring( users : $users ) + [ AuthSuperadminDeleteCommand::EAGERS => [ self::EAGER_SERVICE ] ] ,
+            $this->options() + [ '--' . AuthSuperadminDeleteCommand::OPTION_YES => true ] ,
+            null ,
+            $container
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [ 'eagers' , 'user' ] , $calls ) ;
+        $this->assertStringContainsString( 'Arango user row ' . self::TARGET_KEY . ' deleted (edges + Casbin policies cascaded).' , $output ) ;
+    }
+
+    /**
+     * Without the `eagers` init key, the console wires no listener : the line of the deletion says its edges
+     * and Casbin rows may stay.
+     */
+    public function testWithoutEagerServicesTheDeletionSaysWhatMayStay() :void
+    {
+        $this->actAs( self::ACTOR_ZITADEL_ID ) ;
+
+        [ $status , $output ] = $this->deleteSuperadmin
+        (
+            $this->wiring() ,
+            $this->options() + [ '--' . AuthSuperadminDeleteCommand::OPTION_YES => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Arango user row ' . self::TARGET_KEY . ' deleted — no eager service given (`eagers`) : its edges and Casbin rows may stay.' , $output ) ;
+    }
+
+    /**
      * With `--no-zitadel`, Zitadel is never called — the question says so — and the document is deleted.
      */
     public function testNoZitadelNeverCallsZitadel() :void
@@ -686,15 +740,16 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
      * Runs the command, and returns its exit status with its output, whitespace collapsed so a line
      * the console wrapped still reads as one.
      *
-     * @param array<string, mixed>    $init    The dependencies of the command.
-     * @param array<string, mixed>    $options The command line options.
-     * @param array<int, string>|null $inputs  The answers to the questions, or null to run non-interactively.
+     * @param array<string, mixed>    $init      The dependencies of the command.
+     * @param array<string, mixed>    $options   The command line options.
+     * @param array<int, string>|null $inputs    The answers to the questions, or null to run non-interactively.
+     * @param Container|null          $container The DI container, or null for an empty one.
      *
      * @return array{ 0: int, 1: string }
      */
-    private function deleteSuperadmin( array $init , array $options , ?array $inputs = null ) :array
+    private function deleteSuperadmin( array $init , array $options , ?array $inputs = null , ?Container $container = null ) :array
     {
-        $tester = new CommandTester( new AuthSuperadminDeleteCommand( 'command:auth:superadmin:delete' , new Container() , $init ) ) ;
+        $tester = new CommandTester( new AuthSuperadminDeleteCommand( 'command:auth:superadmin:delete' , $container ?? new Container() , $init ) ) ;
 
         if( $inputs !== null )
         {

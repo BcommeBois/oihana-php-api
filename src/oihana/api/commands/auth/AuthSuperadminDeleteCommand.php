@@ -11,6 +11,7 @@ use Exception;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\RolesModelTrait;
+use oihana\api\commands\traits\EagerServicesTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\enums\AuditResource;
 use oihana\api\enums\RoleName;
@@ -53,7 +54,10 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
  *   the OIDC side is already gone or unreachable) ;
  * - delete the Arango user document — the model's `afterDelete`
  *   signal cascades the cleanup to `user_has_roles` and
- *   `user_has_permissions` edges plus the Casbin `rbac` collection.
+ *   `user_has_permissions` edges plus the Casbin `rbac` collection, once
+ *   the services of the {@see EagerServicesTrait::EAGERS} init key are
+ *   resolved : they wire the listeners, as the HTTP entry point does at
+ *   boot. Without that key, the console wires none of them.
  *
  * The command is reserved for the legitimate cases where a superadmin
  * really must be removed — typically a former employee, a compromised
@@ -100,6 +104,7 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
 class AuthSuperadminDeleteCommand extends Kernel
 {
     use AuditLogsModelTrait    ,
+        EagerServicesTrait     ,
         InvitationsModelTrait  ,
         RolesModelTrait        ,
         SessionsRevokerTrait   ,
@@ -169,6 +174,7 @@ class AuthSuperadminDeleteCommand extends Kernel
         parent::__construct( $name , $container , $init ) ;
 
         $this->initializeAuditLogsModel    ( $init , $container )
+             ->initializeEagers            ( $init )
              ->initializeInvitationsModel  ( $init , $container )
              ->initializeRolesModel        ( $init , $container )
              ->initializeSessionsModel     ( $init , $container )
@@ -416,11 +422,20 @@ class AuthSuperadminDeleteCommand extends Kernel
                     $io->writeln( "  <comment>·</comment> Zitadel client not configured — the account <comment>$targetId</comment> stays on Zitadel." ) ;
                 }
 
-                // Arango deletion. The afterDelete signal cascades to
-                // user_has_roles / user_has_permissions edges and to
-                // the Casbin `rbac` rows keyed on the user.
+                // Arango deletion. The listeners of the eager services
+                // cascade, on the afterDelete signal, to the user_has_roles /
+                // user_has_permissions edges and to the Casbin `rbac` rows
+                // keyed on the user.
+                $this->loadEagers( $this->container ) ;
+
                 $this->usersModel->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $userKey ]) ;
-                $io->writeln( "  <info>✓</info> Arango user row <comment>$userKey</comment> deleted (edges + Casbin policies cascaded)." ) ;
+
+                $io->writeln
+                (
+                    empty( $this->eagers )
+                    ? "  <comment>·</comment> Arango user row <comment>$userKey</comment> deleted — no eager service given (`" . self::EAGERS . "`) : its edges and Casbin rows may stay."
+                    : "  <info>✓</info> Arango user row <comment>$userKey</comment> deleted (edges + Casbin policies cascaded)."
+                ) ;
             }
             catch( Throwable $e )
             {

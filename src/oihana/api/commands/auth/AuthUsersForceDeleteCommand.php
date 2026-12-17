@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\commands\traits\EagerServicesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
@@ -31,10 +32,13 @@ use org\schema\constants\Schema;
  * created by an integration test or a same-level admin who must
  * be evicted by another peer.
  *
- * The command goes straight through the Documents model so the
- * `afterDelete` cascade signal fires normally : `user_has_roles` and
- * `user_has_permissions` edges are purged, the `rbac` collection
- * (Casbin policies + groupings) is cleaned for the deleted subject.
+ * The command goes straight through the Documents model. Its
+ * `afterDelete` signal purges the `user_has_roles` and
+ * `user_has_permissions` edges and the `rbac` rows (Casbin policies +
+ * groupings) of the deleted subject only when their listeners are wired :
+ * the services of the {@see EagerServicesTrait::EAGERS} init key are
+ * resolved just before the deletion, as the HTTP entry point resolves
+ * them at boot. Without that key, the console wires none of them.
  * Zitadel synchronisation runs first so the OIDC user is removed
  * before the Arango row disappears.
  *
@@ -66,11 +70,13 @@ class AuthUsersForceDeleteCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $this->initializeUsersModel    ( $init , $container )
+        $this->initializeEagers        ( $init )
+             ->initializeUsersModel    ( $init , $container )
              ->initializeZitadelClient ( $init , $container ) ;
     }
 
-    use UsersModelTrait    ,
+    use EagerServicesTrait ,
+        UsersModelTrait    ,
         ZitadelClientTrait ;
 
     public const string OPTION_KEY        = 'key' ;
@@ -188,13 +194,20 @@ class AuthUsersForceDeleteCommand extends Kernel
                 $io->writeln( "  <comment>·</comment> Zitadel client not configured — the account <comment>$identifier</comment> stays on Zitadel." ) ;
             }
 
-            // ---- Step 2 : Arango deletion. The afterDelete signal
-            //               fires automatically through the model,
-            //               purging user_has_roles / user_has_permissions
+            // ---- Step 2 : Arango deletion. The listeners of the eager
+            //               services purge, on the afterDelete signal,
+            //               the user_has_roles / user_has_permissions
             //               edges and the rbac rows keyed on the user.
+            $this->loadEagers( $this->container ) ;
+
             $this->usersModel->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
 
-            $io->writeln( "  <info>✓</info> Arango user row <comment>$key</comment> deleted (edges + Casbin policies cascaded)." ) ;
+            $io->writeln
+            (
+                empty( $this->eagers )
+                ? "  <comment>·</comment> Arango user row <comment>$key</comment> deleted — no eager service given (`" . self::EAGERS . "`) : its edges and Casbin rows may stay."
+                : "  <info>✓</info> Arango user row <comment>$key</comment> deleted (edges + Casbin policies cascaded)."
+            ) ;
 
             $io->newLine() ;
             $io->success( "User $key force-deleted." ) ;

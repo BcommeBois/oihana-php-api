@@ -30,8 +30,9 @@ use Symfony\Component\Console\Tester\CommandTester;
 #[CoversClass( AuthUsersForceDeleteCommand::class )]
 final class AuthUsersForceDeleteCommandTest extends TestCase
 {
-    private const string KEY        = '100002' ;
-    private const string ZITADEL_ID = '310000000000000201' ;
+    private const string EAGER_SERVICE = 'listenersProbe' ;
+    private const string KEY           = '100002' ;
+    private const string ZITADEL_ID    = '310000000000000201' ;
 
     public function testAMissingKeyFails() :void
     {
@@ -118,6 +119,73 @@ final class AuthUsersForceDeleteCommandTest extends TestCase
         $this->assertStringContainsString( 'Alice Example' , $output ) ;
         $this->assertStringContainsString( 'Zitadel user ' . self::ZITADEL_ID . ' deleted.' , $output ) ;
         $this->assertStringContainsString( 'User ' . self::KEY . ' force-deleted.' , $output ) ;
+    }
+
+    /**
+     * The services of the `eagers` init key are resolved after Zitadel and just before the ArangoDB document
+     * is deleted : their factories wire the listeners that cascade the deletion to the edges and to the
+     * Casbin rows.
+     */
+    public function testTheEagerServicesAreResolvedBeforeTheDeletion() :void
+    {
+        $calls = [] ;
+
+        $container = new Container() ;
+        $container->set( self::EAGER_SERVICE , function() use ( &$calls ) :stdClass
+        {
+            $calls[] = 'eagers' ;
+            return new stdClass() ;
+        }) ;
+
+        $users = $this->usersMock( $this->user() ) ;
+        $users->expects( $this->once() )
+              ->method( 'delete' )
+              ->willReturnCallback( function() use ( &$calls ) { $calls[] = 'arango' ; return null ; } ) ;
+
+        $zitadel = $this->zitadelMock() ;
+        $zitadel->expects( $this->once() )
+                ->method( 'deleteUser' )
+                ->willReturnCallback( function() use ( &$calls ) { $calls[] = 'zitadel' ; return new stdClass() ; } ) ;
+
+        [ $status , $output ] = $this->forceDelete
+        (
+            $users ,
+            $zitadel ,
+            [
+                '--' . AuthUsersForceDeleteCommand::OPTION_KEY => self::KEY ,
+                '--' . AuthUsersForceDeleteCommand::OPTION_YES => true ,
+            ] ,
+            null ,
+            $container ,
+            [ self::EAGER_SERVICE ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [ 'zitadel' , 'eagers' , 'arango' ] , $calls ) ;
+        $this->assertStringContainsString( 'Arango user row ' . self::KEY . ' deleted (edges + Casbin policies cascaded).' , $output ) ;
+    }
+
+    /**
+     * Without the `eagers` init key, the console wires no listener : the line of the deletion says its edges
+     * and Casbin rows may stay.
+     */
+    public function testWithoutEagerServicesTheDeletionSaysWhatMayStay() :void
+    {
+        $users = $this->usersMock( $this->user() ) ;
+        $users->expects( $this->once() )->method( 'delete' ) ;
+
+        [ $status , $output ] = $this->forceDelete
+        (
+            $users ,
+            null ,
+            [
+                '--' . AuthUsersForceDeleteCommand::OPTION_KEY => self::KEY ,
+                '--' . AuthUsersForceDeleteCommand::OPTION_YES => true ,
+            ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Arango user row ' . self::KEY . ' deleted — no eager service given (`eagers`) : its edges and Casbin rows may stay.' , $output ) ;
     }
 
     /**
@@ -278,22 +346,34 @@ final class AuthUsersForceDeleteCommandTest extends TestCase
      * Runs the command, and returns its exit status with its output, whitespace collapsed so a line
      * the console wrapped still reads as one.
      *
-     * @param Documents|null          $users   The users model, or null to leave it unwired.
-     * @param ZitadelClient|null      $zitadel The Zitadel client, or null to leave it unwired.
-     * @param array<string, mixed>    $options The command line options.
-     * @param array<int, string>|null $inputs  The answers to the questions, or null to run non-interactively.
+     * @param Documents|null          $users     The users model, or null to leave it unwired.
+     * @param ZitadelClient|null      $zitadel   The Zitadel client, or null to leave it unwired.
+     * @param array<string, mixed>    $options   The command line options.
+     * @param array<int, string>|null $inputs    The answers to the questions, or null to run non-interactively.
+     * @param Container|null          $container The DI container, or null for an empty one.
+     * @param array<int, string>|null $eagers    The services to resolve before the deletion, or null for none.
      *
      * @return array{ 0: int, 1: string }
      */
-    private function forceDelete( ?Documents $users , ?ZitadelClient $zitadel , array $options , ?array $inputs = null ) :array
+    private function forceDelete
+    (
+        ?Documents     $users ,
+        ?ZitadelClient $zitadel ,
+        array          $options ,
+        ?array         $inputs    = null ,
+        ?Container     $container = null ,
+        ?array         $eagers    = null
+    )
+    :array
     {
         $init = array_filter
         ([
+            AuthUsersForceDeleteCommand::EAGERS         => $eagers ,
             AuthUsersForceDeleteCommand::USERS_MODEL    => $users ,
             AuthUsersForceDeleteCommand::ZITADEL_CLIENT => $zitadel ,
         ]) ;
 
-        $tester = new CommandTester( new AuthUsersForceDeleteCommand( 'command:auth:users:force-delete' , new Container() , $init ) ) ;
+        $tester = new CommandTester( new AuthUsersForceDeleteCommand( 'command:auth:users:force-delete' , $container ?? new Container() , $init ) ) ;
 
         if( $inputs !== null )
         {

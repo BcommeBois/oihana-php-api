@@ -313,6 +313,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A user deleted from the console left its Casbin rows behind.** `auth:users:force-delete`, `auth:superadmin:delete`
+  and the cleanup of `auth:test:users` delete the user through its model, and counted on its `afterDelete` signal to
+  purge its `user_has_roles` / `user_has_permissions` edges and its `rbac` rows. The listeners of that signal are wired
+  by the factories of services — the Casbin policy sync among them — that the HTTP entry point resolves at boot, and
+  the console never : the `g` and `p` rows of the user stayed — `auth:policies:doctor --apply`, where it is scheduled,
+  takes them out and raises an alert. The three commands take the new `eagers` init key (`EagerServicesTrait`) — the DI identifier of the list
+  of those services, or the list itself — and resolve them just before the deletion, through `eagerLoad()`. Without
+  the key, nothing changes, and the line of the deletion says the edges and the Casbin rows may stay. The cleanup of
+  `auth:test:users` checks that the peer it drops leaves no edge and no `rbac` row ; its comment, and the docblocks of
+  the two other commands, no longer promise a cascade the console did not run.
+
 - **The fallback of a transparent image.** A reader who accepts no format of a catalogue that makes JPEG copies got the
   JPEG copy of a transparent image, its transparency lost : `MediaCopier` took any copy already made in a fallback
   format for the fallback itself. A copy already made now tells the fallback only in a format the catalogue does not

@@ -8,6 +8,7 @@ use DI\NotFoundException;
 
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
+use oihana\api\commands\traits\EagerServicesTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\SensitiveBodyField;
 
@@ -99,6 +100,7 @@ class AuthTestUsersCommand extends Kernel
 
         $this->initializeApiClient( $init ) ;
         $this->initializeDatabase ( $init , $container ) ;
+        $this->initializeEagers   ( $init ) ;
         $this->initializeMemcached( $init , $container ) ;
 
         $this->invitationsCollection         = is_string( $init[ self::INVITATIONS_COLLECTION         ] ?? null ) ? $init[ self::INVITATIONS_COLLECTION         ] : null ;
@@ -117,6 +119,7 @@ class AuthTestUsersCommand extends Kernel
         ApiClientTrait        ,
         ApiTestRateLimitTrait ,
         ArangoTrait           ,
+        EagerServicesTrait    ,
         MemcachedInitTrait    ;
 
     public const string INVITATIONS_COLLECTION         = 'invitationsCollection' ;
@@ -1941,11 +1944,14 @@ class AuthTestUsersCommand extends Kernel
             // runs do not accumulate orphaned peers — and explicitly
             // sync Zitadel first so the OIDC side is cleaned too.
             //
-            // The Documents model alone purges Arango edges + Casbin
-            // rbac via the afterDelete signal, but it does NOT call
+            // The Documents model purges the Arango edges + the Casbin
+            // rbac rows of the peer on its afterDelete signal only once
+            // the eager services have wired their listeners : the
+            // console resolves nothing on its own. It never calls
             // Zitadel — that's the controller's responsibility on the
             // HTTP path. Skipping the OIDC delete here would leak a
-            // human user on every test run (caught 2026-04-30).
+            // human user on every test run (caught 2026-04-30). The
+            // checks after the deletion prove nothing of the peer stays.
             if( $peerKey !== null )
             {
                 try
@@ -1966,8 +1972,12 @@ class AuthTestUsersCommand extends Kernel
                         }
                     }
 
+                    $this->loadEagers( $this->container ) ;
+
                     $this->container->get( $this->usersModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $peerKey ]) ;
                     $io->writeln( "  <info>✓</info> dropped level-guard peer row $peerKey (DB-level, HTTP DELETE was blocked by the guard as expected)" ) ;
+
+                    [ $passed , $errors ] = $this->checkPeerLeftNothing( $io , (string) $peerKey , is_string( $peerIdentifier ) ? $peerIdentifier : null , $passed , $errors ) ;
                 }
                 catch( Throwable $e )
                 {
@@ -1997,6 +2007,51 @@ class AuthTestUsersCommand extends Kernel
     // =========================================================================
     // Private — Cascade helpers
     // =========================================================================
+
+    /**
+     * Checks that the level-guard peer, deleted through the users model, left nothing behind : no
+     * `user_has_roles` or `user_has_permissions` edge on its vertex, no `rbac` row on its Casbin subject.
+     *
+     * The deletion goes through the model, not through `DELETE /users/{id}` : the cascade runs only when
+     * the eager services wired their listeners before it. A leftover is a failure of the run, where it
+     * would otherwise wait for the next doctor of the rights.
+     *
+     * @param SymfonyStyle $io             The console style.
+     * @param string       $peerKey        The `_key` of the deleted peer.
+     * @param string|null  $peerIdentifier The Zitadel identifier of the peer, null when it had none.
+     * @param int          $passed         The checks passed so far.
+     * @param int          $errors         The checks failed so far.
+     *
+     * @return array{0:int,1:int} The checks passed and failed, this one counted.
+     */
+    private function checkPeerLeftNothing( SymfonyStyle $io , string $peerKey , ?string $peerIdentifier , int $passed , int $errors ) :array
+    {
+        $userId    = $this->usersCollection . '/' . $peerKey ;
+        $edgeQuery = 'FOR e IN @@collection FILTER e._from == @userId OR e._to == @userId COLLECT WITH COUNT INTO total RETURN total' ;
+        $rbacQuery = 'FOR r IN @@collection FILTER r.v0 == @identifier OR r.v1 == @identifier COLLECT WITH COUNT INTO total RETURN total' ;
+
+        foreach( [ $this->userHasRolesCollection , $this->userHasPermissionsCollection ] as $collection )
+        {
+            if( $collection === null )
+            {
+                continue ;
+            }
+
+            $count = $this->getDocuments( $edgeQuery , [ '@collection' => $collection , 'userId' => $userId ] , [] , true )[ 0 ] ?? -1 ;
+
+            [ $passed , $errors ] = $this->check( $io , $count === 0 , "  $collection purged for the dropped peer $userId (found=$count)" , $passed , $errors ) ;
+        }
+
+        if( $peerIdentifier !== null && $peerIdentifier !== '' && $this->rbacCollection !== null )
+        {
+            $subject = casbinSafeSubject( $peerIdentifier ) ;
+            $count   = $this->getDocuments( $rbacQuery , [ '@collection' => $this->rbacCollection , 'identifier' => $subject ] , [] , true )[ 0 ] ?? -1 ;
+
+            [ $passed , $errors ] = $this->check( $io , $count === 0 , "  rbac purged for the dropped peer subject=$subject (found=$count)" , $passed , $errors ) ;
+        }
+
+        return [ $passed , $errors ] ;
+    }
 
     /**
      * Direct-insert a synthetic active session row for the cascade test.
