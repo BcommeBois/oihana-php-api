@@ -19,6 +19,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
+use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -27,6 +28,7 @@ use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
@@ -144,8 +146,8 @@ class MediasController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES}, and
      *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER},
-     *                                       {@see self::FOLDERS} and {@see self::COPIER} for the sending, the content, the
-     *                                       purge, the folders and the copies.
+     *                                       {@see self::FOLDERS}, {@see self::COPIER} and {@see self::ATTACHER} for the
+     *                                       sending, the content, the purge, the folders, the copies and the usages.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -160,11 +162,17 @@ class MediasController extends DocumentsController
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
+        $attacher = $init[ self::ATTACHER ] ?? null ;
         $copier   = $init[ self::COPIER   ] ?? null ;
         $folders  = $init[ self::FOLDERS  ] ?? null ;
         $purger   = $init[ self::PURGER   ] ?? null ;
         $recorder = $init[ self::RECORDER ] ?? null ;
         $storages = $init[ self::STORAGES ] ?? null ;
+
+        if ( is_string( $attacher ) && $container->has( $attacher ) )
+        {
+            $attacher = $container->get( $attacher ) ;
+        }
 
         if ( is_string( $copier ) && $container->has( $copier ) )
         {
@@ -191,6 +199,7 @@ class MediasController extends DocumentsController
             $storages = $container->get( $storages ) ;
         }
 
+        $this->attacher = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->copier   = $copier   instanceof MediaCopier   ? $copier   : null ;
         $this->folders  = $folders  instanceof MediaFolders  ? $folders  : null ;
         $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
@@ -199,7 +208,14 @@ class MediasController extends DocumentsController
     }
 
     use CatalogueRuleTrait ,
+        MediaPresentationTrait ,
         RangeTrait ;
+
+    /**
+     * The option of the links between the media and the resources : a {@see MediaAttacher} instance, or its service in
+     * the container — needed by {@see usages()}.
+     */
+    public const string ATTACHER = 'attacher' ;
 
     /**
      * The name of the bind variable that holds the catalogues the caller may read.
@@ -315,6 +331,16 @@ class MediasController extends DocumentsController
      * The method that lists the trash, {@see trash()} : the method of its route.
      */
     public const string TRASH = 'trash' ;
+
+    /**
+     * The method that reads where a media is used, {@see usages()} : the method of its route.
+     */
+    public const string USAGES = 'usages' ;
+
+    /**
+     * The links between the media and the resources, needed by {@see usages()}.
+     */
+    protected ?MediaAttacher $attacher = null ;
 
     /**
      * The copies, needed by {@see content()} to read a copy.
@@ -879,6 +905,43 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Reads where a media is used : `GET /medias/{id}/usages` — the links of the media to the resources, by type,
+     * resource, property and position.
+     *
+     * ```json
+     * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" } ]
+     * ```
+     *
+     * A media of a catalogue the caller cannot read answers `404`. A media of the trash keeps its links : they are read
+     * by whoever manages its catalogue — the others get `404`, or `403` when they read the catalogue.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the links without a response.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     * @throws LogicException  When the controller has no links.
+     */
+    public function usages( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $attacher = $this->attacher ?? throw new LogicException( 'The media controller needs the links to read where a media is used.' ) ;
+
+        $key    = $this->keyOf( $args ) ;
+        $denial = null ;
+
+        if ( !is_object( $this->readMedia( $request , $key ) ) && $this->managed( $request , $args , true , $denial ) === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        return $this->success( $request , $response , $attacher->usages( $key ) ) ;
+    }
+
+    /**
      * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day it went to the trash,
      * plus the days its catalogue keeps it ({@see mediaPurgeDate()}).
      *
@@ -934,20 +997,7 @@ class MediasController extends DocumentsController
     {
         parent::beforeModelCall( $request , $init ) ;
 
-        if ( !$this->addCatalogueRule( $request , $init , self::BIND ) )
-        {
-            return ;
-        }
-
-        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
-        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
-
-        if ( !in_array( mediaTrashCondition( true ) , $conditions , true ) )
-        {
-            $conditions[] = mediaTrashCondition() ;
-        }
-
-        $init[ Arango::CONDITIONS ] = $conditions ;
+        $this->addMediaRule( $request , $init , self::BIND ) ;
     }
 
     /**
@@ -1064,36 +1114,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Takes the position of a photo, `contentLocation`, out of the records a caller reads — unless the caller holds
-     * `FIELDS:` {@see MediaCapability::LOCATION_READ}. The capability is checked only when a record holds a position.
-     *
-     * @param Request|null $request The request.
-     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
-     *
-     * @return void
-     *
-     * @throws CasbinException When the capability cannot be checked.
-     */
-    private function hideLocation( ?Request $request , mixed $result ) :void
-    {
-        $located = array_filter
-        (
-            is_array( $result ) ? $result : [ $result ] ,
-            static fn( mixed $media ) :bool => $media instanceof stdClass && property_exists( $media , Schema::CONTENT_LOCATION )
-        ) ;
-
-        if ( $located === [] || $this->granted( $request , MediaCapability::LOCATION_READ , CapabilityAction::FIELDS ) )
-        {
-            return ;
-        }
-
-        foreach ( $located as $media )
-        {
-            unset( $media->{ Schema::CONTENT_LOCATION } ) ;
-        }
-    }
-
-    /**
      * Whether the folder the fields name, `isPartOf`, is one of a catalogue — true when they name none, or the root.
      *
      * @param array<string,string|null> $fields    The fields of the record.
@@ -1147,23 +1167,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Prepares the records a caller reads : the position out of them ({@see hideLocation()}), the copies in
-     * ({@see thumbnails()}).
-     *
-     * @param Request|null $request The request.
-     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
-     *
-     * @return void
-     *
-     * @throws CasbinException When the capability cannot be checked.
-     */
-    private function present( ?Request $request , mixed $result ) :void
-    {
-        $this->hideLocation( $request , $result ) ;
-        $this->thumbnails( $result ) ;
-    }
-
-    /**
      * Reads a record, as the caller reads it.
      *
      * @param Request|null $request The request.
@@ -1189,44 +1192,5 @@ class MediasController extends DocumentsController
         $this->present( $request , $media ) ;
 
         return $media ;
-    }
-
-    /**
-     * Adds to the records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
-     * makes copies, read with its address and its dimensions. Nothing is read on the disk.
-     *
-     * @param mixed $result A record, a list of records, or anything else, left as it is.
-     *
-     * @return void
-     */
-    private function thumbnails( mixed $result ) :void
-    {
-        foreach ( is_array( $result ) ? $result : [ $result ] as $media )
-        {
-            if ( !$media instanceof stdClass || ( $media->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
-            {
-                continue ;
-            }
-
-            $catalogue  = $media->{ MediaProp::CATALOGUE       } ?? null ;
-            $mimeType   = $media->{ Schema::ENCODING_FORMAT    } ?? null ;
-            $contentUrl = $media->{ Schema::CONTENT_URL        } ?? null ;
-            $width      = $media->{ Schema::WIDTH              } ?? null ;
-            $height     = $media->{ Schema::HEIGHT             } ?? null ;
-            $rules      = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
-
-            if
-            (
-                $rules === null || !$rules->hasCopies()
-                || !is_string( $mimeType ) || !mediaHasPixels( $mimeType )
-                || !is_string( $contentUrl )
-                || !is_int( $width ) || !is_int( $height ) || $width <= 0 || $height <= 0
-            )
-            {
-                continue ;
-            }
-
-            $media->{ Schema::THUMBNAIL } = mediaThumbnail( $rules , $contentUrl , $width , $height ) ;
-        }
     }
 }

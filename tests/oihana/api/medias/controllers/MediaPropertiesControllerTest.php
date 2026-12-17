@@ -7,11 +7,13 @@ use ReflectionClass ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaPropertiesController ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\models\interfaces\DocumentsModel ;
+use oihana\models\interfaces\GetModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -21,6 +23,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 
 /**
@@ -37,11 +40,14 @@ final class MediaPropertiesControllerTest extends TestCase
 {
     private MediaPropertiesModel $documents ;
 
+    private MediaLinksModel $links ;
+
     private MediaProperties $properties ;
 
     protected function setUp() :void
     {
         $this->documents  = new MediaPropertiesModel() ;
+        $this->links      = new MediaLinksModel() ;
         $this->properties = new MediaProperties
         (
             $this->documents ,
@@ -84,6 +90,7 @@ final class MediaPropertiesControllerTest extends TestCase
         $model->method( 'delete' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->documents->delete( $init ) ) ;
         $model->method( 'get'    )->willReturnCallback( fn( array $init = [] ) :mixed => $this->documents->get( $init ) ) ;
 
+        $reflection->getProperty( 'attacher'   )->setValue( $controller , new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ) ;
         $reflection->getProperty( 'baseUrl'    )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'model'      )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'properties' )->setValue( $controller , $this->properties ) ;
@@ -139,5 +146,17 @@ final class MediaPropertiesControllerTest extends TestCase
     {
         $this->assertSame( 204 , $this->ask( 'delete' , null , 'shops.photos' )->getStatusCode() ) ;
         $this->assertSame( [] , $this->documents->documents ) ;
+    }
+
+    public function testAPropertyThatHoldsMediaIsKept() :void
+    {
+        $this->links->edges[ '7000' ] = [ '_key' => '7000' , '_from' => 'places/12' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'photos' , 'position' => 0 , 'origin' => 'manual' ] ;
+
+        $this->assertSame( 409 , $this->ask( 'delete' , null , 'shops.photos' )->getStatusCode() ) ;
+        $this->assertArrayHasKey( 'shops.photos' , $this->documents->documents ) ;
+
+        $this->links->edges = [] ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , null , 'shops.photos' )->getStatusCode() ) ;
     }
 }

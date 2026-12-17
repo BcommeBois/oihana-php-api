@@ -1,0 +1,746 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+use stdClass ;
+
+use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaOrigin ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\enums\Char ;
+use oihana\exceptions\BindException ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\core\strings\key ;
+
+/**
+ * The links between the media and the resources : a media is put in a property of a resource — the `photos` of a
+ * shop — by an edge from the resource to the media, which holds the property, the position and who set it.
+ *
+ * - {@see attach()} links a media, {@see replace()} replaces the media of a property of one media ;
+ * - {@see move()} changes the place of a link, {@see detach()} removes it — the media stays in the media library ;
+ * - {@see links()} reads the links of a resource, {@see usages()} those of a media, {@see count()} those of a property ;
+ * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged.
+ *
+ * Every link names who set it (`origin`) : {@see MediaOrigin::MANUAL} through the routes, or the name of a source. A
+ * link is moved or removed only by its own origin : else {@see MediaRejection::MANAGED_BY_SOURCE}. The positions of a
+ * property run from 0, without a gap.
+ *
+ * ```php
+ * $attacher = new MediaAttacher( $links , $medias , $properties , 'medias' ) ;
+ *
+ * $attacher->attach( $shops , '12' , 'photos' , '1048576' , author : 'u42' ) ;
+ * $attacher->links( $shops , '12' , 'photos' ) ; // the links of the gallery, in their order
+ * ```
+ *
+ * A refusal throws a {@see MediaRejectedException}, whose reason says why : {@see MediaRejection::UNKNOWN_PROPERTY},
+ * {@see MediaRejection::INACTIVE_PROPERTY}, {@see MediaRejection::UNKNOWN_MEDIA}, {@see MediaRejection::NOT_ADMITTED},
+ * {@see MediaRejection::ALREADY_ATTACHED}, {@see MediaRejection::PROPERTY_FULL}, {@see MediaRejection::MANAGED_BY_SOURCE}.
+ *
+ * Whether the resource exists, and whether the caller may read the media, are asked before : a link holds only keys.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaAttacher
+{
+    /**
+     * Creates the links.
+     *
+     * @param CountModel&DeleteModel&InsertModel&ListModel&UpdateModel $links      The model of the edges of the links.
+     * @param GetModel                                                   $medias     The model of the records of the media.
+     * @param MediaProperties                                            $properties The properties of the types of resource.
+     * @param string                                                     $collection The collection of the records, for the end of an edge.
+     */
+    public function __construct
+    (
+        private CountModel&DeleteModel&InsertModel&ListModel&UpdateModel $links ,
+        private GetModel                                                 $medias ,
+        private MediaProperties                                          $properties ,
+        private string                                                   $collection
+    )
+    {
+    }
+
+    /**
+     * The bind variable of the start of the edges : the resource.
+     */
+    public const string BIND_FROM = 'mediaLinksFrom' ;
+
+    /**
+     * The bind variable of the name of a property.
+     */
+    public const string BIND_PROPERTY = 'mediaLinksProperty' ;
+
+    /**
+     * The bind variable of the end of the edges : the media.
+     */
+    public const string BIND_TO = 'mediaLinksTo' ;
+
+    /**
+     * The bind variable of the type of resource.
+     */
+    public const string BIND_TYPE = 'mediaLinksType' ;
+
+    /**
+     * The fields of a link read.
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY             => Filter::DEFAULT  ,
+        Schema::_FROM            => Filter::DEFAULT  ,
+        Schema::_TO              => Filter::DEFAULT  ,
+        Schema::ADDITIONAL_TYPE  => Filter::DEFAULT  ,
+        MediaLinkField::PROPERTY => Filter::DEFAULT  ,
+        MediaLinkField::POSITION => Filter::NUMBER   ,
+        MediaLinkField::ORIGIN   => Filter::DEFAULT  ,
+        Schema::AUTHOR           => Filter::DEFAULT  ,
+        Schema::CREATED          => Filter::DATETIME ,
+        Schema::MODIFIED         => Filter::DATETIME ,
+    ] ;
+
+    /**
+     * The fields of a record read before it is linked.
+     */
+    public const array MEDIA_FIELDS =
+    [
+        Schema::_KEY            => Filter::DEFAULT  ,
+        Schema::CONTENT_SIZE    => Filter::NUMBER   ,
+        Schema::ENCODING_FORMAT => Filter::DEFAULT  ,
+        Schema::HEIGHT          => Filter::NUMBER   ,
+        Schema::WIDTH           => Filter::NUMBER   ,
+        MediaProp::CATALOGUE    => Filter::DEFAULT  ,
+        MediaProp::TRASHED      => Filter::DATETIME ,
+    ] ;
+
+    /**
+     * Links a media to a property of a resource.
+     *
+     * The property is one of the type, and takes new media ; the media is there, out of the trash, and the property
+     * takes it ({@see MediaProperty::refusal()}) ; it is not linked to the property already, and the property is not
+     * full. The link goes at `position` — at the end when null, and never beyond it —, the links after it move down.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property.
+     * @param string        $media    The key of the media.
+     * @param int|null      $position Its place, from 0 ; null at the end.
+     * @param string        $origin   Who sets it : {@see MediaOrigin::MANUAL}, or the name of a source.
+     * @param string|null   $author   The account that sets it.
+     *
+     * @return object The link.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the link is refused.
+     */
+    public function attach
+    (
+        MediaResource $resource ,
+        string        $id ,
+        string        $property ,
+        string        $media ,
+        ?int          $position = null ,
+        string        $origin   = MediaOrigin::MANUAL ,
+        ?string       $author   = null
+    )
+    :object
+    {
+        $from  = $this->from( $resource , $id ) ;
+        $rules = $this->admitted( $resource , $property , $media ) ;
+        $links = $this->ordered( $from , $property ) ;
+        $to    = $this->to( $media ) ;
+
+        if ( array_any( $links , static fn( object $link ) :bool => ( $link->{ Schema::_TO } ?? null ) === $to ) )
+        {
+            throw self::reject( MediaRejection::ALREADY_ATTACHED , sprintf( 'The media "%s" is already in the property "%s".' , $media , $rules->key() ) ) ;
+        }
+
+        if ( count( $links ) >= $rules->max )
+        {
+            throw self::reject( MediaRejection::PROPERTY_FULL , sprintf( 'The property "%s" holds %d media at most.' , $rules->key() , $rules->max ) ) ;
+        }
+
+        $place = max( 0 , min( $position ?? count( $links ) , count( $links ) ) ) ;
+
+        $link = $this->links->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_FROM            => $from ,
+                Schema::_TO              => $to ,
+                Schema::ADDITIONAL_TYPE  => $resource->key ,
+                MediaLinkField::PROPERTY => $property ,
+                MediaLinkField::POSITION => $place ,
+                MediaLinkField::ORIGIN   => $origin ,
+                Schema::AUTHOR           => $author ,
+            ] ,
+        ]) ;
+
+        if ( !is_object( $link ) )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'The media "%s" could not be linked.' , $media ) ) ;
+        }
+
+        array_splice( $links , $place , 0 , [ $link ] ) ;
+
+        $this->renumber( $links ) ;
+
+        return $link ;
+    }
+
+    /**
+     * Counts the links of a property, on every resource of its type.
+     *
+     * @param MediaProperty $property The property.
+     *
+     * @return int
+     *
+     * @throws BindException
+     */
+    public function count( MediaProperty $property ) :int
+    {
+        $binds = [] ;
+
+        return $this->links->count
+        ([
+            Arango::CONDITIONS =>
+            [
+                equal( key( Schema::ADDITIONAL_TYPE  , AQL::DOC ) , aqlBind( $property->resource , $binds , self::BIND_TYPE     ) ) ,
+                equal( key( MediaLinkField::PROPERTY , AQL::DOC ) , aqlBind( $property->name     , $binds , self::BIND_PROPERTY ) ) ,
+            ] ,
+            Arango::BINDS => $binds ,
+        ]) ;
+    }
+
+    /**
+     * Removes a link of a property of a resource ; the media stays in the media library, the links after it move up.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property.
+     * @param string        $link     The key of the link.
+     * @param string        $origin   Who removes it : only the origin of the link may.
+     *
+     * @return bool False when the property of the resource has no link of this key.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the link was set by another origin.
+     */
+    public function detach( MediaResource $resource , string $id , string $property , string $link , string $origin = MediaOrigin::MANUAL ) :bool
+    {
+        $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
+        $index = $this->indexOf( $links , $link , $origin ) ;
+
+        if ( $index === null )
+        {
+            return false ;
+        }
+
+        $this->links->delete( [ Arango::VALUE => $link ] ) ;
+
+        array_splice( $links , $index , 1 ) ;
+
+        $this->renumber( $links ) ;
+
+        return true ;
+    }
+
+    /**
+     * Removes every link of a media — before the media is purged —, whatever set them ; the links after them move up.
+     *
+     * @param string $media The key of the media.
+     *
+     * @return int How many links were removed.
+     *
+     * @throws BindException
+     */
+    public function detachMedia( string $media ) :int
+    {
+        $removed = $this->usages( $media ) ;
+
+        foreach ( $removed as $link )
+        {
+            $key = $link->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $this->links->delete( [ Arango::VALUE => $key ] ) ;
+            }
+        }
+
+        $done = [] ;
+
+        foreach ( $removed as $link )
+        {
+            $from     = $link->{ Schema::_FROM } ?? null ;
+            $property = $link->{ MediaLinkField::PROPERTY } ?? null ;
+
+            if ( !is_string( $from ) || !is_string( $property ) || isset( $done[ $from ][ $property ] ) )
+            {
+                continue ;
+            }
+
+            $done[ $from ][ $property ] = true ;
+
+            $this->renumber( $this->ordered( $from , $property ) ) ;
+        }
+
+        return count( $removed ) ;
+    }
+
+    /**
+     * Returns the links of a resource, by property then by position : those of one property, when it is named.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string|null   $property The name of a property ; null for all.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     */
+    public function links( MediaResource $resource , string $id , ?string $property = null ) :array
+    {
+        return $this->ordered( $this->from( $resource , $id ) , $property ) ;
+    }
+
+    /**
+     * Moves a link of a property of a resource to another place ; the links between move up or down.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property.
+     * @param string        $link     The key of the link.
+     * @param int           $position Its new place, from 0 ; beyond the end, at the end.
+     * @param string        $origin   Who moves it : only the origin of the link may.
+     *
+     * @return object|null The link moved ; null when the property of the resource has no link of this key.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the link was set by another origin.
+     */
+    public function move( MediaResource $resource , string $id , string $property , string $link , int $position , string $origin = MediaOrigin::MANUAL ) :?object
+    {
+        $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
+        $index = $this->indexOf( $links , $link , $origin ) ;
+
+        if ( $index === null )
+        {
+            return null ;
+        }
+
+        $moved = array_splice( $links , $index , 1 ) ;
+
+        array_splice( $links , max( 0 , min( $position , count( $links ) ) ) , 0 , $moved ) ;
+
+        $this->renumber( $links ) ;
+
+        return $moved[ 0 ] ;
+    }
+
+    /**
+     * Replaces the media of a property of one media : the link there goes — when its origin is the one that replaces —,
+     * a link to the media comes. The same media there already is left as it is.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property, of one media.
+     * @param string        $media    The key of the media.
+     * @param string        $origin   Who replaces it.
+     * @param string|null   $author   The account that replaces it.
+     *
+     * @return object The link.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the property holds a list, the media is refused, or the link there was set
+     *                                  by another origin.
+     */
+    public function replace( MediaResource $resource , string $id , string $property , string $media , string $origin = MediaOrigin::MANUAL , ?string $author = null ) :object
+    {
+        $rules = $this->admitted( $resource , $property , $media ) ;
+
+        if ( $rules->isList() )
+        {
+            throw self::reject( MediaRejection::NOT_ADMITTED , sprintf( 'The property "%s" holds a list : a media is added to it, or removed from it.' , $rules->key() ) ) ;
+        }
+
+        $from = $this->from( $resource , $id ) ;
+
+        foreach ( $this->ordered( $from , $property ) as $link )
+        {
+            if ( ( $link->{ Schema::_TO } ?? null ) === $this->to( $media ) )
+            {
+                return $link ;
+            }
+
+            $key = $link->{ Schema::_KEY } ?? null ;
+
+            if ( ( $link->{ MediaLinkField::ORIGIN } ?? null ) !== $origin )
+            {
+                throw self::reject( MediaRejection::MANAGED_BY_SOURCE , sprintf( 'The media of the property "%s" was set by "%s" : it is changed there.' , $rules->key() , self::text( $link->{ MediaLinkField::ORIGIN } ?? null ) ) ) ;
+            }
+
+            if ( is_string( $key ) )
+            {
+                $this->links->delete( [ Arango::VALUE => $key ] ) ;
+            }
+        }
+
+        return $this->attach( $resource , $id , $property , $media , 0 , $origin , $author ) ;
+    }
+
+    /**
+     * Sets the links a source holds on a resource : for each property named, the media of the list, in its order.
+     *
+     * The links of the source that the list does not name go ; the media it names and the property does not hold yet
+     * come — a media already there, set by hand, stays as it is. The links of the source then go first, in the order
+     * of the list, and the others after them, in their order. A media the property refuses is reported and left out ;
+     * the others go on.
+     *
+     * ```php
+     * $attacher->sync( $shops , '12' , 'catalog' , [ 'image' => [ '1048576' ] , 'photos' => [ '1048577' , '1048578' ] ] ) ;
+     * ```
+     *
+     * @param MediaResource                      $resource The type of the resource.
+     * @param string                             $id       The key of the resource.
+     * @param string                             $origin   The name of the source.
+     * @param array<string, list<string>>        $wanted   The keys of the media, by name of property.
+     *
+     * @return array{ attached: int , detached: int , failures: list<string> }
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read, or the source is a person.
+     */
+    public function sync( MediaResource $resource , string $id , string $origin , array $wanted ) :array
+    {
+        if ( $origin === MediaOrigin::MANUAL )
+        {
+            throw new InvalidArgumentException( sprintf( 'A source never names itself "%s".' , MediaOrigin::MANUAL ) ) ;
+        }
+
+        $from     = $this->from( $resource , $id ) ;
+        $attached = 0 ;
+        $detached = 0 ;
+        $failures = [] ;
+
+        foreach ( $wanted as $property => $medias )
+        {
+            $targets = array_map( $this->to( ... ) , $medias ) ;
+
+            foreach ( $this->ordered( $from , $property ) as $link )
+            {
+                $key = $link->{ Schema::_KEY } ?? null ;
+
+                if ( ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin && !in_array( $link->{ Schema::_TO } ?? null , $targets , true ) && is_string( $key ) )
+                {
+                    $this->links->delete( [ Arango::VALUE => $key ] ) ;
+                    $detached++ ;
+                }
+            }
+
+            $present = array_map( static fn( object $link ) :mixed => $link->{ Schema::_TO } ?? null , $this->ordered( $from , $property ) ) ;
+
+            foreach ( $medias as $media )
+            {
+                if ( in_array( $this->to( $media ) , $present , true ) )
+                {
+                    continue ;
+                }
+
+                try
+                {
+                    $this->attach( $resource , $id , $property , $media , null , $origin ) ;
+                    $attached++ ;
+                }
+                catch ( MediaRejectedException $rejection )
+                {
+                    $failures[] = sprintf( '%s · %s · %s' , $property , $media , $rejection->getMessage() ) ;
+                }
+            }
+
+            $links = $this->ordered( $from , $property ) ;
+            $rank  = array_flip( $targets ) ;
+
+            $own    = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin ) ;
+            $others = array_filter( $links , static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) !== $origin ) ;
+
+            usort( $own , static fn( object $a , object $b ) :int => ( $rank[ self::text( $a->{ Schema::_TO } ?? null ) ] ?? 0 ) <=> ( $rank[ self::text( $b->{ Schema::_TO } ?? null ) ] ?? 0 ) ) ;
+
+            $this->renumber( [ ...$own , ...array_values( $others ) ] ) ;
+        }
+
+        return [ 'attached' => $attached , 'detached' => $detached , 'failures' => $failures ] ;
+    }
+
+    /**
+     * Returns the links of a media : where it is used.
+     *
+     * @param string $media The key of the media.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}, by type, resource, property and position.
+     *
+     * @throws BindException
+     */
+    public function usages( string $media ) :array
+    {
+        $binds = [] ;
+
+        $links = $this->read
+        ([
+            Arango::CONDITIONS   => [ equal( key( Schema::_TO , AQL::DOC ) , aqlBind( $this->to( $media ) , $binds , self::BIND_TO ) ) ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+
+        usort
+        (
+            $links ,
+            static fn( object $a , object $b ) :int =>
+                [ self::text( $a->{ Schema::_FROM } ?? null ) , self::text( $a->{ MediaLinkField::PROPERTY } ?? null ) , self::number( $a->{ MediaLinkField::POSITION } ?? null ) ]
+                <=>
+                [ self::text( $b->{ Schema::_FROM } ?? null ) , self::text( $b->{ MediaLinkField::PROPERTY } ?? null ) , self::number( $b->{ MediaLinkField::POSITION } ?? null ) ]
+        ) ;
+
+        return $links ;
+    }
+
+    /**
+     * Returns the property a media is linked to, once the property and the media are checked.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException When the property is unknown or takes no new media, or the media is not there or
+     *                                refused.
+     */
+    private function admitted( MediaResource $resource , string $property , string $media ) :MediaProperty
+    {
+        try
+        {
+            $rules = $this->properties->get( $resource->key , $property ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , $exception->getMessage() ) ;
+        }
+
+        if ( $rules === null )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , sprintf( 'The type "%s" has no property "%s".' , $resource->key , $property ) ) ;
+        }
+
+        if ( !$rules->active )
+        {
+            throw self::reject( MediaRejection::INACTIVE_PROPERTY , sprintf( 'The property "%s" takes no new media.' , $rules->key() ) ) ;
+        }
+
+        $record = $media === '' ? null : $this->medias->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::QUERY_FIELDS => self::MEDIA_FIELDS ,
+            Arango::VALUE        => $media ,
+        ]) ;
+
+        if ( !is_object( $record ) || ( $record->{ MediaProp::TRASHED } ?? null ) !== null )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'No media "%s" can be linked.' , $media ) ) ;
+        }
+
+        $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
+
+        $refusal = $rules->refusal
+        (
+            $catalogue ,
+            self::text( $record->{ Schema::ENCODING_FORMAT } ?? null ) ,
+            self::integer( $record->{ Schema::CONTENT_SIZE } ?? null ) ,
+            self::integer( $record->{ Schema::WIDTH } ?? null ) ,
+            self::integer( $record->{ Schema::HEIGHT } ?? null )
+        ) ;
+
+        if ( $refusal !== null )
+        {
+            throw self::reject( MediaRejection::NOT_ADMITTED , $refusal , $catalogue ) ;
+        }
+
+        return $rules ;
+    }
+
+    /**
+     * Returns the start of the edges of a resource : its collection and its key.
+     *
+     * @throws InvalidArgumentException When the key cannot be read.
+     */
+    private function from( MediaResource $resource , string $id ) :string
+    {
+        if ( $id === '' || str_contains( $id , Char::SLASH ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The key of a resource cannot be "%s".' , $id ) ) ;
+        }
+
+        return $resource->collection . Char::SLASH . $id ;
+    }
+
+    /**
+     * Returns the place of a link in a list, when its origin may change it.
+     *
+     * @param list<object> $links  The links of a property.
+     * @param string       $link   The key of the link.
+     * @param string       $origin Who asks.
+     *
+     * @return int|null Null when the list holds no link of this key.
+     *
+     * @throws MediaRejectedException When the link was set by another origin.
+     */
+    private function indexOf( array $links , string $link , string $origin ) :?int
+    {
+        foreach ( $links as $index => $current )
+        {
+            if ( ( $current->{ Schema::_KEY } ?? null ) !== $link )
+            {
+                continue ;
+            }
+
+            $set = $current->{ MediaLinkField::ORIGIN } ?? null ;
+
+            if ( $set !== $origin )
+            {
+                throw self::reject( MediaRejection::MANAGED_BY_SOURCE , sprintf( 'The link "%s" was set by "%s" : it is changed there.' , $link , self::text( $set ) ) ) ;
+            }
+
+            return $index ;
+        }
+
+        return null ;
+    }
+
+    /**
+     * Returns a value as an integer, or null.
+     */
+    private static function integer( mixed $value ) :?int
+    {
+        return is_int( $value ) ? $value : ( is_float( $value ) ? (int) $value : null ) ;
+    }
+
+    /**
+     * Returns a value as a number to sort by : itself when it is one, else the largest.
+     */
+    private static function number( mixed $value ) :int
+    {
+        return self::integer( $value ) ?? PHP_INT_MAX ;
+    }
+
+    /**
+     * Returns the links of a resource — of one property, when it is named —, by property, position and key.
+     *
+     * @return list<object>
+     *
+     * @throws BindException
+     */
+    private function ordered( string $from , ?string $property = null ) :array
+    {
+        $binds      = [] ;
+        $conditions = [ equal( key( Schema::_FROM , AQL::DOC ) , aqlBind( $from , $binds , self::BIND_FROM ) ) ] ;
+
+        if ( $property !== null )
+        {
+            $conditions[] = equal( key( MediaLinkField::PROPERTY , AQL::DOC ) , aqlBind( $property , $binds , self::BIND_PROPERTY ) ) ;
+        }
+
+        $links = $this->read
+        ([
+            Arango::CONDITIONS   => $conditions ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+
+        usort
+        (
+            $links ,
+            static fn( object $a , object $b ) :int =>
+                [ self::text( $a->{ MediaLinkField::PROPERTY } ?? null ) , self::number( $a->{ MediaLinkField::POSITION } ?? null ) , self::text( $a->{ Schema::_KEY } ?? null ) ]
+                <=>
+                [ self::text( $b->{ MediaLinkField::PROPERTY } ?? null ) , self::number( $b->{ MediaLinkField::POSITION } ?? null ) , self::text( $b->{ Schema::_KEY } ?? null ) ]
+        ) ;
+
+        return $links ;
+    }
+
+    /**
+     * Returns the links a query reads, as objects.
+     *
+     * @param array<string, mixed> $init The query.
+     *
+     * @return list<object>
+     */
+    private function read( array $init ) :array
+    {
+        return array_values( array_filter( $this->links->list( $init ) , is_object( ... ) ) ) ;
+    }
+
+    /**
+     * Returns the refusal of a link.
+     */
+    private static function reject( string $reason , string $message , string $catalogue = '' ) :MediaRejectedException
+    {
+        return new MediaRejectedException( $reason , $catalogue , $message ) ;
+    }
+
+    /**
+     * Writes the positions of a list of links, from 0 : only those that change.
+     *
+     * @param array<object> $links The links, in their order.
+     */
+    private function renumber( array $links ) :void
+    {
+        foreach ( array_values( $links ) as $position => $link )
+        {
+            $key = $link->{ Schema::_KEY } ?? null ;
+
+            if ( !is_string( $key ) || ( $link->{ MediaLinkField::POSITION } ?? null ) === $position )
+            {
+                continue ;
+            }
+
+            $this->links->update( [ Arango::DOC => [ MediaLinkField::POSITION => $position ] , Arango::VALUE => $key ] ) ;
+
+            if ( $link instanceof stdClass )
+            {
+                $link->{ MediaLinkField::POSITION } = $position ;
+            }
+        }
+    }
+
+    /**
+     * Returns a value as a text : itself when it is a string or a number, else an empty text.
+     */
+    private static function text( mixed $value ) :string
+    {
+        return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
+    }
+
+    /**
+     * Returns the end of the edge of a media : its collection and its key.
+     */
+    private function to( string $media ) :string
+    {
+        return $this->collection . Char::SLASH . $media ;
+    }
+}

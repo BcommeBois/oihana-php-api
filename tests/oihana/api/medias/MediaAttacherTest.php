@@ -1,0 +1,267 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAttacher ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\GetModel ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * Tests of {@see MediaAttacher} : link a media to a property of a resource, move it, remove it, replace it ; the links
+ * of a source ; where a media is used.
+ *
+ * The type `shops` (collection `places`) has a `logo` (one media, from `posters`), a gallery `photos` (3 media at most,
+ * from `posters`, 400 pixels wide at least) and a `notice` that no longer takes media. The media : 1, 2, 3, 4 are images
+ * of `posters`, 800 pixels wide ; 5 is a small one, 200 pixels wide ; 6 is a PDF of `sheets` ; 9 is in the trash.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaAttacher::class )]
+final class MediaAttacherTest extends TestCase
+{
+    private MediaAttacher $attacher ;
+
+    private MediaLinksModel $links ;
+
+    private MediaResource $shops ;
+
+    protected function setUp() :void
+    {
+        $this->links = new MediaLinksModel() ;
+        $this->shops = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
+
+        $properties = new MediaProperties
+        (
+            new MediaPropertiesModel() ,
+            new MediaResources( [ $this->shops ] ) ,
+            new Catalogues
+            ([
+                new Catalogue( 'posters' , 'Posters' , [ 'image/*' ]         , 2097152 , maxPixels : 4000000 ) ,
+                new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 2097152 ) ,
+            ])
+        ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'logo'   , 'catalogues' => [ 'posters' ] ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 3 , 'minWidth' => 400 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'notice' , 'catalogues' => [ 'sheets' ] , 'active' => false ] ) ;
+
+        $records =
+        [
+            '1' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '2' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '3' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '4' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '5' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 200 , 'height' => 150 , 'contentSize' => 512  ] ,
+            '6' => [ 'catalogue' => 'sheets'  , 'encodingFormat' => 'application/pdf' , 'contentSize' => 2048 ] ,
+            '9' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'trashed' => '2027-01-02T10:00:00+01:00' ] ,
+        ] ;
+
+        $medias = $this->createStub( GetModel::class ) ;
+
+        $medias->method( 'get' )->willReturnCallback
+        (
+            static function( array $init = [] ) use ( $records ) :?object
+            {
+                $key = $init[ Arango::VALUE ] ?? null ;
+
+                return is_string( $key ) && isset( $records[ $key ] ) ? (object) [ '_key' => $key , 'trashed' => null , ...$records[ $key ] ] : null ;
+            }
+        ) ;
+
+        $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+    }
+
+    /**
+     * Returns a field of a link, as a text.
+     */
+    private static function field( object $link , string $name ) :string
+    {
+        $value = ( (array) $link )[ $name ] ?? null ;
+
+        return is_string( $value ) ? $value : '' ;
+    }
+
+    private function refused( string $reason , callable $call ) :void
+    {
+        try
+        {
+            $call() ;
+            $this->fail( sprintf( 'The link should be refused : %s.' , $reason ) ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( $reason , $rejection->reason ) ;
+        }
+    }
+
+    public function testLinksAMediaAtTheEndOfAProperty() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' , author : 'u42' ) ;
+        $link = $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        $this->assertSame( [ '0:medias/1' , '1:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( 'places/12' , self::field( $link , '_from' ) ) ;
+        $this->assertSame( 'shops'     , self::field( $link , 'additionalType' ) ) ;
+        $this->assertSame( 'manual'    , self::field( $link , 'origin' ) ) ;
+    }
+
+    public function testLinksAMediaAtAPlaceAndMovesTheOthersDown() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' , 0 ) ;
+
+        $this->assertSame( [ '0:medias/3' , '1:medias/1' , '2:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testALinkIsRefusedWhenThePropertyOrTheMediaCannotBeLinked() :void
+    {
+        $this->refused( MediaRejection::UNKNOWN_PROPERTY  , fn() => $this->attacher->attach( $this->shops , '12' , 'banner' , '1' ) ) ;
+        $this->refused( MediaRejection::INACTIVE_PROPERTY , fn() => $this->attacher->attach( $this->shops , '12' , 'notice' , '6' ) ) ;
+        $this->refused( MediaRejection::UNKNOWN_MEDIA     , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '404' ) ) ;
+        $this->refused( MediaRejection::UNKNOWN_MEDIA     , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '9' ) ) ;
+        $this->refused( MediaRejection::NOT_ADMITTED      , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '6' ) ) ;
+        $this->refused( MediaRejection::NOT_ADMITTED      , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '5' ) ) ;
+
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    public function testAMediaIsOnceInAPropertyAndAPropertyIsNeverOverfull() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+
+        $this->refused( MediaRejection::ALREADY_ATTACHED , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'logo' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' ) ;
+
+        $this->refused( MediaRejection::PROPERTY_FULL , fn() => $this->attacher->attach( $this->shops , '12' , 'photos' , '4' ) ) ;
+        $this->refused( MediaRejection::PROPERTY_FULL , fn() => $this->attacher->attach( $this->shops , '12' , 'logo' , '2' ) ) ;
+    }
+
+    public function testMovesALink() :void
+    {
+        $first = $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' ) ;
+
+        $this->assertNotNull( $this->attacher->move( $this->shops , '12' , 'photos' , self::field( $first , '_key' ) , 9 ) ) ;
+        $this->assertSame( [ '0:medias/2' , '1:medias/3' , '2:medias/1' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertNull( $this->attacher->move( $this->shops , '12' , 'logo' , self::field( $first , '_key' ) , 0 ) , 'not a link of the logo' ) ;
+    }
+
+    public function testRemovesALinkAndMovesTheOthersUp() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $second = $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' ) ;
+
+        $this->assertTrue( $this->attacher->detach( $this->shops , '12' , 'photos' , self::field( $second , '_key' ) ) ) ;
+        $this->assertSame( [ '0:medias/1' , '1:medias/3' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertFalse( $this->attacher->detach( $this->shops , '14' , 'photos' , self::field( $second , '_key' ) ) ) ;
+    }
+
+    public function testALinkOfASourceIsChangedOnlyByItsSource() :void
+    {
+        $link = $this->attacher->attach( $this->shops , '12' , 'photos' , '1' , origin : 'catalog' ) ;
+        $key  = self::field( $link , '_key' ) ;
+
+        $this->refused( MediaRejection::MANAGED_BY_SOURCE , fn() => $this->attacher->detach( $this->shops , '12' , 'photos' , $key ) ) ;
+        $this->refused( MediaRejection::MANAGED_BY_SOURCE , fn() => $this->attacher->move( $this->shops , '12' , 'photos' , $key , 1 ) ) ;
+        $this->assertTrue( $this->attacher->detach( $this->shops , '12' , 'photos' , $key , 'catalog' ) ) ;
+    }
+
+    public function testReplacesTheMediaOfAPropertyOfOneMedia() :void
+    {
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '2' ) ;
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '2' ) ;
+
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+
+        $this->refused( MediaRejection::NOT_ADMITTED , fn() => $this->attacher->replace( $this->shops , '12' , 'photos' , '1' ) ) ;
+
+        $this->attacher->replace( $this->shops , '14' , 'logo' , '1' , 'catalog' ) ;
+
+        $this->refused( MediaRejection::MANAGED_BY_SOURCE , fn() => $this->attacher->replace( $this->shops , '14' , 'logo' , '2' ) ) ;
+    }
+
+    public function testASourceSetsItsLinksAndLeavesThoseSetByHand() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '4' ) ;
+
+        $run = $this->attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => [ '2' , '1' , '5' ] , 'logo' => [ '3' ] ] ) ;
+
+        $this->assertSame( 3 , $run[ 'attached' ] ) ;
+        $this->assertSame( 0 , $run[ 'detached' ] ) ;
+        $this->assertCount( 1 , $run[ 'failures' ] , 'the small image' ) ;
+        $this->assertSame( [ '0:medias/2' , '1:medias/1' , '2:medias/4' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+
+        $run = $this->attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => [ '1' ] ] ) ;
+
+        $this->assertSame( 1 , $run[ 'detached' ] ) ;
+        $this->assertSame( [ '0:medias/1' , '1:medias/4' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( [ '0:medias/3' ] , $this->links->order( 'places/12' , 'logo' ) , 'a property not named is left as it is' ) ;
+    }
+
+    public function testASourceIsNeverAPerson() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->attacher->sync( $this->shops , '12' , 'manual' , [] ) ;
+    }
+
+    public function testTellsWhereAMediaIsUsedAndRemovesItsLinks() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '3' ) ;
+
+        $this->assertSame
+        (
+            [ 'places/12 logo' , 'places/12 photos' , 'places/14 photos' ] ,
+            array_map( static fn( object $link ) :string => self::field( $link , '_from' ) . ' ' . self::field( $link , 'property' ) , $this->attacher->usages( '1' ) )
+        ) ;
+
+        $this->assertSame( 3 , $this->attacher->detachMedia( '1' ) ) ;
+        $this->assertSame( [] , $this->attacher->usages( '1' ) ) ;
+        $this->assertSame( [ '0:medias/3' ] , $this->links->order( 'places/14' , 'photos' ) , 'the others move up' ) ;
+    }
+
+    public function testCountsTheLinksOfAProperty() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'logo'   , '1' ) ;
+
+        $photos = $this->attacher->links( $this->shops , '14' ) ;
+
+        $this->assertCount( 2 , $photos ) ;
+        $this->assertSame( 'logo' , self::field( $photos[ 0 ] , 'property' ) , 'by property, then by position' ) ;
+    }
+
+    public function testTheKeyOfAResourceIsOneSegment() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->attacher->links( $this->shops , '12/13' ) ;
+    }
+}

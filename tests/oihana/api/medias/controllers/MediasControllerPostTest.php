@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use oihana\api\medias\controllers\MediaAttachmentsController ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaRejection ;
 
@@ -191,7 +192,8 @@ final class MediasControllerPostTest extends MediasControllerTestCase
 
     public function testEveryReasonOfRefusalHasItsStatus() :void
     {
-        $this->assertEqualsCanonicalizing( array_values( MediaRejection::getAll() ) , array_keys( MediasController::REJECTION_STATUS ) ) ;
+        $this->assertEqualsCanonicalizing( array_values( MediaRejection::getAll() ) , array_keys( MediaAttachmentsController::REJECTION_STATUS ) ) ;
+        $this->assertSame( [] , array_diff_key( MediasController::REJECTION_STATUS , MediaAttachmentsController::REJECTION_STATUS ) ) ;
     }
 
     public function testNoRoomAnswersInsufficientStorage() :void

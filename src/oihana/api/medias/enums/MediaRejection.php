@@ -5,7 +5,7 @@ namespace oihana\api\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * Why the entry of a file, or the reading of a copy, is refused : the reason a
+ * Why the entry of a file, the reading of a copy, or a link between a media and a resource, is refused : the reason a
  * {@see \oihana\api\medias\exceptions\MediaRejectedException} carries.
  *
  * @author  Marc Alcaraz
@@ -14,6 +14,11 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaRejection
 {
     use ConstantsTrait ;
+
+    /**
+     * The media is already linked to the property of the resource.
+     */
+    public const string ALREADY_ATTACHED = 'alreadyAttached' ;
 
     /**
      * The files of the catalogue would take more room than it has (`maxTotalBytes`).
@@ -29,6 +34,26 @@ class MediaRejection
      * The file holds nothing.
      */
     public const string EMPTY = 'empty' ;
+
+    /**
+     * The property takes no new media (`active` is false).
+     */
+    public const string INACTIVE_PROPERTY = 'inactiveProperty' ;
+
+    /**
+     * The link was set by a source — a connector —, not by hand : it is changed at the source.
+     */
+    public const string MANAGED_BY_SOURCE = 'managedBySource' ;
+
+    /**
+     * The property does not take the media : its catalogue, its type, its weight or its dimensions.
+     */
+    public const string NOT_ADMITTED = 'notAdmitted' ;
+
+    /**
+     * The property holds as many media as it takes (`max`).
+     */
+    public const string PROPERTY_FULL = 'propertyFull' ;
 
     /**
      * The storage would have less room left than the media library keeps free (`minFreeBytes`).
@@ -54,6 +79,16 @@ class MediaRejection
      * No catalogue is declared under the key given.
      */
     public const string UNKNOWN_CATALOGUE = 'unknownCatalogue' ;
+
+    /**
+     * No media of the key given can be linked : it is not there, or in the trash.
+     */
+    public const string UNKNOWN_MEDIA = 'unknownMedia' ;
+
+    /**
+     * The type of resource has no property of the name given.
+     */
+    public const string UNKNOWN_PROPERTY = 'unknownProperty' ;
 
     /**
      * The size asked for is not one of the catalogue, or the media has no copies — a catalogue without copies, a file

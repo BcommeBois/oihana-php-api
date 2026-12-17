@@ -322,6 +322,57 @@ final readonly class MediaProperty
     }
 
     /**
+     * Tells why the property does not take a media, or null when it takes it : its catalogue is one of the property,
+     * its type one the property takes, its weight and its dimensions within the limits of the property.
+     *
+     * A limit the property does not set is not checked ; a dimension the media does not tell fails a smallest one.
+     *
+     * ```php
+     * $photos->refusal( 'posters' , 'image/webp' , 204800 , 1600 , 1200 ) ; // null : taken
+     * $photos->refusal( 'sheets'  , 'application/pdf' , 204800 ) ;          // 'The catalogue "sheets" is not one of …'
+     * ```
+     *
+     * @param string   $catalogue The key of the catalogue of the media.
+     * @param string   $mimeType  The type of its file.
+     * @param int|null $bytes     The weight of its file, in bytes.
+     * @param int|null $width     Its width, in pixels.
+     * @param int|null $height    Its height, in pixels.
+     *
+     * @return string|null The reason, or null when the property takes the media.
+     */
+    public function refusal( string $catalogue , string $mimeType , ?int $bytes = null , ?int $width = null , ?int $height = null ) :?string
+    {
+        $label = $this->key() ;
+
+        if ( !in_array( $catalogue , $this->catalogues , true ) )
+        {
+            return sprintf( 'The catalogue "%s" is not one of the property "%s".' , $catalogue , $label ) ;
+        }
+
+        if ( $this->mimeTypes !== [] && !matchesMimeType( $mimeType , $this->mimeTypes ) )
+        {
+            return sprintf( 'The property "%s" does not take the type "%s".' , $label , $mimeType ) ;
+        }
+
+        if ( $this->maxBytes !== null && ( $bytes ?? 0 ) > $this->maxBytes )
+        {
+            return sprintf( 'The property "%s" takes files of %d bytes at most.' , $label , $this->maxBytes ) ;
+        }
+
+        if ( $this->minWidth !== null && ( $width ?? 0 ) < $this->minWidth )
+        {
+            return sprintf( 'The property "%s" takes images %d pixels wide at least.' , $label , $this->minWidth ) ;
+        }
+
+        if ( $this->minHeight !== null && ( $height ?? 0 ) < $this->minHeight )
+        {
+            return sprintf( 'The property "%s" takes images %d pixels high at least.' , $label , $this->minHeight ) ;
+        }
+
+        return null ;
+    }
+
+    /**
      * Returns the rules of the property, as they are written : the fields of {@see self::RULES}.
      *
      * @return array<string, mixed>

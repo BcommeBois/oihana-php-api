@@ -29,6 +29,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mediaPropertyFields()`.
 - `MediasPropertiesCommand` : `export [file]` writes every property in a JSON file — or prints it —, `import <file>`
   tells what each would become, `--yes` writes them.
+- **The links between the media and the resources** — the second half : a media is put in a property of a resource by
+  an edge from the resource to the media (`MediaLinkField` : `property`, `position` — from 0, without a gap —, `origin`,
+  with `additionalType`, the type, and `author`). `MediaAttacher` links a media (`attach()` : the property is one of
+  the type and takes new media, the media is out of the trash and taken by the property — `MediaProperty::refusal()` —,
+  not there already, the property not full), replaces the media of a property of one media (`replace()`), moves a
+  link (`move()`), removes it (`detach()` — the media stays in the media library), reads the links of a resource
+  (`links()`), those of a media (`usages()`) and counts those of a property (`count()`). Every link names who set it :
+  `MediaOrigin::MANUAL` through the routes, or the name of a source — a connector —, whose links only it changes ;
+  `sync()` sets the links a source holds on a resource and leaves those set by hand. The reasons of a refusal join
+  `MediaRejection` : `alreadyAttached`, `inactiveProperty`, `managedBySource`, `notAdmitted`, `propertyFull`,
+  `unknownMedia`, `unknownProperty`.
+- `MediaAttachmentsController`, one service for each type of resource : `GET /{type}/{id}/medias` and
+  `/{type}/{id}/medias/{property}` read the links and their media as `/medias` reads them — a media the caller cannot
+  read is left out, a media in the trash is shown, reduced to `_key`, `name`, `trashed` and `purgeDate`, to whoever
+  manages its catalogue —, `POST /{type}/{id}/medias/{property}` links a media (`{ media , position }`, `201`), `PUT`
+  replaces the media of a property of one media, `PATCH` and `DELETE /{type}/{id}/medias/{property}/{link}` move and
+  remove a link. A resource that is not there, or a media the caller cannot read, answers `404` ; a refusal, the status
+  of `MediaAttachmentsController::REJECTION_STATUS` and its reason under `reason`.
+- `GET /medias/{id}/usages` (`MediasController::usages()`, option `ATTACHER`) : where a media is used. The links of a
+  media of the trash are read by whoever manages its catalogue.
+- A purge removes the links of the media first, when `MediaPurger` is given the links (`attacher`, its last argument) ;
+  `MediaPropertiesController` keeps a property through which a resource holds a media (`409`, option `ATTACHER`).
 
 - **The copies of an image.** A catalogue names the sizes of its copies — `sizes`, a list of `MediaSize` (`name`,
   `width`, `height`, `fit` : `contain` by default, or `cover`, cut around the center) — and `MediaCopier` makes them from
@@ -105,6 +127,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What a reader of the media library sees of a record — the position of a photo out of it without the capability, its
+  copies in it — moves from `MediasController` to `MediaPresentationTrait`, shared with `MediaAttachmentsController`.
+  Nothing changes for a reader.
+- The rule of a query of the records — the catalogues the caller reads, the trash kept out unless the query asks for
+  it — moves from `MediasController::beforeModelCall()` to `CatalogueRuleTrait::addMediaRule()`, shared with
+  `MediaAttachmentsController`. Nothing changes for a reader.
 - **The variables of the e-mail templates are constants** : `oihana\api\mail\enums\MailVariable` names every
   variable a template reads (`firstName`, `verifyLink`, `supportEmail`…) — the contract with the templates the application
   provides. The change of e-mail, the invitation, the reset of a password and the notice of a changed password build

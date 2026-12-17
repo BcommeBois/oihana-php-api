@@ -23,6 +23,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
@@ -110,6 +111,40 @@ trait CatalogueRuleTrait
         $init[ Arango::CONDITIONS ] = $conditions ;
 
         return true ;
+    }
+
+    /**
+     * Adds the rule of a query of the records of the media, once : the rule of the catalogues
+     * ({@see addCatalogueRule()}), and the media of the trash kept out — unless the query asks for the trash.
+     *
+     * ```aql
+     * FILTER doc.catalogue IN @<bind> && doc.trashed == null
+     * ```
+     *
+     * @param Request|null        $request The current request.
+     * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
+     * @param string              $bind    The name of the bind variable that holds the catalogues.
+     *
+     * @return void
+     *
+     * @throws BindException If the bind variable is already bound to another value.
+     */
+    protected function addMediaRule( ?Request $request , array &$init , string $bind ) :void
+    {
+        if ( !$this->addCatalogueRule( $request , $init , $bind ) )
+        {
+            return ;
+        }
+
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
+
+        if ( !in_array( mediaTrashCondition( true ) , $conditions , true ) )
+        {
+            $conditions[] = mediaTrashCondition() ;
+        }
+
+        $init[ Arango::CONDITIONS ] = $conditions ;
     }
 
     /**

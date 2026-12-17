@@ -9,13 +9,16 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaProperty ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
+use oihana\exceptions\BindException ;
 
 use org\schema\constants\Schema ;
 
@@ -35,7 +38,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  *
  * - {@see post()} makes a property — its type, its name, its rules ;
  * - {@see patch()} changes its rules or its label ; its type and its name never change ;
- * - {@see delete()} removes it.
+ * - {@see delete()} removes it — never while a resource holds a media through it : `409`.
  *
  * A property never asks more than its catalogues allow ({@see \oihana\api\medias\MediaProperty::check()}) : `422`.
  * Two properties of a type never share a name : `409`.
@@ -46,6 +49,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  *     $container ,
  *     [
  *         Arango::MODEL                         => 'medias:properties' ,
+ *         MediaPropertiesController::ATTACHER   => MediaAttacher::class ,
  *         MediaPropertiesController::PROPERTIES => MediaProperties::class ,
  *     ]
  * ) ;
@@ -60,7 +64,8 @@ class MediaPropertiesController extends DocumentsController
      * Creates the controller.
      *
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a documents controller, and {@see self::PROPERTIES}.
+     * @param array<string,mixed> $init      The options of a documents controller, {@see self::PROPERTIES}, and
+     *                                       {@see self::ATTACHER} to keep a property that holds media.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -73,7 +78,13 @@ class MediaPropertiesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $attacher   = $init[ self::ATTACHER   ] ?? null ;
         $properties = $init[ self::PROPERTIES ] ?? null ;
+
+        if ( is_string( $attacher ) && $container->has( $attacher ) )
+        {
+            $attacher = $container->get( $attacher ) ;
+        }
 
         if ( is_string( $properties ) && $container->has( $properties ) )
         {
@@ -85,13 +96,24 @@ class MediaPropertiesController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the properties needs the properties, as an instance or a service of the container.' ) ;
         }
 
+        $this->attacher   = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->properties = $properties ;
     }
+
+    /**
+     * The option of the links : a {@see MediaAttacher} instance, or its service in the container.
+     */
+    public const string ATTACHER = 'attacher' ;
 
     /**
      * The option of the properties : a {@see MediaProperties} instance, or its service in the container.
      */
     public const string PROPERTIES = 'properties' ;
+
+    /**
+     * The links, which keep a property that holds media.
+     */
+    protected ?MediaAttacher $attacher = null ;
 
     /**
      * The properties.
@@ -101,7 +123,8 @@ class MediaPropertiesController extends DocumentsController
     /**
      * Removes a property : `DELETE /medias/properties/{id}`.
      *
-     * A property that does not exist answers `404`.
+     * A property that does not exist answers `404` ; a property through which a resource holds a media, `409` — its
+     * media are detached first.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -109,14 +132,24 @@ class MediaPropertiesController extends DocumentsController
      * @param array<string,mixed> $init     Unused, kept for the signature of a route.
      *
      * @return mixed `204`, or the property removed without a response.
+     *
+     * @throws BindException
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $key = $this->keyOf( $args ) ;
+        $key      = $this->keyOf( $args ) ;
+        $document = $this->properties->find( $key ) ;
 
-        if ( $this->properties->find( $key ) === null )
+        if ( $document === null )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $links = $this->attacher?->count( MediaProperty::fromArray( $document ) ) ?? 0 ;
+
+        if ( $links > 0 )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'The property "%s" holds %d media : they are detached first.' , $key , $links ) ) ;
         }
 
         $removed = $this->model->delete( [ Arango::VALUE => $key ] ) ;

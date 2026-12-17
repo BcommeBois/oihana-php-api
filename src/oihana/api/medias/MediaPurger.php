@@ -33,8 +33,9 @@ use function oihana\core\strings\key ;
  * same storage, or a catalogue that allows duplicates. The file is erased only once the last record that holds it is
  * gone, whether that record is in the trash or not.
  *
- * The record goes first, the file second : a failure between the two leaves a file without a record, which a
- * diagnosis finds and nobody loses, never a record without its file.
+ * The links of the media to the resources go first ({@see MediaAttacher::detachMedia()}), when the way out has them ;
+ * the record second, the file last : a failure between them leaves a file without a record, which a diagnosis finds
+ * and nobody loses, never a record without its file.
  *
  * ```php
  * $purger = new MediaPurger( $catalogues , $storages , $model ) ;
@@ -57,13 +58,15 @@ final class MediaPurger
      * @param Storages                           $storages   The storages of the catalogues.
      * @param CountModel&DeleteModel&ListModel   $model      The model of the collection of the records.
      * @param callable():string|null             $clock      Returns the current date, as `now()` writes it ; `now()` when null.
+     * @param MediaAttacher|null                 $attacher   The links of the media to the resources, removed with a media.
      */
     public function __construct
     (
         private readonly Catalogues                       $catalogues ,
         private readonly Storages                         $storages   ,
         private readonly CountModel&DeleteModel&ListModel $model      ,
-        ?callable                                         $clock = null
+        ?callable                                         $clock    = null ,
+        private readonly ?MediaAttacher                   $attacher = null
     )
     {
         $this->clock = $clock ;
@@ -172,7 +175,7 @@ final class MediaPurger
     }
 
     /**
-     * Removes a record for good, then its file when no other record holds it.
+     * Removes the links of a record, the record for good, then its file when no other record holds it.
      *
      * @param object $media The record, with the fields of {@see self::FIELDS}.
      *
@@ -194,6 +197,8 @@ final class MediaPurger
         {
             return false ;
         }
+
+        $this->attacher?->detachMedia( $key ) ;
 
         $this->model->delete( [ Arango::VALUE => $key ] ) ;
 
