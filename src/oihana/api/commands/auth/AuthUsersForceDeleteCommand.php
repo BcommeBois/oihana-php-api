@@ -160,8 +160,14 @@ class AuthUsersForceDeleteCommand extends Kernel
             {
                 try
                 {
-                    $this->zitadelClient->deleteUser( (string) $identifier ) ;
-                    $io->writeln( "  <info>✓</info> Zitadel user <comment>$identifier</comment> deleted." ) ;
+                    if( $this->zitadelClient->deleteUser( (string) $identifier ) === null )
+                    {
+                        $io->writeln( "  <comment>·</comment> Zitadel deletion failed: refused by Zitadel (see the log) — the account <comment>$identifier</comment> may stay on Zitadel." ) ;
+                    }
+                    else
+                    {
+                        $io->writeln( "  <info>✓</info> Zitadel user <comment>$identifier</comment> deleted." ) ;
+                    }
                 }
                 catch( Throwable $e )
                 {
@@ -175,6 +181,10 @@ class AuthUsersForceDeleteCommand extends Kernel
             else if( !$identifier )
             {
                 $io->writeln( '  <comment>·</comment> No Zitadel identifier on the user vertex — nothing to remove from OIDC.' ) ;
+            }
+            else
+            {
+                $io->writeln( "  <comment>·</comment> Zitadel client not configured — the account <comment>$identifier</comment> stays on Zitadel." ) ;
             }
 
             // ---- Step 2 : Arango deletion. The afterDelete signal

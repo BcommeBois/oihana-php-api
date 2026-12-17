@@ -483,6 +483,47 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
     }
 
     /**
+     * A deletion Zitadel refuses is not announced as done ; the ArangoDB document is still deleted.
+     */
+    public function testAZitadelRefusalIsNotAnnouncedAsDone() :void
+    {
+        $this->actAs( self::ACTOR_ZITADEL_ID ) ;
+
+        $zitadel = $this->mock( ZitadelClient::class , [ 'deleteUser' ] ) ;
+        $zitadel->expects( $this->once() )->method( 'deleteUser' )->willReturn( null ) ;
+
+        $users = $this->usersMock() ;
+        $users->expects( $this->once() )->method( 'delete' ) ;
+
+        [ $status , $output ] = $this->deleteSuperadmin
+        (
+            $this->wiring( users : $users , zitadel : $zitadel ) ,
+            $this->options() + [ '--' . AuthSuperadminDeleteCommand::OPTION_YES => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Zitadel deletion failed (best-effort) : refused by Zitadel (see the log) — the account ' . self::TARGET_ZITADEL_ID . ' may stay on Zitadel.' , $output ) ;
+        $this->assertStringNotContainsString( 'Zitadel user ' . self::TARGET_ZITADEL_ID . ' deleted.' , $output ) ;
+        $this->assertStringContainsString( 'Superadmin ' . self::TARGET_KEY . ' deleted' , $output ) ;
+    }
+
+    /**
+     * Without a Zitadel client, the command says the account stays on Zitadel.
+     */
+    public function testWithoutZitadelClientTheAccountIsSaidToStay() :void
+    {
+        $this->actAs( self::ACTOR_ZITADEL_ID ) ;
+
+        $init = $this->wiring() ;
+        unset( $init[ AuthSuperadminDeleteCommand::ZITADEL_CLIENT ] ) ;
+
+        [ $status , $output ] = $this->deleteSuperadmin( $init , $this->options() + [ '--' . AuthSuperadminDeleteCommand::OPTION_YES => true ] ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Zitadel client not configured — the account ' . self::TARGET_ZITADEL_ID . ' stays on Zitadel.' , $output ) ;
+    }
+
+    /**
      * A target without a Zitadel identifier has nothing to delete on the OIDC side.
      */
     public function testATargetWithoutIdentifierSkipsZitadel() :void

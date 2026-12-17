@@ -157,16 +157,35 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
     }
 
     /**
-     * A deletion that throws is reported and counted, and the other orphans are still deleted.
+     * A deletion that throws is reported and counted, the other orphans are still deleted, and the
+     * command fails.
      */
     public function testADeletionThatThrowsIsCountedAsFailed() :void
     {
         $zitadel = [ $this->human( '310000000000000003' , 'bob@example.com' , 'bob@example.com' ) , $this->human( '310000000000000006' , 'dan@example.com' , 'dan@example.com' ) ] ;
 
-        [ , $output ] = $this->cleanup( $this->init( [] , [ $zitadel ] , throwingOn : '310000000000000003' ) , $this->forceYes() ) ;
+        [ $status , $output ] = $this->cleanup( $this->init( [] , [ $zitadel ] , throwingOn : '310000000000000003' ) , $this->forceYes() ) ;
 
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertSame( [ '310000000000000006' ] , $this->deletedIds ) ;
         $this->assertStringContainsString( '✗ userId=310000000000000003 — fictional transport failure' , $output ) ;
+        $this->assertStringContainsString( 'Deleted 1, failed 1.' , $output ) ;
+    }
+
+    /**
+     * A deletion Zitadel refuses is not announced as done : it is counted as failed, and the command
+     * fails.
+     */
+    public function testADeletionRefusedByZitadelIsCountedAsFailed() :void
+    {
+        $zitadel = [ $this->human( '310000000000000003' , 'bob@example.com' , 'bob@example.com' ) , $this->human( '310000000000000006' , 'dan@example.com' , 'dan@example.com' ) ] ;
+
+        [ $status , $output ] = $this->cleanup( $this->init( [] , [ $zitadel ] , refusingOn : '310000000000000003' ) , $this->forceYes() ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertSame( [ '310000000000000006' ] , $this->deletedIds ) ;
+        $this->assertStringContainsString( '✗ userId=310000000000000003 — refused by Zitadel (see the log)' , $output ) ;
+        $this->assertStringNotContainsString( '✓ deleted userId=310000000000000003' , $output ) ;
         $this->assertStringContainsString( 'Deleted 1, failed 1.' , $output ) ;
     }
 
@@ -430,15 +449,16 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
      *                                                               null when Zitadel refuses the page, `self::THROWS` when the
      *                                                               transport throws.
      * @param string|null                                $throwingOn The id whose deletion throws.
+     * @param string|null                                $refusingOn The id whose deletion Zitadel refuses.
      *
      * @return array<string, mixed>
      */
-    private function init( array $arango , array $pages , ?string $throwingOn = null ) :array
+    private function init( array $arango , array $pages , ?string $throwingOn = null , ?string $refusingOn = null ) :array
     {
         return
         [
             AuthZitadelCleanupOrphanUsersCommand::USERS_MODEL    => $this->users( $arango ) ,
-            AuthZitadelCleanupOrphanUsersCommand::ZITADEL_CLIENT => $this->zitadel( $pages , $throwingOn ) ,
+            AuthZitadelCleanupOrphanUsersCommand::ZITADEL_CLIENT => $this->zitadel( $pages , $throwingOn , $refusingOn ) ,
         ] ;
     }
 
@@ -459,15 +479,16 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
      *
      * @param array<int, array<int, object>|string|null> $pages      The pages answered in order ; an empty page past the last one.
      * @param string|null                                $throwingOn The id whose deletion throws.
+     * @param string|null                                $refusingOn The id whose deletion Zitadel refuses.
      */
-    private function zitadel( array $pages , ?string $throwingOn = null ) :ZitadelClient
+    private function zitadel( array $pages , ?string $throwingOn = null , ?string $refusingOn = null ) :ZitadelClient
     {
         $client = $this->getStubBuilder( ZitadelClient::class )
                        ->setConstructorArgs( [ 'https://auth.example.com' , '300000000000000001' , [] ] )
                        ->onlyMethods( [ 'requestRaw' ] )
                        ->getStub() ;
 
-        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path , array|object|null $body = null ) use ( $pages , $throwingOn ) :array
+        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path , array|object|null $body = null ) use ( $pages , $throwingOn , $refusingOn ) :array
         {
             if( $method === HttpMethod::DELETE )
             {
@@ -476,6 +497,11 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
                 if( $id === $throwingOn )
                 {
                     throw new RuntimeException( 'fictional transport failure' ) ;
+                }
+
+                if( $id === $refusingOn )
+                {
+                    return ZitadelOutput::failure( ZitadelError::HTTP_ERROR , 403 ) ;
                 }
 
                 $this->deletedIds[] = $id ;

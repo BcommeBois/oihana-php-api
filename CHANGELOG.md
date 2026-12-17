@@ -99,6 +99,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `auth:zitadel:cleanup:orphan:roles` claims each ArangoDB role by its `identifier` and by its `name`, each one when it
+  is not empty. A role whose `identifier` was an empty string claimed nothing — `''` is not `null`, so its `name` was
+  never read — and `--force` deleted its Zitadel role.
+- The account commands no longer announce a failure as a success. A deletion Zitadel refuses — `deleteUser()` or
+  `deleteRole()` answering `null` — is counted as failed in the two orphan cleanups, and said in
+  `auth:users:force-delete` and `auth:superadmin:delete`, which still delete the ArangoDB document. The two cleanups
+  end in failure when a deletion failed. `auth:invitations:resync --force` counts a refused write and ends in failure :
+  it calls the new `InvitationLifecycleTrait::writeUserInvitationStatus()`, which lets the failure through, where
+  `setUserInvitationStatus()` keeps swallowing it for the controllers. `auth:superadmin:create` refuses before any
+  write when the superadmin role or the `user_has_roles` model is missing, and ends in failure when the role could not
+  be attached or the user could not be read back. The two deletions say when no Zitadel client is wired.
+
 - Four small fixes. `ServicesPermissionsEffectiveController` answers `404` « Service not found » for an unknown
   service, where it answered `200` with no result. `MeActivitiesController` answers `404` « Activity not found » for the
   activity of another agent, the answer of an unknown one : its `403` told the caller that the id exists.

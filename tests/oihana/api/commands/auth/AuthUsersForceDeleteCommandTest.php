@@ -147,6 +147,55 @@ final class AuthUsersForceDeleteCommandTest extends TestCase
     }
 
     /**
+     * A deletion Zitadel refuses is not announced as done ; the ArangoDB document is still deleted.
+     */
+    public function testAZitadelRefusalIsNotAnnouncedAsDone() :void
+    {
+        $users = $this->usersMock( $this->user() ) ;
+        $users->expects( $this->once() )->method( 'delete' ) ;
+
+        $zitadel = $this->zitadelMock() ;
+        $zitadel->expects( $this->once() )->method( 'deleteUser' )->willReturn( null ) ;
+
+        [ $status , $output ] = $this->forceDelete
+        (
+            $users ,
+            $zitadel ,
+            [
+                '--' . AuthUsersForceDeleteCommand::OPTION_KEY => self::KEY ,
+                '--' . AuthUsersForceDeleteCommand::OPTION_YES => true ,
+            ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Zitadel deletion failed: refused by Zitadel (see the log) — the account ' . self::ZITADEL_ID . ' may stay on Zitadel.' , $output ) ;
+        $this->assertStringNotContainsString( 'Zitadel user ' . self::ZITADEL_ID . ' deleted.' , $output ) ;
+        $this->assertStringContainsString( 'User ' . self::KEY . ' force-deleted.' , $output ) ;
+    }
+
+    /**
+     * Without a Zitadel client, the command says the account stays on Zitadel.
+     */
+    public function testWithoutZitadelClientTheAccountIsSaidToStay() :void
+    {
+        $users = $this->usersMock( $this->user() ) ;
+        $users->expects( $this->once() )->method( 'delete' ) ;
+
+        [ $status , $output ] = $this->forceDelete
+        (
+            $users ,
+            null ,
+            [
+                '--' . AuthUsersForceDeleteCommand::OPTION_KEY => self::KEY ,
+                '--' . AuthUsersForceDeleteCommand::OPTION_YES => true ,
+            ]
+        ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Zitadel client not configured — the account ' . self::ZITADEL_ID . ' stays on Zitadel.' , $output ) ;
+    }
+
+    /**
      * `--no-zitadel` never calls Zitadel, and still deletes the ArangoDB document.
      */
     public function testNoZitadelSkipsTheZitadelStep() :void

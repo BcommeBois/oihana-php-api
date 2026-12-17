@@ -42,6 +42,12 @@ class InvitationLifecycleTraitFixture
         $method = new ReflectionMethod( $this , 'computeMirrorTarget' ) ;
         return $method->invoke( $this , $loginsCount , $latestActionStatus ) ;
     }
+
+    public function callWriteUserInvitationStatus( string $userKey , string $status ) :void
+    {
+        $method = new ReflectionMethod( $this , 'writeUserInvitationStatus' ) ;
+        $method->invoke( $this , $userKey , $status ) ;
+    }
 }
 
 /**
@@ -54,6 +60,8 @@ class InvitationLifecycleTraitFixture
  *  - empty userKey is a silent no-op
  *  - null usersModel is a silent no-op
  *  - a thrown update is swallowed and logged, never re-thrown
+ *  - `writeUserInvitationStatus()`, which the resync command calls, lets
+ *    the thrown update through
  */
 #[CoversTrait( InvitationLifecycleTrait::class )]
 #[AllowMockObjectsWithoutExpectations]
@@ -172,5 +180,27 @@ class InvitationLifecycleTraitTest extends TestCase
         // The invitation cancel must never crash because the user
         // mirror could not be written — guarantee enforced here.
         $fixture->callSetUserInvitationStatus( '42' , 'cancelled' ) ;
+    }
+
+    /**
+     * The write the resync command calls lets a refused update through, so the command can count it.
+     */
+    public function testWriteLetsTheUpdateFailureThrough() :void
+    {
+        $usersMock = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'update' ])
+            ->getMock() ;
+
+        $usersMock->method( 'update' )
+            ->willThrowException( new RuntimeException( 'arango down' ) ) ;
+
+        $fixture = new InvitationLifecycleTraitFixture() ;
+        $fixture->usersModel = $usersMock ;
+
+        $this->expectException( RuntimeException::class ) ;
+        $this->expectExceptionMessage( 'arango down' ) ;
+
+        $fixture->callWriteUserInvitationStatus( '42' , 'cancelled' ) ;
     }
 }

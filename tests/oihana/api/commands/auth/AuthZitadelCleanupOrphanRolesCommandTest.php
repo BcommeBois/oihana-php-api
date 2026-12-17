@@ -118,19 +118,73 @@ final class AuthZitadelCleanupOrphanRolesCommandTest extends TestCase
     }
 
     /**
-     * A deletion that throws is reported and counted, and the other orphans are still deleted.
+     * A deletion that throws is reported and counted, the other orphans are still deleted, and the
+     * command fails.
      */
     public function testADeletionThatThrowsIsCountedAsFailed() :void
     {
-        [ , $output ] = $this->cleanup
+        [ $status , $output ] = $this->cleanup
         (
             $this->init( $this->arangoRoles() , $this->zitadelRoles() , throwingOn : 'role_100009' ) ,
             [ '--' . AuthZitadelCleanupOrphanRolesCommand::OPTION_FORCE => true ]
         ) ;
 
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertSame( [ 'fictional-legacy' ] , $this->deletedKeys ) ;
         $this->assertStringContainsString( '✗ role_100009 — fictional transport failure' , $output ) ;
         $this->assertStringContainsString( 'Deleted 1, failed 1.' , $output ) ;
+    }
+
+    /**
+     * A deletion Zitadel refuses is not announced as done : it is counted as failed, and the command
+     * fails.
+     */
+    public function testADeletionRefusedByZitadelIsCountedAsFailed() :void
+    {
+        [ $status , $output ] = $this->cleanup
+        (
+            $this->init( $this->arangoRoles() , $this->zitadelRoles() , refusingOn : 'role_100009' ) ,
+            [ '--' . AuthZitadelCleanupOrphanRolesCommand::OPTION_FORCE => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertSame( [ 'fictional-legacy' ] , $this->deletedKeys ) ;
+        $this->assertStringContainsString( '✗ role_100009 — refused by Zitadel (see the log)' , $output ) ;
+        $this->assertStringNotContainsString( '✓ deleted role_100009' , $output ) ;
+        $this->assertStringContainsString( 'Deleted 1, failed 1.' , $output ) ;
+    }
+
+    /**
+     * A role whose `identifier` is empty is still claimed by its `name` : `--force` never deletes it.
+     */
+    public function testARoleWithAnEmptyIdentifierIsClaimedByItsName() :void
+    {
+        $arango  = [ (object) [ Schema::_KEY => '100004' , Schema::IDENTIFIER => '' , Schema::NAME => 'fictional-legacy' ] ] ;
+        $zitadel = [ (object) [ 'key' => 'fictional-legacy' , 'displayName' => 'Legacy' ] ] ;
+
+        [ $status , $output ] = $this->cleanup( $this->init( $arango , $zitadel ) , [ '--' . AuthZitadelCleanupOrphanRolesCommand::OPTION_FORCE => true ] ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'No orphan roles found in Zitadel — nothing to clean up.' , $output ) ;
+        $this->assertSame( [] , $this->deletedKeys ) ;
+    }
+
+    /**
+     * A role claims its `identifier` and its `name` both : a Zitadel role keyed on either is kept.
+     */
+    public function testARoleClaimsItsIdentifierAndItsName() :void
+    {
+        $arango  = [ (object) [ Schema::_KEY => '100005' , Schema::IDENTIFIER => 'role_100005' , Schema::NAME => 'fictional-renamed' ] ] ;
+        $zitadel =
+        [
+            (object) [ 'key' => 'role_100005'       , 'displayName' => 'Renamed' ] ,
+            (object) [ 'key' => 'fictional-renamed' , 'displayName' => 'Renamed' ] ,
+        ] ;
+
+        [ $status ] = $this->cleanup( $this->init( $arango , $zitadel ) , [ '--' . AuthZitadelCleanupOrphanRolesCommand::OPTION_FORCE => true ] ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [] , $this->deletedKeys ) ;
     }
 
     /**
@@ -186,15 +240,16 @@ final class AuthZitadelCleanupOrphanRolesCommandTest extends TestCase
      * @param array<int, object>      $arango     The roles the Arango model lists.
      * @param array<int, object>|null $zitadel    The roles Zitadel lists, null when it refuses the listing.
      * @param string|null             $throwingOn The key whose deletion throws.
+     * @param string|null             $refusingOn The key whose deletion Zitadel refuses.
      *
      * @return array<string, mixed>
      */
-    private function init( array $arango , ?array $zitadel , ?string $throwingOn = null ) :array
+    private function init( array $arango , ?array $zitadel , ?string $throwingOn = null , ?string $refusingOn = null ) :array
     {
         return
         [
             AuthZitadelCleanupOrphanRolesCommand::ROLES_MODEL    => $this->roles( $arango ) ,
-            AuthZitadelCleanupOrphanRolesCommand::ZITADEL_CLIENT => $this->zitadel( $zitadel , $throwingOn ) ,
+            AuthZitadelCleanupOrphanRolesCommand::ZITADEL_CLIENT => $this->zitadel( $zitadel , $throwingOn , $refusingOn ) ,
         ] ;
     }
 
@@ -232,15 +287,16 @@ final class AuthZitadelCleanupOrphanRolesCommandTest extends TestCase
      *
      * @param array<int, object>|null $roles      The roles of the listing, null when Zitadel refuses it.
      * @param string|null             $throwingOn The key whose deletion throws.
+     * @param string|null             $refusingOn The key whose deletion Zitadel refuses.
      */
-    private function zitadel( ?array $roles , ?string $throwingOn = null ) :ZitadelClient
+    private function zitadel( ?array $roles , ?string $throwingOn = null , ?string $refusingOn = null ) :ZitadelClient
     {
         $client = $this->getStubBuilder( ZitadelClient::class )
                        ->setConstructorArgs( [ 'https://auth.example.com' , '300000000000000001' , [] ] )
                        ->onlyMethods( [ 'requestRaw' ] )
                        ->getStub() ;
 
-        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path ) use ( $roles , $throwingOn ) :array
+        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path ) use ( $roles , $throwingOn , $refusingOn ) :array
         {
             if( $method !== HttpMethod::DELETE )
             {
@@ -254,6 +310,11 @@ final class AuthZitadelCleanupOrphanRolesCommandTest extends TestCase
             if( $key === $throwingOn )
             {
                 throw new RuntimeException( 'fictional transport failure' ) ;
+            }
+
+            if( $key === $refusingOn )
+            {
+                return ZitadelOutput::failure( ZitadelError::HTTP_ERROR , 403 ) ;
             }
 
             $this->deletedKeys[] = $key ;

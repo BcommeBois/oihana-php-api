@@ -505,21 +505,83 @@ final class AuthSuperadminCreateCommandTest extends TestCase
     }
 
     /**
-     * A failed role assignment is shown with its reason.
+     * A failed role assignment is shown with its reason, and fails the command : nobody holds the role.
      */
-    public function testAFailedRoleAssignmentIsShown() :void
+    public function testAFailedRoleAssignmentFails() :void
     {
         $userHasRoles = $this->mock( Edges::class , [ 'existEdgeTo' , 'insertEdge' ] ) ;
         $userHasRoles->expects( $this->once() )->method( 'insertEdge' )->willThrowException( new RuntimeException( 'database unreachable' ) ) ;
 
-        [ , $output ] = $this->createSuperadmin
+        [ $status , $output ] = $this->createSuperadmin
         (
             $this->wiring( users : $this->newUsersStub() , userHasRoles : $userHasRoles ) ,
             $this->options() + [ '--' . AuthSuperadminCreateCommand::OPTION_NO_ZITADEL => true ]
         ) ;
 
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertStringContainsString( '✗ Error assigning role: database unreachable' , $output ) ;
         $this->assertStringNotContainsString( 'Superadmin role assigned to' , $output ) ;
+    }
+
+    /**
+     * Without the superadmin role, the command refuses before any write : no Zitadel account, no user.
+     */
+    public function testAMissingRoleRefusesBeforeAnyWrite() :void
+    {
+        $zitadel = $this->mock( ZitadelClient::class , [ 'findUserByEmail' , 'createUser' ] ) ;
+        $zitadel->expects( $this->never() )->method( 'findUserByEmail' ) ;
+
+        $users = $this->mock( Documents::class , [ 'get' , 'insert' , 'update' ] ) ;
+        $users->expects( $this->never() )->method( 'insert' ) ;
+
+        [ $status , $output ] = $this->createSuperadmin
+        (
+            $this->wiring( users : $users , zitadel : $zitadel , withRole : false ) ,
+            $this->options() + [ '--' . AuthSuperadminCreateCommand::OPTION_YES => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'The `superadmin` role is missing from the roles collection — import the seeds first.' , $output ) ;
+    }
+
+    /**
+     * Without the `user_has_roles` model, the command refuses before any write.
+     */
+    public function testAnUnwiredEdgeModelRefusesBeforeAnyWrite() :void
+    {
+        $users = $this->mock( Documents::class , [ 'get' , 'insert' , 'update' ] ) ;
+        $users->expects( $this->never() )->method( 'insert' ) ;
+
+        [ $status , $output ] = $this->createSuperadmin
+        (
+            $this->wiring( users : $users , userHasRoles : false ) ,
+            $this->options() + [ '--' . AuthSuperadminCreateCommand::OPTION_NO_ZITADEL => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'The user_has_roles model is not wired — the superadmin role cannot be attached.' , $output ) ;
+    }
+
+    /**
+     * A user that cannot be read back after its insertion gets no role, and the command fails.
+     */
+    public function testAUserNotReadBackFails() :void
+    {
+        $users = $this->mock( Documents::class , [ 'get' , 'insert' , 'update' ] ) ;
+        $users->method( 'get' )->willReturn( null ) ;
+        $users->expects( $this->once() )->method( 'insert' ) ;
+
+        $userHasRoles = $this->mock( Edges::class , [ 'existEdgeTo' , 'insertEdge' ] ) ;
+        $userHasRoles->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        [ $status , $output ] = $this->createSuperadmin
+        (
+            $this->wiring( users : $users , userHasRoles : $userHasRoles ) ,
+            $this->options() + [ '--' . AuthSuperadminCreateCommand::OPTION_NO_ZITADEL => true ]
+        ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'The user ' . self::EMAIL . ' could not be read back from ArangoDB — the superadmin role is not attached.' , $output ) ;
     }
 
     // =========================================================================
@@ -632,15 +694,17 @@ final class AuthSuperadminCreateCommandTest extends TestCase
     /**
      * Wires the command : the superadmin role exists and nobody holds it (an edges model given answers no
      * edge unless told otherwise), the users model knows nobody,
-     * and Zitadel finds no account — unless given. `false` leaves the Zitadel client unwired.
+     * and Zitadel finds no account — unless given. `false` leaves the Zitadel client or the edges model
+     * unwired ; `withRole : false` removes the superadmin role.
      *
      * @return array<string, mixed>
      */
     private function wiring
     (
         ?Documents               $users        = null ,
-        ?Edges                   $userHasRoles = null ,
+        Edges|false|null         $userHasRoles = null ,
         ZitadelClient|false|null $zitadel      = null ,
+        bool                     $withRole     = true ,
     )
     :array
     {
@@ -649,7 +713,7 @@ final class AuthSuperadminCreateCommandTest extends TestCase
         $role->name = 'superadmin' ;
 
         $roles = self::stub( Documents::class , [ 'get' ] ) ;
-        $roles->method( 'get' )->willReturn( $role ) ;
+        $roles->method( 'get' )->willReturn( $withRole ? $role : null ) ;
 
         if( $userHasRoles === null )
         {
@@ -659,10 +723,14 @@ final class AuthSuperadminCreateCommandTest extends TestCase
 
         $init =
         [
-            AuthSuperadminCreateCommand::ROLES_MODEL    => $roles ,
-            AuthSuperadminCreateCommand::USER_HAS_ROLES => $userHasRoles ,
-            AuthSuperadminCreateCommand::USERS_MODEL    => $users ?? $this->newUsersStub() ,
+            AuthSuperadminCreateCommand::ROLES_MODEL => $roles ,
+            AuthSuperadminCreateCommand::USERS_MODEL => $users ?? $this->newUsersStub() ,
         ] ;
+
+        if( $userHasRoles !== false )
+        {
+            $init[ AuthSuperadminCreateCommand::USER_HAS_ROLES ] = $userHasRoles ;
+        }
 
         if( $zitadel !== false )
         {

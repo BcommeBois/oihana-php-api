@@ -27,17 +27,6 @@ use Symfony\Component\Console\Tester\CommandTester;
 use xyz\oihana\schema\auth\User;
 
 /**
- * An `auth:invitations:resync` whose write of a user status throws.
- */
-final class AuthInvitationsResyncRefusingCommand extends AuthInvitationsResyncCommand
-{
-    protected function setUserInvitationStatus( string $userKey , string $status ) :void
-    {
-        throw new RuntimeException( "write refused for $userKey" ) ;
-    }
-}
-
-/**
  * Tests for {@see AuthInvitationsResyncCommand}, focused on the two
  * pure helpers that drive the resync decision :
  *  - `indexLatestInvitations()` keeps only the most recent row per user
@@ -437,29 +426,33 @@ class AuthInvitationsResyncCommandTest extends TestCase
     }
 
     /**
-     * A write that throws is named with its message and fails the command, while the other users are
-     * still written. The helper of the trait swallows the errors of the model, so the branch is reached
-     * through a helper that throws.
+     * A write the users model refuses is named with its message and fails the command, while the other
+     * users are still written.
      */
     public function testExecuteReportsTheWritesThatThrow() :void
     {
-        $command = new AuthInvitationsResyncRefusingCommand
-        (
-            'auth:invitations:resync' ,
-            new Container() ,
-            [
-                AuthInvitationsResyncCommand::INVITATIONS_MODEL => $this->invitationsModel() ,
-                AuthInvitationsResyncCommand::USERS_MODEL       => $this->usersModel( $this->users() ) ,
-            ]
-        ) ;
+        $written = [] ;
 
-        [ $status , $output ] = $this->resync( $command , force : true ) ;
+        $users = $this->usersModel( $this->users() ) ;
+        $users->expects( $this->exactly( 2 ) )->method( 'update' )->willReturnCallback( function( array $init ) use ( &$written ) :?object
+        {
+            if( $init[ Arango::VALUE ] === '100001' )
+            {
+                throw new RuntimeException( 'write refused for 100001' ) ;
+            }
+
+            $written[] = $init[ Arango::VALUE ] ;
+            return null ;
+        }) ;
+
+        [ $status , $output ] = $this->resync( $this->resyncCommand( $users ) , force : true ) ;
 
         $this->assertSame( ExitCode::FAILURE , $status ) ;
-        $this->assertStringContainsString( 'Errors — 2' , $output ) ;
+        $this->assertSame( [ '100004' ] , $written ) ;
+        $this->assertStringContainsString( 'Errors — 1' , $output ) ;
         $this->assertStringContainsString( 'users/100001 write refused for 100001' , $output ) ;
-        $this->assertStringContainsString( 'users/100004 write refused for 100004' , $output ) ;
-        $this->assertStringContainsString( 'Applied 0 diff(s).' , $output ) ;
+        $this->assertStringContainsString( 'Applied 1 diff(s), failed 1.' , $output ) ;
+        $this->assertStringNotContainsString( '[OK]' , $output ) ;
     }
 
     /**

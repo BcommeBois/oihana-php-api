@@ -78,34 +78,52 @@ trait InvitationLifecycleTrait
      *
      * Failures are swallowed: an invitation row update must not fail because
      * the user-side mirror could not be written. The original write is the
-     * source of truth; the mirror is a UX optimisation.
+     * source of truth; the mirror is a UX optimisation. A caller whose only
+     * job is the mirror — the resync command — calls
+     * {@see writeUserInvitationStatus()} instead, which lets the failure through.
      *
      * @param string $userKey The ArangoDB user `_key`.
      * @param string $status  One of {@see \xyz\oihana\schema\constants\InvitationStatus} values.
      */
     protected function setUserInvitationStatus( string $userKey , string $status ) :void
     {
-        if( !isset( $this->usersModel ) || !$this->usersModel || $userKey === '' )
-        {
-            return ;
-        }
-
         try
         {
-            $this->usersModel->update
-            ([
-                Arango::KEY   => Schema::_KEY ,
-                Arango::VALUE => $userKey ,
-                Arango::DOC   =>
-                [
-                    User::INVITATION_STATUS => $status ,
-                    Schema::MODIFIED        => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
-                ] ,
-            ]) ;
+            $this->writeUserInvitationStatus( $userKey , $status ) ;
         }
         catch( Throwable $e )
         {
             $this->logger?->warning( "Failed to mirror invitationStatus on user $userKey: " . $e->getMessage() ) ;
         }
+    }
+
+    /**
+     * Writes the invitation status onto the user document, and lets a failed
+     * write through.
+     *
+     * Writes nothing when no users model is wired or the key is empty.
+     *
+     * @param string $userKey The ArangoDB user `_key`.
+     * @param string $status  One of {@see \xyz\oihana\schema\constants\InvitationStatus} values.
+     *
+     * @throws Throwable When the users model refuses the write.
+     */
+    protected function writeUserInvitationStatus( string $userKey , string $status ) :void
+    {
+        if( !isset( $this->usersModel ) || !$this->usersModel || $userKey === '' )
+        {
+            return ;
+        }
+
+        $this->usersModel->update
+        ([
+            Arango::KEY   => Schema::_KEY ,
+            Arango::VALUE => $userKey ,
+            Arango::DOC   =>
+            [
+                User::INVITATION_STATUS => $status ,
+                Schema::MODIFIED        => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
+            ] ,
+        ]) ;
     }
 }

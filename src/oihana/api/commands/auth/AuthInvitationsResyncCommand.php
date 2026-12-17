@@ -153,7 +153,7 @@ class AuthInvitationsResyncCommand extends Kernel
             {
                 try
                 {
-                    $this->setUserInvitationStatus( $row[ 'userKey' ] , $row[ 'target' ] ) ;
+                    $this->writeUserInvitationStatus( $row[ 'userKey' ] , $row[ 'target' ] ) ;
                     $applied++ ;
                 }
                 catch( Throwable $e )
@@ -174,9 +174,13 @@ class AuthInvitationsResyncCommand extends Kernel
                 {
                     $io->writeln( sprintf( '  <comment>•</comment> users/<info>%s</info>  %s' , $err[ 'userKey' ] , $err[ 'message' ] ) ) ;
                 }
-            }
 
-            $io->success( sprintf( 'Applied %d diff(s).' , $applied ) ) ;
+                $io->error( sprintf( 'Applied %d diff(s), failed %d.' , $applied , count( $buckets[ 'errors' ] ) ) ) ;
+            }
+            else
+            {
+                $io->success( sprintf( 'Applied %d diff(s).' , $applied ) ) ;
+            }
         }
         catch( Throwable $e )
         {

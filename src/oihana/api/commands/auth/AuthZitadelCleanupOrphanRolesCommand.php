@@ -24,13 +24,15 @@ use Throwable;
  * Lists every role registered in the Zitadel project that no longer has a
  * matching Arango role, and optionally deletes them.
  *
- * A Zitadel role is considered "claimed" when its `key` equals one of the
- * Arango role identifiers. For each Arango role, the claimed key resolves to:
+ * A Zitadel role is considered "claimed" when its `key` equals a key an
+ * Arango role holds. Each Arango role claims both of its keys, each one when
+ * it is not empty :
  *
- * - `$role->identifier` if set (canonical, pinned at POST time since commit
- *   that introduced Zitadel identifier tracking), OR
- * - `$role->name` as a legacy fallback for roles created before identifier
- *   tracking was wired up.
+ * - `$role->identifier` (canonical, pinned at POST time once Zitadel
+ *   identifier tracking was wired up) ;
+ * - `$role->name`, the key of the roles created before identifier tracking.
+ *
+ * An empty `identifier` never hides the `name` : such a role stays claimed.
  *
  * Any Zitadel role whose key matches neither is an orphan — typically the
  * by-product of a DELETE that happened after a PATCH rename, before the
@@ -117,11 +119,12 @@ class AuthZitadelCleanupOrphanRolesCommand extends Kernel
 
             foreach( $arangoRoles as $role )
             {
-                $key = $role->identifier ?? $role->name ?? null ;
-
-                if( $key )
+                foreach( [ $role->identifier ?? null , $role->name ?? null ] as $key )
                 {
-                    $claimed[ $key ] = true ;
+                    if( is_string( $key ) && $key !== '' )
+                    {
+                        $claimed[ $key ] = true ;
+                    }
                 }
             }
 
@@ -169,16 +172,17 @@ class AuthZitadelCleanupOrphanRolesCommand extends Kernel
 
             foreach( $orphans as $zRole )
             {
-                $key = $zRole->key ?? null ;
-
-                if( !$key )
-                {
-                    continue ;
-                }
+                $key = $zRole->key ;
 
                 try
                 {
-                    $this->zitadelClient->deleteRole( $key ) ;
+                    if( $this->zitadelClient->deleteRole( $key ) === null )
+                    {
+                        $io->writeln( "  <error>✗</error> $key — refused by Zitadel (see the log)" ) ;
+                        $failed++ ;
+                        continue ;
+                    }
+
                     $io->writeln( "  <info>✓</info> deleted <comment>$key</comment>" ) ;
                     $deleted++ ;
                 }
@@ -191,14 +195,13 @@ class AuthZitadelCleanupOrphanRolesCommand extends Kernel
 
             $io->writeln( '' ) ;
 
-            if( $failed === 0 )
+            if( $failed > 0 )
             {
-                $io->success( "Deleted $deleted orphan role(s)." ) ;
+                $io->error( "Deleted $deleted, failed $failed." ) ;
+                return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
-            else
-            {
-                $io->warning( "Deleted $deleted, failed $failed." ) ;
-            }
+
+            $io->success( "Deleted $deleted orphan role(s)." ) ;
         }
         catch( Throwable $e )
         {

@@ -483,7 +483,13 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
             {
                 try
                 {
-                    $this->zitadelClient->deleteUser( $row[ 'userId' ] ) ;
+                    if( $this->zitadelClient->deleteUser( $row[ 'userId' ] ) === null )
+                    {
+                        $io->writeln( sprintf( '  <error>✗</error> userId=%s — refused by Zitadel (see the log)' , $row[ 'userId' ] ) ) ;
+                        $failed++ ;
+                        continue ;
+                    }
+
                     $io->writeln( sprintf( '  <info>✓</info> deleted userId=%s (%s)' , $row[ 'userId' ] , $row[ 'email' ] ?: $row[ 'username' ] ) ) ;
                     $deleted++ ;
                 }
@@ -496,14 +502,13 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
             $io->writeln( '' ) ;
 
-            if( $failed === 0 )
+            if( $failed > 0 )
             {
-                $io->success( "Deleted $deleted orphan user(s) from Zitadel." ) ;
+                $io->error( "Deleted $deleted, failed $failed." ) ;
+                return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
-            else
-            {
-                $io->warning( "Deleted $deleted, failed $failed." ) ;
-            }
+
+            $io->success( "Deleted $deleted orphan user(s) from Zitadel." ) ;
         }
         catch( Throwable $e )
         {

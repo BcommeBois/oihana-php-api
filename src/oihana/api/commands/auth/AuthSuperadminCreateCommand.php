@@ -70,6 +70,10 @@ use function oihana\api\helpers\zitadel\zitadelStateIsDisabled;
  * 4. Attach the canonical superadmin role via the
  *    `user_has_roles` edge.
  *
+ * Without the superadmin role or the `user_has_roles` model, the command
+ * refuses before any write. It ends in failure whenever the role could not
+ * be attached, so a scripted bootstrap never reports a superadmin nobody holds.
+ *
  * The canonical superadmin role name is injected via
  * `$init[ self::SUPERADMIN_ROLE_NAME ]` (defaults to `'superadmin'`)
  * so a project can rename the role without forking the command.
@@ -231,6 +235,16 @@ class AuthSuperadminCreateCommand extends Kernel
             return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
         }
 
+        // ---- Refuse before any write when the role cannot be attached
+
+        if( !$superadminRole || !$this->userHasRoles )
+        {
+            $io->error( !$superadminRole
+                ? "The `$this->superadminRoleName` role is missing from the roles collection — import the seeds first."
+                : 'The user_has_roles model is not wired — the superadmin role cannot be attached.' ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+
         // ---- Resolve identity (CLI options first, interactive fallback)
 
         $email      = (string) ( $input->getOption( self::OPTION_EMAIL       ) ?? '' ) ;
@@ -323,21 +337,25 @@ class AuthSuperadminCreateCommand extends Kernel
 
         $userKey = $this->upsertUser( $io , $email , $givenName , $familyName , $zitadelId ) ;
 
-        if( $userKey && $superadminRole && $this->userHasRoles )
+        if( !$userKey )
         {
-            try
-            {
-                $this->userHasRoles->insertEdge( $userKey , $superadminRole->_key ) ;
-                $io->writeln( "  <info>✓</info> Superadmin role assigned to <comment>$email</comment>" ) ;
-            }
-            catch( Error409 )
-            {
-                $io->writeln( "  <comment>·</comment> Superadmin role already assigned" ) ;
-            }
-            catch( Throwable $e )
-            {
-                $io->writeln( '  <error>✗</error> Error assigning role: ' . $e->getMessage() ) ;
-            }
+            $io->error( "The user $email could not be read back from ArangoDB — the superadmin role is not attached." ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+
+        try
+        {
+            $this->userHasRoles->insertEdge( $userKey , $superadminRole->_key ) ;
+            $io->writeln( "  <info>✓</info> Superadmin role assigned to <comment>$email</comment>" ) ;
+        }
+        catch( Error409 )
+        {
+            $io->writeln( "  <comment>·</comment> Superadmin role already assigned" ) ;
+        }
+        catch( Throwable $e )
+        {
+            $io->writeln( '  <error>✗</error> Error assigning role: ' . $e->getMessage() ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
         }
 
         return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
