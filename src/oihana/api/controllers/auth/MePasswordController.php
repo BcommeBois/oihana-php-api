@@ -241,29 +241,7 @@ class MePasswordController extends Controller
                 $newPassword
             ) ;
 
-            $this->writeAudit
-            (
-                request        : $request ,
-                userId         : $identifier ,
-                status         : $mapped[ ZitadelOutcome::CODE ] ,
-                outcome        : $mapped[ ZitadelOutcome::OUTCOME ] ,
-                zitadelStatus  : $result[ ZitadelOutput::STATUS ] ?? 0 ,
-                zitadelMessage : $this->extractZitadelMessage( $result )
-            ) ;
-
-            if( $mapped[ ZitadelOutcome::CODE ] === HttpStatusCode::NO_CONTENT )
-            {
-                return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ;
-            }
-
-            return $this->failWithReason
-            (
-                $request ,
-                $response ,
-                $mapped[ ZitadelOutcome::CODE] ,
-                $mapped[ ZitadelOutcome::MESSAGE ] ?? 'Password rejected by identity provider.' ,
-                $mapped[ ZitadelOutcome::OUTCOME ]
-            ) ;
+            return $this->answerPasswordOutcome( $request , $response , $identifier , $mapped , $result ) ;
         }
         catch( Throwable $e )
         {

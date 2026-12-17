@@ -4,6 +4,9 @@ namespace oihana\api\controllers\auth\traits;
 
 use oihana\enums\http\HttpStatusCode;
 
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelErrorId;
 use oihana\zitadel\enums\ZitadelMessageKeyword;
@@ -58,6 +61,11 @@ use oihana\zitadel\enums\ZitadelOutput;
 trait ZitadelPasswordOutcomeTrait
 {
     /**
+     * The details of a refusal when Zitadel sends no message of its own.
+     */
+    public const string PASSWORD_REJECTED = 'Password rejected by identity provider.' ;
+
+    /**
      * The outcome codes this surface answers with, for the six branches it shares.
      *
      * Declared by the composing class rather than read off a constant : the three surfaces
@@ -74,6 +82,59 @@ trait ZitadelPasswordOutcomeTrait
      * }
      */
     abstract protected function zitadelOutcomes() :array ;
+
+    /**
+     * Audits a translated answer of Zitadel, then answers it : `204` when the password was
+     * recorded, otherwise the refusal with its message and its outcome code.
+     *
+     * The three password surfaces end the same way once they hold their translated outcome ;
+     * what each does before — its own reading of the outcome, its side effects on success —
+     * stays in the surface. The composing class provides `writeAudit()`
+     * ({@see PasswordOutcomeAuditTrait}), `failWithReason()` ({@see FailWithReasonTrait}) and
+     * `extractZitadelMessage()` (`ZitadelOutcomeTrait`).
+     *
+     * @param Request|null         $request  The PSR-7 request.
+     * @param Response|null        $response The PSR-7 response the route received.
+     * @param string               $userId   The user the audit names.
+     * @param array<string, mixed> $mapped   The translated outcome, from {@see mapZitadelOutcome()}.
+     * @param array<string, mixed> $result   The raw answer of Zitadel.
+     *
+     * @return Response|null `204`, or the refusal.
+     */
+    protected function answerPasswordOutcome
+    (
+        ?Request  $request ,
+        ?Response $response ,
+        string    $userId ,
+        array     $mapped ,
+        array     $result
+    )
+    :?Response
+    {
+        $this->writeAudit
+        (
+            request        : $request ,
+            userId         : $userId ,
+            status         : $mapped[ ZitadelOutcome::CODE ] ,
+            outcome        : $mapped[ ZitadelOutcome::OUTCOME ] ,
+            zitadelStatus  : $result[ ZitadelOutput::STATUS ] ?? 0 ,
+            zitadelMessage : $this->extractZitadelMessage( $result )
+        ) ;
+
+        if( $mapped[ ZitadelOutcome::CODE ] === HttpStatusCode::NO_CONTENT )
+        {
+            return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ;
+        }
+
+        return $this->failWithReason
+        (
+            $request ,
+            $response ,
+            $mapped[ ZitadelOutcome::CODE ] ,
+            $mapped[ ZitadelOutcome::MESSAGE ] ?? self::PASSWORD_REJECTED ,
+            $mapped[ ZitadelOutcome::OUTCOME ]
+        ) ;
+    }
 
     /**
      * Tells a refused verification code from a password-policy violation, in a 400 body.
@@ -189,7 +250,7 @@ trait ZitadelPasswordOutcomeTrait
             (
                 HttpStatusCode::BAD_REQUEST ,
                 $outcomes[ 'passwordPolicy' ] ,
-                $this->extractZitadelMessage( $result ) ?? 'Password rejected by identity provider.' ,
+                $this->extractZitadelMessage( $result ) ?? self::PASSWORD_REJECTED ,
             ) ;
         }
 

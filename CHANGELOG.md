@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The answer of a password surface to the outcome of Zitadel is written once. `ZitadelPasswordOutcomeTrait` gains
+  `answerPasswordOutcome()` — the audit, then `204` or the refusal — and names its generic message `PASSWORD_REJECTED` ;
+  `InvitationAcceptPasswordController`, `MePasswordController` and `PasswordResetConfirmController` call it, where
+  the same twenty-three lines were written three times. No behaviour changes.
 - The refusal of a protected service is written once. `ServiceProtectionTrait` gains `isDeactivation()` and
   `refuseProtectedService()`, and names its verbs `VERB_DELETE`, `VERB_DEACTIVATE` and `VERB_MODIFY` ;
   `ServicesController` and `MeServicesController` call them in `patch()` and `delete()`, where the same eighteen

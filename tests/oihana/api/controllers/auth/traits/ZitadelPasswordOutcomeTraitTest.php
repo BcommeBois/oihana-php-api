@@ -19,6 +19,11 @@ use oihana\zitadel\enums\ZitadelOutcome;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelOutcomeTrait;
 
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+use Slim\Psr7\Response as SlimResponse;
+
 /**
  * The translation of a Zitadel answer is written once, and no surface takes it back.
  *
@@ -61,7 +66,7 @@ final class ZitadelPasswordOutcomeTraitTest extends TestCase
         $reflection = new ReflectionClass( $surface ) ;
         $trait       = new ReflectionClass( ZitadelPasswordOutcomeTrait::class )->getFileName() ;
 
-        foreach( [ 'mapZitadelOutcome' , 'isVerificationCodeError' ] as $method )
+        foreach( [ 'answerPasswordOutcome' , 'mapZitadelOutcome' , 'isVerificationCodeError' ] as $method )
         {
             $this->assertTrue( $reflection->hasMethod( $method ) , sprintf( 'The surface does not compose %s().' , $method ) ) ;
 
@@ -166,14 +171,15 @@ final class ZitadelPasswordOutcomeTraitTest extends TestCase
      */
     public function testABadRequestWithoutAMessageCarriesTheGenericOne() :void
     {
-        $outcome = $this->defaultSurface()->map
+        $surface = $this->defaultSurface() ;
+        $outcome = $surface->map
         (
             ZitadelOutput::failure( ZitadelError::HTTP_ERROR , HttpStatusCode::BAD_REQUEST )
         ) ;
 
         $this->assertSame( HttpStatusCode::BAD_REQUEST , $outcome[ ZitadelOutcome::CODE ] ) ;
         $this->assertSame( 'policy' , $outcome[ ZitadelOutcome::OUTCOME ] ) ;
-        $this->assertSame( 'Password rejected by identity provider.' , $outcome[ ZitadelOutcome::MESSAGE ] ) ;
+        $this->assertSame( $surface::PASSWORD_REJECTED , $outcome[ ZitadelOutcome::MESSAGE ] ) ;
     }
 
     /**
@@ -188,6 +194,40 @@ final class ZitadelPasswordOutcomeTraitTest extends TestCase
 
         $this->assertSame( HttpStatusCode::BAD_GATEWAY , $outcome[ ZitadelOutcome::CODE ] ) ;
         $this->assertSame( 'unauthenticated' , $outcome[ ZitadelOutcome::OUTCOME ] ) ;
+    }
+
+    /**
+     * A recorded password is audited, then answered `204`.
+     */
+    public function testARecordedPasswordIsAuditedThenAnswered204() :void
+    {
+        $surface  = $this->answeringSurface() ;
+        $response = $surface->answer
+        (
+            [ ZitadelOutcome::CODE => HttpStatusCode::NO_CONTENT , ZitadelOutcome::OUTCOME => 'success' , ZitadelOutcome::MESSAGE => null ] ,
+            ZitadelOutput::success( HttpStatusCode::OK )
+        ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response?->getStatusCode() ) ;
+        $this->assertSame( [ 'alice' , HttpStatusCode::NO_CONTENT , 'success' , HttpStatusCode::OK ] , array_slice( $surface->audits[ 0 ] , 0 , 4 ) ) ;
+        $this->assertSame( [] , $surface->refusals ) ;
+    }
+
+    /**
+     * A refusal is audited with the status of Zitadel, then answered with the message of the
+     * outcome — or the generic one when the outcome carries none.
+     */
+    public function testARefusalIsAuditedThenAnsweredWithItsMessage() :void
+    {
+        $surface = $this->answeringSurface() ;
+        $refused = ZitadelOutput::failure( ZitadelError::HTTP_ERROR , HttpStatusCode::BAD_REQUEST , (object) [ 'message' => 'too short' ] ) ;
+
+        $surface->answer( [ ZitadelOutcome::CODE => HttpStatusCode::BAD_REQUEST , ZitadelOutcome::OUTCOME => 'policy' , ZitadelOutcome::MESSAGE => 'too short' ] , $refused ) ;
+        $surface->answer( [ ZitadelOutcome::CODE => HttpStatusCode::BAD_GATEWAY , ZitadelOutcome::OUTCOME => 'other' ] , $refused ) ;
+
+        $this->assertSame( [ HttpStatusCode::BAD_REQUEST , 'too short' , 'policy' ] , $surface->refusals[ 0 ] ) ;
+        $this->assertSame( [ HttpStatusCode::BAD_GATEWAY , $surface::PASSWORD_REJECTED , 'other' ] , $surface->refusals[ 1 ] ) ;
+        $this->assertSame( [ 'alice' , HttpStatusCode::BAD_REQUEST , 'policy' , HttpStatusCode::BAD_REQUEST , 'too short' ] , $surface->audits[ 0 ] ) ;
     }
 
     // ----------------------------------------------------------------- helpers
@@ -231,6 +271,70 @@ final class ZitadelPasswordOutcomeTraitTest extends TestCase
                     'passwordPolicy'  => 'policy' ,
                     'other'           => 'other' ,
                 ] ;
+            }
+        } ;
+    }
+
+    /**
+     * A surface that answers an outcome, recording what it audits and what it refuses.
+     */
+    private function answeringSurface() :object
+    {
+        return new class
+        {
+            use ZitadelOutcomeTrait ,
+                ZitadelPasswordOutcomeTrait ;
+
+            /**
+             * The audits written : the user, the status, the outcome, the status and the message of Zitadel.
+             *
+             * @var array<int, array<int, mixed>>
+             */
+            public array $audits = [] ;
+
+            /**
+             * The refusals answered : the status, the details and the reason.
+             *
+             * @var array<int, array<int, mixed>>
+             */
+            public array $refusals = [] ;
+
+            /**
+             * Answers a translated outcome for the user `alice`.
+             *
+             * @param array<string, mixed> $mapped The translated outcome.
+             * @param array<string, mixed> $result The answer of the client.
+             */
+            public function answer( array $mapped , array $result ) :?Response
+            {
+                return $this->answerPasswordOutcome( null , new SlimResponse() , 'alice' , $mapped , $result ) ;
+            }
+
+            /**
+             * Records the refusal.
+             */
+            protected function failWithReason( ?Request $request , ?Response $response , int $code , string $details , string $reason ) :?Response
+            {
+                $this->refusals[] = [ $code , $details , $reason ] ;
+                return $response?->withStatus( $code ) ;
+            }
+
+            /**
+             * Records the audit.
+             */
+            protected function writeAudit( ?Request $request , string $userId , int $status , string $outcome , int $zitadelStatus = 0 , ?string $zitadelMessage = null ) :void
+            {
+                $this->audits[] = [ $userId , $status , $outcome , $zitadelStatus , $zitadelMessage ] ;
+            }
+
+            /**
+             * No shared code is read here.
+             *
+             * @return array<string, string>
+             */
+            protected function zitadelOutcomes() :array
+            {
+                return [] ;
             }
         } ;
     }
