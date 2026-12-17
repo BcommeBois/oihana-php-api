@@ -717,7 +717,7 @@ class RolesControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertSame( [ [ '10' , 'p1' ] , [ '10' , 'p2' ] ] , $linked ) ;
         $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
-        $this->assertSame( 'Copied 3 permissions from "guest" to new role "10"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+        $this->assertSame( 'Copied 1 permissions (1 already there) from "guest" to new role "10"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
 
     /**

@@ -71,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Four small fixes. `ServicesPermissionsEffectiveController` answers `404` « Service not found » for an unknown
+  service, where it answered `200` with no result. `MeActivitiesController` answers `404` « Activity not found » for the
+  activity of another agent, the answer of an unknown one : its `403` told the caller that the id exists.
+  `ServicesController::post()` no longer passes `policies` to the stored row — they are attached through edges, and a
+  project without a payload whitelist wrote them on the service. `RolesController` logs the permissions it really
+  copied to a new role, and apart those already there.
+
 - `MeServicesController` answers `401` to a request without an authenticated caller, where it failed on a `TypeError` :
   `CurrentUserTrait::resolveUserKey()` takes `?string` and resolves `null` or `''` to no user. Its ownership check
   answers `400` « Missing service id » without an id — it answered `401` « User not found » — and writes every refusal

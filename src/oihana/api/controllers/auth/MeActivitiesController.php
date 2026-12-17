@@ -14,6 +14,7 @@ use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\enums\http\HttpStatusCode;
 
 use oihana\exceptions\BindException;
+use oihana\exceptions\ValidationException;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -58,7 +59,8 @@ class MeActivitiesController extends DocumentsController
     /**
      * Returns a single activity for the current user.
      *
-     * Verifies ownership before delegating to parent.
+     * Verifies ownership before delegating to parent : an activity of another
+     * agent is answered 404, as an unknown one.
      *
      * @param Request|null $request
      * @param Response|null $response
@@ -67,11 +69,12 @@ class MeActivitiesController extends DocumentsController
      *
      * @return mixed
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws ContainerExceptionInterface
-     * @throws ArangoException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     public function get( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -95,9 +98,11 @@ class MeActivitiesController extends DocumentsController
         {
             $activity = $this->model?->get([ Arango::VALUE => $activityId ]) ;
 
-            if( $activity && ( $activity->agent ?? null ) !== $userKey )
+            // The activity of someone else is answered as an unknown one : a
+            // different answer would tell the caller that the id exists.
+            if( !$activity || ( $activity->agent ?? null ) !== $userKey )
             {
-                return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Access denied' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'Activity not found' ) ;
             }
         }
 
@@ -113,11 +118,13 @@ class MeActivitiesController extends DocumentsController
      * @param array $init
      *
      * @return mixed
+     *
+     * @throws ArangoException
+     * @throws BindException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
-     * @throws ArangoException
-     * @throws BindException
+     * @throws ValidationException
      */
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {

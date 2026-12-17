@@ -28,7 +28,7 @@ use tests\oihana\api\controllers\ControllerContainer;
 /**
  * Essays `GET /me/activities[/{id}]` : the caller is resolved from the JWT to
  * their `_key`, the list is scoped to that agent, and a single activity of
- * another agent is refused.
+ * another agent is answered as an unknown one.
  */
 #[CoversClass( MeActivitiesController::class )]
 final class MeActivitiesControllerTest extends TestCase
@@ -55,14 +55,24 @@ final class MeActivitiesControllerTest extends TestCase
         $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
     }
 
-    public function testTheActivityOfAnotherAgentIsRefused() :void
+    /**
+     * The activity of another agent is answered as an unknown one : the same 404, so the
+     * answer never tells the caller that the id exists.
+     */
+    public function testTheActivityOfAnotherAgentIsAnsweredAsAnUnknownOne() :void
     {
-        $model = $this->model() ;
-        $model->method( 'get' )->willReturn( (object) [ Schema::_KEY => self::ACTIVITY_KEY , Schema::AGENT => '500002' ] ) ;
+        $other = $this->model() ;
+        $other->method( 'get' )->willReturn( (object) [ Schema::_KEY => self::ACTIVITY_KEY , Schema::AGENT => '500002' ] ) ;
 
-        $response = $this->controller( $model , $this->usersModel( $this->caller() ) )->get( $this->callerRequest() , new Response() , [ Arango::ID => self::ACTIVITY_KEY ] ) ;
+        $unknown = $this->model() ;
+        $unknown->method( 'get' )->willReturn( null ) ;
 
-        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Access denied' ) ;
+        foreach( [ $other , $unknown ] as $model )
+        {
+            $response = $this->controller( $model , $this->usersModel( $this->caller() ) )->get( $this->callerRequest() , new Response() , [ Arango::ID => self::ACTIVITY_KEY ] ) ;
+
+            $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Activity not found' ) ;
+        }
     }
 
     public function testTheActivityOfTheCallerIsAnswered() :void

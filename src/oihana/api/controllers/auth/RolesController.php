@@ -675,6 +675,9 @@ class RolesController extends DocumentsController
             return ;
         }
 
+        $copied  = 0 ;
+        $present = 0 ;
+
         foreach( $defaultRole->permissions as $permission )
         {
             $permissionKey = $permission->_key ?? null ;
@@ -687,14 +690,14 @@ class RolesController extends DocumentsController
             try
             {
                 $this->roleHasPermissions->insertEdge( $newRoleKey , $permissionKey ) ;
+                $copied++ ;
             }
             catch( Error409 )
             {
-                // Edge already exists, ignore
+                $present++ ;
             }
         }
 
-        $count = count( $defaultRole->permissions ) ;
-        $this->logger?->info( "Copied $count permissions from \"$this->defaultRole\" to new role \"$newRoleKey\"" ) ;
+        $this->logger?->info( "Copied $copied permissions ($present already there) from \"$this->defaultRole\" to new role \"$newRoleKey\"" ) ;
     }
 }

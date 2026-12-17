@@ -58,14 +58,13 @@ final class ServicesPermissionsEffectiveControllerTest extends TestCase
     }
 
     /**
-     * An unknown service answers a success carrying no result, not a 404.
+     * An unknown service answers 404, as every other route of the services.
      */
-    public function testAnUnknownServiceAnswersAnEmptySuccess() :void
+    public function testAnUnknownServiceAnswers404() :void
     {
         $response = $this->controller( $this->services( null ) , $this->enforcer( [] ) )->get( $this->request() , new Response() , [ Schema::ID => self::SERVICE_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
-        $this->assertNull( $this->body( $response )[ Output::RESULT ] ?? null ) ;
+        $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Service not found' ) ;
     }
 
     public function testWithoutAnEnforcerNoPermissionIsAnswered() :void

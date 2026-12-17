@@ -35,6 +35,8 @@ use ReflectionException;
 
 use Throwable;
 
+use xyz\oihana\schema\auth\Service;
+
 /**
  * Controller for managing Service Accounts (Zitadel Machine Users) with
  * immutability flag and IdP synchronization.
@@ -260,7 +262,7 @@ class ServicesController extends DocumentsController
                 // does not personally hold (indirect escalation).
                 // Mirrors the AuthEdgesController MODE_POLICY check that
                 // already protects POST /services/{id}/policies/{targetId}.
-                $inlinePolicies = $payload[ 'policies' ] ?? null ;
+                $inlinePolicies = $payload[ Service::POLICIES ] ?? null ;
 
                 if
                 (
@@ -289,7 +291,17 @@ class ServicesController extends DocumentsController
                 }
             }
 
-            $body   = $request?->getParsedBody() ;
+            $body = $request?->getParsedBody() ;
+
+            // The policies are attached through edges once the service exists :
+            // they are not a field of its row, whatever the payload whitelist says.
+            if( $request !== null && is_array( $body ) && array_key_exists( Service::POLICIES , $body ) )
+            {
+                $row = $body ;
+                unset( $row[ Service::POLICIES ] ) ;
+                $request = $request->withParsedBody( $row ) ;
+            }
+
             $result = parent::post( $request , $response , $args , $init ) ;
 
             if
@@ -306,7 +318,7 @@ class ServicesController extends DocumentsController
                     $request ,
                     $result ,
                     is_string( $body[ Schema::NAME ] ?? null ) ? $body[ Schema::NAME ] : 'unnamed' ,
-                    is_array( $body[ 'policies' ] ?? null ) ? $body[ 'policies' ] : []
+                    is_array( $body[ Service::POLICIES ] ?? null ) ? $body[ Service::POLICIES ] : []
                 ) ;
             }
 

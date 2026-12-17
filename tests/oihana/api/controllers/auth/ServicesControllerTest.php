@@ -473,7 +473,8 @@ final class ServicesControllerTest extends TestCase
     /**
      * The whole creation, the controller built by its constructor : the API named by its identifier,
      * the caller written as the creator over a forged one, the default duration applied, the policy
-     * checked then attached, and the keyfile served with its connection settings, trailing slashes removed.
+     * checked then attached but never written on the row, and the keyfile served with its connection
+     * settings, trailing slashes removed.
      */
     public function testACompleteCreationWritesTheRowAttachesThePolicyAndServesTheKeyfile() :void
     {
@@ -539,6 +540,7 @@ final class ServicesControllerTest extends TestCase
         $this->assertIsArray( $inserted ) ;
         $this->assertSame( self::API_KEY   , $inserted[ Schema::IS_PART_OF  ] ?? null ) ;
         $this->assertSame( self::CALLER_ID , $inserted[ Service::CREATED_BY ] ?? null ) ;
+        $this->assertArrayNotHasKey( Service::POLICIES , $inserted ) ;
         $this->assertIsString( $inserted[ Service::EXPIRES_AT ] ?? null ) ;
         $this->assertGreaterThan( strtotime( '+364 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;
         $this->assertLessThan   ( strtotime( '+367 days' ) , strtotime( $inserted[ Service::EXPIRES_AT ] ) ) ;

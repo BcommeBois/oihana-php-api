@@ -8,6 +8,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\arango\clients\exceptions\ArangoException;
 use oihana\auth\casbin\traits\EnforcerTrait;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\enums\Arango;
@@ -15,6 +16,8 @@ use oihana\controllers\Controller;
 use oihana\enums\Output;
 use oihana\enums\http\HttpStatusCode;
 
+use oihana\exceptions\BindException;
+use oihana\exceptions\ValidationException;
 use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -88,13 +91,19 @@ class ServicesPermissionsEffectiveController extends Controller
     /**
      * Returns the effective permissions for the service identified by `{id}`.
      *
-     * @param Request|null  $request
+     * @param Request|null $request
      * @param Response|null $response
-     * @param array         $args Route placeholders. Expects `Schema::ID` (the service `_key`).
+     * @param array $args Route placeholders. Expects `Schema::ID` (the service `_key`).
      *
      * @return mixed
      *
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ValidationException
      */
     public function get( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
     {
@@ -114,7 +123,7 @@ class ServicesPermissionsEffectiveController extends Controller
 
         if( !$service )
         {
-            return $this->success( $request , $response , null ) ;
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'Service not found' ) ;
         }
 
         if( !$this->enforcer )
