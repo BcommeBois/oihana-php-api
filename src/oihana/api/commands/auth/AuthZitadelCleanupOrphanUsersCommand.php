@@ -263,7 +263,7 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
                 foreach( $page as $zUser )
                 {
-                    $userId = $zUser->userId ?? $zUser->id ?? null ;
+                    $userId = $zUser->{ Zitadel::USER_ID } ?? $zUser->id ?? null ;
 
                     if( !is_string( $userId ) || $userId === '' )
                     {

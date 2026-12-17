@@ -9,6 +9,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
@@ -20,6 +21,7 @@ use oihana\commands\Kernel;
 use oihana\exceptions\BindException;
 use oihana\exceptions\http\Error409;
 use oihana\exceptions\UnsupportedOperationException;
+use oihana\zitadel\schema\constants\Zitadel;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use org\iso\Iso8601Format;
@@ -119,7 +121,7 @@ class AuthSuperadminCreateCommand extends Kernel
         $this->initializeUserHasRoles  ( $init , $container ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
 
-        $this->superadminRoleName = (string) ( $init[ self::SUPERADMIN_ROLE_NAME ] ?? 'superadmin' ) ;
+        $this->superadminRoleName = (string) ( $init[ self::SUPERADMIN_ROLE_NAME ] ?? RoleName::SUPERADMIN ) ;
     }
 
     use RolesModelTrait     ,
@@ -145,7 +147,7 @@ class AuthSuperadminCreateCommand extends Kernel
      * The canonical superadmin role name. Hydrated from
      * `$init[ self::SUPERADMIN_ROLE_NAME ]`.
      */
-    public string $superadminRoleName = 'superadmin' ;
+    public string $superadminRoleName = RoleName::SUPERADMIN ;
 
     /**
      * Configures the current command.
@@ -440,7 +442,7 @@ class AuthSuperadminCreateCommand extends Kernel
 
             if( $created )
             {
-                $zitadelId = $created->userId ?? null ;
+                $zitadelId = $created->{ Zitadel::USER_ID } ?? null ;
                 $io->writeln( "  <info>✓</info> User created in Zitadel (ID: $zitadelId)" ) ;
             }
             else

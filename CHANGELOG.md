@@ -80,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AuditLog::PURGE_AT` names the field the TTL index of the audit reads, and `AuthRoutesDumpCommand::FIELD_PERMISSION`
   the permission column of the dump. The rows, buckets and counters that never leave a command are its private
   constants. Every value is unchanged : the documents, the rules, the indexes and the output are the same.
+- **What the Zitadel client returns is read through its constants, and the default roles are named once.** The
+  `userId`, `keyId` and `keyfile` of the objects `oihana/php-zitadel` builds are read through `Zitadel::USER_ID`,
+  `KEY_ID` and `KEYFILE`, and the keyfile of a new service through `Oihana::KEYFILE`, the key it was written under. The
+  new `RoleName` holds `GUEST` and `SUPERADMIN`, the roles the controllers and the commands fall back to when the
+  configuration names none ; `SuperadminGuardTrait` and `AuthEdgesController` compare with it. Every value is unchanged.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
@@ -142,7 +143,7 @@ class AuthSessionsRevokeAllCommand extends Kernel
      * Canonical superadmin role name. Hydrated from
      * `$init[ self::SUPERADMIN_ROLE_NAME ]`.
      */
-    public string $superadminRoleName = 'superadmin' ;
+    public string $superadminRoleName = RoleName::SUPERADMIN ;
 
     /**
      * Per-call Zitadel propagation timeout (seconds). Hydrated from
@@ -167,7 +168,7 @@ class AuthSessionsRevokeAllCommand extends Kernel
              ->initializeUsersModel    ( $init , $container )
              ->initializeZitadelClient ( $init , $container ) ;
 
-        $this->superadminRoleName               = (string) ( $init[ self::SUPERADMIN_ROLE_NAME                ] ?? 'superadmin' ) ;
+        $this->superadminRoleName               = (string) ( $init[ self::SUPERADMIN_ROLE_NAME                ] ?? RoleName::SUPERADMIN ) ;
         $this->zitadelPropagationTimeoutSeconds = (int)    ( $init[ self::ZITADEL_PROPAGATION_TIMEOUT_SECONDS ] ?? 2 ) ;
     }
 

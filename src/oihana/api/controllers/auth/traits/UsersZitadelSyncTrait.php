@@ -8,6 +8,7 @@ use oihana\api\enums\ApiReason;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 use oihana\zitadel\enums\ZitadelOutput;
+use oihana\zitadel\schema\constants\Zitadel;
 
 use org\schema\constants\Schema;
 
@@ -90,7 +91,7 @@ trait UsersZitadelSyncTrait
             // The Management v1 `users/_search` result carries the user id
             // in `id`. `userId` is the v2 create-response shape — accepted
             // too so the link survives an upstream payload-shape change.
-            $resolvedIdentifier = $zitadelUser->id ?? $zitadelUser->userId ?? null ;
+            $resolvedIdentifier = $zitadelUser->id ?? $zitadelUser->{ Zitadel::USER_ID } ?? null ;
 
             if( !$resolvedIdentifier )
             {
@@ -121,7 +122,7 @@ trait UsersZitadelSyncTrait
                 isEmailVerified: true
             ) ;
 
-            $resolvedIdentifier = $created?->userId ?? null ;
+            $resolvedIdentifier = $created?->{ Zitadel::USER_ID } ?? null ;
 
             if( !$resolvedIdentifier )
             {

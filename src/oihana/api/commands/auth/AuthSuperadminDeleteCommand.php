@@ -13,6 +13,7 @@ use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\enums\AuditResource;
+use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
@@ -155,7 +156,7 @@ class AuthSuperadminDeleteCommand extends Kernel
      * The canonical superadmin role name. Hydrated from
      * `$init[ self::SUPERADMIN_ROLE_NAME ]`.
      */
-    public string $superadminRoleName = 'superadmin' ;
+    public string $superadminRoleName = RoleName::SUPERADMIN ;
 
     /**
      * @throws DependencyException
@@ -175,7 +176,7 @@ class AuthSuperadminDeleteCommand extends Kernel
              ->initializeUsersModel        ( $init , $container )
              ->initializeZitadelClient     ( $init , $container ) ;
 
-        $this->superadminRoleName = (string) ( $init[ self::SUPERADMIN_ROLE_NAME ] ?? 'superadmin' ) ;
+        $this->superadminRoleName = (string) ( $init[ self::SUPERADMIN_ROLE_NAME ] ?? RoleName::SUPERADMIN ) ;
     }
 
     protected function configure() :void

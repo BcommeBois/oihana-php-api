@@ -16,6 +16,7 @@ use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\traits\DeletedIdsTrait;
+use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\edges\RoleHasPermissionsTrait;
 
 use oihana\arango\controllers\DocumentsController;
@@ -81,7 +82,7 @@ class RolesController extends DocumentsController
         $this->initializeRoleHasPermissions ( $init , $container ) ;
         $this->initializeUsersModel         ( $init , $container ) ;
 
-        $this->defaultRole = $init[ self::DEFAULT_ROLE ] ?? 'guest' ;
+        $this->defaultRole = $init[ self::DEFAULT_ROLE ] ?? RoleName::GUEST ;
         $this->maxLevel    = (int) ( $init[ self::MAX_LEVEL ] ?? RoleLevel::MAX_DEFAULT ) ;
     }
 
@@ -125,7 +126,7 @@ class RolesController extends DocumentsController
     /**
      * The name of the default role whose permissions are copied to new roles.
      */
-    protected string $defaultRole = 'guest' ;
+    protected string $defaultRole = RoleName::GUEST ;
 
     /**
      * Deletes one or more roles with protection and level enforcement.

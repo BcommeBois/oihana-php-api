@@ -10,6 +10,7 @@ use DI\NotFoundException;
 use ReflectionException;
 use Throwable;
 
+use oihana\api\enums\RoleName;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 
@@ -55,7 +56,7 @@ trait UsersRoleAssignmentTrait
     /**
      * The name of the default role to assign to new users.
      */
-    protected string $defaultRole = 'guest' ;
+    protected string $defaultRole = RoleName::GUEST ;
 
     /**
      * Resolves the default role name from the init array.
@@ -66,7 +67,7 @@ trait UsersRoleAssignmentTrait
      */
     protected function initializeRoleAssignment( array $init ) :static
     {
-        $this->defaultRole = $init[ self::DEFAULT_ROLE ] ?? 'guest' ;
+        $this->defaultRole = $init[ self::DEFAULT_ROLE ] ?? RoleName::GUEST ;
 
         return $this ;
     }

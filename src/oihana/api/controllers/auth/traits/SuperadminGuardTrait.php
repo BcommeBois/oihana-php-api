@@ -10,6 +10,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\enums\Arango;
@@ -60,7 +61,7 @@ trait SuperadminGuardTrait
      * The canonical name of the superadmin role in the seed. Matches
      * `auth-seed.toml` `[[roles]] name = "superadmin"`.
      */
-    protected const string SUPERADMIN_ROLE_NAME = 'superadmin' ;
+    protected const string SUPERADMIN_ROLE_NAME = RoleName::SUPERADMIN ;
 
     /**
      * Returns a 403 `Forbidden` response when the target user holds the

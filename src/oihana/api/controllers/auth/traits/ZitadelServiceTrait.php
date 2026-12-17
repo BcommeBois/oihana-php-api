@@ -11,6 +11,7 @@ use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 use oihana\exceptions\http\Error409;
 use oihana\zitadel\enums\ZitadelScope;
+use oihana\zitadel\schema\constants\Zitadel;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use xyz\oihana\schema\auth\Keyfile;
@@ -207,9 +208,9 @@ trait ZitadelServiceTrait
 
         // One-time exposure of the RSA private key + metadata — Zitadel
         // never exposes the key again afterwards.
-        if( !empty( $zitadelService->keyfile ) && is_array( $zitadelService->keyfile ) )
+        if( !empty( $zitadelService->{ Oihana::KEYFILE } ) && is_array( $zitadelService->{ Oihana::KEYFILE } ) )
         {
-            $result = $this->injectKeyfileInResponse( $result , $zitadelService->keyfile ) ;
+            $result = $this->injectKeyfileInResponse( $result , $zitadelService->{ Oihana::KEYFILE } ) ;
         }
 
         return $result ;
@@ -261,13 +262,13 @@ trait ZitadelServiceTrait
             $userName = self::ZITADEL_SERVICE_PREFIX . $serviceKey ;
             $machine  = $this->zitadelClient->createMachineUser( $userName , $serviceName ) ;
 
-            if( !$machine || empty( $machine->userId ) )
+            if( !$machine || empty( $machine->{ Zitadel::USER_ID } ) )
             {
                 $this->logger?->warning( "Zitadel Service Account creation failed for \"$serviceName\": " . $this->describeZitadelFailure() ) ;
                 return null ;
             }
 
-            $userId = (string) $machine->userId ;
+            $userId = (string) $machine->{ Zitadel::USER_ID } ;
 
             // Audience-only project grant — without it the issued JWT
             // does not carry our projectId in `aud` and the middleware
@@ -283,14 +284,14 @@ trait ZitadelServiceTrait
 
             $key = $this->zitadelClient->createUserKey( $userId ) ;
 
-            if( !$key || empty( $key->keyId ) || empty( $key->keyfile ) )
+            if( !$key || empty( $key->{ Zitadel::KEY_ID } ) || empty( $key->{ Zitadel::KEYFILE } ) )
             {
                 $this->logger?->warning( "Zitadel user key creation failed for \"$serviceName\" — rolling back machine user $userId: " . $this->describeZitadelFailure() ) ;
                 $this->zitadelClient->deleteServiceAccount( $userId ) ;
                 return null ;
             }
 
-            $keyId = (string) $key->keyId ;
+            $keyId = (string) $key->{ Zitadel::KEY_ID } ;
 
             // Persist the IdP linkage. `identifier = userId` (the
             // stable Machine User id), `keyId` is the active User
@@ -314,7 +315,7 @@ trait ZitadelServiceTrait
             [
                 Oihana::USER_ID => $userId ,
                 Oihana::KEY_ID  => $keyId ,
-                Oihana::KEYFILE => $this->enrichKeyfile( $key->keyfile ) ,
+                Oihana::KEYFILE => $this->enrichKeyfile( $key->{ Zitadel::KEYFILE } ) ,
             ] ;
         }
         catch( Throwable $e )
@@ -696,13 +697,13 @@ trait ZitadelServiceTrait
         {
             $key = $this->zitadelClient->createUserKey( $userId ) ;
 
-            if( !$key || empty( $key->keyId ) || empty( $key->keyfile ) )
+            if( !$key || empty( $key->{ Zitadel::KEY_ID } ) || empty( $key->{ Zitadel::KEYFILE } ) )
             {
                 $this->logger?->warning( "Zitadel key creation failed for service \"$name\": " . $this->describeZitadelFailure() ) ;
                 return null ;
             }
 
-            $newKeyId = (string) $key->keyId ;
+            $newKeyId = (string) $key->{ Zitadel::KEY_ID } ;
 
             // Record the new keyId + clientId before revoking anything, so
             // the next rotate can drop the now-old one. clientId mirrors
@@ -750,7 +751,7 @@ trait ZitadelServiceTrait
             return
             [
                 Oihana::KEY_ID  => $newKeyId ,
-                Oihana::KEYFILE => $this->enrichKeyfile( $key->keyfile ) ,
+                Oihana::KEYFILE => $this->enrichKeyfile( $key->{ Zitadel::KEYFILE } ) ,
             ] ;
         }
         catch( Throwable $e )

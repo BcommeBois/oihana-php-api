@@ -17,6 +17,7 @@ use Throwable;
 use oihana\auth\casbin\traits\EnforcerTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\RoleName;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\controllers\EdgesController;
 use oihana\arango\db\enums\AQL;
@@ -263,7 +264,7 @@ class AuthEdgesController extends EdgesController
             return false ;
         }
 
-        return $role->{Schema::NAME} === 'superadmin' ;
+        return $role->{Schema::NAME} === RoleName::SUPERADMIN ;
     }
 
     /**
