@@ -154,10 +154,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Field::REQUIRES`…). It never takes the place of a field the model declares : with `override: true` only, the media
   then show in the record and the stored field stays in the base, untouched.
 - `MediaRelationTrait`, for the controller of the resource : `bindMediaRelations()` binds the catalogues the caller
-  reads before a query, `presentMediaRelations()` gives the media of the records their copies (`thumbnail`) after it.
+  reads before a query, `presentMediaRelations()` gives the media of the records their copies (`thumbnail`) after it —
+  objects or arrays, as the relation gives them ; a field the record does not carry is left out.
   The capabilities of the catalogues are those of the media library, read on its object (`MediaRelation::OBJECT`),
   whatever the object of the controller. Its options : `MediaRelation::CATALOGUES`, `FIELDS`, `OBJECT`.
-- `mediaThumbnails()` : the copies of media records, out of `MediaPresentationTrait::thumbnails()`, which calls it.
+- `mediaThumbnails()` : the copies of media records, out of `MediaPresentationTrait::thumbnails()`, which calls it. It
+  takes the records by reference : a record is an object or an array with keys — a relation of a model gives its
+  media as arrays, measured on a live base —, a list an array without keys.
 - **A property keeps its shape.** The code of a type shows a property as one media or as a list ; `MediaProperties`
   refuses that its `max` makes it the other — from 1 to more, or from more to 1 — in `change()` (`PATCH
   /medias/properties/{id}` : `422`) and in `import()`, read whole before one property is written. To change of shape,

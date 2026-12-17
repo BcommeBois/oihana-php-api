@@ -157,13 +157,15 @@ trait MediaRelationTrait
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the object the capabilities of the catalogues are given on.' , static::class ) ) ;
         }
 
-        if ( !is_array( $fields ) || array_filter( $fields , static fn( mixed $field ) :bool => !is_string( $field ) || $field === '' ) !== [] )
+        $names = is_array( $fields ) ? array_values( array_filter( $fields , static fn( mixed $field ) :bool => is_string( $field ) && $field !== '' ) ) : [] ;
+
+        if ( !is_array( $fields ) || count( $names ) !== count( $fields ) )
         {
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the fields that hold them must be a list of names.' , static::class ) ) ;
         }
 
         $this->mediaCatalogues         = $catalogues ;
-        $this->mediaRelationFields     = array_values( $fields ) ;
+        $this->mediaRelationFields     = $names ;
         $this->mediaRelationObject     = $object ;
 
         return $this ;
@@ -171,7 +173,7 @@ trait MediaRelationTrait
 
     /**
      * Gives the media of the records their copies ({@see mediaThumbnails()}) : in each field of
-     * {@see MediaRelation::FIELDS}, one media or a list.
+     * {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -188,7 +190,10 @@ trait MediaRelationTrait
 
             foreach ( $this->mediaRelationFields as $field )
             {
-                mediaThumbnails( $this->mediaCatalogues , $record->{ $field } ?? null ) ;
+                if ( property_exists( $record , $field ) )
+                {
+                    mediaThumbnails( $this->mediaCatalogues , $record->{ $field } ) ;
+                }
             }
         }
     }

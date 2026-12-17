@@ -108,6 +108,30 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertObjectNotHasProperty( 'thumbnail' , $shop->logo ) ;
     }
 
+    public function testTheMediaGivenAsArraysGetTheirCopies() :void
+    {
+        $shop = (object) [ '_key' => '12' , 'cover' => (array) self::image() , 'photos' => [ (array) self::image() , (array) self::image( 'posters' ) ] ] ;
+        $init = [] ;
+
+        $after = new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' ) ;
+        $after->invokeArgs( $this->controller() , [ $this->request() , &$init , &$shop ] ) ;
+
+        $this->assertCount( 1 , $shop->cover[ 'thumbnail' ] ?? [] ) ;
+        $this->assertCount( 1 , $shop->photos[ 0 ][ 'thumbnail' ] ?? [] ) ;
+        $this->assertArrayNotHasKey( 'thumbnail' , $shop->photos[ 1 ] ) ;
+    }
+
+    public function testARecordWithoutTheFieldIsLeftAsItIs() :void
+    {
+        $shop = (object) [ '_key' => '12' ] ;
+        $init = [] ;
+
+        $after = new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' ) ;
+        $after->invokeArgs( $this->controller() , [ $this->request() , &$init , &$shop ] ) ;
+
+        $this->assertEquals( (object) [ '_key' => '12' ] , $shop ) ;
+    }
+
     public function testTheRegisterOfTheCataloguesIsRequired() :void
     {
         $this->expectException( InvalidArgumentException::class ) ;

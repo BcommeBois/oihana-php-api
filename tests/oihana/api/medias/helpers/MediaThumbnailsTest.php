@@ -68,13 +68,58 @@ final class MediaThumbnailsTest extends TestCase
     {
         $list = [ self::image( 'posters' ) , self::image( nature : 'remote' ) , self::image( mimeType : 'image/svg+xml' ) , self::image( 'unknown' ) ] ;
 
+        $nothing = null ;
+        $word    = 'photos' ;
+
         mediaThumbnails( self::catalogues() , $list ) ;
-        mediaThumbnails( self::catalogues() , null ) ;
-        mediaThumbnails( self::catalogues() , 'photos' ) ;
+        mediaThumbnails( self::catalogues() , $nothing ) ;
+        mediaThumbnails( self::catalogues() , $word ) ;
 
         foreach ( $list as $media )
         {
             $this->assertObjectNotHasProperty( 'thumbnail' , $media ) ;
         }
+
+        $this->assertNull( $nothing ) ;
+        $this->assertSame( 'photos' , $word ) ;
+    }
+
+    public function testARecordGivenAsAnArrayGetsItsCopies() :void
+    {
+        $media = (array) self::image() ;
+
+        mediaThumbnails( self::catalogues() , $media ) ;
+
+        $this->assertSame( [ [ 'name' => 'thumb' , 'width' => 160 , 'height' => 120 , 'contentUrl' => 'https://api.example.org/medias/42/content?size=thumb' ] ] , $media[ 'thumbnail' ] ?? null ) ;
+    }
+
+    public function testEveryArrayOfAListGetsItsCopies() :void
+    {
+        $list = [ (array) self::image() , (array) self::image( 'posters' ) , (array) self::image() ] ;
+
+        mediaThumbnails( self::catalogues() , $list ) ;
+
+        $this->assertCount( 1 , $list[ 0 ][ 'thumbnail' ] ?? [] ) ;
+        $this->assertArrayNotHasKey( 'thumbnail' , $list[ 1 ] ) ;
+        $this->assertCount( 1 , $list[ 2 ][ 'thumbnail' ] ?? [] ) ;
+    }
+
+    public function testAListMayMixObjectsAndArrays() :void
+    {
+        $list = [ self::image() , (array) self::image() ] ;
+
+        mediaThumbnails( self::catalogues() , $list ) ;
+
+        $this->assertCount( 1 , (array) ( $list[ 0 ]->thumbnail ?? [] ) ) ;
+        $this->assertCount( 1 , $list[ 1 ][ 'thumbnail' ] ?? [] ) ;
+    }
+
+    public function testAnEmptyListIsLeftEmpty() :void
+    {
+        $list = [] ;
+
+        mediaThumbnails( self::catalogues() , $list ) ;
+
+        $this->assertSame( [] , $list ) ;
     }
 }
