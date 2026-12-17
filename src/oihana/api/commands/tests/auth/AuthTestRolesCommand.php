@@ -917,7 +917,8 @@ class AuthTestRolesCommand extends Kernel
                 //
                 // The user_has_roles edge pointing from the caller to the deleted
                 // role must have been purged by the Roles.afterDelete listener
-                // (wired via CASCADE_EDGES on RolesController). If the edge
+                // its edge model connects (OnDeleteVertex), once declared under
+                // AQL::EDGES in the roles model. If the edge
                 // survived, /me/roles would still surface the deleted role.
                 if( $cascadePrepOk )
                 {

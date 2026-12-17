@@ -313,6 +313,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Comments that named a removed mechanism.** The integration tests of the users, the roles and the policies said
+  their cascade was wired by `CASCADE_EDGES` on the controller, a mechanism the application no longer has : the edges
+  declared under `AQL::EDGES` in the model definition connect their `OnDeleteVertex` listener to the `afterDelete`
+  signal of the vertex. They now say so. In `AuthTestUsersCommand`, the docblock of `insertFakeSession()`, left above
+  `expectedInvitationStatus()`, is back above its own method.
+
 - **A user deleted from the console left its Casbin rows behind.** `auth:users:force-delete`, `auth:superadmin:delete`
   and the cleanup of `auth:test:users` delete the user through its model, and counted on its `afterDelete` signal to
   purge its `user_has_roles` / `user_has_permissions` edges and its `rbac` rows. The listeners of that signal are wired

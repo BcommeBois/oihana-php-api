@@ -504,7 +504,8 @@ class AuthTestPoliciesCommand extends Kernel
                 // Cascade purge — deep integrity check. After the DELETE the
                 // service_has_policies edge pointing to this policy must have
                 // been purged automatically by the Policies.afterDelete listener
-                // wired via CASCADE_EDGES. If the edge survived, the
+                // its edge model connects (OnDeleteVertex), once declared under
+                // AQL::EDGES in the policies model. If the edge survived, the
                 // service would still surface the deleted policy in its
                 // skin=FULL hydration.
                 if( $cascadePrepOk && $serviceKey )

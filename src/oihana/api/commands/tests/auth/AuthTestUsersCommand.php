@@ -67,7 +67,8 @@ use function oihana\auth\helpers\casbinSafeSubject;
  *
  * The cascade phase proves :
  *   1. user_has_roles / user_has_permissions are purged through the Users
- *      `afterDelete` signal wired by `UsersController::CASCADE_EDGES`.
+ *      `afterDelete` signal, by the `OnDeleteVertex` listener each edge model
+ *      connects once declared under `AQL::EDGES` in the users model.
  *   2. The `rbac` collection (Casbin) no longer holds any row keyed on the
  *      deleted user's identifier — neither direct `p, <userId>, ...` policies
  *      nor `g, <userId>, <roleId>, ...` groupings — thanks to
@@ -2054,19 +2055,6 @@ class AuthTestUsersCommand extends Kernel
     }
 
     /**
-     * Direct-insert a synthetic active session row for the cascade test.
-     *
-     * The real PKCE login round-trip is too heavy for an integration test —
-     * we just need an active session bound to the ephemeral user so we can
-     * later assert that DELETE /users/{id} flips it to revoked + anonymised.
-     *
-     * Uses the Sessions Documents model from the container so the insert
-     * goes through the same validation / signal pipeline as a regular write
-     * (and so we never have to hand-roll AQL with object binds).
-     *
-     * @return string|null The new session `_key`, or null if the insert failed.
-     */
-    /**
      * The `invitationStatus` a user must carry after an auto-invitation : `pending` once the
      * email left, `none` when the mail server refused it — `UsersInviteController` mirrors the
      * pending state only after a successful send. Says so on screen, so that a mail server
@@ -2100,6 +2088,19 @@ class AuthTestUsersCommand extends Kernel
         return InvitationStatus::NONE ;
     }
 
+    /**
+     * Direct-insert a synthetic active session row for the cascade test.
+     *
+     * The real PKCE login round-trip is too heavy for an integration test —
+     * we just need an active session bound to the ephemeral user so we can
+     * later assert that DELETE /users/{id} flips it to revoked + anonymised.
+     *
+     * Uses the Sessions Documents model from the container so the insert
+     * goes through the same validation / signal pipeline as a regular write
+     * (and so we never have to hand-roll AQL with object binds).
+     *
+     * @return string|null The new session `_key`, or null if the insert failed.
+     */
     private function insertFakeSession( SymfonyStyle $io , string $userKey , string $userIdentifier ) :?string
     {
         try
