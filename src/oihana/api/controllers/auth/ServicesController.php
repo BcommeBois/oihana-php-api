@@ -35,8 +35,6 @@ use ReflectionException;
 
 use Throwable;
 
-use function org\iso\helpers\isIso8601DateTimeOrDuration;
-
 /**
  * Controller for managing Service Accounts (Zitadel Machine Users) with
  * immutability flag and IdP synchronization.
@@ -180,7 +178,7 @@ class ServicesController extends DocumentsController
 
                 $expiresAt = $payload[ self::FIELD_EXPIRES_AT ] ?? null ;
 
-                if( $expiresAt !== null && $expiresAt !== '' && !isIso8601DateTimeOrDuration( $expiresAt , true ) )
+                if( $expiresAt !== null && $expiresAt !== '' && !$this->isResolvableExpiration( $expiresAt ) )
                 {
                     return $this->failUnreadableExpiration( $request , $response ) ;
                 }
@@ -459,7 +457,7 @@ class ServicesController extends DocumentsController
             {
                 $expiresAt = $body[ self::FIELD_EXPIRES_AT ] ;
 
-                if( $expiresAt !== null && $expiresAt !== '' && !isIso8601DateTimeOrDuration( $expiresAt , true ) )
+                if( $expiresAt !== null && $expiresAt !== '' && !$this->isResolvableExpiration( $expiresAt ) )
                 {
                     return $this->failUnreadableExpiration( $request , $response ) ;
                 }

@@ -454,15 +454,17 @@ final class ServicesControllerTest extends TestCase
     {
         return
         [
-            'a truncated duration'       => [ 'P30'                  ] ,
-            'a date without a time'      => [ '2031-01-01'           ] ,
-            'a date that does not exist' => [ '2031-13-45T00:00:00Z' ] ,
-            'a relative date'            => [ 'tomorrow'             ] ,
-            'an offset'                  => [ '+1 week'              ] ,
-            'free text'                  => [ 'fictional'            ] ,
-            'spaces around a duration'   => [ ' P30D '               ] ,
-            'a number'                   => [ 30                     ] ,
-            'a boolean'                  => [ false                  ] ,
+            'a truncated duration'       => [ 'P30'                    ] ,
+            'a date without a time'      => [ '2031-01-01'             ] ,
+            'a date that does not exist' => [ '2031-13-45T00:00:00Z'   ] ,
+            'a relative date'            => [ 'tomorrow'               ] ,
+            'an offset'                  => [ '+1 week'                ] ,
+            'free text'                  => [ 'fictional'              ] ,
+            'spaces around a duration'   => [ ' P30D '                 ] ,
+            'a number'                   => [ 30                       ] ,
+            'a boolean'                  => [ false                    ] ,
+            'a fractional duration'      => [ 'PT1.5S'                 ] ,
+            'a duration too large'       => [ 'P99999999999999999999Y' ] ,
         ] ;
     }
 

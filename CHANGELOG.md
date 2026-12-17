@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A service is no longer created without expiration from a duration the server cannot add.** `PT1.5S` or
+  `P99999999999999999999Y` matched the ISO 8601 syntax, then `resolveExpiresAt()` refused them and `ServicesController`
+  dropped the field : `POST` created a service that never expires, `PATCH` answered `200` and changed nothing. Both
+  guards ask `ExpirationResolverTrait::isResolvableExpiration()` and answer `400` `expiration_invalid`.
+
 - **A password changed through a reset is answered as changed.** Once Zitadel has accepted the new password, a failed
   read of the reset row made `PasswordResetConfirmController::post()` answer `502` « Identity provider unreachable. »
   and audit `error` : the person was told the change failed. The read is logged as a warning, and the change answered

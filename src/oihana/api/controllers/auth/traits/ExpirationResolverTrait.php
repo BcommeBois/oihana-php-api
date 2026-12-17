@@ -10,6 +10,7 @@ use org\iso\Iso8601Duration;
 use org\iso\Iso8601Format;
 
 use function org\iso\helpers\isIso8601DateTime;
+use function org\iso\helpers\isIso8601DateTimeOrDuration;
 use function org\iso\helpers\isIso8601Duration;
 
 /**
@@ -36,7 +37,7 @@ use function org\iso\helpers\isIso8601Duration;
  * `CustomRules::ISO_DATETIME_OR_DURATION` validates them : nothing is
  * guessed. `DateTime` alone would turn `tomorrow` or a date that does
  * not exist (`2027-02-30`) into a deadline nobody asked for — a caller
- * tells such a value apart with {@see \org\iso\helpers\isIso8601DateTimeOrDuration()} and
+ * tells such a value apart with {@see isResolvableExpiration()} and
  * refuses it.
  *
  * @package oihana\api\controllers\auth\traits
@@ -50,6 +51,25 @@ trait ExpirationResolverTrait
      * Applied to POST when the body does not carry an explicit `expiresAt`.
      */
     protected ?string $defaultExpiration = null ;
+
+    /**
+     * Tells whether a body-supplied `expiresAt` value is read as written and resolves to a date.
+     *
+     * The value must match the strict ISO 8601 syntax — nothing trimmed, nothing
+     * guessed — and the resolution must then accept it : a fractional duration
+     * (`PT1.5S`) or one too large to be added to the current date matches the
+     * syntax and is still refused by it. The guard of a request asks this method,
+     * so such a value is refused instead of being dropped in silence.
+     *
+     * @param mixed $value The raw body value.
+     *
+     * @return bool `true` when the value is strict ISO 8601 and {@see resolveExpiresAt()} turns it into a date.
+     */
+    protected function isResolvableExpiration( mixed $value ) :bool
+    {
+        return isIso8601DateTimeOrDuration( $value , true )
+            && $this->resolveExpiresAt( $value , '' ) !== null ;
+    }
 
     /**
      * Resolves a body-supplied `expiresAt` value (or the default duration

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  */
 class ExpirationResolverFixture
 {
-    use ExpirationResolverTrait { resolveExpiresAt as public ; }
+    use ExpirationResolverTrait { isResolvableExpiration as public ; resolveExpiresAt as public ; }
 
     public function setDefault( ?string $duration ) :void
     {
@@ -98,6 +98,24 @@ class ExpirationResolverTraitTest extends TestCase
     {
         $this->assertNull( $this->fixture()->resolveExpiresAt( 'PT1.5S' ) ) ;
         $this->assertNull( $this->fixture( 'PT1.5S' )->resolveExpiresAt( null ) ) ;
+    }
+
+    /**
+     * A value is resolvable when it is strict ISO 8601 and the resolution accepts it : a
+     * fractional or oversized duration matches the syntax and is still refused, a value
+     * with spaces around it is refused although the resolution would trim it, and the
+     * default duration never makes a missing value resolvable.
+     */
+    public function testAValueIsResolvableOnlyWhenTheResolutionAcceptsItAsWritten() :void
+    {
+        $fixture = $this->fixture( 'P7D' ) ;
+
+        $this->assertTrue ( $fixture->isResolvableExpiration( 'P30D'                   ) ) ;
+        $this->assertTrue ( $fixture->isResolvableExpiration( '2027-01-01T00:00:00Z'   ) ) ;
+        $this->assertFalse( $fixture->isResolvableExpiration( 'PT1.5S'                 ) ) ;
+        $this->assertFalse( $fixture->isResolvableExpiration( 'P99999999999999999999Y' ) ) ;
+        $this->assertFalse( $fixture->isResolvableExpiration( ' P30D '                 ) ) ;
+        $this->assertFalse( $fixture->isResolvableExpiration( null                     ) ) ;
     }
 
     public function testNonStringInputReturnsNull() :void
