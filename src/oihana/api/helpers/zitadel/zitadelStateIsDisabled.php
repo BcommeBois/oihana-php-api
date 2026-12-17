@@ -26,13 +26,9 @@ function zitadelStateIsDisabled( ?string $state ) :bool
 {
     $state = strtoupper( (string) $state ) ;
 
-    foreach( [ 'LOCKED' , 'INACTIVE' , 'DELETED' , 'SUSPEND' ] as $marker )
-    {
-        if( $state === $marker || str_ends_with( $state , '_' . $marker ) )
-        {
-            return true ;
-        }
-    }
-
-    return false ;
+    return array_any
+    (
+        [ 'LOCKED' , 'INACTIVE' , 'DELETED' , 'SUSPEND' ] ,
+        fn( string $marker ) :bool => $state === $marker || str_ends_with( $state , '_' . $marker )
+    ) ;
 }

@@ -1491,17 +1491,11 @@ class AuthTestRolesCommand extends Kernel
      */
     private function containsRole( array $roles , string $roleKey ) :bool
     {
-        foreach( $roles as $role )
-        {
-            $key = is_array( $role ) ? ( $role[ '_key' ] ?? null ) : ( $role->_key ?? null ) ;
-
-            if( $key === $roleKey )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any
+        (
+            $roles ,
+            fn( mixed $role ) :bool => ( is_array( $role ) ? ( $role[ '_key' ] ?? null ) : ( $role->_key ?? null ) ) === $roleKey
+        ) ;
     }
 
     /**
@@ -1569,18 +1563,12 @@ class AuthTestRolesCommand extends Kernel
             return false ;
         }
 
-        foreach( $effective as $entry )
-        {
-            $entryObject = $entry[2] ?? $entry[ 'object' ] ?? null ;
-            $entryAction = $entry[3] ?? $entry[ 'action' ] ?? null ;
-
-            if( $entryObject === $object && $entryAction === $action )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any
+        (
+            $effective ,
+            fn( mixed $entry ) :bool => ( $entry[2] ?? $entry[ 'object' ] ?? null ) === $object
+                                     && ( $entry[3] ?? $entry[ 'action' ] ?? null ) === $action
+        ) ;
     }
 
 }

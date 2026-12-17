@@ -266,15 +266,7 @@ class AuditLog extends Controller implements MiddlewareInterface
      */
     private function isExcluded( string $path ) :bool
     {
-        foreach( $this->excludePaths as $pattern )
-        {
-            if( fnmatch( $pattern , $path ) )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any( $this->excludePaths , fn( string $pattern ) :bool => fnmatch( $pattern , $path ) ) ;
     }
 
     /**

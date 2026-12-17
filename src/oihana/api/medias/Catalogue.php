@@ -231,14 +231,10 @@ final readonly class Catalogue
      */
     public function takesImages() :bool
     {
-        foreach ( $this->mimeTypes as $mimeType )
-        {
-            if ( str_starts_with( $mimeType , self::IMAGE_FAMILY ) && $mimeType !== ImageMimeType::SVG )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any
+        (
+            $this->mimeTypes ,
+            fn( string $mimeType ) :bool => str_starts_with( $mimeType , self::IMAGE_FAMILY ) && $mimeType !== ImageMimeType::SVG
+        ) ;
     }
 }

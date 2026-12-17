@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The loops that only look for an element are written with the functions of PHP 8.4 : `array_any()` in
+  `Catalogue::takesImages()`, `zitadelStateIsDisabled()`, `AuditLog::isExcluded()`, `Idempotency::isRequired()`,
+  the allowed IPs of `CheckJwtAuthentication`, and three checks of the live auth test commands ; `array_all()` in
+  `sameStructure()`. No behaviour changes. A loop that retries a call, reads the model, or returns another value
+  than the element found keeps its `foreach`.
 - The change of e-mail names its keys by constants. A new class `oihana\api\enums\EmailChangeResult` holds the
   two keys of a step's result (`OK`, `USER`), read by `MeEmailController` and `UsersEmailController` ; the three keys
   of a refusal are those of `Output` (`STATUS`, `REASON`, `DETAILS`). `EmailChangeTrait` reads its configuration

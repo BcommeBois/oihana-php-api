@@ -1571,15 +1571,11 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
             return false ;
         }
 
-        foreach( $allowedIPs as $pattern )
-        {
-            if( is_string( $pattern ) && $pattern !== '' && fnmatch( $pattern , $clientIp ) )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any
+        (
+            $allowedIPs ,
+            fn( mixed $pattern ) :bool => is_string( $pattern ) && $pattern !== '' && fnmatch( $pattern , $clientIp )
+        ) ;
     }
 
     /**

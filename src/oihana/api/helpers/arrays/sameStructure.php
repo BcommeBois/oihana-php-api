@@ -45,13 +45,9 @@ function sameStructure( mixed $a , mixed $b ) :bool
         return false ;
     }
 
-    foreach( $a as $key => $value )
-    {
-        if( !array_key_exists( $key , $b ) || !sameStructure( $value , $b[ $key ] ) )
-        {
-            return false ;
-        }
-    }
-
-    return true ;
+    return array_all
+    (
+        $a ,
+        fn( mixed $value , int|string $key ) :bool => array_key_exists( $key , $b ) && sameStructure( $value , $b[ $key ] )
+    ) ;
 }

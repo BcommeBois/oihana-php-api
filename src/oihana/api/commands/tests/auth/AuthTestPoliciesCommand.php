@@ -578,17 +578,11 @@ class AuthTestPoliciesCommand extends Kernel
      */
     private function containsKey( array $documents , string $targetKey ) :bool
     {
-        foreach( $documents as $doc )
-        {
-            $key = is_array( $doc ) ? ( $doc[ '_key' ] ?? null ) : ( $doc->_key ?? null ) ;
-
-            if( $key === $targetKey )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any
+        (
+            $documents ,
+            fn( mixed $doc ) :bool => ( is_array( $doc ) ? ( $doc[ '_key' ] ?? null ) : ( $doc->_key ?? null ) ) === $targetKey
+        ) ;
     }
 
 }

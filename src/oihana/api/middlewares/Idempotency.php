@@ -219,14 +219,7 @@ class Idempotency extends Controller implements MiddlewareInterface
      */
     protected function isRequired( string $path ) :bool
     {
-        foreach( $this->requiredPaths as $pattern )
-        {
-            if( matchPathPattern( $pattern , $path ) )
-            {
-                return true ;
-            }
-        }
-        return false ;
+        return array_any( $this->requiredPaths , fn( string $pattern ) :bool => matchPathPattern( $pattern , $path ) ) ;
     }
 
     /**
