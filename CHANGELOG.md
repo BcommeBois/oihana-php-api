@@ -186,8 +186,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`2026-07-14T16:45:12`), which a reader takes for an hour in UTC. The way in (`MediaRecorder`) now reads it in its
   timezone — a new argument `timezone` of its constructor, the one of PHP when null, refused when PHP does not know it —
   with the offset of that day : `2026-07-14T16:45:12+02:00` in `Europe/Paris`, `+01:00` in winter. A date that carries
-  its offset is kept as it is. `mediaPhotoFields()` takes the timezone as a third argument, `UTC` by default
-  (`formatDateTime()` of `oihana/php-core`).
+  its offset is kept as it is. `mediaPhotoFields()` takes the timezone as a third argument, `Timezone::UTC` by default
+  (`formatDateTime()` and `Timezone` of `oihana/php-core`, `bb592af` or later).
 
 - `MediaDoctor` reads the fields of a record as the model expects them, each name with its filter
   (`Filter::DEFAULT`) : it gave a list of names, which the model wrote `0:doc.0, 1:doc.1…`, and every diagnosis ended

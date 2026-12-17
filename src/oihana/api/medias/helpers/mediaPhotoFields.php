@@ -4,6 +4,7 @@ namespace oihana\api\medias\helpers ;
 
 use oihana\api\medias\enums\MediaExifData ;
 use oihana\api\medias\enums\MediaPhotoData ;
+use oihana\core\date\Timezone ;
 use oihana\enums\Char ;
 use oihana\files\images\ImageData ;
 
@@ -40,14 +41,14 @@ use function oihana\core\date\formatDateTime ;
  *
  * @param ImageData    $data     The data of the photo.
  * @param list<string> $kept     The data kept, of {@see MediaPhotoData}.
- * @param string       $timezone The timezone a date without offset is read in ; UTC by default.
+ * @param string       $timezone The timezone a date without offset is read in ; {@see Timezone::UTC} by default.
  *
  * @return array<string, mixed>
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\helpers
  */
-function mediaPhotoFields( ImageData $data , array $kept , string $timezone = 'UTC' ) :array
+function mediaPhotoFields( ImageData $data , array $kept , string $timezone = Timezone::UTC ) :array
 {
     $fields = [] ;
     $exif   = [] ;
