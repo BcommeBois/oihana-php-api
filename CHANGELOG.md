@@ -61,6 +61,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one included. It still cost two reads of the database on every `DELETE /users/{id}` of another user. The reason
   `last_superadmin` was never sent.
 
+### Security
+
+- **The protection of the roles and the policies reads the ids of the query string.** `RolesController::delete()` and
+  `PoliciesController::delete()` checked the id of the route only, while the generic delete also removes the ids of
+  `?id=1,2` when the route is mounted with `RouteFlag::DELETE_MULTIPLE` : `DELETE /roles?id=…` removed a protected
+  role. A new trait `oihana\api\controllers\traits\DeletedIdsTrait` reads the ids the way the generic delete does,
+  for both guards.
+
 ### Fixed
 
 - `MeServicesController` answers `401` to a request without an authenticated caller, where it failed on a `TypeError` :

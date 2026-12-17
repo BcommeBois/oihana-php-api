@@ -8,6 +8,7 @@ use DI\NotFoundException;
 
 use Exception;
 
+use oihana\api\controllers\traits\DeletedIdsTrait;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
@@ -57,7 +58,8 @@ class PoliciesController extends DocumentsController
         $this->initializeCasbinSync( $init , $container ) ;
     }
 
-    use CasbinSyncTrait ;
+    use CasbinSyncTrait ,
+        DeletedIdsTrait ;
 
     /**
      * Deletes one or more policys with protection enforcement.
@@ -80,7 +82,7 @@ class PoliciesController extends DocumentsController
     {
         try
         {
-            $error = $this->checkProtection( $args ) ;
+            $error = $this->checkProtection( $request , $args ) ;
 
             if( $error !== null )
             {
@@ -218,22 +220,16 @@ class PoliciesController extends DocumentsController
     // =========================================================================
 
     /**
-     * Check if any of the targeted policys are protected or system.
+     * Check if any of the targeted policies are protected or system.
      *
-     * @param array $args Route arguments containing the document ID(s).
+     * @param Request|null $request The PSR-7 request, whose `id` query parameter lists the ids without a route id.
+     * @param array        $args    Route arguments containing the document ID(s).
      *
      * @return string|null An error message if a policy is restricted, null otherwise.
      */
-    private function checkProtection( array $args ) :?string
+    private function checkProtection( ?Request $request , array $args ) :?string
     {
-        $id = $args[ Arango::ID ] ?? null ;
-
-        if( !$id )
-        {
-            return null ;
-        }
-
-        $ids = is_array( $id ) ? $id : [ $id ] ;
+        $ids = $this->deletedIds( $request , $args ) ;
 
         foreach( $ids as $policyId )
         {

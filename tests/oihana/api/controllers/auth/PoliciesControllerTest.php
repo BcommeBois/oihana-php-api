@@ -314,6 +314,27 @@ class PoliciesControllerTest extends TestCase
     }
 
     /**
+     * 🚨 The ids of the query string are checked like the id of the route : a protected
+     * policy named by `?id=` is refused, and nothing is deleted.
+     */
+    public function testDeleteChecksTheIdsOfTheQueryString() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'exist' , 'delete' ])->getMock() ;
+
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $model->method( 'get' )->willReturnCallback
+        (
+            fn( array $init ) :?object => ( $init[ Arango::VALUE ] ?? null ) === '2' ? $this->createPolicy( '2' , 'core-read' , protected: true ) : null
+        ) ;
+
+        $request  = $this->createRequest( 'DELETE' , '/policies' )->withQueryParams( [ Arango::ID => '1,2' ] ) ;
+        $response = $this->constructController( $model )->delete( $request , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected policy "core-read"' ) ;
+    }
+
+    /**
      * An unknown policy among several is skipped, and the protected one after it
      * is still refused.
      */

@@ -15,6 +15,7 @@ use DI\NotFoundException;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
+use oihana\api\controllers\traits\DeletedIdsTrait;
 use oihana\arango\auth\traits\edges\RoleHasPermissionsTrait;
 
 use oihana\arango\controllers\DocumentsController;
@@ -86,6 +87,7 @@ class RolesController extends DocumentsController
 
     use CasbinSyncTrait         ,
         CurrentUserTrait        ,
+        DeletedIdsTrait         ,
         JsonCreationTrait       ,
         RoleHasPermissionsTrait ;
 
@@ -134,9 +136,6 @@ class RolesController extends DocumentsController
      * @param array $init Optional settings for the model layer.
      *
      * @return mixed A 403 response if any role is restricted, otherwise the parent result.
-     *
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
     public function delete
     (
@@ -150,7 +149,7 @@ class RolesController extends DocumentsController
         try
         {
             $maxLevel = $this->getCurrentUserMaxLevel( $request ) ;
-            $error    = $this->checkProtection( $args , $maxLevel ) ;
+            $error    = $this->checkProtection( $request , $args , $maxLevel ) ;
 
             if( $error !== null )
             {
@@ -590,21 +589,15 @@ class RolesController extends DocumentsController
     /**
      * Check if any of the targeted roles are protected, system, or above the user's level.
      *
-     * @param array $args     Route arguments containing the document ID(s).
-     * @param int   $maxLevel The current user's maximum role level.
+     * @param Request|null $request  The PSR-7 request, whose `id` query parameter lists the ids without a route id.
+     * @param array        $args     Route arguments containing the document ID(s).
+     * @param int          $maxLevel The current user's maximum role level.
      *
      * @return string|null An error message if a role is restricted, null otherwise.
      */
-    private function checkProtection( array $args , int $maxLevel ) :?string
+    private function checkProtection( ?Request $request , array $args , int $maxLevel ) :?string
     {
-        $id = $args[ Arango::ID ] ?? null ;
-
-        if( !$id )
-        {
-            return null ;
-        }
-
-        $ids = is_array( $id ) ? $id : [ $id ] ;
+        $ids = $this->deletedIds( $request , $args ) ;
 
         foreach( $ids as $roleId )
         {

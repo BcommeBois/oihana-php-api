@@ -570,6 +570,22 @@ class RolesControllerTest extends TestCase
     }
 
     /**
+     * 🚨 The ids of the query string are checked like the id of the route : a protected
+     * role named by `?id=` is refused, and nothing is deleted.
+     */
+    public function testDeleteChecksTheIdsOfTheQueryString() :void
+    {
+        $model = $this->rolesModel( fn( array $init ) :?stdClass => ( $init[ Arango::VALUE ] ?? null ) === '1' ? $this->createRole( '1' , 'superadmin' , level: 1000 , protected: true , system: true ) : null ) ;
+
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $request  = $this->createAuthRequest( 'DELETE' , '/roles' )->withQueryParams( [ Arango::ID => '3,1' ] ) ;
+        $response = $this->constructController( $model )->delete( $request , new Response() ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected role "superadmin"' ) ;
+    }
+
+    /**
      * 🚨 A caller whose level cannot be read deletes nothing.
      */
     public function testDeleteAnswers500WhenTheLevelOfTheCallerCannotBeRead() :void
