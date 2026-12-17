@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PKCE proof sent, the two cookies, the id_token kept, the login state consumed, the redirection — and the
   controllers at the root of `controllers` are fully covered.
 
+### Removed
+
+- **The « last superadmin » guard of `UsersController::delete()`**, with `ApiReason::LAST_SUPERADMIN` and
+  `SuperadminGuardTrait::countSuperadminUsers()`, which only served it. The guard could never answer : the superadmin
+  guard before it already refuses, in `403` `superadmin_immutable_via_api`, the deletion of any superadmin — the last
+  one included. It still cost two reads of the database on every `DELETE /users/{id}` of another user. The reason
+  `last_superadmin` was never sent.
+
 ### Fixed
 
 - **The current address cancels a pending change of e-mail.** `EmailChangeTrait::applyEmailChange()` answered

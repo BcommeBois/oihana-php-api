@@ -110,8 +110,7 @@ class SuperadminGuardFixture
 {
     use SuperadminGuardTrait
     {
-        countSuperadminUsers as public ;
-        ensureNotSuperadmin  as public ;
+        ensureNotSuperadmin as public ;
     }
 
     public ?int    $capturedFailCode    = null ;
@@ -145,46 +144,6 @@ class SuperadminGuardFixture
 #[CoversTrait( SuperadminGuardTrait::class )]
 class SuperadminGuardTraitTest extends TestCase
 {
-    public function testCountsTheSuperadminsByTheRoleKey() :void
-    {
-        $userHasRoles              = new SuperadminGuardEdgesStub() ;
-        $userHasRoles->countResult = 2 ;
-
-        $fixture = new SuperadminGuardFixture( new SuperadminGuardDocumentsStub() , $userHasRoles ) ;
-
-        $this->assertSame( 2 , $fixture->countSuperadminUsers( $this->superadminRole() ) ) ;
-        $this->assertSame( [ 'roleId' => 'roles/1234' ] , $userHasRoles->countInit[ Arango::BINDS ] ?? null ) ;
-    }
-
-    /**
-     * 🚨 A count that fails is not « plenty remain » : the caller refuses the
-     * deletion of the last superadmin on `<= 1`, and a number made up for the
-     * occasion would let it through.
-     */
-    public function testACountThatFailsTravels() :void
-    {
-        $userHasRoles               = new SuperadminGuardEdgesStub() ;
-        $userHasRoles->countFailure = new RuntimeException( 'the base is down' ) ;
-
-        $fixture = new SuperadminGuardFixture( new SuperadminGuardDocumentsStub() , $userHasRoles ) ;
-
-        $this->expectException( RuntimeException::class ) ;
-        $this->expectExceptionMessage( 'the base is down' ) ;
-
-        $fixture->countSuperadminUsers( $this->superadminRole() ) ;
-    }
-
-    /**
-     * What stays an answer : an installation that is not wired to count has
-     * nothing to count.
-     */
-    public function testWithoutTheEdgesModelNothingCanBeCounted() :void
-    {
-        $fixture = new SuperadminGuardFixture( new SuperadminGuardDocumentsStub() , null ) ;
-
-        $this->assertSame( PHP_INT_MAX , $fixture->countSuperadminUsers( $this->superadminRole() ) ) ;
-    }
-
     /**
      * 🚨 The guard never answers « allowed » for a check it could not make : a
      * role that cannot be read is not a role that does not exist.
@@ -320,6 +279,28 @@ class SuperadminGuardTraitTest extends TestCase
     {
         $rolesModel = new SuperadminGuardDocumentsStub() ;
         // getResult stays null → findSuperadminRole returns null.
+
+        $fixture = new SuperadminGuardFixture( $rolesModel , null ) ;
+
+        $result = $fixture->ensureNotSuperadmin
+        (
+            $this->makeRequest()  ,
+            $this->makeResponse() ,
+            id      : 'target-key' ,
+            details : 'should not matter'
+        ) ;
+
+        $this->assertNull( $result ) ;
+    }
+
+    /**
+     * An installation without the edges model cannot bind a user to the role :
+     * the guard does not apply, it is a state of the installation, not a failure.
+     */
+    public function testReturnsNullWithoutTheEdgesModel() :void
+    {
+        $rolesModel            = new SuperadminGuardDocumentsStub() ;
+        $rolesModel->getResult = $this->superadminRole() ;
 
         $fixture = new SuperadminGuardFixture( $rolesModel , null ) ;
 

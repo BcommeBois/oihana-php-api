@@ -649,33 +649,6 @@ class UsersController extends DocumentsController
                 return $denied ;
             }
 
-            // Last-superadmin guard: refuse to delete the very last user
-            // bound to the `superadmin` role. Hard lockout protection —
-            // losing every superadmin would leave the system without
-            // anyone able to grant the role back. Cannot be opted out
-            // of via permissions.
-            if( $user !== null && is_string( $id ) && $id !== '' )
-            {
-                $superadminRole = $this->findSuperadminRole() ;
-
-                if
-                (
-                       $superadminRole !== null
-                    && $this->userIsSuperadmin( $id , $superadminRole )
-                    && $this->countSuperadminUsers( $superadminRole ) <= 1
-                )
-                {
-                    return $this->fail
-                    (
-                        request  : $request ,
-                        response : $response ,
-                        code     : HttpStatusCode::CONFLICT ,
-                        details  : 'Cannot delete the last superadmin' ,
-                        options  : [ Output::REASON => ApiReason::LAST_SUPERADMIN ]
-                    ) ;
-                }
-            }
-
             // Sync deletion with Zitadel before removing from ArangoDB. Comes
             // after the guards above, so that a request refused anyway gets
             // its own 4xx first.

@@ -137,20 +137,6 @@ class ApiReason
     public const string INVALID_OR_EXPIRED_CODE = 'invalid_or_expired_code' ;
 
     /**
-     * `409`. A destructive operation would have left the system without
-     * any active superadmin. Emitted by `DELETE /users/{id}`,
-     * `PATCH /users/{id}` (`status='disabled'`) and the edge-removal
-     * route that strips a `superadmin` role from a user when the target
-     * is the last user holding that role.
-     *
-     * The rule cannot be opted out of — it is a hard lockout protection,
-     * not a permission check. The UI should surface a dedicated
-     * « dernier superadmin » message and propose to provision another
-     * superadmin first.
-     */
-    public const string LAST_SUPERADMIN = 'last_superadmin' ;
-
-    /**
      * `403`. The caller tried to mutate a target whose maximum role
      * level is greater than or equal to their own (strict hierarchy
      * rule). Emitted by `LevelHierarchyGuardTrait` on DELETE / PATCH

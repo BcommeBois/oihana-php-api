@@ -347,9 +347,9 @@ class UsersControllerTest extends TestCase
 
     /**
      * Builds a `user_has_roles` Edges double whose `count()` returns a
-     * preconfigured value. Used to drive the superadmin membership +
-     * last-superadmin lockout guards. Its two ends carry the collections
-     * the guards build the user and role ids from.
+     * preconfigured value. Used to drive the superadmin membership
+     * guard. Its two ends carry the collections the guard builds the
+     * user and role ids from.
      */
     private function createUserHasRolesEdgesWithCount( int $count = 0 ) :Edges
     {

@@ -31,11 +31,10 @@ use org\schema\constants\Schema;
  *   bound to that role via an active `user_has_roles` edge.
  *
  * 🚨 **A guard that cannot check does not let through.** A read that
- * fails is not « no superadmin role », « not a superadmin » or « others
- * remain » : it is let through, and the request it guards answers an
- * error instead of going on. Refusing a deletion while the database is
- * down costs a retry ; removing the last superadmin costs the
- * administration.
+ * fails is not « no superadmin role » or « not a superadmin » : it is
+ * let through, and the request it guards answers an error instead of
+ * going on. Refusing a deletion while the database is down costs a
+ * retry ; deleting a superadmin can cost the administration.
  *
  * What stays an answer, and not a failure : a model that is not wired,
  * and a `superadmin` role the collection does not hold — a seed not
@@ -62,47 +61,6 @@ trait SuperadminGuardTrait
      * `auth-seed.toml` `[[roles]] name = "superadmin"`.
      */
     protected const string SUPERADMIN_ROLE_NAME = 'superadmin' ;
-
-    /**
-     * Counts how many distinct users currently hold the bootstrap
-     * `superadmin` role through `user_has_roles` edges. Used by the
-     * last-superadmin lockout guard on `DELETE /users/{id}` (and, in
-     * follow-up commits, by the matching guards on PATCH `status` and
-     * the role-removal route).
-     *
-     * 🚨 **A count that fails is not a count.** It used to answer
-     * `PHP_INT_MAX`, which the caller reads as « plenty remain » and
-     * lets the deletion through — the opposite of what the guard is for.
-     * The failure travels.
-     *
-     * Without the edges model, or a role whose id cannot be built, the
-     * answer stays `PHP_INT_MAX` : nothing can be counted on an
-     * installation that is not wired for it.
-     *
-     * @param object $superadminRole The `superadmin` Role document returned by
-     *                               {@see self::findSuperadminRole()}.
-     *
-     * @return int The number of distinct users bound to the role.
-     *
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     * @throws Throwable When the count cannot be read.
-     */
-    protected function countSuperadminUsers( object $superadminRole ) :int
-    {
-        $roleId = $this->superadminRoleId( $superadminRole ) ;
-
-        if( !$this->userHasRoles || $roleId === null )
-        {
-            return PHP_INT_MAX ;
-        }
-
-        return $this->userHasRoles->count
-        ([
-            Arango::CONDITIONS => [ 'doc._to == @roleId' ] ,
-            Arango::BINDS      => [ 'roleId' => $roleId ] ,
-        ]) ;
-    }
 
     /**
      * Returns a 403 `Forbidden` response when the target user holds the
