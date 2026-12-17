@@ -20,7 +20,12 @@ use oihana\files\storage\Storage ;
  * key    = "disk"
  * driver = "disk"
  * root   = "/srv/library/storage"
+ * cache  = "/srv/library/copies"
  * ```
+ *
+ * `cache` is the root of the copies of the storage — the images of its catalogues made smaller ({@see MediaCopier}) —,
+ * a storage of its own, apart from the originals : a copy is made again whenever it is missing, an original never.
+ * Without it, the catalogues of the storage make no copies.
  *
  * A catalogue names its storage (`storage = "disk"`) ; when only one storage is declared, a catalogue that names
  * none uses it. A storage of another kind — an object storage — is given to the constructor, built by the
@@ -35,10 +40,11 @@ final readonly class Storages
      * Creates the register.
      *
      * @param array<string, Storage> $storages The storages, by key, in the order of the configuration.
+     * @param array<string, Storage> $caches   The storages of the copies, by the key of the storage of their originals.
      *
-     * @throws InvalidArgumentException If a key cannot be read.
+     * @throws InvalidArgumentException If a key cannot be read, or a storage of copies has no storage of originals.
      */
-    public function __construct( array $storages = [] )
+    public function __construct( array $storages = [] , array $caches = [] )
     {
         foreach ( array_keys( $storages ) as $key )
         {
@@ -48,6 +54,15 @@ final readonly class Storages
             }
         }
 
+        foreach ( array_keys( $caches ) as $key )
+        {
+            if ( !isset( $storages[ $key ] ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The copies of the storage "%s" have no storage of originals.' , $key ) ) ;
+            }
+        }
+
+        $this->caches   = $caches ;
         $this->storages = $storages ;
     }
 
@@ -56,10 +71,18 @@ final readonly class Storages
      */
     private const array KEYS =
     [
+        MediaConfig::CACHE  ,
         MediaConfig::DRIVER ,
         MediaConfig::KEY    ,
         MediaConfig::ROOT   ,
     ] ;
+
+    /**
+     * The storages of the copies, by the key of the storage of their originals.
+     *
+     * @var array<string, Storage>
+     */
+    private array $caches ;
 
     /**
      * The storages, by key.
@@ -67,6 +90,28 @@ final readonly class Storages
      * @var array<string, Storage>
      */
     private array $storages ;
+
+    /**
+     * Returns the storage of the copies of a storage, or null when it keeps none.
+     *
+     * @param string $key The key of the storage of the originals.
+     *
+     * @return Storage|null
+     */
+    public function cache( string $key ) :?Storage
+    {
+        return $this->caches[ $key ] ?? null ;
+    }
+
+    /**
+     * Returns the keys of the storages that keep copies, in the order of the configuration.
+     *
+     * @return list<string>
+     */
+    public function cacheKeys() :array
+    {
+        return array_keys( $this->caches ) ;
+    }
 
     /**
      * Returns the storage that keeps the files of a catalogue.
@@ -113,6 +158,7 @@ final readonly class Storages
         }
 
         $storages = [] ;
+        $caches   = [] ;
 
         foreach ( $definitions as $index => $definition )
         {
@@ -134,9 +180,16 @@ final readonly class Storages
             }
 
             $storages[ $key ] = self::build( $key , $definition ) ;
+
+            $cache = $definition[ MediaConfig::CACHE ] ?? null ;
+
+            if ( $cache !== null )
+            {
+                $caches[ $key ] = self::disk( $key , $cache , MediaConfig::CACHE ) ;
+            }
         }
 
-        return new Storages( $storages ) ;
+        return new Storages( $storages , $caches ) ;
     }
 
     /**
@@ -240,11 +293,25 @@ final readonly class Storages
             ) ;
         }
 
-        $root = $definition[ MediaConfig::ROOT ] ?? null ;
+        return self::disk( $key , $definition[ MediaConfig::ROOT ] ?? null , MediaConfig::ROOT ) ;
+    }
 
+    /**
+     * Builds a storage on a disk, from a directory of the configuration.
+     *
+     * @param string $key    The key of the storage.
+     * @param mixed  $root   The directory.
+     * @param string $option The key of the directory in the block, for the messages : `root` or `cache`.
+     *
+     * @return DiskStorage
+     *
+     * @throws InvalidArgumentException If the directory is not given, or cannot be used.
+     */
+    private static function disk( string $key , mixed $root , string $option ) :DiskStorage
+    {
         if ( !is_string( $root ) || trim( $root ) === '' )
         {
-            throw new InvalidArgumentException( sprintf( 'The storage "%s" must have a root directory.' , $key ) ) ;
+            throw new InvalidArgumentException( sprintf( 'The storage "%s" must have a %s directory.' , $key , $option ) ) ;
         }
 
         try
@@ -255,7 +322,7 @@ final readonly class Storages
         {
             throw new InvalidArgumentException
             (
-                sprintf( 'The root of the storage "%s" cannot be used : %s' , $key , $exception->getMessage() ) ,
+                sprintf( 'The %s of the storage "%s" cannot be used : %s' , $option , $key , $exception->getMessage() ) ,
                 0 ,
                 $exception
             ) ;

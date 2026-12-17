@@ -264,6 +264,36 @@ final class MediaDoctorTest extends TestCase
         $this->assertSame( [] , $doctor->alerts( $doctor->diagnose() ) , 'exactly the room of the alert : no alert' ) ;
     }
 
+    public function testTheCopiesOfAStorageAreMeasuredAndAreNoOrphans() :void
+    {
+        mkdir( $this->directory . '/copies' ) ;
+        mkdir( $this->directory . '/plain'  ) ;
+
+        $copies = new RoomStorage( new DiskStorage( $this->directory . '/copies' ) , free : 3_000 , total : 10_000 ) ;
+        $copy   = $this->directory . '/copy' ;
+
+        file_put_contents( $copy , 'a copy' ) ;
+        $copies->put( hash( 'sha256' , 'a copy' ) , $copy ) ;
+
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 ) ] ) ,
+            new Storages
+            (
+                [ 'disk' => $this->storage , 'plain' => new DiskStorage( $this->directory . '/plain' ) ] ,
+                [ 'disk' => $copies , 'plain' => new PlainStorage( new DiskStorage( $this->directory . '/plain' ) ) ]
+            ) ,
+            $this->model
+        ) ;
+
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertEquals( new StorageRoom( 3_000 , 10_000 , 1 , 6 ) , $diagnosis->copies[ 'disk' ] ) ;
+        $this->assertEquals( new StorageRoom() , $diagnosis->copies[ 'plain' ] , 'a storage of copies that does not list itself' ) ;
+        $this->assertSame( [] , $diagnosis->orphans , 'a copy is no file of the originals' ) ;
+        $this->assertSame( [] , $doctor->diagnose()->missing ) ;
+    }
+
     public function testAStorageThatDoesNotListItselfTellsNothing() :void
     {
         $doctor = new MediaDoctor

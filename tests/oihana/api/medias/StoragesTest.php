@@ -72,6 +72,34 @@ final class StoragesTest extends TestCase
         $this->assertNull( $storages->get( 'cloud' ) ) ;
     }
 
+    public function testAStorageKeepsItsCopiesApart() :void
+    {
+        $copies = self::$root . '/copies' ;
+
+        if ( !is_dir( $copies ) )
+        {
+            mkdir( $copies ) ;
+        }
+
+        $storages = Storages::fromConfig( [ MediaConfig::STORAGES => [ [ ...self::disk( 'disk' ) , MediaConfig::CACHE => $copies ] , self::disk( 'archive' ) ] ] ) ;
+
+        $cache = $storages->cache( 'disk' ) ;
+
+        $this->assertInstanceOf( DiskStorage::class , $cache ) ;
+        $this->assertSame( $copies , $cache->root ) ;
+        $this->assertNotSame( $storages->get( 'disk' ) , $cache ) ;
+        $this->assertNull( $storages->cache( 'archive' ) , 'no cache, no copies' ) ;
+        $this->assertSame( [ 'disk' ] , $storages->cacheKeys() ) ;
+        $this->assertSame( [ 'disk' , 'archive' ] , $storages->keys() , 'the copies are no storage of their own' ) ;
+    }
+
+    public function testCopiesWithoutTheirStorageAreRefused() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        new Storages( [ 'disk' => new DiskStorage( self::$root ) ] , [ 'archive' => new DiskStorage( self::$root ) ] ) ;
+    }
+
     public function testACatalogueThatNamesNoStorageUsesTheOnlyOne() :void
     {
         $storages = Storages::fromConfig( [ MediaConfig::STORAGES => [ self::disk() ] ] ) ;
@@ -137,6 +165,9 @@ final class StoragesTest extends TestCase
             'no root'                => [ [ MediaConfig::STORAGES => [ [ MediaConfig::KEY => 'disk' , MediaConfig::DRIVER => MediaStorageDriver::DISK ] ] ] ] ,
             'an empty root'          => [ [ MediaConfig::STORAGES => [ [ ...$disk , MediaConfig::ROOT => ' ' ] ] ] ] ,
             'a root that is missing' => [ [ MediaConfig::STORAGES => [ [ ...$disk , MediaConfig::ROOT => $root . '/oihana-missing-' . bin2hex( random_bytes( 4 ) ) ] ] ] ] ,
+            'an empty cache'         => [ [ MediaConfig::STORAGES => [ [ ...$disk , MediaConfig::CACHE => '' ] ] ] ] ,
+            'a cache not a string'   => [ [ MediaConfig::STORAGES => [ [ ...$disk , MediaConfig::CACHE => 42 ] ] ] ] ,
+            'a cache that is missing'=> [ [ MediaConfig::STORAGES => [ [ ...$disk , MediaConfig::CACHE => $root . '/oihana-missing-' . bin2hex( random_bytes( 4 ) ) ] ] ] ] ,
         ] ;
     }
 

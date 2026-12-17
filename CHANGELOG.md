@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The copies of an image.** A catalogue names the sizes of its copies — `sizes`, a list of `MediaSize` (`name`,
+  `width`, `height`, `fit` : `contain` by default, or `cover`, cut around the center) — and `MediaCopier` makes them from
+  the original (`fitImage()` of `oihana/php-files`, `28771b0` or later) : turned upright, fitted into the box, never
+  larger, written without the data the photo tells of itself but its color profile. A catalogue also says `formats`
+  (`webp` by default ; `jpeg`, `png`), `quality` (80) and `copies` — `demand` (the default : made when a reader first
+  asks), `upload` (made by the run of the copies, or by the first reader before it), `none` (`MediaCopies`). A copy is
+  kept in the storage of the copies of the storage of its original — `cache`, the root of a `[[medias.storages]]`
+  block, read by `Storages::cache()` —, by the SHA-256 hash of what made it : its original, its size, its format, its
+  quality ; a setting that changes gives other keys. Its room is guarded by `minFreeBytes`, and never counts in
+  `maxTotalBytes`. A catalogue with copies on a storage without `cache` is refused when the copier is built.
+- `GET /medias/{id}/content?size=<name>` returns a copy (`MediaQuery::SIZE`) : in the first format of the catalogue the
+  reader accepts (`Accept`, `negotiate()` of `oihana/php-http`), else PNG for an image with transparency
+  (`imageHasAlpha()`), JPEG for another ; made in the request when it is missing ; its key as `ETag`, with
+  `Vary: Accept` and a `Content-Disposition` named after the record with the extension of the copy. A size the catalogue
+  does not declare, or a media without copies — a catalogue `none` or without sizes, an SVG, a PDF — answers `422`,
+  `reason` = `unknownSize` (`MediaRejection::UNKNOWN_SIZE`). The original of a media whose catalogue makes copies asks
+  in addition for `FIELDS:content.original` (`MediaCapability::CONTENT_ORIGINAL`), else `403` ; the original of another
+  catalogue is read as before.
+- Every record of a hosted image whose catalogue makes copies lists them under `thumbnail` (`mediaThumbnail()`) :
+  `name`, `width`, `height` — computed from those of the original, nothing read on the disk — and `contentUrl` ; no
+  format, which the reader chooses.
+- `MediasCopiesCommand` makes the missing copies of the catalogues `upload`, or of one catalogue whatever its moment
+  (`--catalogue`) — a copy that cannot be made is reported, the others go on, and the command ends on a failure — ;
+  `--prune` lists the copies no record and no setting expects any more (a media purged, a size, a format or a quality
+  changed ; a record in the trash keeps its copies), `--prune --yes` removes them (`MediaCopier::prune()`).
+- `MediaDoctor` measures the copies of each storage (`MediaDiagnosis::$copies`), and `MediasDoctorCommand` prints them
+  under their storage — measured, never checked : a copy is made again whenever it is missing.
+- `mediaHasPixels()` tells an image made of pixels — `image/…` but SVG — : the way in measures it, the copier copies it,
+  and `Catalogue::takesImages()` rests on it.
+
 - **A photo tells of itself.** The way in (`MediaRecorder`) reads, in an image it takes, what the file tells
   (`readImageData()` of `oihana/php-files`, `d9d591e` or later) : the position, the date of the shot, the camera, the
   author and the copyright, the caption and the keywords. It keeps them as the catalogue says — `photoData`, a rule by

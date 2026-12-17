@@ -5,7 +5,8 @@ namespace oihana\api\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * Why the entry of a file is refused : the reason a {@see \oihana\api\medias\exceptions\MediaRejectedException} carries.
+ * Why the entry of a file, or the reading of a copy, is refused : the reason a
+ * {@see \oihana\api\medias\exceptions\MediaRejectedException} carries.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\enums
@@ -53,6 +54,12 @@ class MediaRejection
      * No catalogue is declared under the key given.
      */
     public const string UNKNOWN_CATALOGUE = 'unknownCatalogue' ;
+
+    /**
+     * The size asked for is not one of the catalogue, or the media has no copies — a catalogue without copies, a file
+     * that is not an image the API can open.
+     */
+    public const string UNKNOWN_SIZE = 'unknownSize' ;
 
     /**
      * The content says an image, but its dimensions cannot be read.

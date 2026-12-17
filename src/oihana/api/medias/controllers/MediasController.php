@@ -4,6 +4,7 @@ namespace oihana\api\medias\controllers ;
 
 use DateInvalidTimeZoneException ;
 use DateMalformedStringException ;
+use ImagickException ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
@@ -15,15 +16,18 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
@@ -41,6 +45,7 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
+use oihana\files\enums\FileMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 
@@ -54,9 +59,11 @@ use Psr\Http\Message\UploadedFileInterface ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
+use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
+use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\date\now ;
@@ -89,13 +96,17 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * {@see MediaCapability::LOCATION_READ} : any other reads the record without it — every reading, the record a sending
  * or a change returns included. Without an authenticated user, never.
  *
+ * An image of a catalogue that makes copies ({@see Catalogue::hasCopies()}) is read in its named sizes : its record
+ * lists them under `thumbnail` ({@see mediaThumbnail()}), and {@see content()} returns them (`?size=thumb`). Its
+ * original is then read only by a caller who holds `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL}.
+ *
  * Its routes of its own :
  *
  * - {@see post()} sends a file into a catalogue — a `multipart/form-data` form, the capability
  *   {@see mediaUploadCapability()} of the catalogue, then the way in ({@see MediaRecorder}), which keeps what the photo
  *   tells of itself as the catalogue and the form say (`photoData`) ;
  * - {@see content()} returns the file of a media, under the rule of reading, with its recorded type, the partial
- *   reading (`Range`) and its `ETag` — its SHA-256 hash ;
+ *   reading (`Range`) and its `ETag` — its SHA-256 hash —, or one of its copies ({@see MediaCopier}) ;
  * - {@see patch()} changes the properties of a record — the capability {@see mediaManageCapability()} of its
  *   catalogue, and `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
@@ -111,6 +122,7 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *     [
  *         Arango::MODEL                 => 'medias' ,
  *         MediasController::CATALOGUES  => Catalogues::class ,
+ *         MediasController::COPIER      => MediaCopier::class ,
  *         MediasController::FOLDERS     => MediaFolders::class ,
  *         MediasController::PURGER      => MediaPurger::class ,
  *         MediasController::RECORDER    => MediaRecorder::class ,
@@ -130,8 +142,9 @@ class MediasController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES}, and
-     *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER} and
-     *                                       {@see self::FOLDERS} for the sending, the content, the purge and the folders.
+     *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER},
+     *                                       {@see self::FOLDERS} and {@see self::COPIER} for the sending, the content, the
+     *                                       purge, the folders and the copies.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -146,10 +159,16 @@ class MediasController extends DocumentsController
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
+        $copier   = $init[ self::COPIER   ] ?? null ;
         $folders  = $init[ self::FOLDERS  ] ?? null ;
         $purger   = $init[ self::PURGER   ] ?? null ;
         $recorder = $init[ self::RECORDER ] ?? null ;
         $storages = $init[ self::STORAGES ] ?? null ;
+
+        if ( is_string( $copier ) && $container->has( $copier ) )
+        {
+            $copier = $container->get( $copier ) ;
+        }
 
         if ( is_string( $folders ) && $container->has( $folders ) )
         {
@@ -171,6 +190,7 @@ class MediasController extends DocumentsController
             $storages = $container->get( $storages ) ;
         }
 
+        $this->copier   = $copier   instanceof MediaCopier   ? $copier   : null ;
         $this->folders  = $folders  instanceof MediaFolders  ? $folders  : null ;
         $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
         $this->recorder = $recorder instanceof MediaRecorder ? $recorder : null ;
@@ -189,6 +209,11 @@ class MediasController extends DocumentsController
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the copies : a {@see MediaCopier} instance, or its service in the container.
+     */
+    public const string COPIER = 'copier' ;
 
     /**
      * The method that returns the file of a media, {@see content()} : the method of its route.
@@ -260,6 +285,7 @@ class MediasController extends DocumentsController
         MediaRejection::TOO_MANY_PIXELS   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::TYPE_NOT_ALLOWED  => HttpStatusCode::UNSUPPORTED_MEDIA_TYPE ,
         MediaRejection::UNKNOWN_CATALOGUE => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::UNKNOWN_SIZE      => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_IMAGE  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
     ] ;
 
@@ -288,6 +314,11 @@ class MediasController extends DocumentsController
      * The method that lists the trash, {@see trash()} : the method of its route.
      */
     public const string TRASH = 'trash' ;
+
+    /**
+     * The copies, needed by {@see content()} to read a copy.
+     */
+    protected ?MediaCopier $copier = null ;
 
     /**
      * The tree of the folders, needed to put a media in a folder.
@@ -319,7 +350,15 @@ class MediasController extends DocumentsController
      *    recorded type, `Cache-Control: private, no-cache` (so {@see ConditionalRequest} does not read the file to
      *    hash it) and a `Content-Disposition` named after the record ({@see mediaContentDisposition()}).
      *
-     * A record whose file is missing in its storage answers `500`, logged : it is a failure, not an absence.
+     * The original of a media whose catalogue makes copies asks in addition for `FIELDS:`
+     * {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`.
+     *
+     * With `?size=<name>`, a copy is returned instead ({@see MediaCopier::copy()}) — in the first format of the
+     * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
+     * the catalogue does not declare, or a media that has no copies, answers `422`, `reason` = `unknownSize`.
+     *
+     * A record whose file is missing in its storage answers `500`, logged : it is a failure, not an absence ; so does a
+     * copy that cannot be made.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -329,9 +368,10 @@ class MediasController extends DocumentsController
      * @return Response|null Null without a response.
      *
      * @throws BindException            If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException          When the capability cannot be checked.
      * @throws FileException            When the file of the media cannot be read.
      * @throws InvalidArgumentException When the hash of the record is not a SHA-256 hash.
-     * @throws LogicException           When the controller has no storages.
+     * @throws LogicException           When the controller has no storages, or no copier to read a copy.
      */
     public function content( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :?Response
     {
@@ -366,6 +406,19 @@ class MediasController extends DocumentsController
         $name       = $text( Schema::NAME            ) ;
         $sha256     = $text( Schema::SHA256          ) ;
         $storageKey = $text( MediaProp::STORAGE      ) ;
+
+        $rules = $this->catalogues->get( $text( MediaProp::CATALOGUE ) ) ;
+        $size  = $request?->getQueryParams()[ MediaQuery::SIZE ] ?? null ;
+
+        if ( $size !== null )
+        {
+            return $this->copy( $request , $response , $rules , $key , $name , $mimeType , $sha256 , $storageKey , $size ) ;
+        }
+
+        if ( $rules?->hasCopies() === true && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
+        }
 
         $etag = '"' . $sha256 . '"' ;
 
@@ -713,7 +766,7 @@ class MediasController extends DocumentsController
             Arango::VALUE     => $key ,
         ]) ;
 
-        $this->hideLocation( $request , $record ) ;
+        $this->present( $request , $record ) ;
 
         return $this->success
         (
@@ -840,7 +893,7 @@ class MediasController extends DocumentsController
     {
         parent::afterModelCall( $request , $init , $result ) ;
 
-        $this->hideLocation( $request , $result ) ;
+        $this->present( $request , $result ) ;
 
         $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
 
@@ -893,6 +946,119 @@ class MediasController extends DocumentsController
         }
 
         $init[ Arango::CONDITIONS ] = $conditions ;
+    }
+
+    /**
+     * Returns a copy of a media : the part of {@see content()} that reads `?size=`.
+     *
+     * @throws CasbinException
+     * @throws FileException    When the copy cannot be read.
+     * @throws LogicException   When the controller has no copier.
+     */
+    private function copy
+    (
+        ?Request   $request ,
+        Response   $response ,
+        ?Catalogue $rules ,
+        string     $key ,
+        string     $name ,
+        string     $mimeType ,
+        string     $sha256 ,
+        string     $storageKey ,
+        mixed      $size
+    )
+    :?Response
+    {
+        $copier = $this->copier ?? throw new LogicException( 'The media controller needs the copier to return a copy.' ) ;
+
+        if ( $rules === null || !is_string( $size ) )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                self::REJECTION_STATUS[ MediaRejection::UNKNOWN_SIZE ] ,
+                'The size of a copy must be one name.' ,
+                [ Output::REASON => MediaRejection::UNKNOWN_SIZE ]
+            ) ;
+        }
+
+        try
+        {
+            $copy = $copier->copy( $rules , $storageKey , $sha256 , $mimeType , $size , $request?->getHeaderLine( HttpHeader::ACCEPT ) ?? '' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                $rejection->getMessage() ,
+                [ Output::REASON => $rejection->reason ]
+            ) ;
+        }
+        catch ( ImagickException | StorageException | FileException $exception )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::INTERNAL_SERVER_ERROR ,
+                sprintf( 'The copy "%s" of the media "%s" cannot be made : %s' , $size , $key , $exception->getMessage() )
+            ) ;
+        }
+
+        $etag     = '"' . $copy->key . '"' ;
+        $response = $response->withHeader( HttpHeader::VARY , HttpHeader::ACCEPT ) ;
+
+        if ( $request !== null && isNotModified( $request , $etag ) )
+        {
+            return respondNotModified( $response , $etag )->withHeader( HttpHeader::CACHE_CONTROL , ConditionalRequest::CACHE_CONTROL_READ ) ;
+        }
+
+        if ( $copy->path === null )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::INTERNAL_SERVER_ERROR ,
+                sprintf( 'The copy "%s" of the media "%s" is kept where it cannot be read.' , $size , $key )
+            ) ;
+        }
+
+        return $this->rangeFileResponse
+        (
+            $request ,
+            $response->withHeader( HttpHeader::ETAG          , $etag )
+                     ->withHeader( HttpHeader::CACHE_CONTROL , ConditionalRequest::CACHE_CONTROL_READ ) ,
+            $copy->path ,
+            [
+                FileResponseOption::CONTENT_TYPE            => $copy->mimeType ,
+                FileResponseOption::USE_CONTENT_DISPOSITION => true ,
+                FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $copy->mimeType , $this->copyName( $name , $mimeType ) , $key ) ,
+            ]
+        ) ;
+    }
+
+    /**
+     * The name of the file of a copy : the name of the record, without the extension of its original — the extension
+     * of the copy is added after it ({@see mediaContentDisposition()}).
+     */
+    private function copyName( string $name , string $mimeType ) :string
+    {
+        $lower = strtolower( $name ) ;
+
+        foreach ( array_filter( (array) FileMimeType::getExtension( $mimeType ) , is_string( ... ) ) as $extension )
+        {
+            if ( str_ends_with( $lower , $extension ) )
+            {
+                return substr( $name , 0 , -strlen( $extension ) ) ;
+            }
+        }
+
+        return $name ;
     }
 
     /**
@@ -979,6 +1145,23 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Prepares the records a caller reads : the position out of them ({@see hideLocation()}), the copies in
+     * ({@see thumbnails()}).
+     *
+     * @param Request|null $request The request.
+     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
+     *
+     * @return void
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function present( ?Request $request , mixed $result ) :void
+    {
+        $this->hideLocation( $request , $result ) ;
+        $this->thumbnails( $result ) ;
+    }
+
+    /**
      * Reads a record, as the caller reads it.
      *
      * @param Request|null $request The request.
@@ -1001,8 +1184,47 @@ class MediasController extends DocumentsController
 
         $media = $this->model->get( $init ) ;
 
-        $this->hideLocation( $request , $media ) ;
+        $this->present( $request , $media ) ;
 
         return $media ;
+    }
+
+    /**
+     * Adds to the records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
+     * makes copies, read with its address and its dimensions. Nothing is read on the disk.
+     *
+     * @param mixed $result A record, a list of records, or anything else, left as it is.
+     *
+     * @return void
+     */
+    private function thumbnails( mixed $result ) :void
+    {
+        foreach ( is_array( $result ) ? $result : [ $result ] as $media )
+        {
+            if ( !$media instanceof stdClass || ( $media->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
+            {
+                continue ;
+            }
+
+            $catalogue  = $media->{ MediaProp::CATALOGUE       } ?? null ;
+            $mimeType   = $media->{ Schema::ENCODING_FORMAT    } ?? null ;
+            $contentUrl = $media->{ Schema::CONTENT_URL        } ?? null ;
+            $width      = $media->{ Schema::WIDTH              } ?? null ;
+            $height     = $media->{ Schema::HEIGHT             } ?? null ;
+            $rules      = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
+
+            if
+            (
+                $rules === null || !$rules->hasCopies()
+                || !is_string( $mimeType ) || !mediaHasPixels( $mimeType )
+                || !is_string( $contentUrl )
+                || !is_int( $width ) || !is_int( $height ) || $width <= 0 || $height <= 0
+            )
+            {
+                continue ;
+            }
+
+            $media->{ Schema::THUMBNAIL } = mediaThumbnail( $rules , $contentUrl , $width , $height ) ;
+        }
     }
 }

@@ -6,7 +6,7 @@ use oihana\reflect\traits\ConstantsTrait ;
 
 /**
  * The keys of the configuration of the media library : the `[medias]` section, each of its
- * `[[medias.storages]]` blocks and each of its `[[medias.catalogues]]` blocks.
+ * `[[medias.storages]]` blocks, each of its `[[medias.catalogues]]` blocks and each size of a catalogue.
  *
  * ```toml
  * [medias]
@@ -18,6 +18,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * key    = "disk"
  * driver = "disk"
  * root   = "/srv/library/storage"
+ * cache  = "/srv/library/copies"
  *
  * [[medias.catalogues]]
  * key        = "posters"
@@ -30,6 +31,10 @@ use oihana\reflect\traits\ConstantsTrait ;
  * public     = true
  * maxTotalBytes = 5368709120 # 5 GiB for all its files
  * photoData  = { location = "keep" , author = "drop" }
+ * copies     = "demand"
+ * formats    = [ "webp" ]
+ * quality    = 80
+ * sizes      = [ { name = "thumb" , width = 160 , height = 160 , fit = "cover" } , { name = "medium" , width = 640 } ]
  * ```
  *
  * @author  Marc Alcaraz
@@ -45,9 +50,20 @@ class MediaConfig
     public const string ALERT_FREE_BYTES = 'alertFreeBytes' ;
 
     /**
+     * The root directory of the copies of a storage — the images made smaller of its originals ; without it, the
+     * catalogues of the storage make no copies.
+     */
+    public const string CACHE = 'cache' ;
+
+    /**
      * The list of the catalogues, in the `[medias]` section.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * When a catalogue makes the copies of its images, one of {@see MediaCopies}.
+     */
+    public const string COPIES = 'copies' ;
 
     /**
      * The driver of a storage, one of {@see MediaStorageDriver}.
@@ -58,6 +74,22 @@ class MediaConfig
      * What a catalogue does with a file it already holds, one of {@see MediaDuplicates}.
      */
     public const string DUPLICATES = 'duplicates' ;
+
+    /**
+     * How an image is fitted into a size of a catalogue, one of {@see \oihana\files\enums\ImageFit} ; `contain` when
+     * absent.
+     */
+    public const string FIT = 'fit' ;
+
+    /**
+     * The formats of the copies of a catalogue, in the order it prefers them (`[ "webp" ]` when absent).
+     */
+    public const string FORMATS = 'formats' ;
+
+    /**
+     * The height of a size of a catalogue, in pixels ; the width alone limits the copy when absent.
+     */
+    public const string HEIGHT = 'height' ;
 
     /**
      * The identifier of a catalogue or of a storage : lowercase letters, digits and underscores, starting with a letter.
@@ -90,7 +122,8 @@ class MediaConfig
     public const string MIN_FREE_BYTES = 'minFreeBytes' ;
 
     /**
-     * The label of a catalogue.
+     * The label of a catalogue ; the name of one of its sizes — lowercase letters, digits and underscores, starting with
+     * a letter.
      */
     public const string NAME = 'name' ;
 
@@ -112,9 +145,19 @@ class MediaConfig
     public const string PUBLIC = 'public' ;
 
     /**
+     * The quality of the copies of a catalogue, from 1 to 100 (80 when absent).
+     */
+    public const string QUALITY = 'quality' ;
+
+    /**
      * The root directory of a storage on a disk.
      */
     public const string ROOT = 'root' ;
+
+    /**
+     * The named sizes of the copies of a catalogue : a list of `{ name, width, height?, fit? }`.
+     */
+    public const string SIZES = 'sizes' ;
 
     /**
      * The storage of a catalogue : the key of one of the `[[medias.storages]]` ; the only one when absent.
@@ -130,4 +173,9 @@ class MediaConfig
      * How many days a media of the catalogue stays in the trash before it is purged.
      */
     public const string TRASH_DAYS = 'trashDays' ;
+
+    /**
+     * The width of a size of a catalogue, in pixels.
+     */
+    public const string WIDTH = 'width' ;
 }

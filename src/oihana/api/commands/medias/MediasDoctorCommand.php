@@ -28,7 +28,7 @@ use Symfony\Component\Console\Style\SymfonyStyle ;
 use function oihana\files\formatFileSize ;
 
 /**
- * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage and each catalogue, the records
+ * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage, of its copies, and of each catalogue, the records
  * without their file, the files that changed, the files no record holds.
  *
  * - it reads, and writes nothing ;
@@ -81,6 +81,11 @@ class MediasDoctorCommand extends Kernel
 
         $this->doctor = $doctor ;
     }
+
+    /**
+     * The label of the line of the copies of a storage, under its own.
+     */
+    public const string COPIES_LABEL = '%s · copies' ;
 
     /**
      * The option of the diagnosis : a {@see MediaDoctor} instance, or its service in the container.
@@ -317,7 +322,7 @@ class MediasDoctorCommand extends Kernel
     }
 
     /**
-     * Prints the room of each storage.
+     * Prints the room of each storage, and of its copies under it.
      */
     private function storages( SymfonyStyle $io , MediaDiagnosis $diagnosis ) :void
     {
@@ -330,6 +335,13 @@ class MediasDoctorCommand extends Kernel
         foreach ( $diagnosis->storages as $key => $room )
         {
             $rows[] = [ $key , $size( $room->free ) , $size( $room->total ) , $room->files ?? '-' , $size( $room->bytes ) ] ;
+
+            $copies = $diagnosis->copies[ $key ] ?? null ;
+
+            if ( $copies !== null )
+            {
+                $rows[] = [ sprintf( self::COPIES_LABEL , $key ) , $size( $copies->free ) , $size( $copies->total ) , $copies->files ?? '-' , $size( $copies->bytes ) ] ;
+            }
         }
 
         $io->table( [ 'Storage' , 'Free' , 'Size' , 'Files' , 'Bytes' ] , $rows ) ;

@@ -18,6 +18,13 @@ class MediaCapability
     use ConstantsTrait ;
 
     /**
+     * Reads the original file of a media whose catalogue makes copies — a whole capability, not a prefix : it is
+     * checked as `FIELDS:content.original`, for every catalogue. Without it, only the copies of such a media are read ;
+     * the original of a catalogue without copies is read by every reader of the catalogue.
+     */
+    public const string CONTENT_ORIGINAL = 'content.original' ;
+
+    /**
      * Reads the position of a photo (`contentLocation`) — a whole capability, not a prefix : it is checked as
      * `FIELDS:location.read`, for every catalogue. Without it, a record is read without its position.
      */

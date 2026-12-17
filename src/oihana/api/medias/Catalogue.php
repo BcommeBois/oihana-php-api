@@ -5,10 +5,15 @@ namespace oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
+use oihana\files\enums\ImageFormat ;
 use oihana\files\enums\ImageMimeType ;
+use oihana\files\enums\WriteImageOption ;
+
+use function oihana\api\medias\helpers\mediaHasPixels ;
 
 /**
  * A catalogue of the media library : the rules a set of media shares, and the line that decides who reads them.
@@ -35,6 +40,27 @@ use oihana\files\enums\ImageMimeType ;
  * {@see MediaPhotoRule} by data : a data it does not name follows {@see self::PHOTO_DATA}, where every data is kept but
  * the position, which the sending must ask for.
  *
+ * `sizes` names the copies of its images — the images made smaller, never larger, to fit a box ({@see MediaSize}) —,
+ * `formats` their formats in the order the catalogue prefers them, `quality` their quality, and `copies` when they are
+ * made ({@see MediaCopies}) :
+ *
+ * ```php
+ * $products = Catalogue::fromArray
+ * ([
+ *     MediaConfig::KEY        => 'products' ,
+ *     MediaConfig::MIME_TYPES => [ 'image/*' ] ,
+ *     MediaConfig::MAX_BYTES  => 20971520 ,
+ *     MediaConfig::MAX_PIXELS => 50000000 ,
+ *     MediaConfig::SIZES      =>
+ *     [
+ *         [ MediaConfig::NAME => 'thumb'  , MediaConfig::WIDTH => 160 , MediaConfig::HEIGHT => 160 , MediaConfig::FIT => 'cover' ] ,
+ *         [ MediaConfig::NAME => 'medium' , MediaConfig::WIDTH => 640 ] ,
+ *     ] ,
+ * ]) ;
+ * ```
+ *
+ * A catalogue with sizes takes images ; it makes copies unless `copies` is `none` ({@see self::hasCopies()}).
+ *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
  */
@@ -55,6 +81,10 @@ final readonly class Catalogue
      * @param int|null     $maxTotalBytes The room all its files may take, in bytes, its trash included ; null for no limit.
      * @param array<string, string> $photoData What it keeps of the data of a photo : a rule of {@see MediaPhotoRule}
      *                                         by data of {@see MediaPhotoData} ; the others follow {@see self::PHOTO_DATA}.
+     * @param list<MediaSize> $sizes   The named sizes of the copies of its images ; none for no copy.
+     * @param string          $copies  When the copies are made, one of {@see MediaCopies}.
+     * @param list<string>    $formats The formats of the copies, in the order it prefers them : some of {@see self::COPY_FORMATS}.
+     * @param int             $quality The quality of the copies, from 1 to 100.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -70,7 +100,11 @@ final readonly class Catalogue
         public ?string $storage       = null ,
         public int     $trashDays     = self::TRASH_DAYS ,
         public ?int    $maxTotalBytes = null ,
-        public array   $photoData     = []
+        public array   $photoData     = [] ,
+        public array   $sizes         = [] ,
+        public string  $copies        = MediaCopies::DEMAND ,
+        public array   $formats       = self::FORMATS ,
+        public int     $quality       = WriteImageOption::DEFAULT_QUALITY
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -143,12 +177,70 @@ final readonly class Catalogue
                 throw new InvalidArgumentException( sprintf( 'The catalogue "%s" gives the data "%s" a rule it does not know : "%s".' , $key , $data , $rule ) ) ;
             }
         }
+
+        $names = [] ;
+
+        foreach ( $sizes as $size )
+        {
+            if ( isset( $names[ $size->name ] ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" declares the size "%s" twice.' , $key , $size->name ) ) ;
+            }
+
+            $names[ $size->name ] = true ;
+        }
+
+        if ( $sizes !== [] && !$this->takesImages() )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" declares sizes, but takes no image to make them from.' , $key ) ) ;
+        }
+
+        if ( !MediaCopies::includes( $copies , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" does not know when to make its copies : "%s".' , $key , $copies ) ) ;
+        }
+
+        if ( $formats === [] || count( array_unique( $formats ) ) !== count( $formats ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must name the formats of its copies, each once.' , $key ) ) ;
+        }
+
+        foreach ( $formats as $format )
+        {
+            if ( !array_key_exists( $format , self::COPY_FORMATS ) )
+            {
+                throw new InvalidArgumentException
+                (
+                    sprintf( 'The catalogue "%s" names a format of copy it cannot make : "%s" ; it may name %s.' , $key , $format , implode( ', ' , array_keys( self::COPY_FORMATS ) ) )
+                ) ;
+            }
+        }
+
+        if ( $quality < 1 || $quality > 100 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The quality of the copies of the catalogue "%s" must be from 1 to 100, %d given.' , $key , $quality ) ) ;
+        }
     }
 
     /**
      * The family of the audio types.
      */
     public const string AUDIO_FAMILY = 'audio/' ;
+
+    /**
+     * The formats a copy may be written in, and the type of each.
+     */
+    public const array COPY_FORMATS =
+    [
+        ImageFormat::JPEG => ImageMimeType::JPEG ,
+        ImageFormat::PNG  => ImageMimeType::PNG  ,
+        ImageFormat::WEBP => ImageMimeType::WEBP ,
+    ] ;
+
+    /**
+     * The formats of the copies of a catalogue that does not say.
+     */
+    public const array FORMATS = [ ImageFormat::WEBP ] ;
 
     /**
      * The family of the image types.
@@ -165,7 +257,9 @@ final readonly class Catalogue
      */
     private const array KEYS =
     [
+        MediaConfig::COPIES     ,
         MediaConfig::DUPLICATES ,
+        MediaConfig::FORMATS    ,
         MediaConfig::KEY        ,
         MediaConfig::MAX_BYTES  ,
         MediaConfig::MAX_PIXELS ,
@@ -174,6 +268,8 @@ final readonly class Catalogue
         MediaConfig::NAME       ,
         MediaConfig::PHOTO_DATA ,
         MediaConfig::PUBLIC     ,
+        MediaConfig::QUALITY    ,
+        MediaConfig::SIZES      ,
         MediaConfig::STORAGE    ,
         MediaConfig::TRASH_DAYS ,
     ] ;
@@ -211,7 +307,8 @@ final readonly class Catalogue
      * Creates a catalogue from one block of the configuration.
      *
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
-     * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `maxPixels` on nothing — but it
+     * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
+     * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `maxPixels` on nothing — but it
      * is required when the catalogue takes images ; every other key is required, and a key the catalogue does not know
      * is refused — a misspelled rule would otherwise be dropped in silence.
      *
@@ -247,6 +344,10 @@ final readonly class Catalogue
         $trashDays  = $definition[ MediaConfig::TRASH_DAYS ] ?? self::TRASH_DAYS ;
         $maxTotal   = $definition[ MediaConfig::MAX_TOTAL_BYTES ] ?? null ;
         $photoData  = $definition[ MediaConfig::PHOTO_DATA ] ?? [] ;
+        $sizes      = $definition[ MediaConfig::SIZES      ] ?? [] ;
+        $copies     = $definition[ MediaConfig::COPIES     ] ?? MediaCopies::DEMAND ;
+        $formats    = $definition[ MediaConfig::FORMATS    ] ?? self::FORMATS ;
+        $quality    = $definition[ MediaConfig::QUALITY    ] ?? WriteImageOption::DEFAULT_QUALITY ;
 
         if ( !is_string( $name ) )
         {
@@ -298,8 +399,40 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The "photoData" rule of the catalogue "%s" must give a rule, as a string, by data.' , $key ) ) ;
         }
 
+        if ( !is_array( $sizes ) || !array_is_list( $sizes ) || array_filter( $sizes , is_array( ... ) ) !== $sizes )
+        {
+            throw new InvalidArgumentException( sprintf( 'The sizes of the catalogue "%s" must be a list of tables.' , $key ) ) ;
+        }
+
+        if ( !is_string( $copies ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "copies" rule of the catalogue "%s" must be a string.' , $key ) ) ;
+        }
+
+        if ( !is_array( $formats ) || array_filter( $formats , is_string( ... ) ) !== $formats || !array_is_list( $formats ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The formats of the copies of the catalogue "%s" must be a list of strings.' , $key ) ) ;
+        }
+
+        if ( !is_int( $quality ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The quality of the copies of the catalogue "%s" must be a number.' , $key ) ) ;
+        }
+
+        $sizes = array_map( static fn( array $size ) :MediaSize => MediaSize::fromArray( $size , $key ) , $sizes ) ;
+
         /** @var array<string, string> $photoData */
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal , $photoData ) ;
+        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal , $photoData , $sizes , $copies , $formats , $quality ) ;
+    }
+
+    /**
+     * Tells whether the catalogue makes copies of its images : it declares sizes, and `copies` is not `none`.
+     *
+     * @return bool
+     */
+    public function hasCopies() :bool
+    {
+        return $this->sizes !== [] && $this->copies !== MediaCopies::NONE ;
     }
 
     /**
@@ -315,16 +448,24 @@ final readonly class Catalogue
     }
 
     /**
+     * Returns a size of the catalogue by its name, or null when it declares none of that name.
+     *
+     * @param string $name The name of the size.
+     *
+     * @return MediaSize|null
+     */
+    public function size( string $name ) :?MediaSize
+    {
+        return array_find( $this->sizes , static fn( MediaSize $size ) :bool => $size->name === $name ) ;
+    }
+
+    /**
      * Tells whether the catalogue takes images it must measure : a type `image/…` other than SVG, which has no pixels.
      *
      * @return bool
      */
     public function takesImages() :bool
     {
-        return array_any
-        (
-            $this->mimeTypes ,
-            fn( string $mimeType ) :bool => str_starts_with( $mimeType , self::IMAGE_FAMILY ) && $mimeType !== ImageMimeType::SVG
-        ) ;
+        return array_any( $this->mimeTypes , mediaHasPixels( ... ) ) ;
     }
 }

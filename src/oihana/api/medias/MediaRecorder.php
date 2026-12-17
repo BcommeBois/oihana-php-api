@@ -15,7 +15,6 @@ use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
-use oihana\files\enums\ImageMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 use oihana\files\storage\Storage ;
@@ -26,6 +25,7 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
+use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaPhotoFields ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
@@ -443,7 +443,7 @@ final class MediaRecorder
      */
     private function dimensions( Catalogue $rules , string $file , string $mimeType ) :?array
     {
-        if ( !str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY ) || $mimeType === ImageMimeType::SVG )
+        if ( !mediaHasPixels( $mimeType ) )
         {
             return null ;
         }

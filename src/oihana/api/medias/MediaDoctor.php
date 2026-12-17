@@ -33,8 +33,8 @@ use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
 
 /**
- * The diagnosis of the media library : it measures the room of the storages and of the catalogues, and checks that the
- * records and the files agree. It reads, and writes nothing — but {@see prune()}, when it is asked to.
+ * The diagnosis of the media library : it measures the room of the storages, of their copies and of the catalogues, and
+ * checks that the records and the files agree. It reads, and writes nothing — but {@see prune()}, when it is asked to.
  *
  * Four checks, from the cheapest :
  *
@@ -289,7 +289,8 @@ final class MediaDoctor
             mismatched : $mismatched ,
             corrupt    : $corrupt ,
             orphans    : $orphans ,
-            verified   : $verify
+            verified   : $verify ,
+            copies     : $this->copies()
         ) ;
     }
 
@@ -336,6 +337,42 @@ final class MediaDoctor
         }
 
         return $pruned ;
+    }
+
+    /**
+     * Measures the copies of each storage that keeps them : the room of their disk, their files and their bytes.
+     *
+     * @return array<string, StorageRoom>
+     *
+     * @throws StorageException When a storage of copies cannot be read.
+     */
+    private function copies() :array
+    {
+        $rooms = [] ;
+
+        foreach ( $this->storages->cacheKeys() as $storageKey )
+        {
+            $copies = $this->storages->cache( $storageKey ) ;
+
+            if ( !$copies instanceof StorageInventory )
+            {
+                $rooms[ $storageKey ] = new StorageRoom() ;
+                continue ;
+            }
+
+            $files = 0 ;
+            $bytes = 0 ;
+
+            foreach ( $copies->keys() as $key )
+            {
+                $files++ ;
+                $bytes += $copies->size( $key ) ;
+            }
+
+            $rooms[ $storageKey ] = new StorageRoom( $copies->freeBytes() , $copies->totalBytes() , $files , $bytes ) ;
+        }
+
+        return $rooms ;
     }
 
     /**
