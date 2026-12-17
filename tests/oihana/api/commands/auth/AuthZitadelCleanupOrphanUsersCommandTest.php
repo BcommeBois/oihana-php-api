@@ -8,6 +8,7 @@ use oihana\api\commands\auth\AuthZitadelCleanupOrphanUsersCommand;
 use oihana\arango\models\Documents;
 use oihana\commands\enums\ExitCode;
 use oihana\enums\http\HttpMethod;
+use oihana\zitadel\enums\ZitadelEndpoint;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\schema\constants\Zitadel;
@@ -26,8 +27,9 @@ use Symfony\Component\Console\Tester\CommandTester;
  * Tests of `auth:zitadel:cleanup:orphan:users`, driven end to end through `execute()`.
  *
  * The Zitadel client is a real one whose transport (`requestRaw()`) answers from the test : the
- * pages and the deletions go through the library's own `listUsers()` and `deleteUser()`, in the v1
- * shape of the `users/_search` endpoint (`id`, `userName`, `human.profile.firstName`…).
+ * pages, the count of the administrator roles and the deletions go through the library's own
+ * `listUsers()`, `countAdministratorRoles()` and `deleteUser()`, in the v1 shape of the
+ * `users/_search` endpoint (`id`, `userName`, `human.profile.firstName`…).
  */
 #[CoversClass( AuthZitadelCleanupOrphanUsersCommand::class )]
 final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
@@ -36,6 +38,13 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
      * The page that makes the transport of Zitadel throw.
      */
     private const string THROWS = 'throws' ;
+
+    /**
+     * The ids of the users whose administrator roles the command asked Zitadel to count, in order.
+     *
+     * @var array<int, string>
+     */
+    private array $counted = [] ;
 
     /**
      * The ids of the users the command asked Zitadel to delete, in order.
@@ -101,8 +110,10 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
 
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertStringNotContainsString( 'DRY RUN' , $output ) ;
+        $this->assertSame( [ '310000000000000003' ] , $this->counted , 'only the API-provisioned candidates are counted' ) ;
         $this->assertSame( [ '310000000000000003' ] , $this->deletedIds ) ;
         $this->assertStringContainsString( '✓ deleted userId=310000000000000003 (bob@example.com)' , $output ) ;
+        $this->assertStringNotContainsString( 'Administrators kept' , $output ) ;
         $this->assertStringContainsString( 'Deleted 1 orphan user(s) from Zitadel.' , $output ) ;
     }
 
@@ -351,6 +362,61 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
         $this->assertSame( [] , $this->deletedIds ) ;
     }
 
+    /**
+     * A candidate with the username = email signature who holds an administrator role — such as the
+     * first administrator of a Zitadel instance — is listed apart from the dry-run on, and kept. The
+     * role here is one the service account cannot see : Zitadel counts it without listing it.
+     */
+    public function testAnAdministratorWithTheApiSignatureIsListedAndKept() :void
+    {
+        [ $status , $output ] = $this->cleanup( $this->init( $this->arangoUsers() , [ $this->zitadelUsers() ] , administrators : [ '310000000000000003' => 1 ] ) ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'Administrators kept: 1' , $output ) ;
+        $this->assertStringContainsString( 'Orphans (API-provisioned): 0' , $output ) ;
+        $this->assertStringContainsString( '1 administrator(s) without an Arango row — kept' , $output ) ;
+        $this->assertStringContainsString( '· userId=310000000000000003 username=bob@example.com email=bob@example.com name=Bob Example administrator roles=1' , $output ) ;
+        $this->assertStringContainsString( 'Administrators are never deleted, even when their username is their' , $output ) ;
+        $this->assertStringContainsString( 'No API-provisioned orphan' , $output ) ;
+        $this->assertSame( [] , $this->deletedIds ) ;
+    }
+
+    /**
+     * Under `--force --yes` the administrator stays, and the other API-provisioned orphans go.
+     */
+    public function testForceKeepsTheAdministratorsAndDeletesTheOthers() :void
+    {
+        $zitadel =
+        [
+            $this->human( '310000000000000003' , 'bob@example.com'   , 'bob@example.com'   , 'Bob' , 'Example' ) ,
+            $this->human( '310000000000000006' , 'admin@example.com' , 'admin@example.com' , 'Erin' , 'Example' ) ,
+        ] ;
+
+        [ $status , $output ] = $this->cleanup( $this->init( [] , [ $zitadel ] , administrators : [ '310000000000000006' => 2 ] ) , $this->forceYes() ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [ '310000000000000003' , '310000000000000006' ] , $this->counted ) ;
+        $this->assertSame( [ '310000000000000003' ] , $this->deletedIds ) ;
+        $this->assertStringContainsString( 'Administrators kept: 1' , $output ) ;
+        $this->assertStringContainsString( 'administrator roles=2' , $output ) ;
+        $this->assertStringContainsString( 'Deleted 1 orphan user(s) from Zitadel.' , $output ) ;
+    }
+
+    /**
+     * A candidate whose administrator roles Zitadel refuses to count is never taken for a
+     * non-administrator : the command fails before any deletion, even under `--force --yes`.
+     */
+    public function testACandidateWhoseRolesCannotBeCountedFailsAndDeletesNothing() :void
+    {
+        [ $status , $output ] = $this->cleanup( $this->init( $this->arangoUsers() , [ $this->zitadelUsers() ] , administrators : [ '310000000000000003' => null ] ) , $this->forceYes() ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertSame( [] , $this->deletedIds ) ;
+        $this->assertStringContainsString( 'Zitadel could not tell whether userId=310000000000000003 administers something — nothing deleted : Zitadel refused POST /zitadel.internal_permission.v2' , $output ) ;
+        $this->assertStringContainsString( 'http_error (403)' , $output ) ;
+        $this->assertStringNotContainsString( 'deleted userId' , $output ) ;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /**
@@ -452,15 +518,17 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
      *                                                               transport throws.
      * @param string|null                                $throwingOn The id whose deletion throws.
      * @param string|null                                $refusingOn The id whose deletion Zitadel refuses.
+     * @param array<string, int|null>                    $administrators The administrator roles Zitadel counts per id — none when
+     *                                                               the id is absent, a refusal when null.
      *
      * @return array<string, mixed>
      */
-    private function init( array $arango , array $pages , ?string $throwingOn = null , ?string $refusingOn = null ) :array
+    private function init( array $arango , array $pages , ?string $throwingOn = null , ?string $refusingOn = null , array $administrators = [] ) :array
     {
         return
         [
             AuthZitadelCleanupOrphanUsersCommand::USERS_MODEL    => $this->users( $arango ) ,
-            AuthZitadelCleanupOrphanUsersCommand::ZITADEL_CLIENT => $this->zitadel( $pages , $throwingOn , $refusingOn ) ,
+            AuthZitadelCleanupOrphanUsersCommand::ZITADEL_CLIENT => $this->zitadel( $pages , $throwingOn , $refusingOn , $administrators ) ,
         ] ;
     }
 
@@ -482,16 +550,33 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
      * @param array<int, array<int, object>|string|null> $pages      The pages answered in order ; an empty page past the last one.
      * @param string|null                                $throwingOn The id whose deletion throws.
      * @param string|null                                $refusingOn The id whose deletion Zitadel refuses.
+     * @param array<string, int|null>                    $administrators The administrator roles Zitadel counts per id — none when
+     *                                                               the id is absent, a refusal when null.
      */
-    private function zitadel( array $pages , ?string $throwingOn = null , ?string $refusingOn = null ) :ZitadelClient
+    private function zitadel( array $pages , ?string $throwingOn = null , ?string $refusingOn = null , array $administrators = [] ) :ZitadelClient
     {
         $client = $this->getStubBuilder( ZitadelClient::class )
                        ->setConstructorArgs( [ 'https://auth.example.com' , '300000000000000001' , [] ] )
                        ->onlyMethods( [ 'requestRaw' ] )
                        ->getStub() ;
 
-        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path , array|object|null $body = null ) use ( $pages , $throwingOn , $refusingOn ) :array
+        $client->method( 'requestRaw' )->willReturnCallback( function( string $method , string $path , array|object|null $body = null ) use ( $pages , $throwingOn , $refusingOn , $administrators ) :array
         {
+            if( $path === ZitadelEndpoint::ADMINISTRATORS )
+            {
+                $id              = ( (array) $body )[ Zitadel::FILTERS ][ 0 ][ Zitadel::IN_USER_IDS_FILTER ][ Zitadel::IDS ][ 0 ] ;
+                $this->counted[] = $id ;
+
+                if( !array_key_exists( $id , $administrators ) )
+                {
+                    return ZitadelOutput::success( 200 , (object) [] ) ;
+                }
+
+                return $administrators[ $id ] === null
+                     ? ZitadelOutput::failure( ZitadelError::HTTP_ERROR , 403 )
+                     : ZitadelOutput::success( 200 , (object) [ Zitadel::PAGINATION => (object) [ Zitadel::TOTAL_RESULT => (string) $administrators[ $id ] ] ] ) ;
+            }
+
             if( $method === HttpMethod::DELETE )
             {
                 $id = basename( $path ) ;

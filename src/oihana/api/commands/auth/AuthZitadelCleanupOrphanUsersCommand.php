@@ -61,10 +61,17 @@ use Throwable;
  *      `username == strtolower(email)` — our `createUser` enforces
  *      this convention (cf.
  *      `ZitadelClientUserTrait::createUser` line `username =
- *      strtolower(email)`). The presence of this signature is the
- *      strongest available proof that the user was provisioned by
- *      our API or one of our test commands. Eligible for automatic
- *      deletion under `--force`.
+ *      strtolower(email)`), AND no administrator role. Eligible for
+ *      automatic deletion under `--force`.
+ *    - **admin** : the signature of an orphan-api, but the user holds
+ *      at least one administrator role in Zitadel (instance,
+ *      organization, project…). The signature is no proof of
+ *      provenance : the first administrator of a Zitadel instance has
+ *      an email as its username too. Counted through
+ *      `ZitadelClient::countAdministratorRoles()`, the roles the
+ *      service account may not read included. **Reported but never
+ *      deleted.** When Zitadel cannot tell whether a candidate
+ *      administers something, the command fails and deletes nothing.
  *    - **orphan-external** : human, no Arango row, but the
  *      username/email convention does NOT match — provisioned
  *      through another channel (Zitadel console, an unrelated
@@ -212,6 +219,7 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
             $machineSkipped   = 0 ;
             $orphansApi       = [] ;
             $orphansExternal  = [] ;
+            $administrators   = [] ;
             $drifts           = [] ;
             $offset           = 0 ;
 
@@ -354,11 +362,46 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
                 $offset += $pageSize ;
             }
 
+            // ---- 2 b. Keep the administrators. The username = email
+            //           signature also fits an account Zitadel created,
+            //           such as the first administrator of the instance :
+            //           a candidate holding an administrator role is
+            //           never deleted, and a candidate whose roles cannot
+            //           be counted stops the command.
+            $candidates = $orphansApi ;
+            $orphansApi = [] ;
+
+            foreach( $candidates as $row )
+            {
+                try
+                {
+                    $roles = $this->zitadelClient->countAdministratorRoles( $row[ 'userId' ] ) ;
+                }
+                catch( Throwable $e )
+                {
+                    $io->error( sprintf( 'Zitadel could not tell whether userId=%s administers something — nothing deleted : %s' , $row[ 'userId' ] , $e->getMessage() ) ) ;
+                    return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+                }
+
+                if( $roles > 0 )
+                {
+                    $administrators[] = [ ...$row , 'roles' => $roles ] ;
+                    continue ;
+                }
+
+                $orphansApi[] = $row ;
+            }
+
             $io->writeln( sprintf( '  Zitadel users scanned:        <comment>%d</comment>' , $zitadelTotal ) ) ;
 
             if( $machineSkipped > 0 )
             {
                 $io->writeln( sprintf( '  Machine accounts skipped:     <comment>%d</comment>' , $machineSkipped ) ) ;
+            }
+
+            if( count( $administrators ) > 0 )
+            {
+                $io->writeln( sprintf( '  Administrators kept:          <comment>%d</comment>' , count( $administrators ) ) ) ;
             }
 
             $io->writeln( sprintf( '  Orphans (API-provisioned):    <comment>%d</comment>' , count( $orphansApi ) ) ) ;
@@ -435,6 +478,29 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
                 $io->writeln( '' ) ;
                 $io->note( 'External orphans (username ≠ lowercase(email)) are never auto-deleted. Review them in the Zitadel console — they were probably created through another channel.' ) ;
+            }
+
+            // ---- 3 b. Administrator report (informational only). The
+            //           bucket stays small : every row is shown.
+            if( count( $administrators ) > 0 )
+            {
+                $io->section( sprintf( '%d administrator(s) without an Arango row — kept' , count( $administrators ) ) ) ;
+
+                foreach( $administrators as $row )
+                {
+                    $io->writeln( sprintf
+                    (
+                        '  <comment>·</comment> userId=<info>%s</info>  username=<comment>%s</comment>  email=<comment>%s</comment>  name=<comment>%s</comment>  administrator roles=<comment>%d</comment>' ,
+                        $row[ 'userId' ] ,
+                        $row[ 'username' ] ,
+                        $row[ 'email' ] ,
+                        $row[ 'displayName' ] !== '' ? $row[ 'displayName' ] : '?' ,
+                        $row[ 'roles' ]
+                    )) ;
+                }
+
+                $io->writeln( '' ) ;
+                $io->note( 'Administrators are never deleted, even when their username is their email. Review them in the Zitadel console.' ) ;
             }
 
             // ---- 4. API-orphan report.

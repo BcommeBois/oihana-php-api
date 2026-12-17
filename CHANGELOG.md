@@ -147,6 +147,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A listing Zitadel refuses is no longer read as an empty one : `oihana/php-zitadel` now throws a
   `ZitadelRequestException`. `auth:zitadel:sync:oauth-clients` ends in failure before any write — it neither
   synchronizes nor deactivates —, and the two orphan cleanups end in failure without deleting anything.
+- `auth:zitadel:cleanup:orphan:users` never deletes an administrator of Zitadel. A human user without an ArangoDB row
+  whose username is its email was taken for an account the API created, and `--force` deleted it : the first
+  administrator of a Zitadel instance has that very form. Each such candidate now has its administrator roles counted
+  through `ZitadelClient::countAdministratorRoles()` — the roles the service account may not read included — and one
+  who holds a role is listed under « Administrators kept », from the dry-run on, and never deleted. When Zitadel cannot
+  tell whether a candidate administers something, the command ends in failure without deleting anything.
 
 - Four small fixes. `ServicesPermissionsEffectiveController` answers `404` « Service not found » for an unknown
   service, where it answered `200` with no result. `MeActivitiesController` answers `404` « Activity not found » for the
