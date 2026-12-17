@@ -141,6 +141,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MediasController` answers both refusals `507 Insufficient Storage`.
 - `MediaConfig` names the keys `alertFreeBytes`, `minFreeBytes`, `pruneAfterDays` (the `[medias]` section) and
   `maxTotalBytes` (a catalogue).
+- **A resource shows its media in its own record** — one field by property, without a second call : `cover` one
+  media, `photos` an ordered list. `mediaPropertyRelation( $edges , $property , $path )` returns the relation to put
+  under the `AQL::EDGES` of the model of the resource, under the name of the property : it walks the links of the
+  resource, keeps those of the property — on the link, `AQL::EDGE_WHERE` (`oihana/php-arango`) —, keeps the media of
+  the catalogues the caller reads and out of the trash (`MediaRelation::BIND`), and sorts them by their place then by
+  their link. A media it does not keep is absent, without an error : a property of one media is then `null`. Its
+  fields, `mediaRelationFields()`, are what a reader needs to show a media — its key, name, caption, catalogue, nature,
+  format, dimensions and address — and its `position`, read on the link ; the rest is read at `/medias/{key}`.
+- `mediaPropertyField( $fields , $name , $list )` adds the field of a property to the fields of the model —
+  `Filter::EDGE` or `Filter::EDGES` —, with what an ordinary field declares besides (`Field::SKINS`,
+  `Field::REQUIRES`…). It never takes the place of a field the model declares : with `override: true` only, the media
+  then show in the record and the stored field stays in the base, untouched.
+- `MediaRelationTrait`, for the controller of the resource : `bindMediaRelations()` binds the catalogues the caller
+  reads before a query, `presentMediaRelations()` gives the media of the records their copies (`thumbnail`) after it.
+  The capabilities of the catalogues are those of the media library, read on its object (`MediaRelation::OBJECT`),
+  whatever the object of the controller. Its options : `MediaRelation::CATALOGUES`, `FIELDS`, `OBJECT`.
+- `mediaThumbnails()` : the copies of media records, out of `MediaPresentationTrait::thumbnails()`, which calls it.
+- **A property keeps its shape.** The code of a type shows a property as one media or as a list ; `MediaProperties`
+  refuses that its `max` makes it the other — from 1 to more, or from more to 1 — in `change()` (`PATCH
+  /medias/properties/{id}` : `422`) and in `import()`, read whole before one property is written. To change of shape,
+  make another property.
 
 ### Changed
 

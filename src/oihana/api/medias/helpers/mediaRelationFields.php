@@ -1,0 +1,53 @@
+<?php
+
+namespace oihana\api\medias\helpers ;
+
+use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Field ;
+use oihana\arango\enums\Filter ;
+use oihana\arango\enums\Scope ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * Returns the fields of a media shown in the record of a resource ({@see mediaPropertyRelation()}) : what a reader
+ * needs to show it — its key, its name, its address, its format, its dimensions, its caption —, its catalogue and its
+ * nature — to give it its copies —, and its place, read on the link.
+ *
+ * The rest of a media — its photo data, its position, its rights… — is read at `/medias/{key}`, under its own rights.
+ *
+ * ```php
+ * mediaRelationFields( '/medias' ) ;
+ * // [ '_key' => 'default' , 'name' => 'default' , 'contentUrl' => [ … ] , … , 'position' => [ 'filter' => 'number' , 'scope' => 'edge' ] ]
+ * ```
+ *
+ * @param string $path The path of the media library, to build the address of a media : `/medias`.
+ *
+ * @return array<string, mixed>
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\helpers
+ */
+function mediaRelationFields( string $path ) :array
+{
+    $fields = mediaFields( $path ) ;
+
+    return
+    [
+        Schema::_KEY            => $fields[ Schema::_KEY            ] ,
+        Schema::NAME            => $fields[ Schema::NAME            ] ,
+        Schema::CAPTION         => $fields[ Schema::CAPTION         ] ,
+        MediaProp::CATALOGUE    => $fields[ MediaProp::CATALOGUE    ] ,
+        MediaProp::NATURE       => $fields[ MediaProp::NATURE       ] ,
+        Schema::ENCODING_FORMAT => $fields[ Schema::ENCODING_FORMAT ] ,
+        Schema::WIDTH           => $fields[ Schema::WIDTH           ] ,
+        Schema::HEIGHT          => $fields[ Schema::HEIGHT          ] ,
+        Schema::CONTENT_URL     => $fields[ Schema::CONTENT_URL     ] ,
+        MediaLinkField::POSITION =>
+        [
+            Field::FILTER => Filter::NUMBER ,
+            Field::SCOPE  => Scope::EDGE ,
+        ] ,
+    ] ;
+}

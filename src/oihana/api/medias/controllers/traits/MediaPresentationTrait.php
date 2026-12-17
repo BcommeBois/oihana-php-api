@@ -7,16 +7,13 @@ use stdClass ;
 use Casbin\Exceptions\CasbinException ;
 
 use oihana\api\medias\enums\MediaCapability ;
-use oihana\api\medias\enums\MediaNature ;
-use oihana\api\medias\enums\MediaProp ;
 use oihana\auth\enums\CapabilityAction ;
 
 use org\schema\constants\Schema ;
 
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
-use function oihana\api\medias\helpers\mediaHasPixels ;
-use function oihana\api\medias\helpers\mediaThumbnail ;
+use function oihana\api\medias\helpers\mediaThumbnails ;
 
 /**
  * How the controllers of the media library present the records a caller reads : the position of a photo out of them
@@ -77,8 +74,7 @@ trait MediaPresentationTrait
     }
 
     /**
-     * Adds to the records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
-     * makes copies, read with its address and its dimensions. Nothing is read on the disk.
+     * Adds to the records their copies, `thumbnail` ({@see mediaThumbnails()}).
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -86,32 +82,6 @@ trait MediaPresentationTrait
      */
     protected function thumbnails( mixed $result ) :void
     {
-        foreach ( is_array( $result ) ? $result : [ $result ] as $media )
-        {
-            if ( !$media instanceof stdClass || ( $media->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
-            {
-                continue ;
-            }
-
-            $catalogue  = $media->{ MediaProp::CATALOGUE       } ?? null ;
-            $mimeType   = $media->{ Schema::ENCODING_FORMAT    } ?? null ;
-            $contentUrl = $media->{ Schema::CONTENT_URL        } ?? null ;
-            $width      = $media->{ Schema::WIDTH              } ?? null ;
-            $height     = $media->{ Schema::HEIGHT             } ?? null ;
-            $rules      = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
-
-            if
-            (
-                $rules === null || !$rules->hasCopies()
-                || !is_string( $mimeType ) || !mediaHasPixels( $mimeType )
-                || !is_string( $contentUrl )
-                || !is_int( $width ) || !is_int( $height ) || $width <= 0 || $height <= 0
-            )
-            {
-                continue ;
-            }
-
-            $media->{ Schema::THUMBNAIL } = mediaThumbnail( $rules , $contentUrl , $width , $height ) ;
-        }
+        mediaThumbnails( $this->catalogues , $result ) ;
     }
 }

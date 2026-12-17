@@ -1,0 +1,195 @@
+<?php
+
+namespace oihana\api\medias\controllers\traits ;
+
+use InvalidArgumentException ;
+use stdClass ;
+
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaRelation ;
+use oihana\arango\enums\Arango ;
+use oihana\enums\http\RequestAttribute ;
+
+use Psr\Http\Message\ServerRequestInterface as Request ;
+
+use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaThumbnails ;
+use function oihana\core\container\resolveDependency ;
+
+/**
+ * Shows the media of a resource in its own record, for the controller of the resource — one field by property, read
+ * through its relation ({@see \oihana\api\medias\helpers\mediaPropertyRelation()}) :
+ *
+ * - before a query, {@see bindMediaRelations()} binds {@see MediaRelation::BIND} to the catalogues the caller reads ;
+ * - after it, {@see presentMediaRelations()} gives the media of the record their copies, `thumbnail`.
+ *
+ * The capabilities of the catalogues are those of the media library, read on its object ({@see MediaRelation::OBJECT}),
+ * whatever the object of the controller of the resource.
+ *
+ * ```php
+ * class ShopsController extends DocumentsController
+ * {
+ *     public function __construct( Container $container , array $init = [] )
+ *     {
+ *         parent::__construct( $container , $init ) ;
+ *         $this->initializeMediaRelations( $container , $init ) ;
+ *     }
+ *
+ *     use MediaRelationTrait ;
+ *
+ *     protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
+ *     {
+ *         parent::afterModelCall( $request , $init , $result ) ;
+ *         $this->presentMediaRelations( $result ) ;
+ *     }
+ *
+ *     protected function beforeModelCall( ?Request $request , array &$init ) :void
+ *     {
+ *         parent::beforeModelCall( $request , $init ) ;
+ *         $this->bindMediaRelations( $request , $init ) ;
+ *     }
+ * }
+ * ```
+ *
+ * The class that uses it holds a capability enforcer (`$capabilityEnforcer`), as every documents controller does.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\controllers\traits
+ */
+trait MediaRelationTrait
+{
+    /**
+     * The register of the catalogues.
+     */
+    protected Catalogues $mediaCatalogues ;
+
+    /**
+     * The fields of a record that hold media.
+     *
+     * @var list<string>
+     */
+    protected array $mediaRelationFields = [] ;
+
+    /**
+     * The object the capabilities of the catalogues are given on.
+     */
+    protected string $mediaRelationObject = '' ;
+
+    /**
+     * Returns the keys of the catalogues the caller of a request reads, on the object of the media library.
+     *
+     * @param Request|null $request The current request.
+     *
+     * @return list<string> Empty without a request, an authenticated user or a capability enforcer.
+     */
+    public function mediaRelationCatalogues( ?Request $request ) :array
+    {
+        $userId   = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+        $enforcer = $this->capabilityEnforcer ;
+
+        if ( $enforcer === null || !is_string( $userId ) || $userId === '' )
+        {
+            return [] ;
+        }
+
+        return array_values
+        (
+            array_filter
+            (
+                $this->mediaCatalogues->keys() ,
+                fn( string $key ) :bool => $enforcer->has( $userId , $this->mediaRelationObject , mediaCatalogueCapability( $key ) )
+            )
+        ) ;
+    }
+
+    /**
+     * Binds {@see MediaRelation::BIND} to the catalogues the caller reads ({@see mediaRelationCatalogues()}), in the
+     * init array of a query — unless it is already bound.
+     *
+     * @param Request|null         $request The current request.
+     * @param array<string, mixed> $init    The init array forwarded to the model (by reference).
+     *
+     * @return void
+     */
+    protected function bindMediaRelations( ?Request $request , array &$init ) :void
+    {
+        $binds = is_array( $init[ Arango::BINDS ] ?? null ) ? $init[ Arango::BINDS ] : [] ;
+
+        if ( !array_key_exists( MediaRelation::BIND , $binds ) )
+        {
+            $binds[ MediaRelation::BIND ] = $this->mediaRelationCatalogues( $request ) ;
+        }
+
+        $init[ Arango::BINDS ] = $binds ;
+    }
+
+    /**
+     * Sets the options of the media of the records : {@see MediaRelation::CATALOGUES}, {@see MediaRelation::FIELDS} and
+     * {@see MediaRelation::OBJECT}.
+     *
+     * @param Container               $container The DI container.
+     * @param array<array-key, mixed> $init      The options of the controller.
+     *
+     * @return static
+     *
+     * @throws DependencyException
+     * @throws InvalidArgumentException If the register of the catalogues or the object is missing, or a field is not a
+     *                                  name.
+     * @throws NotFoundException
+     */
+    protected function initializeMediaRelations( Container $container , array $init ) :static
+    {
+        $catalogues = resolveDependency( $init[ MediaRelation::CATALOGUES ] ?? null , $container ) ;
+        $fields     = $init[ MediaRelation::FIELDS ] ?? [] ;
+        $object     = $init[ MediaRelation::OBJECT ] ?? null ;
+
+        if ( !$catalogues instanceof Catalogues )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the register of the catalogues, as an instance or a service of the container.' , static::class ) ) ;
+        }
+
+        if ( !is_string( $object ) || $object === '' )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the object the capabilities of the catalogues are given on.' , static::class ) ) ;
+        }
+
+        if ( !is_array( $fields ) || array_filter( $fields , static fn( mixed $field ) :bool => !is_string( $field ) || $field === '' ) !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the fields that hold them must be a list of names.' , static::class ) ) ;
+        }
+
+        $this->mediaCatalogues         = $catalogues ;
+        $this->mediaRelationFields     = array_values( $fields ) ;
+        $this->mediaRelationObject     = $object ;
+
+        return $this ;
+    }
+
+    /**
+     * Gives the media of the records their copies ({@see mediaThumbnails()}) : in each field of
+     * {@see MediaRelation::FIELDS}, one media or a list.
+     *
+     * @param mixed $result A record, a list of records, or anything else, left as it is.
+     *
+     * @return void
+     */
+    protected function presentMediaRelations( mixed $result ) :void
+    {
+        foreach ( is_array( $result ) ? $result : [ $result ] as $record )
+        {
+            if ( !$record instanceof stdClass )
+            {
+                continue ;
+            }
+
+            foreach ( $this->mediaRelationFields as $field )
+            {
+                mediaThumbnails( $this->mediaCatalogues , $record->{ $field } ?? null ) ;
+            }
+        }
+    }
+}

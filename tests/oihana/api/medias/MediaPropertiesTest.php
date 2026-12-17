@@ -144,6 +144,46 @@ final class MediaPropertiesTest extends TestCase
         $this->properties->change( 'shops.photos' , [ 'mimeTypes' => [ 'application/pdf' ] ] ) ;
     }
 
+    /**
+     * @return array<string, array{0: int, 1: int, 2: string}>
+     */
+    public static function changedShapes() :array
+    {
+        return
+        [
+            'a list made one media' => [ 12 , 1 , 'holds a list of media' ] ,
+            'one media made a list' => [ 1  , 4 , 'holds one media'       ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'changedShapes' )]
+    public function testAPropertyNeverChangesItsShape( int $max , int $changed , string $reason ) :void
+    {
+        $this->properties->create( [ ...self::photos() , 'max' => $max ] ) ;
+
+        $writes = $this->model->writes ;
+
+        try
+        {
+            $this->properties->change( 'shops.photos' , [ 'max' => $changed ] ) ;
+            $this->fail( 'The change should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( $reason , $exception->getMessage() ) ;
+            $this->assertSame( $writes , $this->model->writes ) ;
+            $this->assertSame( $max , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
+        }
+    }
+
+    public function testAListKeepsItsShapeWhenItsMaxChanges() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $this->assertNotNull( $this->properties->change( 'shops.photos' , [ 'max' => 2 ] ) ) ;
+        $this->assertSame( 2 , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
+    }
+
     public function testChangingAPropertyThatIsNotThereChangesNothing() :void
     {
         $this->assertNull( $this->properties->change( 'shops.logo' , [ 'max' => 2 ] ) ) ;
@@ -203,6 +243,25 @@ final class MediaPropertiesTest extends TestCase
             'a property twice'       => [ [ self::photos() , self::photos() ] , 'named twice' ] ,
             'a property too greedy'  => [ [ self::photos() , [ ...self::photos() , 'name' => 'big' , 'maxBytes' => 4194304 ] ] , 'larger than' ] ,
         ] ;
+    }
+
+    public function testAnImportNeverChangesTheShapeOfAProperty() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $writes = $this->model->writes ;
+
+        try
+        {
+            $this->properties->import( [ [ 'resource' => 'shops' , 'name' => 'signs' , 'max' => 4 , 'catalogues' => [ 'posters' ] ] , [ ...self::photos() , 'max' => 1 ] ] , true ) ;
+            $this->fail( 'The import should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( 'holds a list of media' , $exception->getMessage() ) ;
+            $this->assertSame( $writes , $this->model->writes ) ;
+            $this->assertArrayNotHasKey( 'shops.signs' , $this->model->documents ) ;
+        }
     }
 
     /**

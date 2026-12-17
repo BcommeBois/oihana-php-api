@@ -156,14 +156,15 @@ final readonly class MediaProperties
      * Changes a property : the fields of {@see self::CHANGE_FIELDS} ; its type and its name never change.
      *
      * A field of {@see self::NULLABLE} set to null is emptied — its limit removed —, and the property, changed, is
-     * checked again.
+     * checked again. It keeps its shape : one media, or a list ({@see keepShape()}).
      *
      * @param string               $key    The key of the property.
      * @param array<mixed, mixed>  $fields The fields to change.
      *
      * @return object|null The property changed ; null when no property has this key.
      *
-     * @throws InvalidArgumentException When a field cannot be written, or the property changed breaks a rule.
+     * @throws InvalidArgumentException When a field cannot be written, the property changed breaks a rule, or changes
+     *                                  its shape.
      */
     public function change( string $key , array $fields ) :?object
     {
@@ -176,6 +177,8 @@ final readonly class MediaProperties
         }
 
         $property = $this->checked( [ ...self::fields( $current ) , ...$fields ] ) ;
+
+        self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
 
         return $this->writeObject( $this->model->update
         ([
@@ -260,8 +263,9 @@ final readonly class MediaProperties
     /**
      * Writes a list of properties — an export —, each one made or rewritten by its type and its name.
      *
-     * Every document is read and checked before one is written : the first that cannot be read, breaks a rule, or
-     * names a property twice, stops the whole import. A property the list does not name is left as it is.
+     * Every document is read and checked before one is written : the first that cannot be read, breaks a rule, names a
+     * property twice, or changes the shape of a property ({@see keepShape()}), stops the whole import. A property the
+     * list does not name is left as it is.
      *
      * @param array<mixed> $documents The documents : the fields of {@see self::CREATE_FIELDS} ; a `_key`, when given,
      *                                is the type and the name.
@@ -269,11 +273,13 @@ final readonly class MediaProperties
      *
      * @return array<string, string> What each property becomes, by key : one of {@see MediaPropertyChange}.
      *
-     * @throws InvalidArgumentException When a document cannot be read, breaks a rule, or names a property twice.
+     * @throws InvalidArgumentException When a document cannot be read, breaks a rule, names a property twice, or changes
+     *                                  the shape of a property.
      */
     public function import( array $documents , bool $apply = false ) :array
     {
-        $planned = [] ;
+        $planned  = [] ;
+        $currents = [] ;
 
         foreach ( array_values( $documents ) as $index => $document )
         {
@@ -300,6 +306,15 @@ final readonly class MediaProperties
                 throw new InvalidArgumentException( sprintf( 'The property "%s" is named twice.' , $property->key() ) ) ;
             }
 
+            $current = $this->find( $property->key() ) ;
+
+            if ( $current !== null )
+            {
+                self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
+            }
+
+            $currents[ $property->key() ] = $current ;
+
             $planned[ $property->key() ] = [ ...$property->toArray() , ...array_fill_keys( self::LABELS , null ) , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ;
         }
 
@@ -307,7 +322,7 @@ final readonly class MediaProperties
 
         foreach ( $planned as $key => $values )
         {
-            $current = $this->find( $key ) ;
+            $current = $currents[ $key ] ?? null ;
 
             if ( $current === null )
             {
@@ -406,6 +421,33 @@ final readonly class MediaProperties
         }
 
         return true ;
+    }
+
+    /**
+     * Keeps the shape of a property : one media, or a list. The code of a type shows a property as one or the other ;
+     * its `max` cannot make it the other — a property of one media becomes another property.
+     *
+     * @param MediaProperty $current  The property as it is.
+     * @param MediaProperty $property The property as it would be.
+     *
+     * @return void
+     *
+     * @throws InvalidArgumentException When the property would change its shape.
+     */
+    private static function keepShape( MediaProperty $current , MediaProperty $property ) :void
+    {
+        if ( $current->isList() === $property->isList() )
+        {
+            return ;
+        }
+
+        throw new InvalidArgumentException( sprintf
+        (
+            $current->isList()
+                ? 'The property "%s" holds a list of media : its max cannot be 1. To hold one media, make another property.'
+                : 'The property "%s" holds one media : its max cannot be more than 1. To hold a list, make another property.' ,
+            $property->key()
+        )) ;
     }
 
     /**
