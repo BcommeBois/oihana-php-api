@@ -9,21 +9,28 @@ use DI\NotFoundException;
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\SensitiveBodyField;
 
 use oihana\arango\auth\CasbinPolicySync;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\api\commands\tests\traits\ApiTestRateLimitTrait;
+use oihana\api\controllers\auth\UsersController;
 use oihana\memcached\traits\MemcachedInitTrait;
 use oihana\zitadel\ZitadelClient;
 
 use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 use xyz\oihana\schema\auth\Invitation;
+use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\InvitationStatus;
+use xyz\oihana\schema\constants\Oihana;
+use xyz\oihana\schema\constants\UserStatus;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -192,14 +199,14 @@ class AuthTestUsersCommand extends Kernel
 
             $me = $this->apiGet( $client , '/me' ) ;
 
-            if( !$me || empty( $me[ '_key' ] ) )
+            if( !$me || empty( $me[ Schema::_KEY ] ) )
             {
                 $io->error( 'Authentication failed — /me did not return a user' ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $myKey = $me[ '_key' ] ;
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'email' ] ?? $me[ '_key' ] ) . "</comment>" ) ;
+            $myKey = $me[ Schema::_KEY ] ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $me[ Schema::_KEY ] ) . "</comment>" ) ;
 
             // ========================================================
             // Step 1 : GET /users (list)
@@ -220,7 +227,7 @@ class AuthTestUsersCommand extends Kernel
 
                 foreach( $usersList as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $myKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $myKey )
                     {
                         $myUserInList = $row ;
                         break ;
@@ -239,9 +246,9 @@ class AuthTestUsersCommand extends Kernel
             [ $userFull , $userStatus ] = $this->apiGetVerbose( $client , "/users/$myKey" ) ;
 
             [ $passed , $errors ] = $this->check( $io , is_array( $userFull ) , "GET /users/$myKey (status=$userStatus)" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $userFull[ '_key' ] ?? null ) === $myKey , '_key matches' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $userFull[ 'email' ] ) , 'email present' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $userFull[ 'identifier' ] ) , 'identifier (Zitadel sub) present' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $userFull[ Schema::_KEY ] ?? null ) === $myKey , '_key matches' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $userFull[ Schema::EMAIL ] ) , 'email present' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $userFull[ Schema::IDENTIFIER ] ) , 'identifier (Zitadel sub) present' , $passed , $errors ) ;
 
             // ========================================================
             // Step 3 — Per-skin role projection (SIGNATURE TEST)
@@ -256,8 +263,8 @@ class AuthTestUsersCommand extends Kernel
 
             $io->section( 'Step 3 — Per-skin role projection on /users vs /users/{id}' ) ;
 
-            $rolesInList = $myUserInList[ 'roles' ] ?? null ;
-            $rolesInFull = $userFull[ 'roles' ] ?? null ;
+            $rolesInList = $myUserInList[ Oihana::ROLES ] ?? null ;
+            $rolesInFull = $userFull[ Oihana::ROLES ] ?? null ;
 
             // 3a — DEFAULT skin (list)
             $io->writeln( '  <comment>3a</comment> /users (skin=DEFAULT)' ) ;
@@ -267,14 +274,14 @@ class AuthTestUsersCommand extends Kernel
             {
                 $r0 = $rolesInList[ 0 ] ;
 
-                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ '_key' ] ) , '  roles[0]._key present (base flat field)' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ 'name' ] ) , '  roles[0].name present (base flat field)' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ 'color' ] ) , '  roles[0].color present (base flat field)' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , isset( $r0[ 'level' ] ) , '  roles[0].level present (base flat field)' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , isset( $r0[ 'permissionsCount' ] ) , '  roles[0].permissionsCount present (DEFAULT skin)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ Schema::_KEY ] ) , '  roles[0]._key present (base flat field)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ Schema::NAME ] ) , '  roles[0].name present (base flat field)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ Oihana::COLOR ] ) , '  roles[0].color present (base flat field)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , isset( $r0[ Oihana::LEVEL ] ) , '  roles[0].level present (base flat field)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , isset( $r0[ Oihana::PERMISSIONS_COUNT ] ) , '  roles[0].permissionsCount present (DEFAULT skin)' , $passed , $errors ) ;
 
                 // Critical : sub-edges should NOT be hydrated on DEFAULT
-                $hasPerms = array_key_exists( 'permissions' , $r0 ) ;
+                $hasPerms = array_key_exists( Oihana::PERMISSIONS , $r0 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , !$hasPerms , '  roles[0].permissions ABSENT (FULL-gated, must not leak on DEFAULT)' , $passed , $errors ) ;
             }
@@ -288,13 +295,13 @@ class AuthTestUsersCommand extends Kernel
             {
                 $r0 = $rolesInFull[ 0 ] ;
 
-                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ '_key' ] ) , '  roles[0]._key present' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , isset( $r0[ 'permissions' ] ) && is_array( $r0[ 'permissions' ] ) , '  roles[0].permissions[] PRESENT (FULL skin enables it)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $r0[ Schema::_KEY ] ) , '  roles[0]._key present' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , isset( $r0[ Oihana::PERMISSIONS ] ) && is_array( $r0[ Oihana::PERMISSIONS ] ) , '  roles[0].permissions[] PRESENT (FULL skin enables it)' , $passed , $errors ) ;
 
-                if( isset( $r0[ 'permissions' ] ) && count( $r0[ 'permissions' ] ) >= 1 )
+                if( isset( $r0[ Oihana::PERMISSIONS ] ) && count( $r0[ Oihana::PERMISSIONS ] ) >= 1 )
                 {
-                    $p0 = $r0[ 'permissions' ][ 0 ] ;
-                    [ $passed , $errors ] = $this->check( $io , !empty( $p0[ 'subject' ] ) && !empty( $p0[ 'object' ] ) && !empty( $p0[ 'action' ] ) , '  roles[0].permissions[0] hydrated as Permission (subject + object + action)' , $passed , $errors ) ;
+                    $p0 = $r0[ Oihana::PERMISSIONS ][ 0 ] ;
+                    [ $passed , $errors ] = $this->check( $io , !empty( $p0[ Oihana::SUBJECT ] ) && !empty( $p0[ Oihana::OBJECT ] ) && !empty( $p0[ Oihana::ACTION ] ) , '  roles[0].permissions[0] hydrated as Permission (subject + object + action)' , $passed , $errors ) ;
                 }
             }
 
@@ -311,7 +318,7 @@ class AuthTestUsersCommand extends Kernel
             if( is_array( $subRoles ) && count( $subRoles ) >= 1 )
             {
                 $r0 = $subRoles[ 0 ] ;
-                [ $passed , $errors ] = $this->check( $io , isset( $r0[ 'permissions' ] ) , '/users/{id}/roles[0].permissions present (sub-endpoint always rich)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , isset( $r0[ Oihana::PERMISSIONS ] ) , '/users/{id}/roles[0].permissions present (sub-endpoint always rich)' , $passed , $errors ) ;
             }
 
             $effPerms = $this->apiGet( $client , "/users/$myKey/permissions/effective" ) ;
@@ -320,7 +327,7 @@ class AuthTestUsersCommand extends Kernel
             if( is_array( $effPerms ) && count( $effPerms ) >= 1 )
             {
                 $t0 = $effPerms[ 0 ] ;
-                $hasTuple = ( isset( $t0[ 'subject' ] ) || isset( $t0[ 0 ] ) ) ;
+                $hasTuple = ( isset( $t0[ Oihana::SUBJECT ] ) || isset( $t0[ 0 ] ) ) ;
                 [ $passed , $errors ] = $this->check( $io , $hasTuple , 'effective[0] looks like a tuple (subject/object/action/effect)' , $passed , $errors ) ;
             }
 
@@ -330,13 +337,13 @@ class AuthTestUsersCommand extends Kernel
 
             $io->section( 'Step 5 — /me consistency with /users/{id}' ) ;
 
-            $meRoles = $me[ 'roles' ] ?? null ;
+            $meRoles = $me[ Oihana::ROLES ] ?? null ;
             [ $passed , $errors ] = $this->check( $io , is_array( $meRoles ) && count( $meRoles ) >= 1 , '/me roles[] present' , $passed , $errors ) ;
 
             if( is_array( $meRoles ) && count( $meRoles ) >= 1 )
             {
                 $r0 = $meRoles[ 0 ] ;
-                [ $passed , $errors ] = $this->check( $io , isset( $r0[ 'permissions' ] ) , '/me roles[0].permissions present (FULL skin via MeController)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , isset( $r0[ Oihana::PERMISSIONS ] ) , '/me roles[0].permissions present (FULL skin via MeController)' , $passed , $errors ) ;
             }
 
             // ========================================================
@@ -353,14 +360,14 @@ class AuthTestUsersCommand extends Kernel
 
             $userBody =
             [
-                'givenName'      => 'Test' ,
-                'familyName'     => "Cascade$suffix" ,
-                'email'          => $tmpEmail ,
-                'sendInvitation' => false ,
+                Schema::GIVEN_NAME                   => 'Test' ,
+                Schema::FAMILY_NAME                  => "Cascade$suffix" ,
+                Schema::EMAIL                        => $tmpEmail ,
+                UsersController::SEND_INVITATION_KEY => false ,
             ] ;
 
             [ $createdUser , $createStatus , $createRaw ] = $this->apiPostVerbose( $client , '/users' , $userBody ) ;
-            $tmpKey        = is_array( $createdUser ) ? ( $createdUser[ '_key' ]      ?? null ) : null ;
+            $tmpKey        = is_array( $createdUser ) ? ( $createdUser[ Schema::_KEY ]      ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $createStatus >= 200 && $createStatus < 300 && $tmpKey !== null , "POST /users (status=$createStatus, _key=$tmpKey)" , $passed , $errors ) ;
 
@@ -374,13 +381,13 @@ class AuthTestUsersCommand extends Kernel
 
             if( $tmpKey )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$tmpKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$tmpKey" ] ;
 
                 // Identifier is FULL-skin gated and may not surface on the POST
                 // response — re-read the persisted doc which is always FULL on
                 // /users/{id} (see Arango::SKIN_METHODS in users.php).
                 $tmpFull       = $this->apiGet( $client , "/users/$tmpKey" ) ;
-                $tmpIdentifier = is_array( $tmpFull ) ? ( $tmpFull[ 'identifier' ] ?? null ) : null ;
+                $tmpIdentifier = is_array( $tmpFull ) ? ( $tmpFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                 $identifierOk = !empty( $tmpIdentifier ) ;
 
@@ -391,10 +398,10 @@ class AuthTestUsersCommand extends Kernel
                 //       status starts at 'active' (mutable admin gate),
                 //       invitationStatus starts at 'none' for sendInvitation=false,
                 //       loginsCount starts at 0 (bumped on each login).
-                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ 'activated' ] ?? null ) === false                  , '  lifecycle defaults: activated=false on creation' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ 'status'    ] ?? null ) === 'active'               , "  lifecycle defaults: status='active' on creation"  , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ 'invitationStatus' ] ?? null ) === 'none'          , "  lifecycle defaults: invitationStatus='none' (sendInvitation=false)" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , (int) ( $tmpFull[ 'loginsCount' ] ?? -1 ) === 0                , '  lifecycle defaults: loginsCount=0 on creation'    , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ Oihana::ACTIVATED ] ?? null ) === false                          , '  lifecycle defaults: activated=false on creation' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ Oihana::STATUS ]    ?? null ) === UserStatus::ACTIVE             , "  lifecycle defaults: status='active' on creation"  , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $tmpFull[ Oihana::INVITATION_STATUS ] ?? null ) === InvitationStatus::NONE , "  lifecycle defaults: invitationStatus='none' (sendInvitation=false)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , (int) ( $tmpFull[ Oihana::LOGINS_COUNT ] ?? -1 ) === 0                       , '  lifecycle defaults: loginsCount=0 on creation'    , $passed , $errors ) ;
 
                 if( !$identifierOk )
                 {
@@ -416,10 +423,10 @@ class AuthTestUsersCommand extends Kernel
                     {
                         $this->container->get( $this->usersModel )->update
                         ([
-                            Arango::KEY        => '_key' ,
+                            Arango::KEY        => Schema::_KEY ,
                             Arango::VALUE      => $tmpKey ,
                             Arango::CONDITIONS => [] ,
-                            Arango::DOC        => [ 'identifier' => $tmpIdentifier ] ,
+                            Arango::DOC        => [ Schema::IDENTIFIER => $tmpIdentifier ] ,
                         ]) ;
                     }
                     catch( Throwable $e )
@@ -441,7 +448,7 @@ class AuthTestUsersCommand extends Kernel
 
                 foreach( $callerRoles as $r )
                 {
-                    $rl = (int) ( $r[ 'level' ] ?? 0 ) ;
+                    $rl = (int) ( $r[ Oihana::LEVEL ] ?? 0 ) ;
                     if( $rl > $callerMax )
                     {
                         $callerMax = $rl ;
@@ -471,9 +478,9 @@ class AuthTestUsersCommand extends Kernel
                 {
                     foreach( $allRoles as $r )
                     {
-                        $rk   = $r[ '_key' ] ?? null ;
-                        $rl   = (int) ( $r[ 'level' ] ?? 0 ) ;
-                        $rsys = (bool) ( $r[ 'system' ] ?? false ) ;
+                        $rk   = $r[ Schema::_KEY ] ?? null ;
+                        $rl   = (int) ( $r[ Oihana::LEVEL ] ?? 0 ) ;
+                        $rsys = (bool) ( $r[ Oihana::SYSTEM ] ?? false ) ;
 
                         if( $rk && !$rsys && $rl < $callerMax && $rl > $roleKeyLevel )
                         {
@@ -486,8 +493,8 @@ class AuthTestUsersCommand extends Kernel
                     {
                         foreach( $allRoles as $r )
                         {
-                            $rk = $r[ '_key' ] ?? null ;
-                            $rl = (int) ( $r[ 'level' ] ?? 0 ) ;
+                            $rk = $r[ Schema::_KEY ] ?? null ;
+                            $rl = (int) ( $r[ Oihana::LEVEL ] ?? 0 ) ;
 
                             if( $rk && $rl < $callerMax && $rl > $roleKeyLevel )
                             {
@@ -550,22 +557,22 @@ class AuthTestUsersCommand extends Kernel
 
                         $sessionsModel->update
                         ([
-                            Arango::KEY        => '_key' ,
+                            Arango::KEY        => Schema::_KEY ,
                             Arango::VALUE      => $sessionKey ,
                             Arango::CONDITIONS => [] ,
                             Arango::DOC        =>
                             [
-                                'tokenHash' => null ,
-                                'userAgent' => null ,
+                                Session::TOKEN_HASH => null ,
+                                Session::USER_AGENT => null ,
                             ] ,
                         ]) ;
 
                         $diag = $this->fetchSessionByKey( $sessionKey ) ;
 
-                        $tokenPresent = is_array( $diag ) && array_key_exists( 'tokenHash' , $diag ) ;
-                        $uaPresent    = is_array( $diag ) && array_key_exists( 'userAgent' , $diag ) ;
-                        $tokenValue   = $tokenPresent ? $diag[ 'tokenHash' ] : '<missing>' ;
-                        $uaValue      = $uaPresent    ? $diag[ 'userAgent' ] : '<missing>' ;
+                        $tokenPresent = is_array( $diag ) && array_key_exists( Session::TOKEN_HASH , $diag ) ;
+                        $uaPresent    = is_array( $diag ) && array_key_exists( Session::USER_AGENT , $diag ) ;
+                        $tokenValue   = $tokenPresent ? $diag[ Session::TOKEN_HASH ] : '<missing>' ;
+                        $uaValue      = $uaPresent    ? $diag[ Session::USER_AGENT ] : '<missing>' ;
 
                         $io->writeln( '  <comment>diagnostic (isolated update with CONDITIONS=[]):</comment>' ) ;
                         $io->writeln( '    tokenHash → ' . ( $tokenPresent ? json_encode( $tokenValue ) : '<missing>' ) ) ;
@@ -586,12 +593,12 @@ class AuthTestUsersCommand extends Kernel
                         // Restore the fake session for the cascade test.
                         $sessionsModel->update
                         ([
-                            Arango::KEY   => '_key' ,
+                            Arango::KEY   => Schema::_KEY ,
                             Arango::VALUE => $sessionKey ,
                             Arango::DOC   =>
                             [
-                                'tokenHash' => 'restored-hash-' . bin2hex( random_bytes( 6 ) ) ,
-                                'userAgent' => 'AuthTestUsersCommand/1.0' ,
+                                Session::TOKEN_HASH => 'restored-hash-' . bin2hex( random_bytes( 6 ) ) ,
+                                Session::USER_AGENT => 'AuthTestUsersCommand/1.0' ,
                             ] ,
                         ]) ;
                     }
@@ -655,7 +662,7 @@ class AuthTestUsersCommand extends Kernel
 
                 if( $deleted )
                 {
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$tmpKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$tmpKey" ) ;
 
                     [ $afterDoc , $afterStatus ] = $this->apiGetVerbose( $client , "/users/$tmpKey" ) ;
                     $gone = $afterStatus === HttpStatusCode::NOT_FOUND || ( $afterStatus === HttpStatusCode::OK && $afterDoc === null ) ;
@@ -691,21 +698,21 @@ class AuthTestUsersCommand extends Kernel
                         // into the same fallback, so the comparison can never
                         // be `=== null`. The previous version of this test
                         // was broken for that reason.
-                        $tokenAnonymised = !isset( $session[ 'tokenHash' ] ) ;
-                        $uaAnonymised    = !isset( $session[ 'userAgent' ] ) ;
+                        $tokenAnonymised = !isset( $session[ Session::TOKEN_HASH ] ) ;
+                        $uaAnonymised    = !isset( $session[ Session::USER_AGENT ] ) ;
 
-                        [ $passed , $errors ] = $this->check( $io , ( $session[ 'active' ] ?? null ) === false , '  session.active === false (revoked)' , $passed , $errors ) ;
-                        [ $passed , $errors ] = $this->check( $io , !empty( $session[ 'revokedAt' ] ) , '  session.revokedAt set' , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , ( $session[ Schema::ACTIVE ] ?? null ) === false , '  session.active === false (revoked)' , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , !empty( $session[ Session::REVOKED_AT ] ) , '  session.revokedAt set' , $passed , $errors ) ;
                         [ $passed , $errors ] = $this->check( $io , $tokenAnonymised , '  session.tokenHash null or absent (anonymised)' , $passed , $errors ) ;
                         [ $passed , $errors ] = $this->check( $io , $uaAnonymised , '  session.userAgent null or absent (anonymised)' , $passed , $errors ) ;
-                        [ $passed , $errors ] = $this->check( $io , !empty( $session[ 'identifier' ] ) && $session[ 'identifier' ] !== $tmpIdentifier , '  session.identifier hashed (≠ original)' , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , !empty( $session[ Schema::IDENTIFIER ] ) && $session[ Schema::IDENTIFIER ] !== $tmpIdentifier , '  session.identifier hashed (≠ original)' , $passed , $errors ) ;
 
                         // IPv4 must be truncated to its /24 subnet : last
                         // octet → 0. Empty / missing / IPv6 IPs are
                         // returned untouched by `truncateIpToSlash24` so
                         // the assertion only fires when an IPv4 was
                         // present on the original row.
-                        $persistedIp = $session[ 'ip' ] ?? null ;
+                        $persistedIp = $session[ Session::IP ] ?? null ;
 
                         if( is_string( $persistedIp ) && preg_match( '/^\d+\.\d+\.\d+\.\d+$/' , $persistedIp ) === 1 )
                         {
@@ -737,10 +744,10 @@ class AuthTestUsersCommand extends Kernel
             $emailB     = "__test_users_invite_$suffixB@example.com" ;
             $bodyB      =
             [
-                'givenName'      => 'Test' ,
-                'familyName'     => "Invite$suffixB" ,
-                'email'          => $emailB ,
-                'sendInvitation' => true ,
+                Schema::GIVEN_NAME                   => 'Test' ,
+                Schema::FAMILY_NAME                  => "Invite$suffixB" ,
+                Schema::EMAIL                        => $emailB ,
+                UsersController::SEND_INVITATION_KEY => true ,
             ] ;
 
             // Bump the timeout for this one POST : the controller's
@@ -770,7 +777,7 @@ class AuthTestUsersCommand extends Kernel
             // fallback. We also assert the body is exactly one JSON
             // object (no trailing characters) to catch any future
             // regression.
-            $tmpKeyB    = is_array( $createdB ) ? ( $createdB[ '_key' ] ?? null ) : null ;
+            $tmpKeyB    = is_array( $createdB ) ? ( $createdB[ Schema::_KEY ] ?? null ) : null ;
             $bodyClean  = is_string( $createBRaw ) && $createBRaw !== '' && json_decode( $createBRaw , true ) !== null && substr_count( trim( $createBRaw ) , '}{' ) === 0 ;
 
             [ $passed , $errors ] = $this->check( $io , $createBStatus >= 200 && $createBStatus < 300 && $tmpKeyB !== null , "POST /users sendInvitation=true (status=$createBStatus, _key=$tmpKeyB)" , $passed , $errors ) ;
@@ -783,12 +790,12 @@ class AuthTestUsersCommand extends Kernel
 
             if( $tmpKeyB )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$tmpKeyB" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$tmpKeyB" ] ;
 
                 // The POST response must already include the FULL-skin user
                 // (roles[] hydrated with permissions[]) so the UI doesn't
                 // need to refetch on /users/{id} after a successful POST.
-                $hydratedRoles = is_array( $createdB ) && isset( $createdB[ 'roles' ] ) && is_array( $createdB[ 'roles' ] ) ? $createdB[ 'roles' ] : [] ;
+                $hydratedRoles = is_array( $createdB ) && isset( $createdB[ Oihana::ROLES ] ) && is_array( $createdB[ Oihana::ROLES ] ) ? $createdB[ Oihana::ROLES ] : [] ;
                 [ $passed , $errors ] = $this->check( $io , count( $hydratedRoles ) >= 1 , 'POST response carries hydrated roles[] (FULL-skin refetch)' , $passed , $errors ) ;
 
                 // Invitation row should now exist for this user. We expect
@@ -804,14 +811,14 @@ class AuthTestUsersCommand extends Kernel
                 {
                     $invitationDoc = is_object( $invitation ) ? json_decode( json_encode( $invitation ) , true ) : ( is_array( $invitation ) ? $invitation : [] ) ;
 
-                    [ $passed , $errors ] = $this->check( $io , ( $invitationDoc[ 'actionStatus' ] ?? null ) === 'pending' , "  invitation.actionStatus === 'pending'" , $passed , $errors ) ;
-                    [ $passed , $errors ] = $this->check( $io , !empty( $invitationDoc[ 'token' ] )   , '  invitation.token populated' , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , ( $invitationDoc[ Schema::ACTION_STATUS ] ?? null ) === Invitation::ACTION_STATUS_PENDING , "  invitation.actionStatus === 'pending'" , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , !empty( $invitationDoc[ Oihana::TOKEN ] )   , '  invitation.token populated' , $passed , $errors ) ;
                     // Expiration date lives in `endTime` (Schema.org Action
                     // convention used by InviteAction → Invitation), not in
                     // a custom `expiresAt` field. Same convention as the
                     // session model uses `expiresAt` because Session does
                     // not extend Action — easy to mix up.
-                    [ $passed , $errors ] = $this->check( $io , !empty( $invitationDoc[ 'endTime' ] ) , '  invitation.endTime set (Action expiration)' , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , !empty( $invitationDoc[ Schema::END_TIME ] ) , '  invitation.endTime set (Action expiration)' , $passed , $errors ) ;
                 }
 
                 // Mirror : the user document carries invitationStatus='pending'
@@ -821,7 +828,7 @@ class AuthTestUsersCommand extends Kernel
                 // mail server refused it.
                 $expectedB = $this->expectedInvitationStatus( $io , $tmpKeyB ) ;
                 $userBFull = $this->apiGet( $client , "/users/$tmpKeyB" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $userBFull ) && ( $userBFull[ 'invitationStatus' ] ?? null ) === $expectedB , "  user.invitationStatus mirrored to '$expectedB' after auto-invite" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $userBFull ) && ( $userBFull[ Oihana::INVITATION_STATUS ] ?? null ) === $expectedB , "  user.invitationStatus mirrored to '$expectedB' after auto-invite" , $passed , $errors ) ;
 
                 // ========================================================
                 // Step 11 — DELETE cascade soft-cancels the invitation
@@ -836,14 +843,14 @@ class AuthTestUsersCommand extends Kernel
 
                 if( $deletedB )
                 {
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$tmpKeyB" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$tmpKeyB" ) ;
 
                     $invitationsAfter = $this->getDocuments( $invitationListQuery , [ '@collection' => $this->invitationsCollection , 'userKey' => $tmpKeyB ] , [] , true ) ;
                     $afterDoc         = ( $invitationsAfter[ 0 ] ?? null ) ;
                     $afterAssoc       = is_object( $afterDoc ) ? json_decode( json_encode( $afterDoc ) , true ) : ( is_array( $afterDoc ) ? $afterDoc : [] ) ;
 
                     [ $passed , $errors ] = $this->check( $io , count( $invitationsAfter ) === 1 , 'invitation row preserved after user delete (audit trail kept)' , $passed , $errors ) ;
-                    [ $passed , $errors ] = $this->check( $io , ( $afterAssoc[ 'actionStatus' ] ?? null ) === 'cancelled' , "  invitation.actionStatus flipped to 'cancelled' by DELETE cascade" , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , ( $afterAssoc[ Schema::ACTION_STATUS ] ?? null ) === Invitation::ACTION_STATUS_CANCELLED , "  invitation.actionStatus flipped to 'cancelled' by DELETE cascade" , $passed , $errors ) ;
                 }
             }
 
@@ -865,15 +872,15 @@ class AuthTestUsersCommand extends Kernel
             $emailC  = "__test_users_unicity_$suffixC@example.com" ;
             $bodyC   =
             [
-                'givenName'      => 'Test' ,
-                'familyName'     => "Unicity$suffixC" ,
-                'email'          => $emailC ,
-                'sendInvitation' => false ,
+                Schema::GIVEN_NAME                   => 'Test' ,
+                Schema::FAMILY_NAME                  => "Unicity$suffixC" ,
+                Schema::EMAIL                        => $emailC ,
+                UsersController::SEND_INVITATION_KEY => false ,
             ] ;
 
             // First POST : must succeed.
             [ $createdC , $createCStatus , $createCRaw ] = $this->apiPostVerbose( $client , '/users' , $bodyC ) ;
-            $tmpKeyC = is_array( $createdC ) ? ( $createdC[ '_key' ] ?? null ) : null ;
+            $tmpKeyC = is_array( $createdC ) ? ( $createdC[ Schema::_KEY ] ?? null ) : null ;
 
             if( $tmpKeyC === null && is_string( $createCRaw ) && preg_match( '/"_key"\s*:\s*"(\d+)"/' , $createCRaw , $match ) )
             {
@@ -884,7 +891,7 @@ class AuthTestUsersCommand extends Kernel
 
             if( $tmpKeyC )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$tmpKeyC" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$tmpKeyC" ] ;
 
                 // Second POST with the same email : must fail with 409.
                 $duplicateStatus = $this->apiPostStatus( $client , '/users' , $bodyC ) ;
@@ -914,14 +921,14 @@ class AuthTestUsersCommand extends Kernel
             $emailD  = "__test_users_cancel_$suffixD@example.com" ;
             $bodyD   =
             [
-                'givenName'      => 'Test' ,
-                'familyName'     => "Cancel$suffixD" ,
-                'email'          => $emailD ,
-                'sendInvitation' => true ,
+                Schema::GIVEN_NAME                   => 'Test' ,
+                Schema::FAMILY_NAME                  => "Cancel$suffixD" ,
+                Schema::EMAIL                        => $emailD ,
+                UsersController::SEND_INVITATION_KEY => true ,
             ] ;
 
             [ $createdD , $createDStatus , $createDRaw ] = $this->apiPostVerbose( $client , '/users' , $bodyD ) ;
-            $tmpKeyD = is_array( $createdD ) ? ( $createdD[ '_key' ] ?? null ) : null ;
+            $tmpKeyD = is_array( $createdD ) ? ( $createdD[ Schema::_KEY ] ?? null ) : null ;
 
             if( $tmpKeyD === null && is_string( $createDRaw ) && preg_match( '/"_key"\s*:\s*"(\d+)"/' , $createDRaw , $match ) )
             {
@@ -932,13 +939,13 @@ class AuthTestUsersCommand extends Kernel
 
             if( $tmpKeyD )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$tmpKeyD" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$tmpKeyD" ] ;
 
                 // Sanity : the auto-invite already mirrored 'pending' on the user
                 // — or 'none' when the mail server refused the email.
                 $expectedD = $this->expectedInvitationStatus( $io , $tmpKeyD ) ;
                 $userDPre  = $this->apiGet( $client , "/users/$tmpKeyD" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $userDPre ) && ( $userDPre[ 'invitationStatus' ] ?? null ) === $expectedD , "  user.invitationStatus='$expectedD' before cancel" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $userDPre ) && ( $userDPre[ Oihana::INVITATION_STATUS ] ?? null ) === $expectedD , "  user.invitationStatus='$expectedD' before cancel" , $passed , $errors ) ;
 
                 // DELETE /users/{id}/invite — soft-cancel only, user stays.
                 [ , $cancelStatus ] = $this->apiDeleteVerbose( $client , "/users/$tmpKeyD/invite" ) ;
@@ -946,7 +953,7 @@ class AuthTestUsersCommand extends Kernel
 
                 // The user-side mirror must now read 'cancelled'.
                 $userDPost = $this->apiGet( $client , "/users/$tmpKeyD" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $userDPost ) && ( $userDPost[ 'invitationStatus' ] ?? null ) === 'cancelled' , "  user.invitationStatus mirrored to 'cancelled' after DELETE invite" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $userDPost ) && ( $userDPost[ Oihana::INVITATION_STATUS ] ?? null ) === InvitationStatus::CANCELLED , "  user.invitationStatus mirrored to 'cancelled' after DELETE invite" , $passed , $errors ) ;
             }
 
             // ========================================================
@@ -976,7 +983,7 @@ class AuthTestUsersCommand extends Kernel
             [ $selfDeleteBody , $selfDeleteStatus ] = $this->apiDeleteVerbose( $client , "/users/$myKey" ) ;
 
             [ $passed , $errors ] = $this->check( $io , $selfDeleteStatus === HttpStatusCode::FORBIDDEN , "DELETE /users/$myKey on self → 403 (got $selfDeleteStatus)" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $selfDeleteBody ) && ( $selfDeleteBody[ 'reason' ] ?? null ) === 'cannot_delete_self' , "  body.reason === 'cannot_delete_self'" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $selfDeleteBody ) && ( $selfDeleteBody[ Output::REASON ] ?? null ) === ApiReason::CANNOT_DELETE_SELF , "  body.reason === 'cannot_delete_self'" , $passed , $errors ) ;
 
             // Sanity: caller still exists in /users after the rejected DELETE.
             [ , $myselfStillStatus ] = $this->apiGetVerbose( $client , "/users/$myKey" ) ;
@@ -1008,11 +1015,11 @@ class AuthTestUsersCommand extends Kernel
             // 16a — `maxLevel` is materialized on /me + /users/{id} +
             //        list responses (computed via Alter::MAP from
             //        roles[].level — see users.php DI).
-            $myMax = is_array( $me ) ? ( $me[ 'maxLevel' ] ?? null ) : null ;
+            $myMax = is_array( $me ) ? ( $me[ Oihana::MAX_LEVEL ] ?? null ) : null ;
             [ $passed , $errors ] = $this->check( $io , is_int( $myMax ) , "/me exposes maxLevel as int (got " . var_export( $myMax , true ) . ")" , $passed , $errors ) ;
 
             $myselfFull        = $this->apiGet( $client , "/users/$myKey" ) ;
-            $myMaxOnUserDetail = is_array( $myselfFull ) ? ( $myselfFull[ 'maxLevel' ] ?? null ) : null ;
+            $myMaxOnUserDetail = is_array( $myselfFull ) ? ( $myselfFull[ Oihana::MAX_LEVEL ] ?? null ) : null ;
             [ $passed , $errors ] = $this->check( $io , $myMaxOnUserDetail === $myMax , "/users/$myKey exposes the same maxLevel ($myMaxOnUserDetail vs $myMax)" , $passed , $errors ) ;
 
             $myInList    = null ;
@@ -1022,7 +1029,7 @@ class AuthTestUsersCommand extends Kernel
             {
                 foreach( $listForList as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $myKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $myKey )
                     {
                         $myInList = $row ;
                         break ;
@@ -1030,7 +1037,7 @@ class AuthTestUsersCommand extends Kernel
                 }
             }
 
-            $myMaxOnList = is_array( $myInList ) ? ( $myInList[ 'maxLevel' ] ?? null ) : null ;
+            $myMaxOnList = is_array( $myInList ) ? ( $myInList[ Oihana::MAX_LEVEL ] ?? null ) : null ;
             [ $passed , $errors ] = $this->check( $io , $myMaxOnList === $myMax , "/users (list) exposes maxLevel on each row ($myMaxOnList)" , $passed , $errors ) ;
 
             // 16b — Provision an ephemeral peer (same maxLevel as caller).
@@ -1041,18 +1048,18 @@ class AuthTestUsersCommand extends Kernel
             $callerHighestRoleLevel = -1 ;
             $callerHighestRoleName  = null ;
 
-            $callerRolesForLevel = is_array( $me[ 'roles' ] ?? null ) ? $me[ 'roles' ] : [] ;
+            $callerRolesForLevel = is_array( $me[ Oihana::ROLES ] ?? null ) ? $me[ Oihana::ROLES ] : [] ;
 
             foreach( $callerRolesForLevel as $r )
             {
-                $rk = $r[ '_key' ]  ?? null ;
-                $rl = (int) ( $r[ 'level' ] ?? 0 ) ;
+                $rk = $r[ Schema::_KEY ]  ?? null ;
+                $rl = (int) ( $r[ Oihana::LEVEL ] ?? 0 ) ;
 
                 if( $rk !== null && $rl > $callerHighestRoleLevel )
                 {
                     $callerHighestRoleKey   = $rk ;
                     $callerHighestRoleLevel = $rl ;
-                    $callerHighestRoleName  = is_array( $r ) && is_string( $r[ 'name' ] ?? null ) ? $r[ 'name' ] : null ;
+                    $callerHighestRoleName  = is_array( $r ) && is_string( $r[ Schema::NAME ] ?? null ) ? $r[ Schema::NAME ] : null ;
                 }
             }
 
@@ -1081,14 +1088,14 @@ class AuthTestUsersCommand extends Kernel
 
                 $peerBody =
                 [
-                    'givenName'      => 'Peer' ,
-                    'familyName'     => "Level$peerSuffix" ,
-                    'email'          => $peerEmail ,
-                    'sendInvitation' => false ,
+                    Schema::GIVEN_NAME                   => 'Peer' ,
+                    Schema::FAMILY_NAME                  => "Level$peerSuffix" ,
+                    Schema::EMAIL                        => $peerEmail ,
+                    UsersController::SEND_INVITATION_KEY => false ,
                 ] ;
 
                 [ $createdPeer , $peerStatus ] = $this->apiPostVerbose( $client , '/users' , $peerBody ) ;
-                $peerKey = is_array( $createdPeer ) ? ( $createdPeer[ '_key' ] ?? null ) : null ;
+                $peerKey = is_array( $createdPeer ) ? ( $createdPeer[ Schema::_KEY ] ?? null ) : null ;
 
                 [ $passed , $errors ] = $this->check( $io , $peerKey !== null , "POST /users (peer, status=$peerStatus, _key=$peerKey)" , $passed , $errors ) ;
 
@@ -1098,29 +1105,29 @@ class AuthTestUsersCommand extends Kernel
                     [ $passed , $errors ] = $this->check( $io , $attachStatus >= 200 && $attachStatus < 300 , "POST /users/$peerKey/roles/$callerHighestRoleKey → $attachStatus (peer is now level=$callerHighestRoleLevel)" , $passed , $errors ) ;
 
                     $peerFull    = $this->apiGet( $client , "/users/$peerKey" ) ;
-                    $peerMax     = is_array( $peerFull ) ? ( $peerFull[ 'maxLevel' ] ?? null ) : null ;
+                    $peerMax     = is_array( $peerFull ) ? ( $peerFull[ Oihana::MAX_LEVEL ] ?? null ) : null ;
                     [ $passed , $errors ] = $this->check( $io , $peerMax === $callerHighestRoleLevel , "/users/$peerKey exposes maxLevel=$peerMax (expected $callerHighestRoleLevel)" , $passed , $errors ) ;
 
                     // 16c — DELETE peer → 403 + reason + actor_level + target_level
                     [ $delBody , $delStatus ] = $this->apiDeleteVerbose( $client , "/users/$peerKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $delStatus === HttpStatusCode::FORBIDDEN                                                                       , "DELETE /users/$peerKey on peer → 403 (got $delStatus)"                  , $passed , $errors ) ;
-                    [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ 'reason' ]       ?? null ) === $expectedReason             , "  body.reason === '$expectedReason'"                                    , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ Output::REASON ]                ?? null ) === $expectedReason             , "  body.reason === '$expectedReason'"                                    , $passed , $errors ) ;
 
                     if( !$peerIsSuperadmin )
                     {
-                        [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ 'actor_level' ]  ?? null ) === $myMax                  , "  body.actor_level === $myMax"                                      , $passed , $errors ) ;
-                        [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ 'target_level' ] ?? null ) === $callerHighestRoleLevel , "  body.target_level === $callerHighestRoleLevel"                    , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ UsersController::ACTOR_LEVEL ]  ?? null ) === $myMax                  , "  body.actor_level === $myMax"                                      , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , is_array( $delBody ) && ( $delBody[ UsersController::TARGET_LEVEL ] ?? null ) === $callerHighestRoleLevel , "  body.target_level === $callerHighestRoleLevel"                    , $passed , $errors ) ;
                     }
 
                     // 16d — PATCH peer → same 403 + same reason
-                    [ $patchBody , $patchStatus ] = $this->apiPatchVerbose( $client , "/users/$peerKey" , [ 'givenName' => 'BlockedRename' ] ) ;
+                    [ $patchBody , $patchStatus ] = $this->apiPatchVerbose( $client , "/users/$peerKey" , [ Schema::GIVEN_NAME => 'BlockedRename' ] ) ;
                     [ $passed , $errors ] = $this->check( $io , $patchStatus === HttpStatusCode::FORBIDDEN                                                                            , "PATCH /users/$peerKey {givenName} on peer → 403 (got $patchStatus)" , $passed , $errors ) ;
-                    [ $passed , $errors ] = $this->check( $io , is_array( $patchBody ) && ( $patchBody[ 'reason' ] ?? null ) === $expectedReason , "  body.reason === '$expectedReason'"                                      , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , is_array( $patchBody ) && ( $patchBody[ Output::REASON ] ?? null ) === $expectedReason , "  body.reason === '$expectedReason'"                                      , $passed , $errors ) ;
 
                     // 16e — Sanity : peer is still active, untouched
                     $peerAfter = $this->apiGet( $client , "/users/$peerKey" ) ;
-                    [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ 'givenName' ] ?? null ) === 'Peer'   , '  peer still has the original givenName (PATCH was rejected)'        , $passed , $errors ) ;
-                    [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ 'status' ]    ?? null ) === 'active' , '  peer still status=active (DELETE was rejected, peer not removed)' , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ Schema::GIVEN_NAME ] ?? null ) === 'Peer'             , '  peer still has the original givenName (PATCH was rejected)'        , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ Oihana::STATUS ]     ?? null ) === UserStatus::ACTIVE , '  peer still status=active (DELETE was rejected, peer not removed)' , $passed , $errors ) ;
 
                     // 16f — Bypass capability
                     //
@@ -1216,7 +1223,7 @@ class AuthTestUsersCommand extends Kernel
                                 // caller's identifier. Without this check
                                 // the next assertion (DELETE → 200) would
                                 // fail with no clear root cause.
-                                $myIdentifier  = $me[ 'identifier' ] ?? null ;
+                                $myIdentifier  = $me[ Schema::IDENTIFIER ] ?? null ;
                                 $callerSubject = is_string( $myIdentifier ) && $myIdentifier !== ''
                                     ? ( str_starts_with( $myIdentifier , 'n_' ) || !ctype_digit( $myIdentifier )
                                         ? $myIdentifier
@@ -1267,7 +1274,7 @@ class AuthTestUsersCommand extends Kernel
                                 //      lingering grant on the caller.
                                 try
                                 {
-                                    $userHasPerms->delete([ Arango::KEY => '_key' , Arango::VALUE => $bypassEdgeKey ]) ;
+                                    $userHasPerms->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $bypassEdgeKey ]) ;
                                     $io->writeln( "    <info>✓</info> direct delete of user_has_permissions edge $bypassEdgeKey (signals purge the rbac policy)" ) ;
                                 }
                                 catch( Throwable $e )
@@ -1279,7 +1286,7 @@ class AuthTestUsersCommand extends Kernel
                                 // ---- Verify base is clean : no rbac row
                                 //      keyed on caller's identifier with
                                 //      action `PARAM:bypass.level.hierarchy`.
-                                $myIdentifier = $me[ 'identifier' ] ?? null ;
+                                $myIdentifier = $me[ Schema::IDENTIFIER ] ?? null ;
 
                                 if( is_string( $myIdentifier ) && $myIdentifier !== '' )
                                 {
@@ -1346,25 +1353,25 @@ class AuthTestUsersCommand extends Kernel
                 $client ,
                 '/users' ,
                 [
-                    'givenName'      => 'Accept' ,
-                    'familyName'     => "Password$accSuffix" ,
-                    'email'          => $accEmail ,
-                    'sendInvitation' => true ,
+                    Schema::GIVEN_NAME                   => 'Accept' ,
+                    Schema::FAMILY_NAME                  => "Password$accSuffix" ,
+                    Schema::EMAIL                        => $accEmail ,
+                    UsersController::SEND_INVITATION_KEY => true ,
                 ]
             ) ;
 
-            $accKey = is_array( $accUser ) ? ( $accUser[ '_key' ] ?? null ) : null ;
+            $accKey = is_array( $accUser ) ? ( $accUser[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $accCreateStatus >= 200 && $accCreateStatus < 300 && $accKey !== null , "POST /users (sendInvitation=true, status=$accCreateStatus, _key=$accKey)" , $passed , $errors ) ;
 
             if( $accKey !== null )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$accKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$accKey" ] ;
 
                 // 17.2 — Resolve the Zitadel identifier — accept-password
                 //         takes the Zitadel `userId`, not the Arango _key.
                 $accFull       = $this->apiGet( $client , "/users/$accKey" ) ;
-                $accIdentifier = is_array( $accFull ) ? ( $accFull[ 'identifier' ] ?? null ) : null ;
+                $accIdentifier = is_array( $accFull ) ? ( $accFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                 [ $passed , $errors ] = $this->check( $io , !empty( $accIdentifier ) , "  resolved Zitadel identifier for the new user ($accIdentifier)" , $passed , $errors ) ;
 
@@ -1402,9 +1409,9 @@ class AuthTestUsersCommand extends Kernel
                             $client ,
                             '/invitations/accept-password' ,
                             [
-                                'userId'           => $accIdentifier ,
-                                'verificationCode' => $verificationCode ,
-                                'password'         => $accPassword ,
+                                Oihana::USER_ID                       => $accIdentifier ,
+                                SensitiveBodyField::VERIFICATION_CODE => $verificationCode ,
+                                SensitiveBodyField::PASSWORD          => $accPassword ,
                             ]
                         ) ;
 
@@ -1419,9 +1426,9 @@ class AuthTestUsersCommand extends Kernel
                             $client ,
                             '/invitations/accept-password' ,
                             [
-                                'userId'           => $accIdentifier ,
-                                'verificationCode' => $verificationCode ,
-                                'password'         => $accPassword ,
+                                Oihana::USER_ID                       => $accIdentifier ,
+                                SensitiveBodyField::VERIFICATION_CODE => $verificationCode ,
+                                SensitiveBodyField::PASSWORD          => $accPassword ,
                             ]
                         ) ;
 
@@ -1434,9 +1441,9 @@ class AuthTestUsersCommand extends Kernel
                         $client ,
                         '/invitations/accept-password' ,
                         [
-                            'userId'           => $accIdentifier ,
-                            'verificationCode' => 'FAKE_INVALID_CODE_NOT_ACCEPTED' ,
-                            'password'         => 'Aa1!aaaa' ,
+                            Oihana::USER_ID                       => $accIdentifier ,
+                            SensitiveBodyField::VERIFICATION_CODE => 'FAKE_INVALID_CODE_NOT_ACCEPTED' ,
+                            SensitiveBodyField::PASSWORD          => 'Aa1!aaaa' ,
                         ]
                     ) ;
 
@@ -1452,8 +1459,8 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     '/invitations/accept-password' ,
                     [
-                        'userId'   => $accIdentifier ?? 'dummy' ,
-                        'password' => 'Aa1!aaaa' ,
+                        Oihana::USER_ID              => $accIdentifier ?? 'dummy' ,
+                        SensitiveBodyField::PASSWORD => 'Aa1!aaaa' ,
                     ]
                 ) ;
 
@@ -1485,23 +1492,23 @@ class AuthTestUsersCommand extends Kernel
                 $client ,
                 '/users' ,
                 [
-                    'givenName'      => 'OldGiven' ,
-                    'familyName'     => "OldFamily$u2Suffix" ,
-                    'email'          => $u2Email ,
-                    'sendInvitation' => true ,
+                    Schema::GIVEN_NAME                   => 'OldGiven' ,
+                    Schema::FAMILY_NAME                  => "OldFamily$u2Suffix" ,
+                    Schema::EMAIL                        => $u2Email ,
+                    UsersController::SEND_INVITATION_KEY => true ,
                 ]
             ) ;
 
-            $u2Key = is_array( $u2User ) ? ( $u2User[ '_key' ] ?? null ) : null ;
+            $u2Key = is_array( $u2User ) ? ( $u2User[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $u2CreateStatus >= 200 && $u2CreateStatus < 300 && $u2Key !== null , "POST /users (status=$u2CreateStatus, _key=$u2Key)" , $passed , $errors ) ;
 
             if( $u2Key !== null )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$u2Key" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$u2Key" ] ;
 
                 $u2Full       = $this->apiGet( $client , "/users/$u2Key" ) ;
-                $u2Identifier = is_array( $u2Full ) ? ( $u2Full[ 'identifier' ] ?? null ) : null ;
+                $u2Identifier = is_array( $u2Full ) ? ( $u2Full[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                 [ $passed , $errors ] = $this->check( $io , !empty( $u2Identifier ) , "  resolved Zitadel identifier ($u2Identifier)" , $passed , $errors ) ;
 
@@ -1512,15 +1519,15 @@ class AuthTestUsersCommand extends Kernel
                 (
                     $client ,
                     "/users/$u2Key" ,
-                    [ 'email' => $newEmail ]
+                    [ Schema::EMAIL => $newEmail ]
                 ) ;
 
-                [ $passed , $errors ] = $this->check( $io , $emailStatus === HttpStatusCode::BAD_REQUEST || $emailStatus === 422 , "  PATCH {email} → 400/422 (got $emailStatus)" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $emailBody ) && isset( $emailBody[ 'errors' ][ 'email' ] ) , "    body.errors.email present (Rules::PROHIBITED)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , $emailStatus === HttpStatusCode::BAD_REQUEST || $emailStatus === 422             , "  PATCH {email} → 400/422 (got $emailStatus)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $emailBody ) && isset( $emailBody[ Output::ERRORS ][ Schema::EMAIL ] ) , "    body.errors.email present (Rules::PROHIBITED)" , $passed , $errors ) ;
 
                 // Sanity : email unchanged in Arango.
                 $u2AfterEmail = $this->apiGet( $client , "/users/$u2Key" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterEmail ) && ( $u2AfterEmail[ 'email' ] ?? null ) === $u2Email , "    email unchanged in Arango ($u2Email)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterEmail ) && ( $u2AfterEmail[ Schema::EMAIL ] ?? null ) === $u2Email , "    email unchanged in Arango ($u2Email)" , $passed , $errors ) ;
 
                 // 18.3 — PATCH givenName + familyName syncs Zitadel +
                 //         updates Arango.
@@ -1532,16 +1539,16 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     "/users/$u2Key" ,
                     [
-                        'givenName'  => $newGiven ,
-                        'familyName' => $newFamily ,
+                        Schema::GIVEN_NAME  => $newGiven ,
+                        Schema::FAMILY_NAME => $newFamily ,
                     ]
                 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $namesStatus >= 200 && $namesStatus < 300 , "  PATCH {givenName, familyName} → $namesStatus" , $passed , $errors ) ;
 
                 $u2AfterNames = $this->apiGet( $client , "/users/$u2Key" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterNames ) && ( $u2AfterNames[ 'givenName' ]  ?? null ) === $newGiven  , "    Arango givenName updated ($newGiven)"  , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterNames ) && ( $u2AfterNames[ 'familyName' ] ?? null ) === $newFamily , "    Arango familyName updated ($newFamily)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterNames ) && ( $u2AfterNames[ Schema::GIVEN_NAME ]  ?? null ) === $newGiven  , "    Arango givenName updated ($newGiven)"  , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterNames ) && ( $u2AfterNames[ Schema::FAMILY_NAME ] ?? null ) === $newFamily , "    Arango familyName updated ($newFamily)" , $passed , $errors ) ;
 
                 // 18.4 — Zitadel side reflects the new names. The v1
                 //         search endpoint is cached/eventually
@@ -1589,8 +1596,8 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     "/users/$u2Key" ,
                     [
-                        'givenName'  => $newGiven ,
-                        'familyName' => $newFamily ,
+                        Schema::GIVEN_NAME  => $newGiven ,
+                        Schema::FAMILY_NAME => $newFamily ,
                     ]
                 ) ;
 
@@ -1604,15 +1611,15 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     "/users/$u2Key" ,
                     [
-                        'givenName' => $mixedNewGiven ,
-                        'email'     => "__test_u2_mixed_$u2Suffix@example.com" ,
+                        Schema::GIVEN_NAME => $mixedNewGiven ,
+                        Schema::EMAIL      => "__test_u2_mixed_$u2Suffix@example.com" ,
                     ]
                 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $mixedStatus === HttpStatusCode::BAD_REQUEST || $mixedStatus === 422 , "  PATCH {givenName, email} → 400/422 (atomic rejection, got $mixedStatus)" , $passed , $errors ) ;
 
                 $u2AfterMixed = $this->apiGet( $client , "/users/$u2Key" ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterMixed ) && ( $u2AfterMixed[ 'givenName' ] ?? null ) === $newGiven , "    givenName NOT applied ($newGiven preserved, no partial write)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $u2AfterMixed ) && ( $u2AfterMixed[ Schema::GIVEN_NAME ] ?? null ) === $newGiven , "    givenName NOT applied ($newGiven preserved, no partial write)" , $passed , $errors ) ;
             }
 
             // ========================================================
@@ -1635,10 +1642,10 @@ class AuthTestUsersCommand extends Kernel
             // after the run — repeated runs would otherwise overwrite
             // the superadmin's name on every invocation.
             $meBefore             = $this->apiGet( $client , '/me' ) ;
-            $meKey                = is_array( $meBefore ) ? ( $meBefore[ '_key' ]      ?? null ) : null ;
-            $meOriginalGiven      = is_array( $meBefore ) ? ( $meBefore[ 'givenName' ] ?? null ) : null ;
-            $meOriginalFamily     = is_array( $meBefore ) ? ( $meBefore[ 'familyName' ] ?? null ) : null ;
-            $meOriginalIdentifier = is_array( $meBefore ) ? ( $meBefore[ 'identifier' ] ?? null ) : null ;
+            $meKey                = is_array( $meBefore ) ? ( $meBefore[ Schema::_KEY ]      ?? null ) : null ;
+            $meOriginalGiven      = is_array( $meBefore ) ? ( $meBefore[ Schema::GIVEN_NAME ] ?? null ) : null ;
+            $meOriginalFamily     = is_array( $meBefore ) ? ( $meBefore[ Schema::FAMILY_NAME ] ?? null ) : null ;
+            $meOriginalIdentifier = is_array( $meBefore ) ? ( $meBefore[ Schema::IDENTIFIER ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $meKey !== null && $meOriginalGiven !== null , "GET /me snapshot ($meOriginalGiven $meOriginalFamily, _key=$meKey)" , $passed , $errors ) ;
 
@@ -1654,16 +1661,16 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     '/me' ,
                     [
-                        'givenName'  => $meNewGiven ,
-                        'familyName' => $meNewFamily ,
+                        Schema::GIVEN_NAME  => $meNewGiven ,
+                        Schema::FAMILY_NAME => $meNewFamily ,
                     ]
                 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $meStatus >= 200 && $meStatus < 300 , "  PATCH /me {givenName, familyName} → $meStatus" , $passed , $errors ) ;
 
                 $meAfterNames = $this->apiGet( $client , '/me' ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterNames ) && ( $meAfterNames[ 'givenName' ]  ?? null ) === $meNewGiven  , "    /me givenName updated ($meNewGiven)"  , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterNames ) && ( $meAfterNames[ 'familyName' ] ?? null ) === $meNewFamily , "    /me familyName updated ($meNewFamily)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterNames ) && ( $meAfterNames[ Schema::GIVEN_NAME ]  ?? null ) === $meNewGiven  , "    /me givenName updated ($meNewGiven)"  , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterNames ) && ( $meAfterNames[ Schema::FAMILY_NAME ] ?? null ) === $meNewFamily , "    /me familyName updated ($meNewFamily)" , $passed , $errors ) ;
 
                 // Zitadel side reflects the change.
                 if( !empty( $meOriginalIdentifier ) )
@@ -1701,11 +1708,11 @@ class AuthTestUsersCommand extends Kernel
                 (
                     $client ,
                     '/me' ,
-                    [ 'email' => "__test_me_$meSuffix@example.com" ]
+                    [ Schema::EMAIL => "__test_me_$meSuffix@example.com" ]
                 ) ;
 
-                [ $passed , $errors ] = $this->check( $io , $meEmailStatus === HttpStatusCode::BAD_REQUEST || $meEmailStatus === 422 , "  PATCH /me {email} → 400/422 (got $meEmailStatus)" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $meEmailBody ) && isset( $meEmailBody[ 'errors' ][ 'email' ] ) , "    body.errors.email present (Rules::PROHIBITED, delegated)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , $meEmailStatus === HttpStatusCode::BAD_REQUEST || $meEmailStatus === 422             , "  PATCH /me {email} → 400/422 (got $meEmailStatus)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meEmailBody ) && isset( $meEmailBody[ Output::ERRORS ][ Schema::EMAIL ] ) , "    body.errors.email present (Rules::PROHIBITED, delegated)" , $passed , $errors ) ;
 
                 // 19.3 — PATCH /me { status: "disabled" } → 422 +
                 //        body.errors.status. Critical : the caller is
@@ -1716,11 +1723,11 @@ class AuthTestUsersCommand extends Kernel
                 (
                     $client ,
                     '/me' ,
-                    [ 'status' => 'disabled' ]
+                    [ Oihana::STATUS => UserStatus::DISABLED ]
                 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $meStatusStatus === HttpStatusCode::BAD_REQUEST || $meStatusStatus === 422 , "  PATCH /me {status} → 400/422 (got $meStatusStatus)" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $meStatusBody ) && isset( $meStatusBody[ 'errors' ][ 'status' ] ) , "    body.errors.status present (anti self-disable)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meStatusBody ) && isset( $meStatusBody[ Output::ERRORS ][ Oihana::STATUS ] ) , "    body.errors.status present (anti self-disable)" , $passed , $errors ) ;
 
                 // 19.4 — Mixed body : givenName + status → 422 atomic,
                 //        givenName NOT applied (refusal happens before
@@ -1731,21 +1738,21 @@ class AuthTestUsersCommand extends Kernel
                     $client ,
                     '/me' ,
                     [
-                        'givenName' => $mixedMeGiven ,
-                        'status'    => 'disabled' ,
+                        Schema::GIVEN_NAME => $mixedMeGiven ,
+                        Oihana::STATUS     => UserStatus::DISABLED ,
                     ]
                 ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $meMixedStatus === HttpStatusCode::BAD_REQUEST || $meMixedStatus === 422 , "  PATCH /me {givenName, status} → 400/422 (atomic, got $meMixedStatus)" , $passed , $errors ) ;
 
                 $meAfterMixed = $this->apiGet( $client , '/me' ) ;
-                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterMixed ) && ( $meAfterMixed[ 'givenName' ] ?? null ) === $meNewGiven , "    givenName NOT applied ($meNewGiven preserved, no partial write)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterMixed ) && ( $meAfterMixed[ Schema::GIVEN_NAME ] ?? null ) === $meNewGiven , "    givenName NOT applied ($meNewGiven preserved, no partial write)" , $passed , $errors ) ;
 
                 // 19.5 — Sanity : the caller's status is still 'active'
                 //         after all the rejected attempts above. If the
                 //         /me guard ever regresses the test runner
                 //         itself would be locked out on the next call.
-                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterMixed ) && ( $meAfterMixed[ 'status' ] ?? null ) === 'active' , "    caller status still 'active' (no self-disable leaked through)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $meAfterMixed ) && ( $meAfterMixed[ Oihana::STATUS ] ?? null ) === UserStatus::ACTIVE , "    caller status still 'active' (no self-disable leaked through)" , $passed , $errors ) ;
 
                 // 19.6 — Restore the original names so repeated runs
                 //         observe a clean snapshot. Best-effort : a
@@ -1757,8 +1764,8 @@ class AuthTestUsersCommand extends Kernel
                         $client ,
                         '/me' ,
                         [
-                            'givenName'  => $meOriginalGiven ,
-                            'familyName' => $meOriginalFamily ,
+                            Schema::GIVEN_NAME  => $meOriginalGiven ,
+                            Schema::FAMILY_NAME => $meOriginalFamily ,
                         ]
                     ) ;
 
@@ -1799,23 +1806,23 @@ class AuthTestUsersCommand extends Kernel
             $emailZ  = "__test_users_relink_$suffixZ@example.com" ;
             $bodyZ   =
             [
-                'givenName'      => 'Test' ,
-                'familyName'     => "Relink$suffixZ" ,
-                'email'          => $emailZ ,
-                'sendInvitation' => false ,
+                Schema::GIVEN_NAME                   => 'Test' ,
+                Schema::FAMILY_NAME                  => "Relink$suffixZ" ,
+                Schema::EMAIL                        => $emailZ ,
+                UsersController::SEND_INVITATION_KEY => false ,
             ] ;
 
             [ $createdZ , $createZStatus ] = $this->apiPostVerbose( $client , '/users' , $bodyZ ) ;
-            $keyZ1 = is_array( $createdZ ) ? ( $createdZ[ '_key' ] ?? null ) : null ;
+            $keyZ1 = is_array( $createdZ ) ? ( $createdZ[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $createZStatus >= 200 && $createZStatus < 300 && $keyZ1 !== null , "first POST /users (status=$createZStatus, _key=$keyZ1)" , $passed , $errors ) ;
 
             if( $keyZ1 )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$keyZ1" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$keyZ1" ] ;
 
                 $fullZ1 = $this->apiGet( $client , "/users/$keyZ1" ) ;
-                $idZ1   = is_array( $fullZ1 ) ? ( $fullZ1[ 'identifier' ] ?? null ) : null ;
+                $idZ1   = is_array( $fullZ1 ) ? ( $fullZ1[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                 if( empty( $idZ1 ) )
                 {
@@ -1834,11 +1841,11 @@ class AuthTestUsersCommand extends Kernel
                     {
                         $this->container->get( $this->usersModel )->delete
                         ([
-                            Arango::KEY   => '_key' ,
+                            Arango::KEY   => Schema::_KEY ,
                             Arango::VALUE => $keyZ1 ,
                         ]) ;
 
-                        $cleanup     = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$keyZ1" ) ;
+                        $cleanup     = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$keyZ1" ) ;
                         $relinkReady = true ;
                     }
                     catch( Throwable $e )
@@ -1858,16 +1865,16 @@ class AuthTestUsersCommand extends Kernel
                         // re-link to the SAME Zitadel id (->id), not mint a new
                         // account. Before the fix, idZ2 would be empty here.
                         [ $createdZ2 , $createZ2Status ] = $this->apiPostVerbose( $client , '/users' , $bodyZ ) ;
-                        $keyZ2 = is_array( $createdZ2 ) ? ( $createdZ2[ '_key' ] ?? null ) : null ;
+                        $keyZ2 = is_array( $createdZ2 ) ? ( $createdZ2[ Schema::_KEY ] ?? null ) : null ;
 
                         [ $passed , $errors ] = $this->check( $io , $createZ2Status >= 200 && $createZ2Status < 300 && $keyZ2 !== null , "second POST /users same email (status=$createZ2Status, _key=$keyZ2)" , $passed , $errors ) ;
 
                         if( $keyZ2 )
                         {
-                            $cleanup[] = [ 'DELETE' , "/users/$keyZ2" ] ;
+                            $cleanup[] = [ HttpMethod::DELETE , "/users/$keyZ2" ] ;
 
                             $fullZ2 = $this->apiGet( $client , "/users/$keyZ2" ) ;
-                            $idZ2   = is_array( $fullZ2 ) ? ( $fullZ2[ 'identifier' ] ?? null ) : null ;
+                            $idZ2   = is_array( $fullZ2 ) ? ( $fullZ2[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                             [ $passed , $errors ] = $this->check( $io , !empty( $idZ2 ) && $idZ2 === $idZ1 , "re-link: identifier reused from the existing Zitadel account (idZ1=$idZ1, idZ2=$idZ2)" , $passed , $errors ) ;
                             [ $passed , $errors ] = $this->check( $io , $keyZ2 !== $keyZ1 , '  fresh Arango doc created (new _key, no 409)' , $passed , $errors ) ;
@@ -1878,7 +1885,7 @@ class AuthTestUsersCommand extends Kernel
 
                             if( $delZStatus >= 200 && $delZStatus < 300 )
                             {
-                                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$keyZ2" ) ;
+                                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$keyZ2" ) ;
                             }
                         }
                     }
@@ -1923,7 +1930,7 @@ class AuthTestUsersCommand extends Kernel
             {
                 try
                 {
-                    $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $sessionKey ]) ;
+                    $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $sessionKey ]) ;
                     $io->writeln( "  <info>✓</info> dropped fake session row $sessionKey" ) ;
                 }
                 catch( Throwable $e )
@@ -1963,7 +1970,7 @@ class AuthTestUsersCommand extends Kernel
                         }
                     }
 
-                    $this->container->get( $this->usersModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $peerKey ]) ;
+                    $this->container->get( $this->usersModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $peerKey ]) ;
                     $io->writeln( "  <info>✓</info> dropped level-guard peer row $peerKey (DB-level, HTTP DELETE was blocked by the guard as expected)" ) ;
                 }
                 catch( Throwable $e )
@@ -2053,18 +2060,18 @@ class AuthTestUsersCommand extends Kernel
 
             $doc =
             [
-                'name'       => '__test_session' ,
-                'userId'     => $userKey ,
-                'identifier' => $userIdentifier ,
-                'clientId'   => 'test-client' ,
-                'ip'         => '203.0.113.42' ,
-                'userAgent'  => 'AuthTestUsersCommand/1.0' ,
-                'tokenHash'  => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
-                'active'     => true ,
-                'metadata'   => (object) [] ,
-                'created'    => $now ,
-                'modified'   => $now ,
-                'expiresAt'  => $until ,
+                Schema::NAME        => '__test_session' ,
+                Session::USER_ID    => $userKey ,
+                Schema::IDENTIFIER  => $userIdentifier ,
+                Session::CLIENT_ID  => 'test-client' ,
+                Session::IP         => '203.0.113.42' ,
+                Session::USER_AGENT => 'AuthTestUsersCommand/1.0' ,
+                Session::TOKEN_HASH => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
+                Schema::ACTIVE      => true ,
+                Session::METADATA   => (object) [] ,
+                Schema::CREATED     => $now ,
+                Schema::MODIFIED    => $now ,
+                Session::EXPIRES_AT => $until ,
             ] ;
 
             $inserted = $sessionsModel->insert([ Arango::DOC => $doc ]) ;

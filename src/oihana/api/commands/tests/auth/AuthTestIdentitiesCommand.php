@@ -17,6 +17,8 @@ use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\api\commands\tests\traits\ApiTestRateLimitTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\enums\http\HttpMethod;
 use oihana\memcached\traits\MemcachedInitTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -27,6 +29,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Integration test for the business-identity link surface
@@ -196,10 +200,10 @@ class AuthTestIdentitiesCommand extends Kernel
             $userEmail = "__test_identities_$suffix@example.com" ;
             [ $createdUser , $userStatus , $userRaw ] = $this->apiPostVerbose( $client , '/users' ,
             [
-                'givenName' => 'Test' , 'familyName' => "Identities$suffix" ,
-                'email' => $userEmail , 'sendInvitation' => false ,
+                Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "Identities$suffix" ,
+                Schema::EMAIL      => $userEmail , UsersController::SEND_INVITATION_KEY => false ,
             ]) ;
-            $userKey = is_array( $createdUser ) ? ( $createdUser[ '_key' ] ?? null ) : null ;
+            $userKey = is_array( $createdUser ) ? ( $createdUser[ Schema::_KEY ] ?? null ) : null ;
 
             if( !$userKey )
             {
@@ -216,7 +220,7 @@ class AuthTestIdentitiesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $cleanup[] = [ 'DELETE' , "/users/$userKey" ] ;
+            $cleanup[] = [ HttpMethod::DELETE , "/users/$userKey" ] ;
 
             // ----- Step 2 — Insert a fake seller person (no worksFor)
             $io->section( 'Step 2 — Insert a fake seller person' ) ;
@@ -229,10 +233,10 @@ class AuthTestIdentitiesCommand extends Kernel
                     ([
                         Arango::DOC =>
                         [
-                            'id'             => $sellerId ,
-                            'givenName'      => 'Test' ,
-                            'familyName'     => "Seller$suffix" ,
-                            'additionalType' => $sellerType ,
+                            Schema::ID              => $sellerId ,
+                            Schema::GIVEN_NAME      => 'Test' ,
+                            Schema::FAMILY_NAME     => "Seller$suffix" ,
+                            Schema::ADDITIONAL_TYPE => $sellerType ,
                         ] ,
                     ]) ;
 
@@ -271,15 +275,15 @@ class AuthTestIdentitiesCommand extends Kernel
                 $identities = is_array( $identities ) ? $identities : [] ;
 
                 $first   = $identities[ 0 ] ?? null ;
-                $subject = is_array( $first ) ? ( $first[ 'subject' ] ?? null ) : null ;
+                $subject = is_array( $first ) ? ( $first[ Oihana::SUBJECT ] ?? null ) : null ;
                 $subject = is_array( $subject ) ? $subject : [] ;
 
                 [ $passed , $errors ] = $this->check( $io , count( $identities ) >= 1 , 'one identity attached' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'id' ]             ?? null ) === $sellerId   , "subject.id == $sellerId" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'additionalType' ] ?? null ) === $sellerType , 'subject.additionalType matches' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ID ]              ?? null ) === $sellerId   , "subject.id == $sellerId" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ADDITIONAL_TYPE ] ?? null ) === $sellerType , 'subject.additionalType matches' , $passed , $errors ) ;
                 // The seller pivot reads subject._key — assert the projection exposes it.
-                [ $passed , $errors ] = $this->check( $io , !empty( $subject[ '_key' ] ?? null ) , 'subject._key present (seller pivot key)' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , empty( $subject[ 'worksFor' ] ?? null ) , 'subject.worksFor is empty for a seller (no inbound edge)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $subject[ Schema::_KEY ] ?? null ) , 'subject._key present (seller pivot key)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , empty( $subject[ Schema::WORKS_FOR ] ?? null ) , 'subject.worksFor is empty for a seller (no inbound edge)' , $passed , $errors ) ;
 
                 // ----- Step 6 — Read the caller's own identities (shape only)
                 // The caller (the token owner) usually has no business identity,
@@ -314,7 +318,7 @@ class AuthTestIdentitiesCommand extends Kernel
             // ----- Step 8 — Fake org + fake contact + customer_has_employee edge
             $io->section( 'Step 8 — Insert a fake customer org + contact + customer_has_employee edge' ) ;
 
-            $orgKey     = $this->insertTestDocument( $this->organizationsCollection , [ 'id' => $orgId , 'name' => "Test Org $suffix" , 'additionalType' => $orgType ] ) ;
+            $orgKey     = $this->insertTestDocument( $this->organizationsCollection , [ Schema::ID => $orgId , Schema::NAME => "Test Org $suffix" , Schema::ADDITIONAL_TYPE => $orgType ] ) ;
             $contactKey = null ;
 
             if( $this->peopleModel !== null )
@@ -323,7 +327,7 @@ class AuthTestIdentitiesCommand extends Kernel
                 {
                     $inserted = $this->container->get( $this->peopleModel )->insert
                     ([
-                        Arango::DOC => [ 'id' => $contactId , 'givenName' => 'Test' , 'familyName' => "Contact$suffix" , 'additionalType' => $contactType ] ,
+                        Arango::DOC => [ Schema::ID => $contactId , Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "Contact$suffix" , Schema::ADDITIONAL_TYPE => $contactType ] ,
                     ]) ;
                     $contactKey = is_object( $inserted ) ? ( $inserted->_key ?? null ) : null ;
                 }
@@ -358,20 +362,20 @@ class AuthTestIdentitiesCommand extends Kernel
 
                 foreach( $ids2 as $entry )
                 {
-                    $subj = is_array( $entry ) ? ( $entry[ 'subject' ] ?? null ) : null ;
+                    $subj = is_array( $entry ) ? ( $entry[ Oihana::SUBJECT ] ?? null ) : null ;
 
-                    if( is_array( $subj ) && ( $subj[ 'id' ] ?? null ) === $contactId )
+                    if( is_array( $subj ) && ( $subj[ Schema::ID ] ?? null ) === $contactId )
                     {
                         $found    = true ;
-                        $worksFor = is_array( $subj[ 'worksFor' ] ?? null ) ? $subj[ 'worksFor' ] : [] ;
+                        $worksFor = is_array( $subj[ Schema::WORKS_FOR ] ?? null ) ? $subj[ Schema::WORKS_FOR ] : [] ;
                         break ;
                     }
                 }
 
                 [ $passed , $errors ] = $this->check( $io , $found , "contact identity present (subject.id == $contactId)" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $worksFor[ 'id' ] ?? null ) === $orgId , "subject.worksFor resolved INBOUND (worksFor.id == $orgId)" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $worksFor[ Schema::ID ] ?? null ) === $orgId , "subject.worksFor resolved INBOUND (worksFor.id == $orgId)" , $passed , $errors ) ;
                 // The customer pivot reads worksFor._key — assert the projection exposes it.
-                [ $passed , $errors ] = $this->check( $io , !empty( $worksFor[ '_key' ] ?? null ) , 'subject.worksFor._key present (customer pivot key)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $worksFor[ Schema::_KEY ] ?? null ) , 'subject.worksFor._key present (customer pivot key)' , $passed , $errors ) ;
 
                 // ----- Step 11 — Detach the customer-contact identity
                 $io->section( 'Step 11 — Detach the customer-contact identity' ) ;

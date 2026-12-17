@@ -14,6 +14,8 @@ use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\api\enums\SensitiveBodyField;
 use oihana\commands\Kernel;
 use oihana\enums\http\HttpStatusCode;
 use oihana\zitadel\enums\ZitadelErrorId;
@@ -126,6 +128,16 @@ class AuthTestUserPasswordChangeCommand extends Kernel
      */
     private const string NEW_PASSWORD = 'Renewed-P@ssw0rd-2026!' ;
 
+    /**
+     * The keys of the state the steps share : the test user, its Zitadel identifier and email, the password it
+     * holds now, and the suffix that makes its names unique.
+     */
+    private const string STATE_CURRENT_PASSWORD = 'currentPassword' ;
+    private const string STATE_SUFFIX           = 'suffix'          ;
+    private const string STATE_USER_EMAIL       = 'userEmail'       ;
+    private const string STATE_USER_IDENTIFIER  = 'userIdentifier'  ;
+    private const string STATE_USER_KEY         = 'userKey'         ;
+
     protected function configure() :void
     {
         $this->configureApiClientOptions() ;
@@ -178,18 +190,18 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'userKey'        => null ,
-            'userIdentifier' => null ,
-            'userEmail'      => null ,
-            'currentPassword'=> self::INITIAL_PASSWORD ,
-            'suffix'         => bin2hex( random_bytes( 4 ) ) ,
+            self::STATE_USER_KEY         => null ,
+            self::STATE_USER_IDENTIFIER  => null ,
+            self::STATE_USER_EMAIL       => null ,
+            self::STATE_CURRENT_PASSWORD => self::INITIAL_PASSWORD ,
+            self::STATE_SUFFIX           => bin2hex( random_bytes( 4 ) ) ,
         ] ;
 
         try
         {
             [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-            if( !$state[ 'userKey' ] || !$state[ 'userIdentifier' ] )
+            if( !$state[ self::STATE_USER_KEY ] || !$state[ self::STATE_USER_IDENTIFIER ] )
             {
                 $io->error( 'Setup failed — cannot proceed with the password-change verification.' ) ;
                 $errors++ ;
@@ -295,7 +307,7 @@ class AuthTestUserPasswordChangeCommand extends Kernel
     {
         $io->section( 'Setup — Provision ephemeral user + initial password' ) ;
 
-        $suffix = $state[ 'suffix' ] ;
+        $suffix = $state[ self::STATE_SUFFIX ] ;
         $email  = "__test_pwdchg_$suffix@example.com" ;
 
         [ $body , $status ] = $this->apiPostVerbose
@@ -303,10 +315,10 @@ class AuthTestUserPasswordChangeCommand extends Kernel
             $client ,
             '/users' ,
             [
-                Schema::GIVEN_NAME  => 'TestPwdChg' ,
-                Schema::FAMILY_NAME => "User_$suffix" ,
-                Schema::EMAIL       => $email ,
-                'sendInvitation'    => true ,
+                Schema::GIVEN_NAME                   => 'TestPwdChg' ,
+                Schema::FAMILY_NAME                  => "User_$suffix" ,
+                Schema::EMAIL                        => $email ,
+                UsersController::SEND_INVITATION_KEY => true ,
             ]
         ) ;
 
@@ -324,9 +336,9 @@ class AuthTestUserPasswordChangeCommand extends Kernel
 
         [ $passed , $errors ] = $this->check( $io , !empty( $userIdentifier ) , "  resolved Zitadel identifier ($userIdentifier)" , $passed , $errors ) ;
 
-        $state[ 'userKey'        ] = $userKey ;
-        $state[ 'userIdentifier' ] = is_string( $userIdentifier ) ? $userIdentifier : null ;
-        $state[ 'userEmail'      ] = $email ;
+        $state[ self::STATE_USER_KEY ]        = $userKey ;
+        $state[ self::STATE_USER_IDENTIFIER ] = is_string( $userIdentifier ) ? $userIdentifier : null ;
+        $state[ self::STATE_USER_EMAIL ]      = $email ;
 
         if( !is_string( $userIdentifier ) )
         {
@@ -349,7 +361,7 @@ class AuthTestUserPasswordChangeCommand extends Kernel
 
         $result = $zitadel->setPasswordWithVerificationCode( $userIdentifier , $code , self::INITIAL_PASSWORD ) ;
 
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? false ) === true , '  posed initial password via verification code' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? false ) === true , '  posed initial password via verification code' , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -361,7 +373,7 @@ class AuthTestUserPasswordChangeCommand extends Kernel
     {
         $io->section( 'Cleanup' ) ;
 
-        $userKey = $state[ 'userKey' ] ?? null ;
+        $userKey = $state[ self::STATE_USER_KEY ] ?? null ;
 
         if( !is_string( $userKey ) )
         {
@@ -476,13 +488,13 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $zitadel = $this->zitadelClient ;
         $result  = $zitadel->setPasswordWithCurrentPassword
         (
-            $state[ 'userIdentifier' ] ,
+            $state[ self::STATE_USER_IDENTIFIER ] ,
             'WrongCurrent-P@ss123!' ,
             self::NEW_PASSWORD
         ) ;
 
-        $rawBody = (string) ( $result[ 'rawBody' ] ?? '' ) ;
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
+        $rawBody = (string) ( $result[ ZitadelOutput::RAW_BODY ] ?? '' ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
 
         $this->notePinnedErrorId ( $io , $rawBody , ZitadelErrorId::PASSWORD_INVALID , $this->statusOf( $result ) ) ;
         $this->noteCatalogueMatch( $io , $rawBody , true , 'the refusal falls in WRONG_CURRENT_PASSWORD_IDS' ) ;
@@ -505,13 +517,13 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $zitadel = $this->zitadelClient ;
         $result  = $zitadel->setPasswordWithCurrentPassword
         (
-            $state[ 'userIdentifier' ] ,
-            $state[ 'currentPassword' ] ,
-            $state[ 'currentPassword' ]
+            $state[ self::STATE_USER_IDENTIFIER ] ,
+            $state[ self::STATE_CURRENT_PASSWORD ] ,
+            $state[ self::STATE_CURRENT_PASSWORD ]
         ) ;
 
-        $rawBody = (string) ( $result[ 'rawBody' ] ?? '' ) ;
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
+        $rawBody = (string) ( $result[ ZitadelOutput::RAW_BODY ] ?? '' ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
 
         $this->notePinnedErrorId ( $io , $rawBody , ZitadelErrorId::PASSWORD_NOT_CHANGED , $this->statusOf( $result ) ) ;
         $this->noteCatalogueMatch( $io , $rawBody , true , 'the refusal falls in WRONG_CURRENT_PASSWORD_IDS' ) ;
@@ -533,14 +545,14 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $zitadel = $this->zitadelClient ;
         $result  = $zitadel->setPasswordWithCurrentPassword
         (
-            $state[ 'userIdentifier' ] ,
-            $state[ 'currentPassword' ] ,
+            $state[ self::STATE_USER_IDENTIFIER ] ,
+            $state[ self::STATE_CURRENT_PASSWORD ] ,
             self::NEW_PASSWORD
         ) ;
 
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? false ) === true , '  Zitadel accepts the change' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? false ) === true , '  Zitadel accepts the change' , $passed , $errors ) ;
 
-        $state[ 'currentPassword' ] = self::NEW_PASSWORD ;
+        $state[ self::STATE_CURRENT_PASSWORD ] = self::NEW_PASSWORD ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -561,14 +573,14 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $zitadel = $this->zitadelClient ;
         $result  = $zitadel->setPasswordWithCurrentPassword
         (
-            $state[ 'userIdentifier' ] ,
+            $state[ self::STATE_USER_IDENTIFIER ] ,
             self::INITIAL_PASSWORD ,
             'Yet-Another-P@ssw0rd!'
         ) ;
 
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
 
-        $this->notePinnedErrorId( $io , (string) ( $result[ 'rawBody' ] ?? '' ) , ZitadelErrorId::PASSWORD_INVALID , $this->statusOf( $result ) ) ;
+        $this->notePinnedErrorId( $io , (string) ( $result[ ZitadelOutput::RAW_BODY ] ?? '' ) , ZitadelErrorId::PASSWORD_INVALID , $this->statusOf( $result ) ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -588,14 +600,14 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         $zitadel = $this->zitadelClient ;
         $result  = $zitadel->setPasswordWithCurrentPassword
         (
-            $state[ 'userIdentifier' ] ,
-            $state[ 'currentPassword' ] ,
+            $state[ self::STATE_USER_IDENTIFIER ] ,
+            $state[ self::STATE_CURRENT_PASSWORD ] ,
             'short'
         ) ;
 
-        $rawBody = (string) ( $result[ 'rawBody' ] ?? '' ) ;
+        $rawBody = (string) ( $result[ ZitadelOutput::RAW_BODY ] ?? '' ) ;
 
-        [ $passed , $errors ] = $this->check( $io , ( $result[ 'success' ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , ( $result[ ZitadelOutput::SUCCESS ] ?? true ) === false , '  Zitadel rejects the change' , $passed , $errors ) ;
         $this->noteCatalogueMatch( $io , $rawBody , false , 'a weak password falls OUTSIDE WRONG_CURRENT_PASSWORD_IDS, so it is not read as a 401' ) ;
 
         return [ $passed , $errors , $state ] ;
@@ -622,7 +634,7 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         (
             $targetClient ,
             '/me/password' ,
-            [ 'newPassword' => 'Whatever-P@ss123!' ]
+            [ SensitiveBodyField::NEW_PASSWORD => 'Whatever-P@ss123!' ]
         ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::BAD_REQUEST , "POST /me/password (no currentPassword) → $status (expected 400)" , $passed , $errors ) ;
@@ -648,8 +660,8 @@ class AuthTestUserPasswordChangeCommand extends Kernel
             $targetClient ,
             '/me/password' ,
             [
-                'currentPassword' => 'Definitely-Not-Current!' ,
-                'newPassword'     => 'Whatever-P@ss123!' ,
+                SensitiveBodyField::CURRENT_PASSWORD => 'Definitely-Not-Current!' ,
+                SensitiveBodyField::NEW_PASSWORD     => 'Whatever-P@ss123!' ,
             ]
         ) ;
 
@@ -684,7 +696,7 @@ class AuthTestUserPasswordChangeCommand extends Kernel
         // API is what decides who a token designates.
         $me               = $this->apiGet( $targetClient , '/me' ) ;
         $targetIdentifier = is_array( $me ) ? ( $me[ Schema::IDENTIFIER ] ?? null ) : null ;
-        $ephemeral        = $state[ 'userIdentifier' ] ?? null ;
+        $ephemeral        = $state[ self::STATE_USER_IDENTIFIER ] ?? null ;
 
         if( $targetIdentifier === null || $targetIdentifier !== $ephemeral )
         {
@@ -706,14 +718,14 @@ class AuthTestUserPasswordChangeCommand extends Kernel
             $targetClient ,
             '/me/password' ,
             [
-                'currentPassword' => $state[ 'currentPassword' ] ,
-                'newPassword'     => $renewed ,
+                SensitiveBodyField::CURRENT_PASSWORD => $state[ self::STATE_CURRENT_PASSWORD ] ,
+                SensitiveBodyField::NEW_PASSWORD     => $renewed ,
             ]
         ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::NO_CONTENT , "POST /me/password (valid change) → $status (expected 204)" , $passed , $errors ) ;
 
-        $state[ 'currentPassword' ] = $renewed ;
+        $state[ self::STATE_CURRENT_PASSWORD ] = $renewed ;
 
         return [ $passed , $errors , $state ] ;
     }

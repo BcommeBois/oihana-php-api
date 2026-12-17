@@ -17,6 +17,9 @@ use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\api\commands\tests\traits\ApiTestRateLimitTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\enums\http\HttpMethod;
+use oihana\enums\Output;
 use oihana\memcached\traits\MemcachedInitTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -27,6 +30,9 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\iso\ISO639_1;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Integration test for the user profiles surface (`/profiles` + profile-based
@@ -188,7 +194,7 @@ class AuthTestProfilesCommand extends Kernel
         {
             $suffix      = bin2hex( random_bytes( 4 ) ) ;
             $name        = "__test_profile_$suffix" ;
-            $description = [ 'fr' => 'Profil de test', 'en' => 'Test profile' ] ;
+            $description = [ ISO639_1::FR => 'Profil de test', ISO639_1::EN => 'Test profile' ] ;
             $color       = '#2E7D32' ;
             // `role` must reference a real role : `GET /profiles` expands it
             // through a JOIN (commit ac728524e), so a dangling reference reads
@@ -204,29 +210,29 @@ class AuthTestProfilesCommand extends Kernel
             // existing role — create a throwaway one and reference it.
             [ $smokeRole , $smokeRoleStatus ] = $this->apiPostVerbose( $client , '/roles' ,
             [
-                'name'  => "__test_profile_smoke_role_$suffix" ,
-                'level' => 10 ,
+                Schema::NAME  => "__test_profile_smoke_role_$suffix" ,
+                Oihana::LEVEL => 10 ,
             ]) ;
-            $smokeRoleKey = is_array( $smokeRole ) ? ( $smokeRole[ '_key' ] ?? null ) : null ;
+            $smokeRoleKey = is_array( $smokeRole ) ? ( $smokeRole[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $smokeRoleStatus >= 200 && $smokeRoleStatus < 300 && $smokeRoleKey !== null , "POST /roles (smoke role, status=$smokeRoleStatus, _key=$smokeRoleKey)" , $passed , $errors ) ;
 
             if( $smokeRoleKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$smokeRoleKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$smokeRoleKey" ] ;
             }
 
             $profileBody =
             [
-                'name'         => $name ,
-                'description'  => $description ,
-                'color'        => $color ,
-                'role'         => $smokeRoleKey ,
-                'expectedType' => $expectedType ,
+                Schema::NAME          => $name ,
+                Schema::DESCRIPTION   => $description ,
+                Oihana::COLOR         => $color ,
+                Oihana::ROLE          => $smokeRoleKey ,
+                Oihana::EXPECTED_TYPE => $expectedType ,
             ] ;
 
             [ $created , $createStatus , $createRaw ] = $this->apiPostVerbose( $client , '/profiles' , $profileBody ) ;
-            $profileKey = is_array( $created ) ? ( $created[ '_key' ] ?? null ) : null ;
+            $profileKey = is_array( $created ) ? ( $created[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $createStatus >= 200 && $createStatus < 300 && $profileKey !== null , "POST /profiles (status=$createStatus, _key=$profileKey)" , $passed , $errors ) ;
 
@@ -239,7 +245,7 @@ class AuthTestProfilesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $cleanup[] = [ 'DELETE' , "/profiles/$profileKey" ] ;
+            $cleanup[] = [ HttpMethod::DELETE , "/profiles/$profileKey" ] ;
 
             // ----- Step 2 — GET /profiles/{id}
             $io->section( 'Step 2 — Read it back (GET /profiles/{id})' ) ;
@@ -247,13 +253,13 @@ class AuthTestProfilesCommand extends Kernel
             $profile = $this->apiGet( $client , "/profiles/$profileKey" ) ;
             $profile = is_array( $profile ) ? $profile : [] ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $profile[ 'name' ]         ?? null ) === $name         , "name = $name" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $profile[ 'role' ] ?? null ) && ( $profile[ 'role' ][ '_key' ] ?? null ) === $smokeRoleKey , "role joined on read (role._key = $smokeRoleKey)" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $profile[ 'expectedType' ] ?? null ) === $expectedType , "expectedType = $expectedType" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $profile[ 'color' ]        ?? null ) === $color        , "color = $color" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $profile[ 'description' ] ?? null , $description ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $profile[ Schema::NAME ]          ?? null ) === $name         , "name = $name" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $profile[ Oihana::ROLE ]  ?? null ) && ( $profile[ Oihana::ROLE ][ Schema::_KEY ] ?? null ) === $smokeRoleKey , "role joined on read (role._key = $smokeRoleKey)" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $profile[ Oihana::EXPECTED_TYPE ] ?? null ) === $expectedType , "expectedType = $expectedType" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $profile[ Oihana::COLOR ]         ?? null ) === $color        , "color = $color" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $profile[ Schema::DESCRIPTION ] ?? null , $description ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
 
-            $originalModified = $profile[ 'modified' ] ?? null ;
+            $originalModified = $profile[ Schema::MODIFIED ] ?? null ;
 
             // ----- Step 3 — GET /profiles (list) + GET /profiles/count
             $io->section( 'Step 3 — List & count (GET /profiles, GET /profiles/count)' ) ;
@@ -268,7 +274,7 @@ class AuthTestProfilesCommand extends Kernel
 
                 foreach( $list as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $profileKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $profileKey )
                     {
                         $found = true ;
                         break ;
@@ -281,7 +287,7 @@ class AuthTestProfilesCommand extends Kernel
             $countRaw = $this->apiGet( $client , '/profiles/count' ) ;
             $countVal = is_numeric( $countRaw )
                 ? (int) $countRaw
-                : ( is_array( $countRaw ) ? (int) ( $countRaw[ 'total' ] ?? $countRaw[ 'count' ] ?? ( $countRaw[ 0 ] ?? 0 ) ) : 0 ) ;
+                : ( is_array( $countRaw ) ? (int) ( $countRaw[ Oihana::TOTAL ] ?? $countRaw[ Output::COUNT ] ?? ( $countRaw[ 0 ] ?? 0 ) ) : 0 ) ;
             [ $passed , $errors ] = $this->check( $io , $countVal >= 1 , "GET /profiles/count >= 1 (got $countVal)" , $passed , $errors ) ;
 
             // ----- Step 4 — PATCH /profiles/{id}
@@ -292,9 +298,9 @@ class AuthTestProfilesCommand extends Kernel
 
             $patchBody =
             [
-                'name'        => "{$name}_patched" ,
-                'color'       => '#F59E0B' ,
-                'description' => [ 'fr' => 'Profil patché' , 'en' => 'Patched profile' ] ,
+                Schema::NAME        => "{$name}_patched" ,
+                Oihana::COLOR       => '#F59E0B' ,
+                Schema::DESCRIPTION => [ ISO639_1::FR => 'Profil patché' , ISO639_1::EN => 'Patched profile' ] ,
             ] ;
 
             [ $patched , $patchStatus , $patchRaw ] = $this->apiPatchVerbose( $client , "/profiles/$profileKey" , $patchBody ) ;
@@ -308,10 +314,10 @@ class AuthTestProfilesCommand extends Kernel
             $after = $this->apiGet( $client , "/profiles/$profileKey" ) ;
             $after = is_array( $after ) ? $after : [] ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $after[ 'name' ]  ?? null ) === $patchBody[ 'name' ]  , 'name updated in GET'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $after[ 'color' ] ?? null ) === $patchBody[ 'color' ] , 'color updated in GET' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $after[ 'description' ] ?? null , $patchBody[ 'description' ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $after[ 'modified' ] ?? null ) !== null && ( $after[ 'modified' ] ?? null ) !== $originalModified , 'modified timestamp advanced on PATCH' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $after[ Schema::NAME ]  ?? null ) === $patchBody[ Schema::NAME ]  , 'name updated in GET'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $after[ Oihana::COLOR ] ?? null ) === $patchBody[ Oihana::COLOR ] , 'color updated in GET' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $after[ Schema::DESCRIPTION ] ?? null , $patchBody[ Schema::DESCRIPTION ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $after[ Schema::MODIFIED ] ?? null ) !== null && ( $after[ Schema::MODIFIED ] ?? null ) !== $originalModified , 'modified timestamp advanced on PATCH' , $passed , $errors ) ;
 
             // ----- Step 5 — DELETE /profiles/{id}
             $io->section( 'Step 5 — Delete (DELETE /profiles/{id})' ) ;
@@ -323,7 +329,7 @@ class AuthTestProfilesCommand extends Kernel
 
             if( $deleted )
             {
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/profiles/$profileKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/profiles/$profileKey" ) ;
 
                 [ $goneDoc , $goneStatus ] = $this->apiGetVerbose( $client , "/profiles/$profileKey" ) ;
                 $gone = $goneStatus === 404 || ( $goneStatus === 200 && $goneDoc === null ) ;
@@ -345,18 +351,18 @@ class AuthTestProfilesCommand extends Kernel
 
             $roleBody =
             [
-                'name'  => "__test_profile_role_$suffix" ,
-                'level' => 10 , // low enough that the caller can always assign it
+                Schema::NAME  => "__test_profile_role_$suffix" ,
+                Oihana::LEVEL => 10 , // low enough that the caller can always assign it
             ] ;
 
             [ $role , $roleStatus , $roleRaw ] = $this->apiPostVerbose( $client , '/roles' , $roleBody ) ;
-            $roleKey = is_array( $role ) ? ( $role[ '_key' ] ?? null ) : null ;
+            $roleKey = is_array( $role ) ? ( $role[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $roleStatus >= 200 && $roleStatus < 300 && $roleKey !== null , "POST /roles (status=$roleStatus, _key=$roleKey)" , $passed , $errors ) ;
 
             if( $roleKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$roleKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey" ] ;
             }
 
             // ----- Step 7 — Insert a fake owner person (direct people insert)
@@ -373,10 +379,10 @@ class AuthTestProfilesCommand extends Kernel
                     ([
                         Arango::DOC =>
                         [
-                            'id'             => $ownerId ,
-                            'givenName'      => 'Test' ,
-                            'familyName'     => "Owner$suffix" ,
-                            'additionalType' => $ownerType ,
+                            Schema::ID              => $ownerId ,
+                            Schema::GIVEN_NAME      => 'Test' ,
+                            Schema::FAMILY_NAME     => "Owner$suffix" ,
+                            Schema::ADDITIONAL_TYPE => $ownerType ,
                         ] ,
                     ]) ;
 
@@ -399,19 +405,19 @@ class AuthTestProfilesCommand extends Kernel
             {
                 $bProfileBody =
                 [
-                    'name'         => "__test_profile_b_$suffix" ,
-                    'role'         => $roleKey ,
-                    'expectedType' => $ownerType ,
+                    Schema::NAME          => "__test_profile_b_$suffix" ,
+                    Oihana::ROLE          => $roleKey ,
+                    Oihana::EXPECTED_TYPE => $ownerType ,
                 ] ;
 
                 [ $bProfile , $bStatus , $bRaw ] = $this->apiPostVerbose( $client , '/profiles' , $bProfileBody ) ;
-                $bProfileKey = is_array( $bProfile ) ? ( $bProfile[ '_key' ] ?? null ) : null ;
+                $bProfileKey = is_array( $bProfile ) ? ( $bProfile[ Schema::_KEY ] ?? null ) : null ;
 
                 [ $passed , $errors ] = $this->check( $io , $bStatus >= 200 && $bStatus < 300 && $bProfileKey !== null , "POST /profiles (status=$bStatus, _key=$bProfileKey)" , $passed , $errors ) ;
 
                 if( $bProfileKey )
                 {
-                    $cleanup[] = [ 'DELETE' , "/profiles/$bProfileKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/profiles/$bProfileKey" ] ;
                 }
             }
 
@@ -425,16 +431,16 @@ class AuthTestProfilesCommand extends Kernel
                 $userEmail = "__test_byprofile_$suffix@example.com" ;
                 $userBody  =
                 [
-                    'givenName'      => 'Test' ,
-                    'familyName'     => "ByProfile$suffix" ,
-                    'email'          => $userEmail ,
-                    'profile'        => $bProfileKey ,
-                    'owner'          => $ownerKey ,
-                    'sendInvitation' => false ,
+                    Schema::GIVEN_NAME                   => 'Test' ,
+                    Schema::FAMILY_NAME                  => "ByProfile$suffix" ,
+                    Schema::EMAIL                        => $userEmail ,
+                    UsersController::PROFILE_KEY         => $bProfileKey ,
+                    UsersController::OWNER_KEY           => $ownerKey ,
+                    UsersController::SEND_INVITATION_KEY => false ,
                 ] ;
 
                 [ $createdUser , $userStatus , $userRaw ] = $this->apiPostVerbose( $client , '/users' , $userBody ) ;
-                $userKey = is_array( $createdUser ) ? ( $createdUser[ '_key' ] ?? null ) : null ;
+                $userKey = is_array( $createdUser ) ? ( $createdUser[ Schema::_KEY ] ?? null ) : null ;
 
                 // Robust teardown : if the response did not surface the _key (e.g.
                 // a 500 raised while building the response, after the row was
@@ -457,7 +463,7 @@ class AuthTestProfilesCommand extends Kernel
                     // detach, on purpose, to probe the cascade) and drops this
                     // entry. If Step 13 is skipped, the cleanup still removes the
                     // user, and Step 0's Arango sweep collects any dangling edge.
-                    $cleanup[] = [ 'DELETE' , "/users/$userKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/users/$userKey" ] ;
                 }
             }
 
@@ -467,13 +473,13 @@ class AuthTestProfilesCommand extends Kernel
             if( $userKey )
             {
                 $userDoc = $this->apiGet( $client , "/users/$userKey" ) ;
-                $roles   = ( is_array( $userDoc ) && is_array( $userDoc[ 'roles' ] ?? null ) ) ? $userDoc[ 'roles' ] : [] ;
+                $roles   = ( is_array( $userDoc ) && is_array( $userDoc[ Oihana::ROLES ] ?? null ) ) ? $userDoc[ Oihana::ROLES ] : [] ;
 
                 $hasRole = false ;
 
                 foreach( $roles as $r )
                 {
-                    if( ( $r[ '_key' ] ?? null ) === $roleKey )
+                    if( ( $r[ Schema::_KEY ] ?? null ) === $roleKey )
                     {
                         $hasRole = true ;
                         break ;
@@ -492,12 +498,12 @@ class AuthTestProfilesCommand extends Kernel
                 $identities = is_array( $identities ) ? $identities : [] ;
 
                 $first   = $identities[ 0 ] ?? null ;
-                $subject = is_array( $first ) ? ( $first[ 'subject' ] ?? null ) : null ;
+                $subject = is_array( $first ) ? ( $first[ Oihana::SUBJECT ] ?? null ) : null ;
                 $subject = is_array( $subject ) ? $subject : [] ;
 
                 [ $passed , $errors ] = $this->check( $io , count( $identities ) >= 1 , 'one identity attached' , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'id' ]             ?? null ) === $ownerId   , "identity subject.id == $ownerId" , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $subject[ 'additionalType' ] ?? null ) === $ownerType , 'identity subject.additionalType matches' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ID ]              ?? null ) === $ownerId   , "identity subject.id == $ownerId" , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ADDITIONAL_TYPE ] ?? null ) === $ownerType , 'identity subject.additionalType matches' , $passed , $errors ) ;
             }
 
             // ----- Step 12 — Validation guards on profile-based creation (422)
@@ -513,11 +519,11 @@ class AuthTestProfilesCommand extends Kernel
 
                     [ $passed , $errors ] = $this->check( $io , $status === 422 , "$label → 422 (got $status)" , $passed , $errors ) ;
 
-                    $leakedKey = is_array( $created ) ? ( $created[ '_key' ] ?? null ) : null ;
+                    $leakedKey = is_array( $created ) ? ( $created[ Schema::_KEY ] ?? null ) : null ;
 
                     if( $leakedKey )
                     {
-                        $cleanup[] = [ 'DELETE' , "/users/$leakedKey" ] ;
+                        $cleanup[] = [ HttpMethod::DELETE , "/users/$leakedKey" ] ;
                     }
                 } ;
 
@@ -525,9 +531,9 @@ class AuthTestProfilesCommand extends Kernel
                 $expect422
                 (
                     [
-                        'givenName' => 'Test' , 'familyName' => "NoOwner$suffix" ,
-                        'email' => "__test_noowner_$suffix@example.com" ,
-                        'profile' => $bProfileKey , 'sendInvitation' => false ,
+                        Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "NoOwner$suffix" ,
+                        Schema::EMAIL => "__test_noowner_$suffix@example.com" ,
+                        UsersController::PROFILE_KEY => $bProfileKey , UsersController::SEND_INVITATION_KEY => false ,
                     ] ,
                     'profile without owner'
                 ) ;
@@ -536,22 +542,22 @@ class AuthTestProfilesCommand extends Kernel
                 // different type than the fake owner carries.
                 [ $wrongProfile , $wpStatus ] = $this->apiPostVerbose( $client , '/profiles' ,
                 [
-                    'name' => "__test_profile_wrong_$suffix" ,
-                    'role' => $roleKey ,
-                    'expectedType' => $ownerType . '/Other' ,
+                    Schema::NAME          => "__test_profile_wrong_$suffix" ,
+                    Oihana::ROLE          => $roleKey ,
+                    Oihana::EXPECTED_TYPE => $ownerType . '/Other' ,
                 ]) ;
-                $wrongProfileKey = is_array( $wrongProfile ) ? ( $wrongProfile[ '_key' ] ?? null ) : null ;
+                $wrongProfileKey = is_array( $wrongProfile ) ? ( $wrongProfile[ Schema::_KEY ] ?? null ) : null ;
 
                 if( $wrongProfileKey )
                 {
-                    $cleanup[] = [ 'DELETE' , "/profiles/$wrongProfileKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/profiles/$wrongProfileKey" ] ;
 
                     $expect422
                     (
                         [
-                            'givenName' => 'Test' , 'familyName' => "WrongType$suffix" ,
-                            'email' => "__test_wrongtype_$suffix@example.com" ,
-                            'profile' => $wrongProfileKey , 'owner' => $ownerKey , 'sendInvitation' => false ,
+                            Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "WrongType$suffix" ,
+                            Schema::EMAIL => "__test_wrongtype_$suffix@example.com" ,
+                            UsersController::PROFILE_KEY => $wrongProfileKey , UsersController::OWNER_KEY => $ownerKey , UsersController::SEND_INVITATION_KEY => false ,
                         ] ,
                         'owner of the wrong expectedType'
                     ) ;
@@ -561,9 +567,9 @@ class AuthTestProfilesCommand extends Kernel
                 $expect422
                 (
                     [
-                        'givenName' => 'Test' , 'familyName' => "ProfileAndRoles$suffix" ,
-                        'email' => "__test_profileroles_$suffix@example.com" ,
-                        'profile' => $bProfileKey , 'owner' => $ownerKey , 'roles' => [ $roleKey ] , 'sendInvitation' => false ,
+                        Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "ProfileAndRoles$suffix" ,
+                        Schema::EMAIL => "__test_profileroles_$suffix@example.com" ,
+                        UsersController::PROFILE_KEY => $bProfileKey , UsersController::OWNER_KEY => $ownerKey , Oihana::ROLES => [ $roleKey ] , UsersController::SEND_INVITATION_KEY => false ,
                     ] ,
                     'profile + roles[] together'
                 ) ;
@@ -579,7 +585,7 @@ class AuthTestProfilesCommand extends Kernel
 
                 $delStatus = $this->apiDeleteStatus( $client , "/users/$userKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $delStatus >= 200 && $delStatus < 300 , "DELETE /users/$userKey — no prior detach (status=$delStatus)" , $passed , $errors ) ;
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$userKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$userKey" ) ;
 
                 $remaining = $this->countIdentityEdgesFrom( $userKey ) ;
                 [ $passed , $errors ] = $this->check( $io , $remaining === 0 , "DELETE /users cascades the user_has_identity edge (remaining=$remaining)" , $passed , $errors ) ;
@@ -627,7 +633,7 @@ class AuthTestProfilesCommand extends Kernel
             {
                 try
                 {
-                    $this->container->get( $this->peopleModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $ownerKey ]) ;
+                    $this->container->get( $this->peopleModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $ownerKey ]) ;
                     $io->writeln( "  <info>✓</info> dropped fake owner person $ownerKey" ) ;
                 }
                 catch( Throwable $e )

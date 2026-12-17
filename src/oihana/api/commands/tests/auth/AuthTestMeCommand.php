@@ -25,6 +25,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 
 /**
@@ -97,6 +99,15 @@ class AuthTestMeCommand extends Kernel
     public const int MAX_STEP = 7 ;
 
     /**
+     * The keys of the state the steps share : the caller's key, and the identifier, email and status read
+     * at the start, which the last step compares with what the API holds then.
+     */
+    private const string STATE_ME_KEY              = 'meKey'              ;
+    private const string STATE_ORIGINAL_EMAIL      = 'originalEmail'      ;
+    private const string STATE_ORIGINAL_IDENTIFIER = 'originalIdentifier' ;
+    private const string STATE_ORIGINAL_STATUS     = 'originalStatus'     ;
+
+    /**
      * Configures the current command.
      */
     protected function configure() :void
@@ -133,10 +144,10 @@ class AuthTestMeCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'meKey'              => null ,
-            'originalIdentifier' => null ,
-            'originalEmail'      => null ,
-            'originalStatus'     => null ,
+            self::STATE_ME_KEY              => null ,
+            self::STATE_ORIGINAL_IDENTIFIER => null ,
+            self::STATE_ORIGINAL_EMAIL      => null ,
+            self::STATE_ORIGINAL_STATUS     => null ,
         ] ;
 
         try
@@ -145,7 +156,7 @@ class AuthTestMeCommand extends Kernel
             {
                 [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-                if( $state[ 'meKey' ] === null )
+                if( $state[ self::STATE_ME_KEY ] === null )
                 {
                     $io->error( 'Setup failed — GET /me did not resolve the caller. The /me 404 regression may not be fixed yet.' ) ;
                     $errors++ ;
@@ -247,14 +258,14 @@ class AuthTestMeCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $state[ 'meKey'              ] = $result[ '_key' ]       ?? null ;
-        $state[ 'originalIdentifier' ] = $result[ 'identifier' ] ?? null ;
-        $state[ 'originalEmail'      ] = $result[ 'email' ]      ?? null ;
-        $state[ 'originalStatus'     ] = $result[ 'status' ]     ?? null ;
+        $state[ self::STATE_ME_KEY ]              = $result[ Schema::_KEY ]       ?? null ;
+        $state[ self::STATE_ORIGINAL_IDENTIFIER ] = $result[ Schema::IDENTIFIER ] ?? null ;
+        $state[ self::STATE_ORIGINAL_EMAIL ]      = $result[ Schema::EMAIL ]      ?? null ;
+        $state[ self::STATE_ORIGINAL_STATUS ]     = $result[ Oihana::STATUS ]     ?? null ;
 
-        [ $passed , $errors ] = $this->check( $io , is_string( $state[ 'meKey' ] ) , 'caller _key resolved' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , !empty( $state[ 'originalEmail' ] ) , 'caller email present' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , !empty( $state[ 'originalIdentifier' ] ) , 'caller identifier (Zitadel sub) present' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_string( $state[ self::STATE_ME_KEY ] ) , 'caller _key resolved' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , !empty( $state[ self::STATE_ORIGINAL_EMAIL ] ) , 'caller email present' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , !empty( $state[ self::STATE_ORIGINAL_IDENTIFIER ] ) , 'caller identifier (Zitadel sub) present' , $passed , $errors ) ;
 
         // The original status is captured for the drift check in
         // {@see runCleanup()} — we do NOT assert a specific value
@@ -262,9 +273,9 @@ class AuthTestMeCommand extends Kernel
         // (e.g. a test runner spun up by the disable flow), and the
         // drift check is what guarantees the value does not change
         // during the run.
-        $io->writeln( "  <info>·</info> caller status snapshot as <comment>" . var_export( $state[ 'originalStatus' ] ?? null , true ) . "</comment>" ) ;
+        $io->writeln( "  <info>·</info> caller status snapshot as <comment>" . var_export( $state[ self::STATE_ORIGINAL_STATUS ] ?? null , true ) . "</comment>" ) ;
 
-        $io->writeln( "  <info>·</info> Authenticated as <comment>" . ( $state[ 'originalEmail' ] ?? $state[ 'meKey' ] ) . "</comment>" ) ;
+        $io->writeln( "  <info>·</info> Authenticated as <comment>" . ( $state[ self::STATE_ORIGINAL_EMAIL ] ?? $state[ self::STATE_ME_KEY ] ) . "</comment>" ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -291,7 +302,7 @@ class AuthTestMeCommand extends Kernel
      */
     protected function runCleanup( SymfonyStyle $io , Client $client , array $state ) :void
     {
-        if( $state[ 'meKey' ] === null )
+        if( $state[ self::STATE_ME_KEY ] === null )
         {
             // Setup never resolved the caller — nothing to drift-check
             // against (no baseline).
@@ -311,13 +322,13 @@ class AuthTestMeCommand extends Kernel
             return ;
         }
 
-        $liveIdentifier = $live[ 'identifier' ] ?? null ;
-        $liveEmail      = $live[ 'email' ]      ?? null ;
-        $liveStatus     = $live[ 'status' ]     ?? null ;
+        $liveIdentifier = $live[ Schema::IDENTIFIER ] ?? null ;
+        $liveEmail      = $live[ Schema::EMAIL ]      ?? null ;
+        $liveStatus     = $live[ Oihana::STATUS ]     ?? null ;
 
-        $identifierDrift = $liveIdentifier !== ( $state[ 'originalIdentifier' ] ?? null ) ;
-        $emailDrift      = $liveEmail      !== ( $state[ 'originalEmail' ]      ?? null ) ;
-        $statusDrift     = $liveStatus     !== ( $state[ 'originalStatus' ]     ?? null ) ;
+        $identifierDrift = $liveIdentifier !== ( $state[ self::STATE_ORIGINAL_IDENTIFIER ] ?? null ) ;
+        $emailDrift      = $liveEmail      !== ( $state[ self::STATE_ORIGINAL_EMAIL ]      ?? null ) ;
+        $statusDrift     = $liveStatus     !== ( $state[ self::STATE_ORIGINAL_STATUS ]     ?? null ) ;
 
         if( !$identifierDrift && !$emailDrift && !$statusDrift )
         {
@@ -337,23 +348,23 @@ class AuthTestMeCommand extends Kernel
         $io->writeln( "  manual recovery via admin route is required (see instructions)." ) ;
         $io->writeln( '' ) ;
 
-        $userKey = (string) ( $state[ 'meKey' ] ?? '' ) ;
+        $userKey = (string) ( $state[ self::STATE_ME_KEY ] ?? '' ) ;
 
         if( $identifierDrift )
         {
             $io->writeln( '  <error>·</error> identifier drift' ) ;
-            $io->writeln( '      before : ' . var_export( $state[ 'originalIdentifier' ] ?? null , true ) ) ;
+            $io->writeln( '      before : ' . var_export( $state[ self::STATE_ORIGINAL_IDENTIFIER ] ?? null , true ) ) ;
             $io->writeln( '      after  : ' . var_export( $liveIdentifier , true ) ) ;
             $io->writeln( "      recovery : ZitadelClient::sub is not editable via the API." ) ;
             $io->writeln( "                 Restore the original value directly in Arango :" ) ;
-            $io->writeln( "                 db.users.update('$userKey', { identifier: '" . ( $state[ 'originalIdentifier' ] ?? '<original>' ) . "' })" ) ;
+            $io->writeln( "                 db.users.update('$userKey', { identifier: '" . ( $state[ self::STATE_ORIGINAL_IDENTIFIER ] ?? '<original>' ) . "' })" ) ;
             $io->writeln( '' ) ;
         }
 
         if( $emailDrift )
         {
             $io->writeln( '  <error>·</error> email drift' ) ;
-            $io->writeln( '      before : ' . var_export( $state[ 'originalEmail' ] ?? null , true ) ) ;
+            $io->writeln( '      before : ' . var_export( $state[ self::STATE_ORIGINAL_EMAIL ] ?? null , true ) ) ;
             $io->writeln( '      after  : ' . var_export( $liveEmail , true ) ) ;
             $io->writeln( "      recovery : email change goes through the dedicated /me/email +" ) ;
             $io->writeln( "                 /me/email/confirm flow ; for emergency restore, edit the" ) ;
@@ -365,7 +376,7 @@ class AuthTestMeCommand extends Kernel
         if( $statusDrift )
         {
             $io->writeln( '  <error>·</error> status drift' ) ;
-            $io->writeln( '      before : ' . var_export( $state[ 'originalStatus' ] ?? null , true ) ) ;
+            $io->writeln( '      before : ' . var_export( $state[ self::STATE_ORIGINAL_STATUS ] ?? null , true ) ) ;
             $io->writeln( '      after  : ' . var_export( $liveStatus , true ) ) ;
             $io->writeln( "      recovery : another admin user must run :" ) ;
             $io->writeln( "                 PATCH /users/$userKey {status: \"active\"}" ) ;
@@ -401,14 +412,14 @@ class AuthTestMeCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $roles = is_array( $result ) ? ( $result[ 'roles' ] ?? null ) : null ;
+        $roles = is_array( $result ) ? ( $result[ Oihana::ROLES ] ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , is_array( $roles ) , '/me?skin=full roles[] is an array' , $passed , $errors ) ;
 
         if( is_array( $roles ) && count( $roles ) >= 1 )
         {
             $first = $roles[ 0 ] ;
-            [ $passed , $errors ] = $this->check( $io , isset( $first[ 'permissions' ] ) , '  roles[0].permissions present (FULL skin hydration)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , isset( $first[ Oihana::PERMISSIONS ] ) , '  roles[0].permissions present (FULL skin hydration)' , $passed , $errors ) ;
         }
 
         return [ $passed , $errors , $state ] ;
@@ -475,7 +486,7 @@ class AuthTestMeCommand extends Kernel
         if( is_array( $result ) && count( $result ) >= 1 )
         {
             $first    = $result[ 0 ] ;
-            $isTuple  = is_array( $first ) && ( isset( $first[ 'subject' ] ) || isset( $first[ 0 ] ) ) ;
+            $isTuple  = is_array( $first ) && ( isset( $first[ Oihana::SUBJECT ] ) || isset( $first[ 0 ] ) ) ;
             [ $passed , $errors ] = $this->check( $io , $isTuple , '  first row looks like a Casbin tuple (subject/object/action/effect)' , $passed , $errors ) ;
         }
 

@@ -17,9 +17,15 @@ use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\SensitiveBodyField;
 use oihana\commands\Kernel;
 use oihana\enums\HashAlgorithm;
+use oihana\enums\http\GuzzleOption;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
+use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\schema\constants\Zitadel;
 use oihana\zitadel\ZitadelClient;
 
@@ -40,6 +46,7 @@ use Throwable;
 use xyz\oihana\schema\auth\Invitation;
 use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
@@ -153,6 +160,16 @@ class AuthTestUserEmailChangeCommand extends Kernel
     public const string USERS_MODEL = 'usersModel' ;
 
     /**
+     * The keys of the state the steps share : the test user, its Zitadel identifier and current email, the
+     * suffix that makes its names unique, and the anonymous client of the public routes.
+     */
+    private const string STATE_PUBLIC_CLIENT   = 'publicClient'   ;
+    private const string STATE_SUFFIX          = 'suffix'         ;
+    private const string STATE_USER_EMAIL      = 'userEmail'      ;
+    private const string STATE_USER_IDENTIFIER = 'userIdentifier' ;
+    private const string STATE_USER_KEY        = 'userKey'        ;
+
+    /**
      * Resolved container service id of the invitations model.
      */
     protected ?string $invitationsModel = null ;
@@ -208,18 +225,18 @@ class AuthTestUserEmailChangeCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'userKey'        => null ,
-            'userIdentifier' => null ,
-            'userEmail'      => null ,
-            'suffix'         => bin2hex( random_bytes( 4 ) ) ,
-            'publicClient'   => $publicClient ,
+            self::STATE_USER_KEY        => null ,
+            self::STATE_USER_IDENTIFIER => null ,
+            self::STATE_USER_EMAIL      => null ,
+            self::STATE_SUFFIX          => bin2hex( random_bytes( 4 ) ) ,
+            self::STATE_PUBLIC_CLIENT   => $publicClient ,
         ] ;
 
         try
         {
             [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-            if( !$state[ 'userKey' ] || !$state[ 'userIdentifier' ] )
+            if( !$state[ self::STATE_USER_KEY ] || !$state[ self::STATE_USER_IDENTIFIER ] )
             {
                 $io->error( 'Setup failed — cannot proceed with the email-change verification.' ) ;
                 $errors++ ;
@@ -301,7 +318,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Setup — Provision ephemeral user' ) ;
 
-        $suffix = $state[ 'suffix' ] ;
+        $suffix = $state[ self::STATE_SUFFIX ] ;
         $email  = "__test_u3_$suffix@example.com" ;
 
         [ $body , $status ] = $this->apiPostVerbose
@@ -309,10 +326,10 @@ class AuthTestUserEmailChangeCommand extends Kernel
             $client ,
             '/users' ,
             [
-                Schema::GIVEN_NAME  => 'TestU3' ,
-                Schema::FAMILY_NAME => "User_$suffix" ,
-                Schema::EMAIL       => $email ,
-                'sendInvitation'    => true ,
+                Schema::GIVEN_NAME                   => 'TestU3' ,
+                Schema::FAMILY_NAME                  => "User_$suffix" ,
+                Schema::EMAIL                        => $email ,
+                UsersController::SEND_INVITATION_KEY => true ,
             ]
         ) ;
 
@@ -330,9 +347,9 @@ class AuthTestUserEmailChangeCommand extends Kernel
 
         [ $passed , $errors ] = $this->check( $io , !empty( $userIdentifier ) , "  resolved Zitadel identifier ($userIdentifier)" , $passed , $errors ) ;
 
-        $state[ 'userKey'        ] = $userKey ;
-        $state[ 'userIdentifier' ] = is_string( $userIdentifier ) ? $userIdentifier : null ;
-        $state[ 'userEmail'      ] = $email ;
+        $state[ self::STATE_USER_KEY ]        = $userKey ;
+        $state[ self::STATE_USER_IDENTIFIER ] = is_string( $userIdentifier ) ? $userIdentifier : null ;
+        $state[ self::STATE_USER_EMAIL ]      = $email ;
 
         // Steps 1-7 exercise the standard verification flow which
         // requires the user to be ACTIVE (activated=true). The freshly
@@ -360,7 +377,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Cleanup' ) ;
 
-        $userKey = $state[ 'userKey' ] ?? null ;
+        $userKey = $state[ self::STATE_USER_KEY ] ?? null ;
 
         if( !is_string( $userKey ) )
         {
@@ -400,8 +417,8 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 1 — POST same email is idempotent' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
-        $email   = $state[ 'userEmail' ] ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
+        $email   = $state[ self::STATE_USER_EMAIL ] ;
 
         [ $body , $status ] = $this->apiPostVerbose
         (
@@ -432,8 +449,8 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 2 — Request then cancel' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
-        $newEmail = "__test_u3_step2_{$state[ 'suffix' ]}@example.com" ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
+        $newEmail = "__test_u3_step2_{$state[ self::STATE_SUFFIX ]}@example.com" ;
 
         [ , $status ] = $this->apiPostVerbose
         (
@@ -453,7 +470,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
 
         // Sanity : current email still active.
         $current = is_array( $userAfter ) ? ( $userAfter[ Schema::EMAIL ] ?? null ) : null ;
-        [ $passed , $errors ] = $this->check( $io , $current === $state[ 'userEmail' ] , "  email unchanged ($current)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $current === $state[ self::STATE_USER_EMAIL ] , "  email unchanged ($current)" , $passed , $errors ) ;
 
         // Cancel pending.
         $cancelStatus = $this->apiDeleteStatus( $client , "/users/$userKey/email/pending" ) ;
@@ -479,9 +496,9 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 3 — Re-POST overwrites pending' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
-        $first   = "__test_u3_step3a_{$state[ 'suffix' ]}@example.com" ;
-        $second  = "__test_u3_step3b_{$state[ 'suffix' ]}@example.com" ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
+        $first   = "__test_u3_step3a_{$state[ self::STATE_SUFFIX ]}@example.com" ;
+        $second  = "__test_u3_step3b_{$state[ self::STATE_SUFFIX ]}@example.com" ;
 
         [ , $statusA ] = $this->apiPostVerbose( $client , "/users/$userKey/email" , [ Schema::EMAIL => $first ] ) ;
         [ , $statusB ] = $this->apiPostVerbose( $client , "/users/$userKey/email" , [ Schema::EMAIL => $second ] ) ;
@@ -512,7 +529,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 4 — Email already used by another user → 409' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
 
         // Resolve "another user" — pick any user from the listing other
         // than our ephemeral one. The superadmin always exists.
@@ -556,7 +573,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
         $body = json_decode( $raw , true ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::CONFLICT , "POST other user's email → 409 (got $status)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ 'reason' ] ?? null ) === 'email_already_used' , "  body.reason = email_already_used" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ Output::REASON ] ?? null ) === ApiReason::EMAIL_ALREADY_USED , "  body.reason = email_already_used" , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -574,7 +591,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 5 — /me/email/confirm with invalid code → 400' ) ;
 
-        $publicClient = $state[ 'publicClient' ] ?? null ;
+        $publicClient = $state[ self::STATE_PUBLIC_CLIENT ] ?? null ;
 
         if( !$publicClient instanceof Client )
         {
@@ -587,13 +604,13 @@ class AuthTestUserEmailChangeCommand extends Kernel
             $publicClient ,
             '/me/email/confirm' ,
             [
-                'userId' => (string) $state[ 'userIdentifier' ] ,
-                'code'   => 'OBVIOUSLY_WRONG_CODE_' . $state[ 'suffix' ] ,
+                Oihana::USER_ID          => (string) $state[ self::STATE_USER_IDENTIFIER ] ,
+                SensitiveBodyField::CODE => 'OBVIOUSLY_WRONG_CODE_' . $state[ self::STATE_SUFFIX ] ,
             ]
         ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::BAD_REQUEST , "POST /me/email/confirm wrong code → 400 (got $status)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ 'reason' ] ?? null ) === 'invalid_or_expired_code' , "  body.reason = invalid_or_expired_code" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ Output::REASON ] ?? null ) === ApiReason::INVALID_OR_EXPIRED_CODE , "  body.reason = invalid_or_expired_code" , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -610,7 +627,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 6 — /me/email/confirm with empty body → 400' ) ;
 
-        $publicClient = $state[ 'publicClient' ] ?? null ;
+        $publicClient = $state[ self::STATE_PUBLIC_CLIENT ] ?? null ;
 
         if( !$publicClient instanceof Client )
         {
@@ -621,7 +638,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
         [ $body , $status ] = $this->postPublic( $publicClient , '/me/email/confirm' , [] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::BAD_REQUEST , "POST /me/email/confirm empty body → 400 (got $status)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ 'reason' ] ?? null ) === 'invalid_or_expired_code' , "  body.reason = invalid_or_expired_code (opaque)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $body ) && ( $body[ Output::REASON ] ?? null ) === ApiReason::INVALID_OR_EXPIRED_CODE , "  body.reason = invalid_or_expired_code (opaque)" , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -647,9 +664,9 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 7 — Full success cycle (DI capture + public confirm)' ) ;
 
-        $userKey        = $state[ 'userKey' ] ;
-        $userIdentifier = $state[ 'userIdentifier' ] ;
-        $publicClient   = $state[ 'publicClient' ] ?? null ;
+        $userKey        = $state[ self::STATE_USER_KEY ] ;
+        $userIdentifier = $state[ self::STATE_USER_IDENTIFIER ] ;
+        $publicClient   = $state[ self::STATE_PUBLIC_CLIENT ] ?? null ;
 
         if( !$publicClient instanceof Client )
         {
@@ -657,14 +674,14 @@ class AuthTestUserEmailChangeCommand extends Kernel
             return [ $passed , $errors + 1 , $state ] ;
         }
 
-        $newEmail = "__test_u3_step7_{$state[ 'suffix' ]}@example.com" ;
+        $newEmail = "__test_u3_step7_{$state[ self::STATE_SUFFIX ]}@example.com" ;
 
         // 7.1 — Direct ZitadelClient call to capture the verification code.
         $zitadel = $this->container->get( ZitadelClient::class ) ;
         $result  = $zitadel->setEmail( $userIdentifier , $newEmail ) ;
 
-        $success = $result[ 'success' ] ?? false ;
-        $body    = $result[ 'body'    ] ?? null ;
+        $success = $result[ ZitadelOutput::SUCCESS ] ?? false ;
+        $body    = $result[ ZitadelOutput::BODY ] ?? null ;
         $code    = is_object( $body ) ? ( $body->{ Zitadel::VERIFICATION_CODE } ?? null )
                  : ( is_array( $body ) ? ( $body[ Zitadel::VERIFICATION_CODE ] ?? null ) : null ) ;
 
@@ -705,13 +722,13 @@ class AuthTestUserEmailChangeCommand extends Kernel
             $publicClient ,
             '/me/email/confirm' ,
             [
-                'userId' => $userIdentifier ,
-                'code'   => $code ,
+                Oihana::USER_ID          => $userIdentifier ,
+                SensitiveBodyField::CODE => $code ,
             ]
         ) ;
 
         [ $passed , $errors ] = $this->check( $io , $confirmStatus >= 200 && $confirmStatus < 300 , "POST /me/email/confirm valid code → $confirmStatus" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $confirmBody ) && ( $confirmBody[ 'result' ][ Schema::EMAIL ] ?? null ) === strtolower( $newEmail ) , '  response carries the new email' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $confirmBody ) && ( $confirmBody[ Output::RESULT ][ Schema::EMAIL ] ?? null ) === strtolower( $newEmail ) , '  response carries the new email' , $passed , $errors ) ;
 
         // 7.4 — Sanity : Arango has been swapped, pending* cleared.
         $userAfter      = $this->apiGet( $client , "/users/$userKey?skin=full" ) ;
@@ -735,7 +752,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
         [ $passed , $errors ] = $this->check( $io , $zUsername === strtolower( $newEmail ) , "  Zitadel username aligned to $newEmail" , $passed , $errors ) ;
 
         // Bookkeeping for cleanup so the right Zitadel user is deleted.
-        $state[ 'userEmail' ] = strtolower( $newEmail ) ;
+        $state[ self::STATE_USER_EMAIL ] = strtolower( $newEmail ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -758,8 +775,8 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 8 — Inactive user, no pending invitation → direct change' ) ;
 
-        $userKey  = $state[ 'userKey' ] ;
-        $newEmail = "__test_u3_step8_{$state[ 'suffix' ]}@example.com" ;
+        $userKey  = $state[ self::STATE_USER_KEY ] ;
+        $newEmail = "__test_u3_step8_{$state[ self::STATE_SUFFIX ]}@example.com" ;
 
         $this->cancelAnyPendingInvitation( $userKey ) ;
         $this->setUserActivated( $userKey , false ) ;
@@ -785,7 +802,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
             // Bookkeeping for cleanup so the right Zitadel user is deleted.
             if( $emailAfter === strtolower( $newEmail ) )
             {
-                $state[ 'userEmail' ] = strtolower( $newEmail ) ;
+                $state[ self::STATE_USER_EMAIL ] = strtolower( $newEmail ) ;
             }
         }
         finally
@@ -814,8 +831,8 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         $io->section( 'Step 9 — Inactive user, with pending invitation → direct change + soft-cancel' ) ;
 
-        $userKey  = $state[ 'userKey' ] ;
-        $newEmail = "__test_u3_step9_{$state[ 'suffix' ]}@example.com" ;
+        $userKey  = $state[ self::STATE_USER_KEY ] ;
+        $newEmail = "__test_u3_step9_{$state[ self::STATE_SUFFIX ]}@example.com" ;
 
         $this->cancelAnyPendingInvitation( $userKey ) ;
         $this->setUserActivated( $userKey , false ) ;
@@ -824,7 +841,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
 
         try
         {
-            $invitationKey = $this->insertPendingInvitation( $userKey , (string) $state[ 'userEmail' ] ) ;
+            $invitationKey = $this->insertPendingInvitation( $userKey , (string) $state[ self::STATE_USER_EMAIL ] ) ;
             [ $passed , $errors ] = $this->check( $io , is_string( $invitationKey ) && $invitationKey !== '' , '  forged pending invitation row' , $passed , $errors ) ;
 
             // Mirror the user-side projection so the starting state is
@@ -862,7 +879,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
             // Bookkeeping for cleanup so the right Zitadel user is deleted.
             if( $emailAfter === strtolower( $newEmail ) )
             {
-                $state[ 'userEmail' ] = strtolower( $newEmail ) ;
+                $state[ self::STATE_USER_EMAIL ] = strtolower( $newEmail ) ;
             }
         }
         finally
@@ -901,7 +918,7 @@ class AuthTestUserEmailChangeCommand extends Kernel
     {
         try
         {
-            $response = $client->post( $path , [ 'json' => $body ] ) ;
+            $response = $client->post( $path , [ GuzzleOption::JSON => $body ] ) ;
             $status   = $response->getStatusCode() ;
             $raw      = (string) $response->getBody() ;
             $parsed   = json_decode( $raw , true ) ;

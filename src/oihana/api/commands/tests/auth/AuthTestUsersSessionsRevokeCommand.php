@@ -16,11 +16,14 @@ use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\api\enums\ApiReason;
 use oihana\commands\Kernel;
 use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
 
 use org\iso\Iso8601Format;
+use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -32,6 +35,9 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use xyz\oihana\schema\auth\Session;
+use xyz\oihana\schema\constants\Oihana;
+use xyz\oihana\schema\constants\SessionRevocationReason;
 
 
 /**
@@ -331,15 +337,15 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
 
             $me = $this->apiGet( $client , '/me' ) ;
 
-            if( !is_array( $me ) || empty( $me[ '_key' ] ) )
+            if( !is_array( $me ) || empty( $me[ Schema::_KEY ] ) )
             {
                 $io->error( 'Authentication failed — /me did not return a user' ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $this->myKey = (string) $me[ '_key' ] ;
+            $this->myKey = (string) $me[ Schema::_KEY ] ;
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'email' ] ?? $this->myKey ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $this->myKey ) . "</comment>" ) ;
 
             // ----- Setup : provision ephemeral lambda
 
@@ -352,14 +358,14 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             (
                 $client , '/users' ,
                 [
-                    'givenName'      => 'Lambda' ,
-                    'familyName'     => "SessRevoke$suffix" ,
-                    'email'          => $lambdaEmail ,
-                    'sendInvitation' => false ,
+                    Schema::GIVEN_NAME                   => 'Lambda' ,
+                    Schema::FAMILY_NAME                  => "SessRevoke$suffix" ,
+                    Schema::EMAIL                        => $lambdaEmail ,
+                    UsersController::SEND_INVITATION_KEY => false ,
                 ]
             ) ;
 
-            $this->lambdaKey = is_array( $createdLambda ) ? ( $createdLambda[ '_key' ] ?? null ) : null ;
+            $this->lambdaKey = is_array( $createdLambda ) ? ( $createdLambda[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $createStatus >= 200 && $createStatus < 300 && $this->lambdaKey !== null , "POST /users (status=$createStatus, _key=$this->lambdaKey)" , $passed , $errors ) ;
 
@@ -374,7 +380,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             if( $this->targetClient !== null )
             {
                 $targetMe = $this->apiGet( $this->targetClient , '/me' ) ;
-                $this->targetKey = is_array( $targetMe ) ? ( $targetMe[ '_key' ] ?? null ) : null ;
+                $this->targetKey = is_array( $targetMe ) ? ( $targetMe[ Schema::_KEY ] ?? null ) : null ;
 
                 if( $this->targetKey === null )
                 {
@@ -476,7 +482,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $lambdaFull       = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ 'identifier' ] ?? null ) : null ;
+        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_id_' . bin2hex( random_bytes( 4 ) ) ;
 
@@ -496,10 +502,10 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         $s1Post = $this->fetchSessionByKey( $s1Key ) ;
         $s2Post = $this->fetchSessionByKey( $s2Key ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ 'active' ]           ?? null ) === false              , '  s1.active flipped to false'                                  , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && !empty( $s1Post[ 'revokedAt'  ] )                                , '  s1.revokedAt populated'                                      , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ 'revocationReason' ] ?? null ) === 'admin_revoked'    , '  s1.revocationReason === "admin_revoked"'                     , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s2Post ) && ( $s2Post[ 'active' ]           ?? null ) === true               , '  s2.active untouched (still true)'                            , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s1.active flipped to false'                                  , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && !empty( $s1Post[ Session::REVOKED_AT ] )                                                     , '  s1.revokedAt populated'                                      , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s1.revocationReason === "admin_revoked"'                     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s2Post ) && ( $s2Post[ Schema::ACTIVE ]             ?? null ) === true                                   , '  s2.active untouched (still true)'                            , $passed , $errors ) ;
 
         $cutoffAfter = $this->fetchTokensInvalidBefore( $this->lambdaKey ) ;
         [ $passed , $errors ] = $this->check( $io , $cutoffAfter === null , '  lambda.tokensInvalidBefore stays null (chirurgical does NOT stamp the cutoff)' , $passed , $errors ) ;
@@ -531,7 +537,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $lambdaFull       = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ 'identifier' ] ?? null ) : null ;
+        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_bulk_' . bin2hex( random_bytes( 4 ) ) ;
 
@@ -553,10 +559,10 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         $s3Post = $this->fetchSessionByKey( $s3Key ) ;
         $s4Post = $this->fetchSessionByKey( $s4Key ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ 'active' ]           ?? null ) === false              , '  s3.active flipped to false'                  , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ 'revocationReason' ] ?? null ) === 'admin_revoked'    , '  s3.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ 'active' ]           ?? null ) === false              , '  s4.active flipped to false'                  , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ 'revocationReason' ] ?? null ) === 'admin_revoked'    , '  s4.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s3.active flipped to false'                  , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s3.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s4.active flipped to false'                  , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s4.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
 
         $cutoffAfter = $this->fetchTokensInvalidBefore( $this->lambdaKey ) ;
 
@@ -571,12 +577,12 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         // `usersModel->get([..., Arango::SKIN => Skin::INTERNAL])`,
         // bypassing the URL-level skin negotiation.
         $lambdaDefault     = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $cutoffDefaultLeak = is_array( $lambdaDefault ) ? array_key_exists( 'tokensInvalidBefore' , $lambdaDefault ) : true ;
+        $cutoffDefaultLeak = is_array( $lambdaDefault ) ? array_key_exists( Oihana::TOKENS_INVALID_BEFORE , $lambdaDefault ) : true ;
 
         [ $passed , $errors ] = $this->check( $io , $cutoffDefaultLeak === false , '  GET /users/{id} (default skin) does NOT expose tokensInvalidBefore (no UI leak)' , $passed , $errors ) ;
 
         $lambdaFull     = $this->apiGet( $client , "/users/$this->lambdaKey?skin=full" ) ;
-        $cutoffFullLeak = is_array( $lambdaFull ) ? array_key_exists( 'tokensInvalidBefore' , $lambdaFull ) : true ;
+        $cutoffFullLeak = is_array( $lambdaFull ) ? array_key_exists( Oihana::TOKENS_INVALID_BEFORE , $lambdaFull ) : true ;
 
         [ $passed , $errors ] = $this->check( $io , $cutoffFullLeak === false , '  GET /users/{id}?skin=full does NOT expose tokensInvalidBefore either (Skin::INTERNAL only)' , $passed , $errors ) ;
 
@@ -613,7 +619,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $targetFull       = $this->apiGet( $this->targetClient , '/me' ) ;
-        $targetIdentifier = is_array( $targetFull ) ? ( $targetFull[ 'identifier' ] ?? null ) : null ;
+        $targetIdentifier = is_array( $targetFull ) ? ( $targetFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_me_' . bin2hex( random_bytes( 4 ) ) ;
 
@@ -633,8 +639,8 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
 
         $fakePost = $this->fetchSessionByKey( $fakeKey ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ 'active' ]    ?? null ) === false       , '  fake session.active flipped to false'                                       , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && !empty( $fakePost[ 'revokedAt' ] )                   , '  fake session.revokedAt populated'                                            , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ Schema::ACTIVE ]    ?? null ) === false , '  fake session.active flipped to false'                                       , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && !empty( $fakePost[ Session::REVOKED_AT ] )           , '  fake session.revokedAt populated'                                            , $passed , $errors ) ;
 
         // Target's own bearer session must still be active (we only
         // killed the fake one).
@@ -874,7 +880,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $lambdaFull       = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ 'identifier' ] ?? null ) : null ;
+        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_zid_chir_' . bin2hex( random_bytes( 4 ) ) ;
         $stubbedSid1       = '__test_zsid_' . bin2hex( random_bytes( 6 ) ) ;
@@ -895,7 +901,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         // skipped silently and this step degenerates to a duplicate
         // of step 1.
         $s1Pre = $this->fetchSessionByKey( $s1Key ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Pre ) && ( $s1Pre[ 'id' ] ?? null ) === $stubbedSid1 , "  s1.id === '$stubbedSid1' (propagation branch will be triggered)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Pre ) && ( $s1Pre[ Schema::ID ] ?? null ) === $stubbedSid1 , "  s1.id === '$stubbedSid1' (propagation branch will be triggered)" , $passed , $errors ) ;
 
         // Snapshot the cutoff before the surgical revoke. The lambda
         // is shared with the earlier admin bulk (step 2) which already
@@ -910,10 +916,10 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         $s1Post = $this->fetchSessionByKey( $s1Key ) ;
         $s2Post = $this->fetchSessionByKey( $s2Key ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ 'active' ]           ?? null ) === false           , '  s1.active flipped to false (Arango soft-delete OK on the propagation branch)' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && !empty( $s1Post[ 'revokedAt'  ] )                             , '  s1.revokedAt populated'                                                      , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ 'revocationReason' ] ?? null ) === 'admin_revoked' , '  s1.revocationReason === "admin_revoked"'                                     , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s2Post ) && ( $s2Post[ 'active' ]           ?? null ) === true            , '  s2.active untouched (still true)'                                            , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s1.active flipped to false (Arango soft-delete OK on the propagation branch)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && !empty( $s1Post[ Session::REVOKED_AT ] )                                                     , '  s1.revokedAt populated'                                                      , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s1Post ) && ( $s1Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s1.revocationReason === "admin_revoked"'                                     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s2Post ) && ( $s2Post[ Schema::ACTIVE ]             ?? null ) === true                                   , '  s2.active untouched (still true)'                                            , $passed , $errors ) ;
 
         $cutoffAfter = $this->fetchTokensInvalidBefore( $this->lambdaKey ) ;
         [ $passed , $errors ] = $this->check( $io , $cutoffAfter === $cutoffBefore , '  lambda.tokensInvalidBefore unchanged by the surgical (chirurgical does NOT stamp the cutoff)' , $passed , $errors ) ;
@@ -960,7 +966,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $lambdaFull       = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ 'identifier' ] ?? null ) : null ;
+        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_zid_bulk_' . bin2hex( random_bytes( 4 ) ) ;
         $stubbedSid3       = '__test_zsid_' . bin2hex( random_bytes( 6 ) ) ;
@@ -984,10 +990,10 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         $s3Post = $this->fetchSessionByKey( $s3Key ) ;
         $s4Post = $this->fetchSessionByKey( $s4Key ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ 'active' ]           ?? null ) === false           , '  s3.active flipped to false'                  , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ 'revocationReason' ] ?? null ) === 'admin_revoked' , '  s3.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ 'active' ]           ?? null ) === false           , '  s4.active flipped to false'                  , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ 'revocationReason' ] ?? null ) === 'admin_revoked' , '  s4.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s3.active flipped to false'                  , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s3Post ) && ( $s3Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s3.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ Schema::ACTIVE ]             ?? null ) === false                                  , '  s4.active flipped to false'                  , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $s4Post ) && ( $s4Post[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ADMIN_REVOKED , '  s4.revocationReason === "admin_revoked"'     , $passed , $errors ) ;
 
         $cutoffAfter = $this->fetchTokensInvalidBefore( $this->lambdaKey ) ;
 
@@ -1046,7 +1052,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         }
 
         $targetFull       = $this->apiGet( $this->targetClient , '/me' ) ;
-        $targetIdentifier = is_array( $targetFull ) ? ( $targetFull[ 'identifier' ] ?? null ) : null ;
+        $targetIdentifier = is_array( $targetFull ) ? ( $targetFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         $sessionIdentifier = '__test_sessrevoke_zid_me_' . bin2hex( random_bytes( 4 ) ) ;
         $stubbedSid        = '__test_zsid_' . bin2hex( random_bytes( 6 ) ) ;
@@ -1067,9 +1073,9 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
 
         $fakePost = $this->fetchSessionByKey( $fakeKey ) ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ 'active' ]           ?? null ) === false          , '  fake session.active flipped to false'                                                    , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && !empty( $fakePost[ 'revokedAt'  ] )                            , '  fake session.revokedAt populated'                                                         , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ 'revocationReason' ] ?? null ) === 'user_revoked' , '  fake session.revocationReason === "user_revoked" (Lot 9 — distinguishes self-service from admin)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ Schema::ACTIVE ]             ?? null ) === false                                 , '  fake session.active flipped to false'                                                    , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && !empty( $fakePost[ Session::REVOKED_AT ] )                                                    , '  fake session.revokedAt populated'                                                         , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $fakePost ) && ( $fakePost[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::USER_REVOKED , '  fake session.revocationReason === "user_revoked" (Lot 9 — distinguishes self-service from admin)' , $passed , $errors ) ;
 
         // Target's own bearer session must still be active.
         [ , $meStatus ] = $this->apiGetVerbose( $this->targetClient , '/me' ) ;
@@ -1146,25 +1152,25 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         [ $passed , $errors ] = $this->check
         (
             $io ,
-            is_array( $currentRow ) && ( $currentRow[ '_key' ] ?? null ) !== null ,
+            is_array( $currentRow ) && ( $currentRow[ Schema::_KEY ] ?? null ) !== null ,
             '  resolved the target current session row by tokenHash' ,
             $passed , $errors
         ) ;
 
-        if( !is_array( $currentRow ) || ( $currentRow[ '_key' ] ?? null ) === null )
+        if( !is_array( $currentRow ) || ( $currentRow[ Schema::_KEY ] ?? null ) === null )
         {
             $io->writeln( '  <comment>·</comment> Aborting Step 9 — no active row matches the target tokenHash.' ) ;
             return [ $passed , $errors ] ;
         }
 
-        $rowKey       = (string) $currentRow[ '_key' ] ;
-        $rowSid       = is_string( $currentRow[ 'id' ] ?? null ) ? (string) $currentRow[ 'id' ] : null ;
-        $rowExpiresAt = is_string( $currentRow[ 'expiresAt' ] ?? null ) ? (string) $currentRow[ 'expiresAt' ] : null ;
+        $rowKey       = (string) $currentRow[ Schema::_KEY ] ;
+        $rowSid       = is_string( $currentRow[ Schema::ID ] ?? null ) ? (string) $currentRow[ Schema::ID ] : null ;
+        $rowExpiresAt = is_string( $currentRow[ Session::EXPIRES_AT ] ?? null ) ? (string) $currentRow[ Session::EXPIRES_AT ] : null ;
 
         [ $passed , $errors ] = $this->check
         (
             $io ,
-            ( $currentRow[ 'active' ] ?? null ) === true ,
+            ( $currentRow[ Schema::ACTIVE ] ?? null ) === true ,
             '  row is currently active (pre-revoke invariant)' ,
             $passed , $errors
         ) ;
@@ -1189,7 +1195,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                is_array( $postRevoke ) && ( $postRevoke[ 'active' ] ?? null ) === false ,
+                is_array( $postRevoke ) && ( $postRevoke[ Schema::ACTIVE ] ?? null ) === false ,
                 '  row flipped to active=false' ,
                 $passed , $errors
             ) ;
@@ -1206,7 +1212,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                str_contains( (string) $meRaw , 'session_expired' ) ,
+                str_contains( (string) $meRaw , ApiReason::SESSION_EXPIRED ) ,
                 "  GET /me body carries reason=session_expired" ,
                 $passed , $errors
             ) ;
@@ -1215,10 +1221,10 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             (
                 $this->targetClient , '/users' ,
                 [
-                    'givenName'      => 'Should' ,
-                    'familyName'     => 'NeverLand' ,
-                    'email'          => '__step9_never@example.com' ,
-                    'sendInvitation' => false ,
+                    Schema::GIVEN_NAME                   => 'Should' ,
+                    Schema::FAMILY_NAME                  => 'NeverLand' ,
+                    Schema::EMAIL                        => '__step9_never@example.com' ,
+                    UsersController::SEND_INVITATION_KEY => false ,
                 ]
             ) ;
             [ $passed , $errors ] = $this->check
@@ -1232,7 +1238,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ , $patchStatus ] = $this->apiPatchVerbose
             (
                 $this->targetClient , '/me' ,
-                [ 'givenName' => 'NeverApplied' ]
+                [ Schema::GIVEN_NAME => 'NeverApplied' ]
             ) ;
             [ $passed , $errors ] = $this->check
             (
@@ -1266,7 +1272,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         [ $passed , $errors ] = $this->check
         (
             $io ,
-            is_array( $restored ) && ( $restored[ 'active' ] ?? null ) === true ,
+            is_array( $restored ) && ( $restored[ Schema::ACTIVE ] ?? null ) === true ,
             '  cleanup : row restored to active=true (target token stays usable)' ,
             $passed , $errors
         ) ;
@@ -1332,20 +1338,20 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         [ $passed , $errors ] = $this->check
         (
             $io ,
-            is_array( $currentRow ) && ( $currentRow[ '_key' ] ?? null ) !== null ,
+            is_array( $currentRow ) && ( $currentRow[ Schema::_KEY ] ?? null ) !== null ,
             '  resolved the target current session row by tokenHash' ,
             $passed , $errors
         ) ;
 
-        if( !is_array( $currentRow ) || ( $currentRow[ '_key' ] ?? null ) === null )
+        if( !is_array( $currentRow ) || ( $currentRow[ Schema::_KEY ] ?? null ) === null )
         {
             $io->writeln( '  <comment>·</comment> Aborting Step 10 — no active row matches the target tokenHash.' ) ;
             return [ $passed , $errors ] ;
         }
 
-        $rowKey       = (string) $currentRow[ '_key' ] ;
-        $rowSid       = is_string( $currentRow[ 'id' ] ?? null ) ? (string) $currentRow[ 'id' ] : null ;
-        $rowExpiresAt = is_string( $currentRow[ 'expiresAt' ] ?? null ) ? (string) $currentRow[ 'expiresAt' ] : null ;
+        $rowKey       = (string) $currentRow[ Schema::_KEY ] ;
+        $rowSid       = is_string( $currentRow[ Schema::ID ] ?? null ) ? (string) $currentRow[ Schema::ID ] : null ;
+        $rowExpiresAt = is_string( $currentRow[ Session::EXPIRES_AT ] ?? null ) ? (string) $currentRow[ Session::EXPIRES_AT ] : null ;
 
         $io->writeln( "  <comment>·</comment> rowKey=$rowKey sid=" . ( $rowSid ?? 'null' ) ) ;
 
@@ -1370,7 +1376,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                is_array( $postLogout ) && ( $postLogout[ 'active' ] ?? null ) === false ,
+                is_array( $postLogout ) && ( $postLogout[ Schema::ACTIVE ] ?? null ) === false ,
                 '  row flipped to active=false' ,
                 $passed , $errors
             ) ;
@@ -1378,7 +1384,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                is_array( $postLogout ) && !empty( $postLogout[ 'revokedAt' ] ) ,
+                is_array( $postLogout ) && !empty( $postLogout[ Session::REVOKED_AT ] ) ,
                 '  row.revokedAt populated' ,
                 $passed , $errors
             ) ;
@@ -1386,7 +1392,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                is_array( $postLogout ) && ( $postLogout[ 'revocationReason' ] ?? null ) === 'logout' ,
+                is_array( $postLogout ) && ( $postLogout[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::LOGOUT ,
                 '  row.revocationReason === "logout" (distinguishes voluntary logout from admin_revoked / user_revoked)' ,
                 $passed , $errors
             ) ;
@@ -1416,7 +1422,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                str_contains( (string) $meRaw , 'session_expired' ) ,
+                str_contains( (string) $meRaw , ApiReason::SESSION_EXPIRED ) ,
                 '  GET /me body carries reason=session_expired' ,
                 $passed , $errors
             ) ;
@@ -1432,7 +1438,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         [ $passed , $errors ] = $this->check
         (
             $io ,
-            is_array( $restored ) && ( $restored[ 'active' ] ?? null ) === true ,
+            is_array( $restored ) && ( $restored[ Schema::ACTIVE ] ?? null ) === true ,
             '  cleanup : row restored to active=true (target token stays usable)' ,
             $passed , $errors
         ) ;
@@ -1569,11 +1575,11 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         {
             $this->container->get( $this->usersModel )->update
             ([
-                Arango::KEY   => '_key' ,
+                Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $userKey ,
                 Arango::DOC   =>
                 [
-                    'tokensInvalidBefore' => null ,
+                    Oihana::TOKENS_INVALID_BEFORE => null ,
                 ] ,
             ]) ;
         }
@@ -1677,7 +1683,7 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
 
         try
         {
-            $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $sessionKey ]) ;
+            $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $sessionKey ]) ;
         }
         catch( Throwable )
         {
@@ -1713,20 +1719,20 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
         {
             $doc =
             [
-                'active'           => true ,
-                'revokedAt'        => null ,
-                'revocationReason' => null ,
-                'modified'         => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
+                Schema::ACTIVE             => true ,
+                Session::REVOKED_AT        => null ,
+                Session::REVOCATION_REASON => null ,
+                Schema::MODIFIED           => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
             ] ;
 
             if( $expiresAt !== null && $expiresAt !== '' )
             {
-                $doc[ 'expiresAt' ] = $expiresAt ;
+                $doc[ Session::EXPIRES_AT ] = $expiresAt ;
             }
 
             $this->container->get( $this->sessionsModel )->update
             ([
-                Arango::KEY   => '_key' ,
+                Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $sessionKey ,
                 Arango::DOC   => $doc ,
             ]) ;
@@ -1868,23 +1874,23 @@ class AuthTestUsersSessionsRevokeCommand extends Kernel
 
             $doc =
             [
-                'name'       => '__test_sessionsrevoke_session' ,
-                'userId'     => $userKey ,
-                'identifier' => $sessionIdentifier ,
-                'clientId'   => 'test-users-sessions-revoke' ,
-                'ip'         => '203.0.113.42' ,
-                'userAgent'  => 'AuthTestUsersSessionsRevokeCommand/1.0/' . $userAgentTag ,
-                'tokenHash'  => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
-                'active'     => true ,
-                'metadata'   => (object) [] ,
-                'created'    => $now ,
-                'modified'   => $now ,
-                'expiresAt'  => $until ,
+                Schema::NAME        => '__test_sessionsrevoke_session' ,
+                Session::USER_ID    => $userKey ,
+                Schema::IDENTIFIER  => $sessionIdentifier ,
+                Session::CLIENT_ID  => 'test-users-sessions-revoke' ,
+                Session::IP         => '203.0.113.42' ,
+                Session::USER_AGENT => 'AuthTestUsersSessionsRevokeCommand/1.0/' . $userAgentTag ,
+                Session::TOKEN_HASH => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
+                Schema::ACTIVE      => true ,
+                Session::METADATA   => (object) [] ,
+                Schema::CREATED     => $now ,
+                Schema::MODIFIED    => $now ,
+                Session::EXPIRES_AT => $until ,
             ] ;
 
             if( $zitadelSessionId !== null && $zitadelSessionId !== '' )
             {
-                $doc[ 'id' ] = $zitadelSessionId ;
+                $doc[ Schema::ID ] = $zitadelSessionId ;
             }
 
             $inserted = $sessionsModel->insert([ Arango::DOC => $doc ]) ;

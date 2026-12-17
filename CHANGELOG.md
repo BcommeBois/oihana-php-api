@@ -91,6 +91,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through `Schema`, `Oihana` and `Session`, the Guzzle options through `GuzzleOption`, the claims of a token through
   `JwtClaim`, the rows of `[smtp]` the command prints through `Config`. The state the steps of a command share and the
   fields of the Zitadel event the webhook command forges are private constants. Every value is unchanged.
+- **The end-to-end test commands read and write their keys through constants — second part.** The commands of the
+  users, their status, their sessions, their email and password, the profiles, the identities and `/me` : the fields
+  go through `Schema`, `Oihana` and `Session`, the bodies the routes read through the constants of their controllers
+  (`UsersController::SEND_INVITATION_KEY`, `PROFILE_KEY`, `OWNER_KEY`, `ACTOR_LEVEL`, `TARGET_LEVEL`) and
+  `SensitiveBodyField`, the answers of Zitadel through `ZitadelOutput`. The values the steps expect go through
+  `UserStatus`, `InvitationStatus`, `Invitation`, `SessionRevocationReason`, `ApiReason`, `HttpMethod`, `HashAlgorithm`
+  and `RoleName`. The state the steps of a command share is private constants. The names of the parameters of the AQL
+  queries stay as they are. Every value is unchanged.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

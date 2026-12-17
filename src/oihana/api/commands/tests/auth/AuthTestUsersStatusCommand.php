@@ -17,8 +17,14 @@ use oihana\arango\models\Documents;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
+use oihana\api\controllers\auth\UsersController;
+use oihana\api\controllers\auth\UserStatusController;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\RoleName;
 use oihana\commands\Kernel;
+use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\zitadel\ZitadelClient;
 
 use org\iso\Iso8601Format;
@@ -34,6 +40,10 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use xyz\oihana\schema\auth\Session;
+use xyz\oihana\schema\constants\Oihana;
+use xyz\oihana\schema\constants\SessionRevocationReason;
+use xyz\oihana\schema\constants\UserStatus;
 
 use function oihana\arango\helpers\parseKey;
 
@@ -224,7 +234,7 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Name of the role the superadmin guards protect ; step 8 looks for its holders, step 9 never clones it.
      */
-    private const string SUPERADMIN_ROLE_NAME = 'superadmin' ;
+    private const string SUPERADMIN_ROLE_NAME = RoleName::SUPERADMIN ;
 
     /**
      * Resolved roles collection name.
@@ -370,17 +380,17 @@ class AuthTestUsersStatusCommand extends Kernel
 
             $me = $this->apiGet( $client , '/me' ) ;
 
-            if( !is_array( $me ) || empty( $me[ '_key' ] ) )
+            if( !is_array( $me ) || empty( $me[ Schema::_KEY ] ) )
             {
                 $io->error( 'Authentication failed — /me did not return a user' ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $this->myKey   = (string) $me[ '_key' ] ;
-            $this->myMax   = is_int( $me[ 'maxLevel' ] ?? null ) ? (int) $me[ 'maxLevel' ] : null ;
-            $this->myRoles = is_array( $me[ 'roles' ] ?? null ) ? $me[ 'roles' ] : [] ;
+            $this->myKey   = (string) $me[ Schema::_KEY ] ;
+            $this->myMax   = is_int( $me[ Oihana::MAX_LEVEL ] ?? null ) ? (int) $me[ Oihana::MAX_LEVEL ] : null ;
+            $this->myRoles = is_array( $me[ Oihana::ROLES ] ?? null ) ? $me[ Oihana::ROLES ] : [] ;
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'email' ] ?? $this->myKey ) . "</comment> (maxLevel=" . ( $this->myMax ?? 'null' ) . ")" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $this->myKey ) . "</comment> (maxLevel=" . ( $this->myMax ?? 'null' ) . ")" ) ;
 
             // ----- Setup : provision ephemeral lambda user
 
@@ -393,14 +403,14 @@ class AuthTestUsersStatusCommand extends Kernel
             (
                 $client , '/users' ,
                 [
-                    'givenName'      => 'Lambda' ,
-                    'familyName'     => "Status$suffix" ,
-                    'email'          => $lambdaEmail ,
-                    'sendInvitation' => false ,
+                    Schema::GIVEN_NAME                   => 'Lambda' ,
+                    Schema::FAMILY_NAME                  => "Status$suffix" ,
+                    Schema::EMAIL                        => $lambdaEmail ,
+                    UsersController::SEND_INVITATION_KEY => false ,
                 ]
             ) ;
 
-            $this->lambdaKey = is_array( $createdLambda ) ? ( $createdLambda[ '_key' ] ?? null ) : null ;
+            $this->lambdaKey = is_array( $createdLambda ) ? ( $createdLambda[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $createStatus >= 200 && $createStatus < 300 && $this->lambdaKey !== null , "POST /users (status=$createStatus, _key=$this->lambdaKey)" , $passed , $errors ) ;
 
@@ -489,7 +499,7 @@ class AuthTestUsersStatusCommand extends Kernel
         [ $getResult , $getStatus ] = $this->apiGetVerbose( $client , "/users/$this->lambdaKey/status" ) ;
 
         [ $passed , $errors ] = $this->check( $io , $getStatus === HttpStatusCode::OK , "GET /users/$this->lambdaKey/status → 200 (got $getStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , $getResult === 'active'           , "  result === 'active' (got " . var_export( $getResult , true ) . ")" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $getResult === UserStatus::ACTIVE , "  result === 'active' (got " . var_export( $getResult , true ) . ")" , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -503,13 +513,13 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         $io->section( 'Step 2 — Happy PATCH active → disabled' ) ;
 
-        [ $patchResult , $patchStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ 'status' => 'disabled' ] ) ;
+        [ $patchResult , $patchStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $patchStatus === HttpStatusCode::OK , "PATCH /users/$this->lambdaKey/status {disabled} → 200 (got $patchStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , $patchResult === 'disabled'         , "  result === 'disabled' (got " . var_export( $patchResult , true ) . ")" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $patchStatus === HttpStatusCode::OK   , "PATCH /users/$this->lambdaKey/status {disabled} → 200 (got $patchStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $patchResult === UserStatus::DISABLED , "  result === 'disabled' (got " . var_export( $patchResult , true ) . ")" , $passed , $errors ) ;
 
         $reGetResult = $this->apiGet( $client , "/users/$this->lambdaKey/status" ) ;
-        [ $passed , $errors ] = $this->check( $io , $reGetResult === 'disabled' , '  GET after PATCH confirms persistence (result === disabled)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $reGetResult === UserStatus::DISABLED , '  GET after PATCH confirms persistence (result === disabled)' , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -523,10 +533,10 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         $io->section( 'Step 3 — Happy PATCH disabled → active' ) ;
 
-        [ $reactivateResult , $reactivateStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ 'status' => 'active' ] ) ;
+        [ $reactivateResult , $reactivateStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $reactivateStatus === HttpStatusCode::OK , "PATCH /users/$this->lambdaKey/status {active} → 200 (got $reactivateStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , $reactivateResult === 'active'           , "  result === 'active' (got " . var_export( $reactivateResult , true ) . ")" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $reactivateResult === UserStatus::ACTIVE , "  result === 'active' (got " . var_export( $reactivateResult , true ) . ")" , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -540,10 +550,10 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         $io->section( 'Step 4 — 422 invalid status value' ) ;
 
-        [ $invalidBody , $invalidStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ 'status' => 'yolo' ] ) ;
+        [ $invalidBody , $invalidStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => 'yolo' ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $invalidStatus === HttpStatusCode::UNPROCESSABLE_ENTITY                     , "PATCH .../status {yolo} → 422 (got $invalidStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $invalidBody ) && isset( $invalidBody[ 'errors' ][ 'status' ] )   , "  body.errors.status set"                            , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $invalidStatus === HttpStatusCode::UNPROCESSABLE_ENTITY                               , "PATCH .../status {yolo} → 422 (got $invalidStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $invalidBody ) && isset( $invalidBody[ Output::ERRORS ][ Oihana::STATUS ] ) , "  body.errors.status set"                            , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -580,12 +590,12 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         $io->section( 'Step 6 — Generic PATCH refuses status' ) ;
 
-        [ $genericDisableBody , $genericDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ 'status' => 'disabled' ] ) ;
+        [ $genericDisableBody , $genericDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $genericDisableStatus === HttpStatusCode::BAD_REQUEST                                       , "PATCH /users/$this->lambdaKey {status:disabled} → 400 (got $genericDisableStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $genericDisableBody ) && isset( $genericDisableBody[ 'errors' ][ 'status' ] )    , '  body.errors.status set on disabled value'                                       , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $genericDisableStatus === HttpStatusCode::BAD_REQUEST                                               , "PATCH /users/$this->lambdaKey {status:disabled} → 400 (got $genericDisableStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $genericDisableBody ) && isset( $genericDisableBody[ Output::ERRORS ][ Oihana::STATUS ] ) , '  body.errors.status set on disabled value'                                       , $passed , $errors ) ;
 
-        [ , $genericActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ 'status' => 'active' ] ) ;
+        [ , $genericActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $genericActiveStatus === HttpStatusCode::BAD_REQUEST , "PATCH /users/$this->lambdaKey {status:active} → 400 (got $genericActiveStatus)" , $passed , $errors ) ;
 
@@ -593,7 +603,7 @@ class AuthTestUsersStatusCommand extends Kernel
         // whitelisted fields (givenName here). The whole PATCH route
         // must keep working for everything except the prohibited
         // status / email fields.
-        [ , $renameStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ 'givenName' => 'BlockedRename' ] ) ;
+        [ , $renameStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey" , [ Schema::GIVEN_NAME => 'BlockedRename' ] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $renameStatus === HttpStatusCode::OK , "PATCH /users/$this->lambdaKey {givenName} → 200 (got $renameStatus, non-regression)" , $passed , $errors ) ;
 
@@ -601,7 +611,7 @@ class AuthTestUsersStatusCommand extends Kernel
         // through the generic route managed to slip the change in.
         $statusAfterGeneric = $this->apiGet( $client , "/users/$this->lambdaKey/status" ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $statusAfterGeneric === 'active' , '  GET /users/{id}/status still "active" (generic PATCH did not slip status through)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $statusAfterGeneric === UserStatus::ACTIVE , '  GET /users/{id}/status still "active" (generic PATCH did not slip status through)' , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -615,10 +625,10 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         $io->section( 'Step 7 — 403 self-disable' ) ;
 
-        [ $selfBody , $selfStatus ] = $this->apiPatchVerbose( $client , "/users/$this->myKey/status" , [ 'status' => 'disabled' ] ) ;
+        [ $selfBody , $selfStatus ] = $this->apiPatchVerbose( $client , "/users/$this->myKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $selfStatus === HttpStatusCode::FORBIDDEN                                                    , "PATCH /users/$this->myKey/status {disabled} → 403 (got $selfStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $selfBody ) && ( $selfBody[ 'reason' ] ?? null ) === 'cannot_disable_self'        , "  body.reason === 'cannot_disable_self'"                             , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $selfStatus === HttpStatusCode::FORBIDDEN                                                           , "PATCH /users/$this->myKey/status {disabled} → 403 (got $selfStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $selfBody ) && ( $selfBody[ Output::REASON ] ?? null ) === ApiReason::CANNOT_DISABLE_SELF , "  body.reason === 'cannot_disable_self'"                             , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -640,10 +650,10 @@ class AuthTestUsersStatusCommand extends Kernel
             return [ $passed , $errors ] ;
         }
 
-        [ $saBody , $saStatus ] = $this->apiPatchVerbose( $client , "/users/$superadminKey/status" , [ 'status' => 'disabled' ] ) ;
+        [ $saBody , $saStatus ] = $this->apiPatchVerbose( $client , "/users/$superadminKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $saStatus === HttpStatusCode::FORBIDDEN                                                                   , "PATCH /users/$superadminKey/status {disabled} → 403 (got $saStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $saBody ) && ( $saBody[ 'reason' ] ?? null ) === 'superadmin_immutable_via_api'                 , "  body.reason === 'superadmin_immutable_via_api'"                    , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $saStatus === HttpStatusCode::FORBIDDEN                                                                  , "PATCH /users/$superadminKey/status {disabled} → 403 (got $saStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $saBody ) && ( $saBody[ Output::REASON ] ?? null ) === ApiReason::SUPERADMIN_IMMUTABLE_VIA_API , "  body.reason === 'superadmin_immutable_via_api'"                    , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -673,14 +683,14 @@ class AuthTestUsersStatusCommand extends Kernel
 
         foreach( $this->myRoles as $r )
         {
-            $rk = $r[ '_key' ] ?? null ;
-            $rl = (int) ( $r[ 'level' ] ?? 0 ) ;
+            $rk = $r[ Schema::_KEY ] ?? null ;
+            $rl = (int) ( $r[ Oihana::LEVEL ] ?? 0 ) ;
 
             if( $rk !== null && $rl > $callerHighestRoleLevel )
             {
                 $callerHighestRoleKey   = $rk ;
                 $callerHighestRoleLevel = $rl ;
-                $callerHighestRoleName  = $r[ 'name' ] ?? null ;
+                $callerHighestRoleName  = $r[ Schema::NAME ] ?? null ;
             }
         }
 
@@ -703,8 +713,8 @@ class AuthTestUsersStatusCommand extends Kernel
             (
                 $client , '/roles' ,
                 [
-                    'name'  => "__test_userstatus_peer_$peerSuffix" ,
-                    'level' => $callerHighestRoleLevel ,
+                    Schema::NAME  => "__test_userstatus_peer_$peerSuffix" ,
+                    Oihana::LEVEL => $callerHighestRoleLevel ,
                 ]
             ) ;
 
@@ -727,14 +737,14 @@ class AuthTestUsersStatusCommand extends Kernel
         (
             $client , '/users' ,
             [
-                'givenName'      => 'Peer' ,
-                'familyName'     => "Status$peerSuffix" ,
-                'email'          => $peerEmail ,
-                'sendInvitation' => false ,
+                Schema::GIVEN_NAME                   => 'Peer' ,
+                Schema::FAMILY_NAME                  => "Status$peerSuffix" ,
+                Schema::EMAIL                        => $peerEmail ,
+                UsersController::SEND_INVITATION_KEY => false ,
             ]
         ) ;
 
-        $this->peerKey = is_array( $createdPeer ) ? ( $createdPeer[ '_key' ] ?? null ) : null ;
+        $this->peerKey = is_array( $createdPeer ) ? ( $createdPeer[ Schema::_KEY ] ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , $this->peerKey !== null , "POST /users (peer, status=$peerStatus, _key=$this->peerKey)" , $passed , $errors ) ;
 
@@ -746,17 +756,17 @@ class AuthTestUsersStatusCommand extends Kernel
         $attachStatus = $this->apiPostStatus( $client , "/users/$this->peerKey/roles/$callerHighestRoleKey" , [] ) ;
         [ $passed , $errors ] = $this->check( $io , $attachStatus >= 200 && $attachStatus < 300 , "POST /users/$this->peerKey/roles/$callerHighestRoleKey → $attachStatus (peer level=$callerHighestRoleLevel)" , $passed , $errors ) ;
 
-        [ $peerBody , $peerPatchStatus ] = $this->apiPatchVerbose( $client , "/users/$this->peerKey/status" , [ 'status' => 'disabled' ] ) ;
+        [ $peerBody , $peerPatchStatus ] = $this->apiPatchVerbose( $client , "/users/$this->peerKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $peerPatchStatus === HttpStatusCode::FORBIDDEN                                                                   , "PATCH /users/$this->peerKey/status {disabled} → 403 (got $peerPatchStatus)" , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ 'reason' ]       ?? null ) === 'level_hierarchy_violation'                 , "  body.reason === 'level_hierarchy_violation'"                              , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ 'actor_level' ]  ?? null ) === $this->myMax                                , "  body.actor_level === $this->myMax"                                        , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ 'target_level' ] ?? null ) === $callerHighestRoleLevel                     , "  body.target_level === $callerHighestRoleLevel"                            , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $peerPatchStatus === HttpStatusCode::FORBIDDEN                                                                                , "PATCH /users/$this->peerKey/status {disabled} → 403 (got $peerPatchStatus)" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ Output::REASON ]                     ?? null ) === ApiReason::LEVEL_HIERARCHY_VIOLATION , "  body.reason === 'level_hierarchy_violation'"                              , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ UserStatusController::ACTOR_LEVEL ]  ?? null ) === $this->myMax                         , "  body.actor_level === $this->myMax"                                        , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $peerBody ) && ( $peerBody[ UserStatusController::TARGET_LEVEL ] ?? null ) === $callerHighestRoleLevel              , "  body.target_level === $callerHighestRoleLevel"                            , $passed , $errors ) ;
 
         // Sanity : the peer was NOT mutated despite the
         // request reaching the controller.
         $peerStatusAfter = $this->apiGet( $client , "/users/$this->peerKey/status" ) ;
-        [ $passed , $errors ] = $this->check( $io , $peerStatusAfter === 'active' , '  peer status still "active" (PATCH was rejected)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $peerStatusAfter === UserStatus::ACTIVE , '  peer status still "active" (PATCH was rejected)' , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -773,7 +783,7 @@ class AuthTestUsersStatusCommand extends Kernel
         $io->section( 'Step 10 — 404 user inexistant' ) ;
 
         $bogusKey         = '__no_such_user_' . bin2hex( random_bytes( 4 ) ) ;
-        $bogusPatchStatus = $this->apiPatchStatus( $client , "/users/$bogusKey/status" , [ 'status' => 'disabled' ] ) ;
+        $bogusPatchStatus = $this->apiPatchStatus( $client , "/users/$bogusKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $bogusPatchStatus === HttpStatusCode::NOT_FOUND , "PATCH /users/$bogusKey/status → 404 (got $bogusPatchStatus)" , $passed , $errors ) ;
 
@@ -790,7 +800,7 @@ class AuthTestUsersStatusCommand extends Kernel
         $io->section( 'Step 11 — 401 anonyme' ) ;
 
         $anonClient = $this->buildAnonClient( $this->resolvedBaseUrl ?? $this->baseUrl ?? '' ) ;
-        $anonStatus = $this->apiPatchStatus( $anonClient , "/users/$this->lambdaKey/status" , [ 'status' => 'disabled' ] ) ;
+        $anonStatus = $this->apiPatchStatus( $anonClient , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $anonStatus === HttpStatusCode::UNAUTHORIZED , "PATCH .../status (no bearer) → 401 (got $anonStatus)" , $passed , $errors ) ;
 
@@ -847,7 +857,7 @@ class AuthTestUsersStatusCommand extends Kernel
         }
 
         $lambdaFull       = $this->apiGet( $client , "/users/$this->lambdaKey" ) ;
-        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ 'identifier' ] ?? null ) : null ;
+        $lambdaIdentifier = is_array( $lambdaFull ) ? ( $lambdaFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , !empty( $lambdaIdentifier ) , 'lambda has identifier (Zitadel sub) persisted' , $passed , $errors ) ;
 
@@ -864,18 +874,18 @@ class AuthTestUsersStatusCommand extends Kernel
         try
         {
             $sessionPre = $this->fetchSessionByKey( $sessionKey ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $sessionPre ) && ( $sessionPre[ 'active' ] ?? null ) === true , '  fake session pre-state : active=true' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $sessionPre ) && ( $sessionPre[ Schema::ACTIVE ] ?? null ) === true , '  fake session pre-state : active=true' , $passed , $errors ) ;
 
             // Capture the pre-disable `tokensInvalidBefore` so the
             // post-disable assertion is robust to repeated runs (where
             // the lambda user might already carry a cutoff from a
             // previous step).
             $userPre               = $this->fetchUserByKey( $this->lambdaKey ) ;
-            $tokensInvalidBeforePre = is_array( $userPre ) ? ( $userPre[ 'tokensInvalidBefore' ] ?? null ) : null ;
+            $tokensInvalidBeforePre = is_array( $userPre ) ? ( $userPre[ Oihana::TOKENS_INVALID_BEFORE ] ?? null ) : null ;
             $nowEpoch              = time() ;
 
             // PATCH disable — drives the cascade.
-            [ , $patchDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ 'status' => 'disabled' ] ) ;
+            [ , $patchDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchDisableStatus === HttpStatusCode::OK , "PATCH /users/$this->lambdaKey/status {disabled} → 200 (got $patchDisableStatus)" , $passed , $errors ) ;
 
             $sessionPost1 = $this->fetchSessionByKey( $sessionKey ) ;
@@ -884,16 +894,16 @@ class AuthTestUsersStatusCommand extends Kernel
 
             if( is_array( $sessionPost1 ) )
             {
-                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ 'active'           ] ?? null ) === false                                                , '  session.active flipped to false'                                       , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ 'revokedAt'  ] )                                                                  , '  session.revokedAt populated'                                           , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ 'revocationReason' ] ?? null ) === 'user_disabled'                                      , '  session.revocationReason === "user_disabled"'                          , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ Schema::ACTIVE ]             ?? null ) === false                                  , '  session.active flipped to false'                                       , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ Session::REVOKED_AT ] )                                                     , '  session.revokedAt populated'                                           , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::USER_DISABLED , '  session.revocationReason === "user_disabled"'                          , $passed , $errors ) ;
 
                 // Audit trail preservation — revocation is reversible
                 // and the original session metadata must remain
                 // readable for incident forensics.
-                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ 'tokenHash' ] )                                                                   , '  session.tokenHash preserved (audit, not anonymised)'                   , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ 'userAgent' ] )                                                                   , '  session.userAgent preserved'                                           , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ 'identifier' ] ?? null ) === $sessionIdentifier                                         , '  session.identifier preserved (no md5 anonymisation)'                   , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ Session::TOKEN_HASH ] )                         , '  session.tokenHash preserved (audit, not anonymised)'                   , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , !empty( $sessionPost1[ Session::USER_AGENT ] )                         , '  session.userAgent preserved'                                           , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sessionPost1[ Schema::IDENTIFIER ] ?? null ) === $sessionIdentifier , '  session.identifier preserved (no md5 anonymisation)'                   , $passed , $errors ) ;
             }
 
             // tokensInvalidBefore : the cutoff must be stamped on the
@@ -902,7 +912,7 @@ class AuthTestUsersStatusCommand extends Kernel
             // smaller than the captured `$nowEpoch` (a few seconds
             // slack is tolerated for the network round-trip).
             $userPost               = $this->fetchUserByKey( $this->lambdaKey ) ;
-            $tokensInvalidBeforePost = is_array( $userPost ) ? ( $userPost[ 'tokensInvalidBefore' ] ?? null ) : null ;
+            $tokensInvalidBeforePost = is_array( $userPost ) ? ( $userPost[ Oihana::TOKENS_INVALID_BEFORE ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , is_int( $tokensInvalidBeforePost ) && $tokensInvalidBeforePost > 0       , '  user.tokensInvalidBefore stamped (int > 0)'                            , $passed , $errors ) ;
 
@@ -913,11 +923,11 @@ class AuthTestUsersStatusCommand extends Kernel
             }
 
             // PATCH re-enable — does NOT resurrect old sessions.
-            [ , $patchActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ 'status' => 'active' ] ) ;
+            [ , $patchActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$this->lambdaKey/status" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchActiveStatus === HttpStatusCode::OK , "PATCH /users/$this->lambdaKey/status {active} round-trip → 200 (got $patchActiveStatus)" , $passed , $errors ) ;
 
             $sessionPost2 = $this->fetchSessionByKey( $sessionKey ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $sessionPost2 ) && ( $sessionPost2[ 'active' ] ?? null ) === false , '  re-activation does NOT resurrect the session row (still active=false)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $sessionPost2 ) && ( $sessionPost2[ Schema::ACTIVE ] ?? null ) === false , '  re-activation does NOT resurrect the session row (still active=false)' , $passed , $errors ) ;
         }
         finally
         {
@@ -968,7 +978,7 @@ class AuthTestUsersStatusCommand extends Kernel
 
         // Resolve target via /me with the target token.
         [ $targetMe , $targetMeStatus ] = $this->apiGetVerbose( $this->targetClient , '/me' ) ;
-        $targetKey = is_array( $targetMe ) ? ( $targetMe[ '_key' ] ?? null ) : null ;
+        $targetKey = is_array( $targetMe ) ? ( $targetMe[ Schema::_KEY ] ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , $targetMeStatus === HttpStatusCode::OK && $targetKey !== null , "GET /me with target-token (status=$targetMeStatus, _key=$targetKey)" , $passed , $errors ) ;
 
@@ -989,17 +999,17 @@ class AuthTestUsersStatusCommand extends Kernel
         try
         {
             // Disable target via the dedicated route.
-            [ , $patchDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ 'status' => 'disabled' ] ) ;
+            [ , $patchDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchDisableStatus === HttpStatusCode::OK , "PATCH /users/$targetKey/status {disabled} → 200 (got $patchDisableStatus)" , $passed , $errors ) ;
 
             // Fast path — session row matches bearer, revocationReason
             // drives the 401 reason directly.
-            $realHash = hash( 'sha256' , (string) $this->resolvedTargetToken ) ;
+            $realHash = hash( HashAlgorithm::SHA256 , (string) $this->resolvedTargetToken ) ;
 
             $body401a = $this->apiGetExpect401Body( $this->targetClient , '/me' ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401a[ 'code' ]    ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fast-path : GET /me → 401'                                                                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401a[ 'reason' ]  ?? null ) === 'account_disabled' , '  fast-path : body.reason=account_disabled (Session.revocationReason mapped)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $body401a[ 'details' ] )                          , '  fast-path : body.details non-empty'                       , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fast-path : GET /me → 401'                                                                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  fast-path : body.reason=account_disabled (Session.revocationReason mapped)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $body401a[ Output::DETAILS ] )                                  , '  fast-path : body.details non-empty'                       , $passed , $errors ) ;
 
             // Fallback path — drop session rows matching the bearer.
             // The middleware then falls back to isAccountDisabled()
@@ -1008,11 +1018,11 @@ class AuthTestUsersStatusCommand extends Kernel
             [ $passed , $errors ] = $this->check( $io , $matched !== null , 'drop session rows matching the bearer (forces the fallback path)' , $passed , $errors ) ;
 
             $body401b = $this->apiGetExpect401Body( $this->targetClient , '/me' ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401b[ 'code' ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fallback : GET /me → 401'                                                                                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401b[ 'reason' ] ?? null ) === 'account_disabled' , '  fallback : body.reason=account_disabled (isAccountDisabled consulted user.status)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fallback : GET /me → 401'                                                                                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  fallback : body.reason=account_disabled (isAccountDisabled consulted user.status)' , $passed , $errors ) ;
 
             // Re-activate target.
-            [ , $patchActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ 'status' => 'active' ] ) ;
+            [ , $patchActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchActiveStatus === HttpStatusCode::OK , "PATCH /users/$targetKey/status {active} round-trip → 200 (got $patchActiveStatus)" , $passed , $errors ) ;
             $reactivated = $patchActiveStatus === HttpStatusCode::OK ;
 
@@ -1028,7 +1038,7 @@ class AuthTestUsersStatusCommand extends Kernel
             // assertion failure.
             if( !$reactivated )
             {
-                $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ 'status' => 'active' ] ) ;
+                $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
                 $io->writeln( "  <comment>·</comment> defensive re-activation issued for $targetKey" ) ;
             }
         }
@@ -1222,7 +1232,7 @@ class AuthTestUsersStatusCommand extends Kernel
     {
         try
         {
-            $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $sessionKey ]) ;
+            $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $sessionKey ]) ;
         }
         catch( Throwable )
         {
@@ -1332,18 +1342,18 @@ class AuthTestUsersStatusCommand extends Kernel
 
             $doc =
             [
-                'name'       => '__test_userstatus_session' ,
-                'userId'     => $userKey ,
-                'identifier' => $sessionIdentifier ,
-                'clientId'   => 'test-users-status' ,
-                'ip'         => '203.0.113.42' ,
-                'userAgent'  => 'AuthTestUsersStatusCommand/1.0' ,
-                'tokenHash'  => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
-                'active'     => true ,
-                'metadata'   => (object) [] ,
-                'created'    => $now ,
-                'modified'   => $now ,
-                'expiresAt'  => $until ,
+                Schema::NAME        => '__test_userstatus_session' ,
+                Session::USER_ID    => $userKey ,
+                Schema::IDENTIFIER  => $sessionIdentifier ,
+                Session::CLIENT_ID  => 'test-users-status' ,
+                Session::IP         => '203.0.113.42' ,
+                Session::USER_AGENT => 'AuthTestUsersStatusCommand/1.0' ,
+                Session::TOKEN_HASH => 'fake-token-hash-' . bin2hex( random_bytes( 8 ) ) ,
+                Schema::ACTIVE      => true ,
+                Session::METADATA   => (object) [] ,
+                Schema::CREATED     => $now ,
+                Schema::MODIFIED    => $now ,
+                Session::EXPIRES_AT => $until ,
             ] ;
 
             $inserted = $sessionsModel->insert([ Arango::DOC => $doc ]) ;
