@@ -117,7 +117,7 @@ class AuthTestPoliciesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $me[ Schema::_KEY ] ) . "</comment>" ) ;
 
             // ========================================================
             // Step 1 : POST /policies — create with full payload

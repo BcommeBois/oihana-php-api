@@ -157,6 +157,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the default roles through `RoleName`, the identifier of a role through `RolesController::IDENTIFIER_PREFIX`. The
   state the steps of a command share, the counters of the probe and the keys of its rows are private constants. The
   names of the parameters of the AQL queries stay as they are. Every value is unchanged.
+- The end-to-end commands of the roles, the permissions and the policies name the caller by its email — by its key when
+  it has none —, as the command of the users does : they read its `name`, which `/me` does not give, and printed
+  `Authenticated as unknown`.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

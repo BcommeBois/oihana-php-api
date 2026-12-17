@@ -117,7 +117,7 @@ class AuthTestPermissionsCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $me[ Schema::_KEY ] ) . "</comment>" ) ;
 
             $apisList = $this->apiGet( $client , '/apis?limit=1' ) ;
             $apiKey   = !empty( $apisList ) ? ( $apisList[0][ Schema::_KEY ] ?? null ) : null ;

@@ -176,7 +176,7 @@ class AuthTestRolesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::EMAIL ] ?? $me[ Schema::_KEY ] ) . "</comment>" ) ;
 
             // Derive the caller's max level by walking /me/roles — avoids hard-coding 1000.
             $callerMaxLevel = $this->resolveCallerMaxLevel( $client ) ;
