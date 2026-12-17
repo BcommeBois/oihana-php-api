@@ -18,6 +18,12 @@ class MediaCapability
     use ConstantsTrait ;
 
     /**
+     * Reads the position of a photo (`contentLocation`) — a whole capability, not a prefix : it is checked as
+     * `FIELDS:location.read`, for every catalogue. Without it, a record is read without its position.
+     */
+    public const string LOCATION_READ = 'location.read' ;
+
+    /**
      * Manages the media of a catalogue : changes a record, puts it in the trash, restores it, purges it.
      */
     public const string MANAGE = 'manage' ;

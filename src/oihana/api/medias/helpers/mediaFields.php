@@ -27,11 +27,14 @@ use org\schema\constants\Schema ;
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
+ * | Photo        | `contentLocation` (its position), `exifData` (its camera, its author, its copyright)            |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
  * | Trash        | `trashed`, `trashedBy` — null out of the trash                                                  |
  *
- * `width` and `height` are those of the original, read once when the file comes in.
+ * `width` and `height` are those of the original turned upright — as it is seen —, read once when the file comes in.
+ * `contentLocation` and `exifData` are what a photo tells of itself, kept as its catalogue says ; the controller reads
+ * `contentLocation` only for a caller who may read the position (`FIELDS:location.read`).
  *
  * `contentUrl` is computed when the media is read, never stored, for a file the API keeps (`nature` = `hosted`) : the
  * `url` of the media followed by {@see MediaPath::CONTENT} — `https://api.example.org/medias/42/content`. Any other
@@ -85,6 +88,9 @@ function mediaFields( string $path ) :array
         Schema::DATE_CREATED     => Filter::DATETIME ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
         MediaProp::PROVENANCE    => Filter::DEFAULT ,
+
+        Schema::CONTENT_LOCATION => Filter::DEFAULT ,
+        Schema::EXIF_DATA        => Filter::DEFAULT ,
 
         Schema::LICENSE          => Filter::DEFAULT ,
         Schema::COPYRIGHT_HOLDER => Filter::DEFAULT ,

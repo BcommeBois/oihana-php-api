@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A photo tells of itself.** The way in (`MediaRecorder`) reads, in an image it takes, what the file tells
+  (`readImageData()` of `oihana/php-files`, `d9d591e` or later) : the position, the date of the shot, the camera, the
+  author and the copyright, the caption and the keywords. It keeps them as the catalogue says — `photoData`, a rule by
+  data (`MediaPhotoData`) : `keep`, `ask` (kept only when the sending asks) or `drop` (`MediaPhotoRule`) ; a catalogue
+  that says nothing keeps every data but the position, so that no position is kept without wanting it — and as the
+  sending says : `photoData[<data>]` = `keep` or `drop` in the form of `POST /medias`, or the argument `photoData` of
+  `record()`, which never keeps more than the catalogue allows (`mediaKeptPhotoData()`). The record gets
+  `contentLocation` (`{ geo : { latitude, longitude, elevation } }`, a `Place`) and `exifData` (a list of
+  `{ name, value }` : `make`, `model`, `author`, `copyright` — never the whole EXIF), which the way in alone writes ;
+  `dateCreated`, `caption` and `keywords` are filled when the caller gives none (`mediaPhotoFields()`). A data the file
+  does not give, or cannot be read, is left out — never a refusal. The file stored keeps them all, as it came.
+- **The position is read only with its capability** : `MediasController` takes `contentLocation` out of every record a
+  caller reads — a list, a media, the record a sending or a change returns — unless the caller holds
+  `FIELDS:location.read` (`MediaCapability::LOCATION_READ`) ; never without an authenticated user. A choice of the form
+  it cannot read answers `422`.
+- `mediaFields()` reads `contentLocation` and `exifData`, and says what `width` and `height` already were : those of
+  the image turned upright, as it is seen.
+
 - **The media library watches its room.** `MediaDoctor` measures each storage that measures itself
   (`StorageInventory` of `oihana/php-files`, `7388791` or later) and each catalogue — its records and their bytes, the
   part in the trash, the room it has —, and checks every hosted record against its file : a record without its file

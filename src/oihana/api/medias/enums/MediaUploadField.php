@@ -11,7 +11,10 @@ use org\schema\constants\Schema ;
  * file        the file, one only
  * catalogue   the key of the catalogue it enters
  * name, alternateName, description, caption, keywords, inLanguage   the properties of the record, all optional
+ * photoData[<data>]   keep or drop one data the photo tells of itself (photoData[location]=keep), optional
  * ```
+ *
+ * A choice of `photoData` never keeps more than the catalogue allows ({@see MediaPhotoRule}).
  *
  * Any other field refuses the sending : the record writes what it measures itself, and the rights of use wait for
  * the edition of a record, where they are guarded field by field.
@@ -30,6 +33,11 @@ final class MediaUploadField
      * The file.
      */
     public const string FILE = 'file' ;
+
+    /**
+     * The choices of the sending on the data of the photo : `photoData[<data>]` = `keep` or `drop`.
+     */
+    public const string PHOTO_DATA = 'photoData' ;
 
     /**
      * The properties of the record the form may give.

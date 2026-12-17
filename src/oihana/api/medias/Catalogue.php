@@ -6,6 +6,8 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaPhotoData ;
+use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\files\enums\ImageMimeType ;
 
 /**
@@ -29,6 +31,10 @@ use oihana\files\enums\ImageMimeType ;
  * `public` is one of the three conditions of a read without a token : the media must also be published, by an
  * account allowed to publish.
  *
+ * `photoData` says what the catalogue keeps of the data a photo tells of itself ({@see MediaPhotoData}), a rule of
+ * {@see MediaPhotoRule} by data : a data it does not name follows {@see self::PHOTO_DATA}, where every data is kept but
+ * the position, which the sending must ask for.
+ *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
  */
@@ -47,6 +53,8 @@ final readonly class Catalogue
      * @param string|null  $storage       The key of its storage ; null for the only storage declared.
      * @param int          $trashDays     How many days a media stays in its trash before it is purged ; at least one.
      * @param int|null     $maxTotalBytes The room all its files may take, in bytes, its trash included ; null for no limit.
+     * @param array<string, string> $photoData What it keeps of the data of a photo : a rule of {@see MediaPhotoRule}
+     *                                         by data of {@see MediaPhotoData} ; the others follow {@see self::PHOTO_DATA}.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -61,7 +69,8 @@ final readonly class Catalogue
         public string  $duplicates    = MediaDuplicates::ALLOW ,
         public ?string $storage       = null ,
         public int     $trashDays     = self::TRASH_DAYS ,
-        public ?int    $maxTotalBytes = null
+        public ?int    $maxTotalBytes = null ,
+        public array   $photoData     = []
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -121,6 +130,19 @@ final readonly class Catalogue
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must have room for its largest file : %d bytes in all, %d for one file.' , $key , $maxTotalBytes , $maxBytes ) ) ;
         }
+
+        foreach ( $photoData as $data => $rule )
+        {
+            if ( !MediaPhotoData::includes( $data , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a data of a photo it does not know : "%s".' , $key , $data ) ) ;
+            }
+
+            if ( !MediaPhotoRule::includes( $rule , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" gives the data "%s" a rule it does not know : "%s".' , $key , $data , $rule ) ) ;
+            }
+        }
     }
 
     /**
@@ -150,6 +172,7 @@ final readonly class Catalogue
         MediaConfig::MAX_TOTAL_BYTES ,
         MediaConfig::MIME_TYPES ,
         MediaConfig::NAME       ,
+        MediaConfig::PHOTO_DATA ,
         MediaConfig::PUBLIC     ,
         MediaConfig::STORAGE    ,
         MediaConfig::TRASH_DAYS ,
@@ -159,6 +182,20 @@ final readonly class Catalogue
      * The pattern of a type of file : `type/subtype`, or `type/*`.
      */
     public const string MIME_TYPE_PATTERN = '/^[a-z]+\/(\*|[a-z0-9][a-z0-9.+-]*)$/' ;
+
+    /**
+     * What a catalogue keeps of the data of a photo when it does not say : every data, but the position, which the
+     * sending must ask for — no position is kept without wanting it.
+     */
+    public const array PHOTO_DATA =
+    [
+        MediaPhotoData::AUTHOR       => MediaPhotoRule::KEEP ,
+        MediaPhotoData::CAMERA       => MediaPhotoRule::KEEP ,
+        MediaPhotoData::CAPTION      => MediaPhotoRule::KEEP ,
+        MediaPhotoData::DATE_CREATED => MediaPhotoRule::KEEP ,
+        MediaPhotoData::KEYWORDS     => MediaPhotoRule::KEEP ,
+        MediaPhotoData::LOCATION     => MediaPhotoRule::ASK  ,
+    ] ;
 
     /**
      * How many days a media stays in the trash of a catalogue that does not say.
@@ -174,8 +211,9 @@ final readonly class Catalogue
      * Creates a catalogue from one block of the configuration.
      *
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
-     * declared, `maxTotalBytes` on no limit, `maxPixels` on nothing — but it is required when the catalogue takes images ; every other key is required, and a key the catalogue
-     * does not know is refused — a misspelled rule would otherwise be dropped in silence.
+     * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `maxPixels` on nothing — but it
+     * is required when the catalogue takes images ; every other key is required, and a key the catalogue does not know
+     * is refused — a misspelled rule would otherwise be dropped in silence.
      *
      * @param array<mixed> $definition The block, with the keys of {@see MediaConfig}.
      *
@@ -208,6 +246,7 @@ final readonly class Catalogue
         $storage    = $definition[ MediaConfig::STORAGE    ] ?? null ;
         $trashDays  = $definition[ MediaConfig::TRASH_DAYS ] ?? self::TRASH_DAYS ;
         $maxTotal   = $definition[ MediaConfig::MAX_TOTAL_BYTES ] ?? null ;
+        $photoData  = $definition[ MediaConfig::PHOTO_DATA ] ?? [] ;
 
         if ( !is_string( $name ) )
         {
@@ -254,7 +293,25 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The room of all the files of the catalogue "%s" must be a number of bytes.' , $key ) ) ;
         }
 
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ) ;
+        if ( !is_array( $photoData ) || array_filter( $photoData , is_string( ... ) ) !== $photoData || array_filter( array_keys( $photoData ) , is_string( ... ) ) !== array_keys( $photoData ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "photoData" rule of the catalogue "%s" must give a rule, as a string, by data.' , $key ) ) ;
+        }
+
+        /** @var array<string, string> $photoData */
+        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal , $photoData ) ;
+    }
+
+    /**
+     * The rule of the catalogue for one data of a photo : the one it gives, or the one of {@see self::PHOTO_DATA}.
+     *
+     * @param string $data A data of {@see MediaPhotoData}.
+     *
+     * @return string A rule of {@see MediaPhotoRule} ; `drop` for a data the media library does not know.
+     */
+    public function photoRule( string $data ) :string
+    {
+        return $this->photoData[ $data ] ?? self::PHOTO_DATA[ $data ] ?? MediaPhotoRule::DROP ;
     }
 
     /**

@@ -29,6 +29,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * storage    = "disk"
  * public     = true
  * maxTotalBytes = 5368709120 # 5 GiB for all its files
+ * photoData  = { location = "keep" , author = "drop" }
  * ```
  *
  * @author  Marc Alcaraz
@@ -92,6 +93,12 @@ class MediaConfig
      * The label of a catalogue.
      */
     public const string NAME = 'name' ;
+
+    /**
+     * What a catalogue keeps of the data a photo tells of itself : a rule of {@see MediaPhotoRule} by data of
+     * {@see MediaPhotoData}. A data it does not name follows its default — `keep`, but `location`, `ask`.
+     */
+    public const string PHOTO_DATA = 'photoData' ;
 
     /**
      * How many days a file no record holds stays on its storage before the diagnosis may remove it, in the `[medias]`

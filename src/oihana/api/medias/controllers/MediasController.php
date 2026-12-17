@@ -54,6 +54,7 @@ use Psr\Http\Message\UploadedFileInterface ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
+use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
@@ -84,10 +85,15 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *
  * A media in the trash is out of every reading but the trash : the rule adds `FILTER doc.trashed == null`.
  *
+ * The position of a photo, `contentLocation`, is read only by a caller who holds `FIELDS:`
+ * {@see MediaCapability::LOCATION_READ} : any other reads the record without it — every reading, the record a sending
+ * or a change returns included. Without an authenticated user, never.
+ *
  * Its routes of its own :
  *
  * - {@see post()} sends a file into a catalogue — a `multipart/form-data` form, the capability
- *   {@see mediaUploadCapability()} of the catalogue, then the way in ({@see MediaRecorder}) ;
+ *   {@see mediaUploadCapability()} of the catalogue, then the way in ({@see MediaRecorder}), which keeps what the photo
+ *   tells of itself as the catalogue and the form say (`photoData`) ;
  * - {@see content()} returns the file of a media, under the rule of reading, with its recorded type, the partial
  *   reading (`Range`) and its `ETag` — its SHA-256 hash ;
  * - {@see patch()} changes the properties of a record — the capability {@see mediaManageCapability()} of its
@@ -531,11 +537,13 @@ class MediasController extends DocumentsController
      * Sends a file into a catalogue : `POST /medias`, a `multipart/form-data` form.
      *
      * 1. The form : the key of the catalogue under `catalogue`, and only the properties of
-     *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text. Anything else answers `422`.
+     *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on the data of the photo,
+     *    `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else answers `422`.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
      *    catalogue exists or not.
      * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
-     *    catalogue. A record the rule `reuse` returns keeps its folder.
+     *    catalogue. A record the rule `reuse` returns keeps its folder. A choice on the data of the photo that names a
+     *    data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
      *    removed, whatever happens.
@@ -565,7 +573,9 @@ class MediasController extends DocumentsController
 
         $catalogue = $form[ MediaUploadField::CATALOGUE ] ?? null ;
 
-        unset( $form[ MediaUploadField::CATALOGUE ] ) ;
+        $choices = $form[ MediaUploadField::PHOTO_DATA ] ?? [] ;
+
+        unset( $form[ MediaUploadField::CATALOGUE ] , $form[ MediaUploadField::PHOTO_DATA ] ) ;
 
         if ( !is_string( $catalogue ) || $catalogue === '' )
         {
@@ -606,6 +616,25 @@ class MediasController extends DocumentsController
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue.' ) ;
+        }
+
+        if ( !is_array( $choices ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The choices on the data of the photo are given as "%s[<data>]".' , MediaUploadField::PHOTO_DATA ) ) ;
+        }
+
+        $rules = $this->catalogues->get( $catalogue ) ;
+
+        if ( $rules !== null )
+        {
+            try
+            {
+                mediaKeptPhotoData( $rules , $choices ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+            }
         }
 
         $file = $request?->getUploadedFiles()[ MediaUploadField::FILE ] ?? null ;
@@ -652,7 +681,8 @@ class MediasController extends DocumentsController
                 file       : $temporary ,
                 provenance : MediaProvenance::UPLOADED ,
                 fields     : $fields ,
-                reused     : $reused
+                reused     : $reused ,
+                photoData  : $choices
             ) ;
         }
         catch ( MediaRejectedException $rejection )
@@ -682,6 +712,8 @@ class MediasController extends DocumentsController
             Arango::OPERATION => ModelOperation::GET ,
             Arango::VALUE     => $key ,
         ]) ;
+
+        $this->hideLocation( $request , $record ) ;
 
         return $this->success
         (
@@ -808,6 +840,8 @@ class MediasController extends DocumentsController
     {
         parent::afterModelCall( $request , $init , $result ) ;
 
+        $this->hideLocation( $request , $result ) ;
+
         $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
 
         if ( !is_array( $result ) || !is_array( $conditions ) || !in_array( mediaTrashCondition( true ) , $conditions , true ) )
@@ -859,6 +893,36 @@ class MediasController extends DocumentsController
         }
 
         $init[ Arango::CONDITIONS ] = $conditions ;
+    }
+
+    /**
+     * Takes the position of a photo, `contentLocation`, out of the records a caller reads — unless the caller holds
+     * `FIELDS:` {@see MediaCapability::LOCATION_READ}. The capability is checked only when a record holds a position.
+     *
+     * @param Request|null $request The request.
+     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
+     *
+     * @return void
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function hideLocation( ?Request $request , mixed $result ) :void
+    {
+        $located = array_filter
+        (
+            is_array( $result ) ? $result : [ $result ] ,
+            static fn( mixed $media ) :bool => $media instanceof stdClass && property_exists( $media , Schema::CONTENT_LOCATION )
+        ) ;
+
+        if ( $located === [] || $this->granted( $request , MediaCapability::LOCATION_READ , CapabilityAction::FIELDS ) )
+        {
+            return ;
+        }
+
+        foreach ( $located as $media )
+        {
+            unset( $media->{ Schema::CONTENT_LOCATION } ) ;
+        }
     }
 
     /**
@@ -935,6 +999,10 @@ class MediasController extends DocumentsController
 
         $this->beforeModelCall( $request , $init ) ;
 
-        return $this->model->get( $init ) ;
+        $media = $this->model->get( $init ) ;
+
+        $this->hideLocation( $request , $media ) ;
+
+        return $media ;
     }
 }

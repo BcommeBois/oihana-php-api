@@ -2,6 +2,8 @@
 
 namespace oihana\api\medias ;
 
+use Imagick ;
+use ImagickException ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaDuplicates ;
@@ -24,6 +26,8 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
+use function oihana\api\medias\helpers\mediaKeptPhotoData ;
+use function oihana\api\medias\helpers\mediaPhotoFields ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -35,6 +39,7 @@ use function oihana\files\fileChecksum ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getMimeType ;
 use function oihana\files\images\getImageDimensions ;
+use function oihana\files\images\readImageData ;
 use function oihana\files\matchesMimeType ;
 use function oihana\files\normalizeMimeType ;
 
@@ -47,13 +52,20 @@ use function oihana\files\normalizeMimeType ;
  * 1. the catalogue exists ;
  * 2. the file holds something, and weighs no more than the catalogue takes — checked before the file is read ;
  * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes ;
- * 4. an image gives its dimensions without being decoded, and has no more pixels than the catalogue takes ;
+ * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
+ *    has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
  * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and the storage
  *    keeps the `minFreeBytes` of the media library free — a file the storage already holds takes no more room on it ;
  * 7. the file is stored by its hash, in the storage of the catalogue ;
  * 8. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
- *    `AudioObject`, or `MediaObject`) —, and returned.
+ *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
+ *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
+ *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
+ *    —, and returned.
+ *
+ * The data of the photo are read in the file, never an error : a data the file does not give, or cannot be read, is
+ * left out. The file stored keeps them all, as it came.
  *
  * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
  * a record without a file would be a loss. The file given is neither moved nor removed : the caller created it,
@@ -66,6 +78,7 @@ use function oihana\files\normalizeMimeType ;
  *     file       : '/tmp/upload-7f3a' ,
  *     provenance : MediaProvenance::UPLOADED ,
  *     fields     : [ 'name' => 'Spring fair' ] ,
+ *     photoData  : [ 'location' => 'keep' ] ,
  * ) ;
  * ```
  *
@@ -121,9 +134,11 @@ final class MediaRecorder
     [
         Schema::_KEY            ,
         Schema::ADDITIONAL_TYPE ,
+        Schema::CONTENT_LOCATION ,
         Schema::CONTENT_SIZE    ,
         Schema::CREATED         ,
         Schema::ENCODING_FORMAT ,
+        Schema::EXIF_DATA       ,
         Schema::HEIGHT          ,
         Schema::MODIFIED        ,
         Schema::SHA256          ,
@@ -163,11 +178,12 @@ final class MediaRecorder
      * @param array<string, mixed>      $fields     The properties the caller gives (`name`, `caption`…) ; none of {@see COMPUTED}.
      * @param array<string, mixed>|null $source     The identity of the file at the source it came from, with the keys of {@see MediaSource} ; `name` and `identifier` required.
      * @param bool                      $reused     Set to `true` when the rule `reuse` returns the record that already held the file, to `false` when a record is written.
+     * @param array<mixed, mixed>       $photoData  The choices of the sending on the data of the photo : `keep` or `drop` by data of {@see \oihana\api\medias\enums\MediaPhotoData} ; never more than the catalogue allows.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
      * @throws MediaRejectedException   When the file breaks a rule of its catalogue : nothing is stored, no record is written.
-     * @throws InvalidArgumentException When the provenance, the fields or the source cannot be read, or the catalogue has no storage.
+     * @throws InvalidArgumentException When the provenance, the fields, the source or the choices on the data of the photo cannot be read, or the catalogue has no storage.
      * @throws FileException            When the file does not exist or cannot be read.
      * @throws StorageException         When the file cannot be stored.
      */
@@ -178,7 +194,8 @@ final class MediaRecorder
         string $provenance ,
         array  $fields = [] ,
         ?array $source = null ,
-        bool   &$reused = false
+        bool   &$reused = false ,
+        array  $photoData = []
     )
     :mixed
     {
@@ -204,6 +221,8 @@ final class MediaRecorder
             $catalogue ,
             sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
         ) ;
+
+        $kept = mediaKeptPhotoData( $rules , $photoData ) ;
 
         $storageKey = $this->storages->keyOf( $rules ) ;
         $storage    = $this->storages->forCatalogue( $rules ) ;
@@ -277,6 +296,7 @@ final class MediaRecorder
 
         $record =
         [
+            ...( $dimensions === null ? [] : $this->photoFields( $file , $kept , $fields ) ) ,
             ...$fields ,
             MediaProp::CATALOGUE    => $catalogue ,
             MediaProp::NATURE       => MediaNature::HOSTED ,
@@ -428,6 +448,41 @@ final class MediaRecorder
         }
 
         return $dimensions ;
+    }
+
+    /**
+     * Returns the properties a photo fills with what it tells of itself : the data kept, but the date of the shot, the
+     * caption and the keywords the caller already gives. A file whose data cannot be read fills nothing.
+     *
+     * @param string               $file   The path of the image.
+     * @param list<string>         $kept   The data kept ({@see mediaKeptPhotoData()}).
+     * @param array<string, mixed> $fields The properties the caller gives.
+     *
+     * @return array<string, mixed>
+     */
+    private function photoFields( string $file , array $kept , array $fields ) :array
+    {
+        if ( $kept === [] )
+        {
+            return [] ;
+        }
+
+        $image = new Imagick() ;
+
+        try
+        {
+            $image->pingImage( $file ) ;
+
+            return array_diff_key( mediaPhotoFields( readImageData( $image ) , $kept ) , $fields ) ;
+        }
+        catch ( ImagickException )
+        {
+            return [] ;
+        }
+        finally
+        {
+            $image->clear() ;
+        }
     }
 
     /**
