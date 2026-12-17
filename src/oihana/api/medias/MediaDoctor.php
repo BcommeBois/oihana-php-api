@@ -13,6 +13,7 @@ use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\StorageException ;
 use oihana\files\storage\Storage ;
@@ -129,15 +130,15 @@ final class MediaDoctor
     private const int DAY_SECONDS = 86400 ;
 
     /**
-     * The fields of a record the diagnosis reads.
+     * The fields of a record the diagnosis reads, and their filter.
      */
     public const array FIELDS =
     [
-        Schema::_KEY          ,
-        Schema::CONTENT_SIZE  ,
-        Schema::SHA256        ,
-        MediaProp::CATALOGUE  ,
-        MediaProp::STORAGE    ,
+        Schema::_KEY         => Filter::DEFAULT ,
+        Schema::CONTENT_SIZE => Filter::DEFAULT ,
+        Schema::SHA256       => Filter::DEFAULT ,
+        MediaProp::CATALOGUE => Filter::DEFAULT ,
+        MediaProp::STORAGE   => Filter::DEFAULT ,
     ] ;
 
     /**

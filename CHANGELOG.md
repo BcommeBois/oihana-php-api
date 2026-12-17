@@ -133,6 +133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MediaDoctor` reads the fields of a record as the model expects them, each name with its filter
+  (`Filter::DEFAULT`) : it gave a list of names, which the model wrote `0:doc.0, 1:doc.1…`, and every diagnosis ended
+  on a syntax error of ArangoDB.
+
 - `auth:zitadel:cleanup:orphan:roles` claims each ArangoDB role by its `identifier` and by its `name`, each one when it
   is not empty. A role whose `identifier` was an empty string claimed nothing — `''` is not `null`, so its `name` was
   never read — and `--force` deleted its Zitadel role.

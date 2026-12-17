@@ -87,7 +87,8 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
     }
 
     /**
-     * The records of the nature bound, one at a time, with the fields asked only.
+     * The records of the nature bound, one at a time, with the fields asked only — the keys of `QUERY_FIELDS`, each
+     * with its filter, as the model reads them.
      *
      * @param array<mixed> $init
      */
@@ -96,7 +97,7 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
         $this->streams[] = $init ;
 
         $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
-        $fields = array_filter( (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) , is_string( ... ) ) ;
+        $fields = array_filter( array_keys( (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) , is_string( ... ) ) ;
 
         foreach ( $this->records as $record )
         {
