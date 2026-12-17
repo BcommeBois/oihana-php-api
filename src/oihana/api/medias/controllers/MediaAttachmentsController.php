@@ -234,6 +234,8 @@ class MediaAttachmentsController extends DocumentsController
      * @return mixed `204`, or true without a response.
      *
      * @throws BindException
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -264,15 +266,19 @@ class MediaAttachmentsController extends DocumentsController
     /**
      * Reads the media of a resource : `GET /{type}/{id}/medias`, or `GET /{type}/{id}/medias/{property}`.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, and `property` when it names one.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, and `property` when it names one.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the links without a response.
      *
      * @throws BindException
      * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -294,15 +300,19 @@ class MediaAttachmentsController extends DocumentsController
      * The answer is the link and its media. `404` when the resource, or the link in the property, is not there ; `409`
      * when a source set the link ; `422` without a position.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, `property`, `link`.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, `property`, `link`.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the link without a response.
      *
      * @throws BindException
      * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -342,15 +352,19 @@ class MediaAttachmentsController extends DocumentsController
      *
      * The caller reads the media, else `404`. The answer is the link and its media : `201`.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, `property`.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, `property`.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the link without a response.
      *
      * @throws BindException
      * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -387,15 +401,19 @@ class MediaAttachmentsController extends DocumentsController
      *
      * The caller reads the media, else `404`. The answer is the link and its media.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, `property`.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, `property`.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the link without a response.
      *
      * @throws BindException
      * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     public function put( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -496,6 +514,9 @@ class MediaAttachmentsController extends DocumentsController
      * @param string $id The key of the resource.
      *
      * @return bool False when the key cannot be read, or the model of the type is not an {@see ExistModel}.
+     *
+     * @throws DependencyException
+     * @throws NotFoundException
      */
     private function exists( string $id ) :bool
     {
@@ -513,12 +534,15 @@ class MediaAttachmentsController extends DocumentsController
      * Returns each link and its media, as the caller reads them : a media the caller cannot read is left out, a media
      * in the trash is shown, reduced, to whoever manages its catalogue.
      *
+     * @param Request|null $request
      * @param list<object> $links The links.
      *
      * @return list<object>
      *
      * @throws BindException
      * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
      */
     private function items( ?Request $request , array $links ) :array
     {
