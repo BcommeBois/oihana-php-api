@@ -1,0 +1,178 @@
+<?php
+
+namespace oihana\api\medias\controllers\traits ;
+
+use InvalidArgumentException ;
+
+use Casbin\Exceptions\CasbinException ;
+
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\auth\enums\CapabilityAction ;
+use oihana\enums\http\RequestAttribute ;
+use oihana\exceptions\BindException ;
+
+use Psr\Http\Message\ServerRequestInterface as Request ;
+
+use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\in ;
+use function oihana\core\strings\key ;
+
+/**
+ * The rule of the catalogues, shared by the controllers of the media library : a caller reads only what belongs to the
+ * catalogues whose capability {@see mediaCatalogueCapability()} he holds, on the object of the controller.
+ *
+ * ```aql
+ * FILTER doc.catalogue IN @<bind>
+ * ```
+ *
+ * The class that uses it builds an authorizer (`buildAuthorizer()`) and holds a capability enforcer
+ * (`$capabilityEnforcer`, `$capabilityObject`), as every controller with capabilities does.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\controllers\traits
+ */
+trait CatalogueRuleTrait
+{
+    /**
+     * The register of the catalogues.
+     */
+    protected Catalogues $catalogues ;
+
+    /**
+     * Returns the keys of the catalogues the caller of a request may read.
+     *
+     * @param Request|null $request The current request.
+     *
+     * @return list<string> Empty without a request, an authenticated user or a capability enforcer.
+     */
+    public function readableCatalogues( ?Request $request ) :array
+    {
+        $authorizer = $this->buildAuthorizer( $request ) ;
+
+        if ( $authorizer === null )
+        {
+            return [] ;
+        }
+
+        return array_values
+        (
+            array_filter
+            (
+                $this->catalogues->keys() ,
+                fn( string $key ) :bool => $authorizer( mediaCatalogueCapability( $key ) ) === true
+            )
+        ) ;
+    }
+
+    /**
+     * Adds the rule of the catalogues to the init array of a query, once : nothing is added when its bind variable is
+     * already there.
+     *
+     * @param Request|null        $request The current request.
+     * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
+     * @param string              $bind    The name of the bind variable that holds the catalogues.
+     *
+     * @return bool True when the rule was added, false when it was already there.
+     *
+     * @throws BindException If the bind variable is already bound to another value.
+     */
+    protected function addCatalogueRule( ?Request $request , array &$init , string $bind ) :bool
+    {
+        $binds      = $init[ Arango::BINDS      ] ?? [] ;
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+
+        $binds      = is_array( $binds ) ? $binds : [] ;
+        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
+
+        if ( array_key_exists( $bind , $binds ) )
+        {
+            return false ;
+        }
+
+        $conditions[] = in
+        (
+            key( MediaProp::CATALOGUE , AQL::DOC ) ,
+            aqlBind( $this->readableCatalogues( $request ) , $binds , $bind )
+        ) ;
+
+        $init[ Arango::BINDS      ] = $binds ;
+        $init[ Arango::CONDITIONS ] = $conditions ;
+
+        return true ;
+    }
+
+    /**
+     * Whether the caller of a request holds a capability, on the object of the controller.
+     *
+     * @param Request|null $request    The request.
+     * @param string       $capability The capability, without its prefix.
+     * @param string       $prefix     The prefix of the action, one of {@see CapabilityAction}.
+     *
+     * @return bool False without a request, an authenticated user or a capability enforcer.
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    protected function granted( ?Request $request , string $capability , string $prefix = CapabilityAction::PARAM ) :bool
+    {
+        $userId = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+
+        if ( $this->capabilityEnforcer === null || !is_string( $userId ) || $userId === '' )
+        {
+            return false ;
+        }
+
+        return $this->capabilityEnforcer->has( $userId , $this->capabilityObject , $capability , $prefix ) ;
+    }
+
+    /**
+     * Sets the register of the catalogues from the options of the controller.
+     *
+     * @param Container           $container The DI container.
+     * @param array<string,mixed> $init      The options of the controller.
+     * @param string              $option    The option that holds the register : an instance, or its service.
+     *
+     * @return void
+     *
+     * @throws DependencyException
+     * @throws InvalidArgumentException If the register of the catalogues is missing.
+     * @throws NotFoundException
+     */
+    protected function initializeCatalogues( Container $container , array $init , string $option ) :void
+    {
+        $catalogues = $init[ $option ] ?? null ;
+
+        if ( is_string( $catalogues ) && $container->has( $catalogues ) )
+        {
+            $catalogues = $container->get( $catalogues ) ;
+        }
+
+        if ( !$catalogues instanceof Catalogues )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s needs the register of the catalogues, as an instance or a service of the container.' , static::class ) ) ;
+        }
+
+        $this->catalogues = $catalogues ;
+    }
+
+    /**
+     * Returns the key a route names.
+     *
+     * @param array<string,mixed> $args The arguments of the route : `id`, the key.
+     *
+     * @return string
+     */
+    protected function keyOf( array $args ) :string
+    {
+        $key = $args[ Arango::ID ] ?? null ;
+
+        return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+    }
+}

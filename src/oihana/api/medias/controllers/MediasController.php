@@ -16,6 +16,7 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -29,7 +30,6 @@ use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
-use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\auth\enums\CapabilityAction ;
@@ -57,10 +57,7 @@ use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
-use function oihana\arango\db\binds\aqlBind ;
-use function oihana\arango\db\operators\in ;
 use function oihana\core\date\now ;
-use function oihana\core\strings\key ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
 
@@ -136,19 +133,7 @@ class MediasController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $catalogues = $init[ self::CATALOGUES ] ?? null ;
-
-        if ( is_string( $catalogues ) && $container->has( $catalogues ) )
-        {
-            $catalogues = $container->get( $catalogues ) ;
-        }
-
-        if ( !$catalogues instanceof Catalogues )
-        {
-            throw new InvalidArgumentException( 'The media controller needs the register of the catalogues, as an instance or a service of the container.' ) ;
-        }
-
-        $this->catalogues = $catalogues ;
+        $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
         $purger   = $init[ self::PURGER   ] ?? null ;
         $recorder = $init[ self::RECORDER ] ?? null ;
@@ -174,7 +159,8 @@ class MediasController extends DocumentsController
         $this->storages = $storages instanceof Storages      ? $storages : null ;
     }
 
-    use RangeTrait ;
+    use CatalogueRuleTrait ,
+        RangeTrait ;
 
     /**
      * The name of the bind variable that holds the catalogues the caller may read.
@@ -268,11 +254,6 @@ class MediasController extends DocumentsController
      * The method that lists the trash, {@see trash()} : the method of its route.
      */
     public const string TRASH = 'trash' ;
-
-    /**
-     * The register of the catalogues.
-     */
-    protected Catalogues $catalogues ;
 
     /**
      * The way out, needed by {@see purge()}.
@@ -696,32 +677,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Returns the keys of the catalogues the caller of a request may read.
-     *
-     * @param Request|null $request The current request.
-     *
-     * @return list<string> Empty without a request, an authenticated user or a capability enforcer.
-     */
-    public function readableCatalogues( ?Request $request ) :array
-    {
-        $authorizer = $this->buildAuthorizer( $request ) ;
-
-        if ( $authorizer === null )
-        {
-            return [] ;
-        }
-
-        return array_values
-        (
-            array_filter
-            (
-                $this->catalogues->keys() ,
-                fn( string $key ) :bool => $authorizer( mediaCatalogueCapability( $key ) ) === true
-            )
-        ) ;
-    }
-
-    /**
      * Takes a media out of the trash : `POST /medias/trash/{id}`.
      *
      * `trashed` and `trashedBy` are cleared, and the record is answered. A media that is not in the trash, or of a
@@ -835,67 +790,20 @@ class MediasController extends DocumentsController
     {
         parent::beforeModelCall( $request , $init ) ;
 
-        $binds      = $init[ Arango::BINDS      ] ?? [] ;
-        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
-
-        $binds      = is_array( $binds ) ? $binds : [] ;
-        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
-
-        if ( array_key_exists( self::BIND , $binds ) )
+        if ( !$this->addCatalogueRule( $request , $init , self::BIND ) )
         {
             return ;
         }
 
-        $conditions[] = in
-        (
-            key( MediaProp::CATALOGUE , AQL::DOC ) ,
-            aqlBind( $this->readableCatalogues( $request ) , $binds , self::BIND )
-        ) ;
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
 
         if ( !in_array( mediaTrashCondition( true ) , $conditions , true ) )
         {
             $conditions[] = mediaTrashCondition() ;
         }
 
-        $init[ Arango::BINDS      ] = $binds ;
         $init[ Arango::CONDITIONS ] = $conditions ;
-    }
-
-    /**
-     * Whether the caller of a request holds a capability, on the object of the controller.
-     *
-     * @param Request|null $request    The request.
-     * @param string       $capability The capability, without its prefix.
-     * @param string       $prefix     The prefix of the action, one of {@see CapabilityAction}.
-     *
-     * @return bool False without a request, an authenticated user or a capability enforcer.
-     *
-     * @throws CasbinException When the capability cannot be checked.
-     */
-    private function granted( ?Request $request , string $capability , string $prefix = CapabilityAction::PARAM ) :bool
-    {
-        $userId = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-
-        if ( $this->capabilityEnforcer === null || !is_string( $userId ) || $userId === '' )
-        {
-            return false ;
-        }
-
-        return $this->capabilityEnforcer->has( $userId , $this->capabilityObject , $capability , $prefix ) ;
-    }
-
-    /**
-     * Returns the key of the media a route names.
-     *
-     * @param array<string,mixed> $args The arguments of the route : `id`, the key of the media.
-     *
-     * @return string
-     */
-    private function keyOf( array $args ) :string
-    {
-        $key = $args[ Arango::ID ] ?? null ;
-
-        return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
     }
 
     /**

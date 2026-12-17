@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The rule of the catalogues of `MediasController` moves to `CatalogueRuleTrait`, for the controllers of the media
+  library to share it : the register of the catalogues and its option (`initializeCatalogues()`), the catalogues the
+  caller may read (`readableCatalogues()`), the condition `doc.catalogue IN @<bind>` (`addCatalogueRule()`), a
+  capability of the caller (`granted()`) and the key of a route (`keyOf()`). No behaviour changes.
 - The commands of the accounts and of Zitadel are covered : `auth:superadmin:create`, `auth:superadmin:delete`,
   `auth:protect:user`, `auth:users:force-delete`, the two Zitadel orphan cleanups, the OAuth clients sync, the drop
   of the applications, the three backfills, `auth:invitations:resync` and `auth:setup`. Each runs its `execute()`
