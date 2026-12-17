@@ -2,6 +2,8 @@
 
 namespace tests\oihana\api\medias\helpers ;
 
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
@@ -11,6 +13,7 @@ use org\schema\constants\Schema ;
 use PHPUnit\Framework\TestCase ;
 
 use function oihana\api\medias\helpers\mediaFields ;
+use function oihana\arango\db\helpers\aqlFields ;
 
 /**
  * Tests of {@see mediaFields()}.
@@ -36,6 +39,33 @@ final class MediaFieldsTest extends TestCase
         (
             [ Field::FILTER => Filter::URL , Field::PATH => '/library/files' ] ,
             mediaFields( '/library/files' )[ Schema::URL ]
+        ) ;
+    }
+
+    public function testTheAddressOfTheFileOfAHostedMediaIsComputed() :void
+    {
+        $this->assertSame
+        (
+            [
+                Field::FILTER => Filter::URL ,
+                Field::PATH   => '/library/files' ,
+                Field::SUFFIX => MediaPath::CONTENT ,
+                Field::WHEN   => [ MediaProp::NATURE , MediaNature::HOSTED ] ,
+                Field::ELSE   => [ Field::PROPERTY => Schema::CONTENT_URL ] ,
+            ] ,
+            mediaFields( '/library/files' )[ Schema::CONTENT_URL ]
+        ) ;
+    }
+
+    public function testTheAqlOfTheAddressOfTheFile() :void
+    {
+        $aql = aqlFields( [ Schema::CONTENT_URL => mediaFields( '/medias' )[ Schema::CONTENT_URL ] ] , 'doc' ) ;
+
+        $this->assertIsString( $aql ) ;
+        $this->assertStringContainsString
+        (
+            "contentUrl:doc.nature == 'hosted' ? CONCAT('/medias','/',doc._key,'/content') : doc.contentUrl" ,
+            $aql
         ) ;
     }
 

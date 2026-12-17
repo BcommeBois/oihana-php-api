@@ -155,6 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The record of a media gives the address of its file.** `mediaFields()` computes `contentUrl` when the media is
+  read, for a file the API keeps (`nature` = `hosted`) : its `url` followed by `MediaPath::CONTENT` (`/content`), the
+  route of `MediasController::content()` — never stored. A remote media keeps the address it stores. Built by the
+  model, in a list as in a record, with `Field::SUFFIX` of `oihana/php-arango` (`81a2a83` or later). The new class
+  `oihana\api\medias\enums\MediaPath` holds the ends of the addresses of a media.
 - `MediasController::CONTENT`, the name of the method that returns the file of a media : a route names it instead of
   writing `'content'`.
 - **The media library : sending a file, reading its content** (`MediasController`). `post()` receives a

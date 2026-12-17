@@ -2,6 +2,8 @@
 
 namespace oihana\api\medias\helpers ;
 
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
@@ -23,12 +25,16 @@ use org\schema\constants\Schema ;
  * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
  * | Rules        | `catalogue`, `nature`                                                                           |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
- * | Addresses    | `contentUrl` (a remote media), `embedUrl` (an embedded media)                                   |
+ * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
  *
  * `width` and `height` are those of the original, read once when the file comes in.
+ *
+ * `contentUrl` is computed when the media is read, never stored, for a file the API keeps (`nature` = `hosted`) : the
+ * `url` of the media followed by {@see MediaPath::CONTENT} — `https://api.example.org/medias/42/content`. Any other
+ * media keeps the address it stores (a remote one), or none.
  *
  * @param string $path The path of the media route, from which the `url` of a media is built.
  *
@@ -62,7 +68,14 @@ function mediaFields( string $path ) :array
         Schema::DURATION         => Filter::DEFAULT ,
         Schema::UPLOAD_DATE      => Filter::DATETIME ,
 
-        Schema::CONTENT_URL      => Filter::DEFAULT ,
+        Schema::CONTENT_URL      =>
+        [
+            Field::FILTER => Filter::URL ,
+            Field::PATH   => $path ,
+            Field::SUFFIX => MediaPath::CONTENT ,
+            Field::WHEN   => [ MediaProp::NATURE , MediaNature::HOSTED ] ,
+            Field::ELSE   => [ Field::PROPERTY => Schema::CONTENT_URL ] ,
+        ] ,
         Schema::EMBED_URL        => Filter::DEFAULT ,
 
         Schema::OWNER            => Filter::DEFAULT ,
