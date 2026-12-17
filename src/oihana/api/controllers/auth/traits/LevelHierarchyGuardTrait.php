@@ -258,7 +258,7 @@ trait LevelHierarchyGuardTrait
      * …) instead of relying on the trait-owned `$this->usersModel`.
      * When omitted, the fallback to `$this->usersModel` preserves
      * the historical behaviour, so every existing consumer remains
-     * untouched. See memory `feedback_trait_model_override_pattern`.
+     * untouched.
      *
      * @param string        $targetKey The target identifier (Arango `_key` or Zitadel sub).
      * @param string        $keyField  The field to look up against (`_key` by default).

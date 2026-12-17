@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Five comments no longer send the reader to working notes that are not part of the package : `CurrentUserTrait`,
+  `LevelHierarchyGuardTrait`, `ServicesActivitiesController`, `AuthTestFieldGatingCommand` and the essay of
+  `ExpirationResolverTrait`. Each keeps what it explains.
 - The answer of a password surface to the outcome of Zitadel is written once. `ZitadelPasswordOutcomeTrait` gains
   `answerPasswordOutcome()` — the audit, then `204` or the refusal — and names its generic message `PASSWORD_REJECTED` ;
   `InvitationAcceptPasswordController`, `MePasswordController` and `PasswordResetConfirmController` call it, where

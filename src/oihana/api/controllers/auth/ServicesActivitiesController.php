@@ -33,7 +33,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  * so a misformed URL referencing an activity that belongs to another
  * resource surfaces as 404 rather than leaking another row.
  *
- * Possible future refinement (cf. memory `project_audit_evolutions`) :
+ * Possible future refinement :
  * once the GET 4xx audit bug is fixed, expose a complementary
  * "actions performed BY this service" view via `agent =
  * service._key`. Today this filter would yield an empty list for

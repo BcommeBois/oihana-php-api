@@ -63,8 +63,7 @@ trait CurrentUserTrait
      * `DocumentsController`, …) instead of relying on the
      * `$this->usersModel` injected by the trait composition. When
      * omitted, the fallback to `$this->usersModel` preserves the
-     * historical behaviour for every existing consumer. See memory
-     * `feedback_trait_model_override_pattern`.
+     * historical behaviour for every existing consumer.
      *
      * @param Request|null $request The current PSR-7 request containing JWT attributes.
      * @param ?GetModel $model Optional users model override. Falls back to `$this->usersModel` when null.

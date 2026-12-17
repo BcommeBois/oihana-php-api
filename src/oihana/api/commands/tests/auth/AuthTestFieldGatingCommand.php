@@ -311,7 +311,7 @@ class AuthTestFieldGatingCommand extends Kernel
      * so the OR-list opens the projection. This step proves the OR-list works.
      *
      * Note on `permissions[]` : `Filter::EDGES` currently drops empty edge
-     * arrays from the projection (cf. backlog `project_api_empty_collection_inconsistency`).
+     * arrays from the projection.
      * When the caller has no direct permissions (only role-inherited ones),
      * the `permissions` key is absent — not a gating failure, just a payload
      * shape. The assertion is therefore skipped when `/me/permissions`

@@ -8,9 +8,8 @@ use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Named fixture exposing the trait's protected method as public so the
- * test can drive it without reflection. Cf. memory
- * `feedback_trait_constants` / PHPUnit-friendly trait fixture pattern.
+ * Named fixture exposing the trait's protected methods as public so the
+ * test can drive them without reflection.
  */
 class ExpirationResolverFixture
 {
