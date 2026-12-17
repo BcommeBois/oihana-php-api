@@ -188,17 +188,20 @@ final class AuthZitadelCleanupOrphanRolesCommandTest extends TestCase
     }
 
     /**
-     * A listing Zitadel refuses gives no role to compare, so nothing is deleted even under `--force`.
+     * A listing Zitadel refuses is never read as an empty one : nothing is deleted even under
+     * `--force`, and the command fails.
      */
-    public function testAListingRefusedByZitadelDeletesNothing() :void
+    public function testAListingRefusedByZitadelFailsAndDeletesNothing() :void
     {
-        [ , $output ] = $this->cleanup
+        [ $status , $output ] = $this->cleanup
         (
             $this->init( $this->arangoRoles() , null ) ,
             [ '--' . AuthZitadelCleanupOrphanRolesCommand::OPTION_FORCE => true ]
         ) ;
 
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertSame( [] , $this->deletedKeys ) ;
+        $this->assertStringContainsString( 'Zitadel refused POST' , $output ) ;
         $this->assertStringNotContainsString( 'deleted' , $output ) ;
     }
 

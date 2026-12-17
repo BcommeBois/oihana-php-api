@@ -185,13 +185,17 @@ final class AuthZitadelSyncOAuthClientsCommandTest extends TestCase
     }
 
     /**
-     * A listing Zitadel refuses deactivates nothing : the local rows are not taken for gone.
+     * A listing Zitadel refuses fails the command before any write : the local rows are neither
+     * synchronized nor taken for gone.
      */
-    public function testAListingRefusedByZitadelDeactivatesNothing() :void
+    public function testAListingRefusedByZitadelFailsAndWritesNothing() :void
     {
-        [ , $output ] = $this->sync( $this->init( null , $this->activeRows() ) ) ;
+        [ $status , $output ] = $this->sync( $this->init( null , $this->activeRows() ) ) ;
 
-        $this->assertStringContainsString( 'skipping deactivation to avoid mass flip' , $output ) ;
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'Zitadel refused the listing of the applications — nothing synchronized, nothing deactivated : Zitadel refused POST' , $output ) ;
+        $this->assertStringNotContainsString( 'Zitadel apps synchronized!' , $output ) ;
+        $this->assertSame( [] , $this->upserted ) ;
         $this->assertSame( [] , $this->clientUpdates ) ;
         $this->assertSame( [] , $this->forgotten ) ;
     }

@@ -117,6 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `setUserInvitationStatus()` keeps swallowing it for the controllers. `auth:superadmin:create` refuses before any
   write when the superadmin role or the `user_has_roles` model is missing, and ends in failure when the role could not
   be attached or the user could not be read back. The two deletions say when no Zitadel client is wired.
+- A listing Zitadel refuses is no longer read as an empty one : `oihana/php-zitadel` now throws a
+  `ZitadelRequestException`. `auth:zitadel:sync:oauth-clients` ends in failure before any write — it neither
+  synchronizes nor deactivates —, and the two orphan cleanups end in failure without deleting anything.
 
 - Four small fixes. `ServicesPermissionsEffectiveController` answers `404` « Service not found » for an unknown
   service, where it answered `200` with no result. `MeActivitiesController` answers `404` « Activity not found » for the

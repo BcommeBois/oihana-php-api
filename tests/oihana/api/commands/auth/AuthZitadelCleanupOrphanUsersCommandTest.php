@@ -304,14 +304,16 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
     }
 
     /**
-     * A first page Zitadel refuses gives no user to compare, so nothing is deleted even under
-     * `--force --yes`.
+     * A first page Zitadel refuses is never read as an empty one : nothing is deleted even under
+     * `--force --yes`, and the command fails.
      */
-    public function testAPageRefusedByZitadelDeletesNothing() :void
+    public function testAPageRefusedByZitadelFailsAndDeletesNothing() :void
     {
-        [ , $output ] = $this->cleanup( $this->init( $this->arangoUsers() , [ null ] ) , $this->forceYes() ) ;
+        [ $status , $output ] = $this->cleanup( $this->init( $this->arangoUsers() , [ null ] ) , $this->forceYes() ) ;
 
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertSame( [] , $this->deletedIds ) ;
+        $this->assertStringContainsString( 'Zitadel listUsers failed at offset 0 : Zitadel refused POST' , $output ) ;
         $this->assertStringNotContainsString( 'deleted userId' , $output ) ;
     }
 
@@ -511,7 +513,8 @@ final class AuthZitadelCleanupOrphanUsersCommandTest extends TestCase
 
             $query         = (array) ( (array) $body )[ Zitadel::QUERY ] ;
             $this->pages[] = [ $query[ Zitadel::LIMIT ] , (int) $query[ Zitadel::OFFSET ] ] ;
-            $page          = $pages[ count( $this->pages ) - 1 ] ?? [] ;
+            $index         = count( $this->pages ) - 1 ;
+            $page          = array_key_exists( $index , $pages ) ? $pages[ $index ] : [] ;
 
             if( $page === self::THROWS )
             {

@@ -15,6 +15,7 @@ use oihana\commands\Kernel;
 
 use oihana\zitadel\ZitadelClient;
 
+use oihana\zitadel\exceptions\ZitadelRequestException;
 use oihana\zitadel\OAuthClientResolver;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
@@ -45,6 +46,10 @@ use function oihana\core\container\resolveDependency;
  * sessions created before that change have no `name`. It can also be re-run safely
  * whenever an app is renamed on the Zitadel side, to propagate the new label to the
  * already-stored sessions without waiting for their next refresh.
+ *
+ * A listing Zitadel refuses ends the command in failure before any write : the local
+ * rows are neither synchronized nor deactivated. A failed deactivation or backfill pass
+ * is reported and the command still succeeds, so it can close `auth:materialize`.
  *
  * Usage:
  * ```shell
@@ -126,7 +131,15 @@ class AuthZitadelSyncOAuthClientsCommand extends Kernel
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
         }
 
-        [ $nameByClientId , $seenClientIds ] = $this->syncApps( $io ) ;
+        try
+        {
+            [ $nameByClientId , $seenClientIds ] = $this->syncApps( $io ) ;
+        }
+        catch( ZitadelRequestException $e )
+        {
+            $io->error( 'Zitadel refused the listing of the applications — nothing synchronized, nothing deactivated : ' . $e->getMessage() ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
 
         $this->deactivateMissing( $io , $seenClientIds ) ;
 
@@ -227,6 +240,8 @@ class AuthZitadelSyncOAuthClientsCommand extends Kernel
      *         Tuple `[ nameByClientId , seenClientIds ]`. The first map feeds
      *         the session backfill step; the second is used to deactivate
      *         local rows whose clientId is no longer returned by Zitadel.
+     *
+     * @throws ZitadelRequestException When Zitadel refuses the listing.
      */
     protected function syncApps( SymfonyStyle $io ) :array
     {
@@ -289,10 +304,11 @@ class AuthZitadelSyncOAuthClientsCommand extends Kernel
      *
      * Runs as a soft-delete: the row is kept so historical sessions still
      * resolve to a human-readable name, but the UI can filter it out and
-     * `OAuthClientResolver` skips its negative-cache path. When Zitadel
-     * returns an empty app list (transient failure upstream), deactivation
-     * is **skipped** — otherwise a single hiccup would wipe every local
-     * flag.
+     * `OAuthClientResolver` skips its negative-cache path. A listing Zitadel
+     * refuses never reaches this pass ; when Zitadel returns an empty app
+     * list, deactivation is still **skipped** — an empty project is far
+     * likelier a misconfiguration than every client gone, and flipping every
+     * local flag would be the costlier mistake.
      *
      * @param SymfonyStyle          $io
      * @param array<string, true>   $seenClientIds Map of clientIds returned by Zitadel during {@see self::syncApps()}.
