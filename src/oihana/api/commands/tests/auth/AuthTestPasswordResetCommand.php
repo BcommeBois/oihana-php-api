@@ -20,6 +20,8 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Integration test for the password-reset workflow (Phase 5e).
@@ -151,7 +153,7 @@ class AuthTestPasswordResetCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                ( $user[ 'activated' ] ?? false ) === true ,
+                ( $user[ Oihana::ACTIVATED ] ?? false ) === true ,
                 'Target user has activated=true' ,
                 $passed , $errors
             ) ;
@@ -192,7 +194,7 @@ class AuthTestPasswordResetCommand extends Kernel
 
             $io->section( 'Step 3 — Public (POST /password-reset with known email)' ) ;
 
-            $publicStatus = $this->apiPostStatus( $anon , '/password-reset' , [ 'email' => $email ] ) ;
+            $publicStatus = $this->apiPostStatus( $anon , '/password-reset' , [ Schema::EMAIL => $email ] ) ;
             [ $passed , $errors ] = $this->check
             (
                 $io ,
@@ -208,7 +210,7 @@ class AuthTestPasswordResetCommand extends Kernel
             $io->section( 'Step 4 — Public (POST /password-reset with unknown email)' ) ;
 
             $ghostEmail  = 'ghost_' . bin2hex( random_bytes( 4 ) ) . '@example.invalid' ;
-            $ghostStatus = $this->apiPostStatus( $anon , '/password-reset' , [ 'email' => $ghostEmail ] ) ;
+            $ghostStatus = $this->apiPostStatus( $anon , '/password-reset' , [ Schema::EMAIL => $ghostEmail ] ) ;
             [ $passed , $errors ] = $this->check
             (
                 $io ,

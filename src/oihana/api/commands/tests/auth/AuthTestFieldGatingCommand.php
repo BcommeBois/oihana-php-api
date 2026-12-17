@@ -23,6 +23,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Live smoke for the field-level gating mechanism (`Field::REQUIRES`).
@@ -147,26 +149,26 @@ class AuthTestFieldGatingCommand extends Kernel
             $io->section( 'Step 0 — Verify admin authentication' ) ;
             $me = $this->apiGet( $adminClient , '/me' ) ;
 
-            if( !is_array( $me ) || empty( $me[ '_key' ] ) )
+            if( !is_array( $me ) || empty( $me[ Schema::_KEY ] ) )
             {
                 $io->error( 'Admin authentication failed — /me did not return a user' ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( '  <info>✓</info> Authenticated as <comment>' . ( $me[ 'email' ] ?? $me[ '_key' ] ) . '</comment>' ) ;
+            $io->writeln( '  <info>✓</info> Authenticated as <comment>' . ( $me[ Schema::EMAIL ] ?? $me[ Schema::_KEY ] ) . '</comment>' ) ;
 
             // --- Verify target authentication (when present)
             if( $targetClient !== null )
             {
                 $targetMe = $this->apiGet( $targetClient , '/me' ) ;
 
-                if( !is_array( $targetMe ) || empty( $targetMe[ '_key' ] ) )
+                if( !is_array( $targetMe ) || empty( $targetMe[ Schema::_KEY ] ) )
                 {
                     $io->error( 'Target authentication failed — /me did not return a user' ) ;
                     return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
                 }
 
-                $io->writeln( '  <info>✓</info> Target authenticated as <comment>' . ( $targetMe[ 'email' ] ?? $targetMe[ '_key' ] ) . '</comment>' ) ;
+                $io->writeln( '  <info>✓</info> Target authenticated as <comment>' . ( $targetMe[ Schema::EMAIL ] ?? $targetMe[ Schema::_KEY ] ) . '</comment>' ) ;
             }
 
             // --- Run each requested step
@@ -229,7 +231,7 @@ class AuthTestFieldGatingCommand extends Kernel
 
         // Pick the first role visible to admin
         $roles = $this->apiGet( $adminClient , '/roles?limit=1' ) ;
-        $roleKey = is_array( $roles ) && !empty( $roles[ 0 ][ '_key' ] ) ? (string) $roles[ 0 ][ '_key' ] : null ;
+        $roleKey = is_array( $roles ) && !empty( $roles[ 0 ][ Schema::_KEY ] ) ? (string) $roles[ 0 ][ Schema::_KEY ] : null ;
 
         [ $passed , $errors ] = $this->check( $io , $roleKey !== null , 'GET /roles?limit=1 → first role found' , $passed , $errors ) ;
 
@@ -242,8 +244,8 @@ class AuthTestFieldGatingCommand extends Kernel
         $adminRole = $this->apiGet( $adminClient , "/roles/$roleKey?skin=full" ) ;
 
         [ $passed , $errors ] = $this->check( $io , is_array( $adminRole ) , 'admin GET /roles/' . $roleKey . '?skin=full → 200' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $adminRole ) && array_key_exists( 'permissions' , $adminRole ) , 'admin response carries permissions[] (positive)' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $adminRole ) && array_key_exists( 'policies' , $adminRole ) , 'admin response carries policies[] (positive)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $adminRole ) && array_key_exists( Oihana::PERMISSIONS , $adminRole ) , 'admin response carries permissions[] (positive)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $adminRole ) && array_key_exists( Oihana::POLICIES , $adminRole ) , 'admin response carries policies[] (positive)' , $passed , $errors ) ;
 
         // Target GET /roles/{id}?skin=full — negative assertions
         if( $targetClient !== null )
@@ -251,10 +253,10 @@ class AuthTestFieldGatingCommand extends Kernel
             $targetRole = $this->apiGet( $targetClient , "/roles/$roleKey?skin=full" ) ;
 
             [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) , 'target GET /roles/' . $roleKey . '?skin=full → 200' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && !array_key_exists( 'permissions' , $targetRole ) , 'target response DROPS permissions[] (gated by roles.permissions:list)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && !array_key_exists( 'policies' , $targetRole ) , 'target response DROPS policies[] (gated by roles.policies:list)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && array_key_exists( 'permissionsCount' , $targetRole ) , 'target response keeps permissionsCount (count opt-in, not gated)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && array_key_exists( 'policiesCount' , $targetRole ) , 'target response keeps policiesCount (count opt-in, not gated)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && !array_key_exists( Oihana::PERMISSIONS , $targetRole ) , 'target response DROPS permissions[] (gated by roles.permissions:list)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && !array_key_exists( Oihana::POLICIES , $targetRole ) , 'target response DROPS policies[] (gated by roles.policies:list)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && array_key_exists( Oihana::PERMISSIONS_COUNT , $targetRole ) , 'target response keeps permissionsCount (count opt-in, not gated)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetRole ) && array_key_exists( Oihana::POLICIES_COUNT , $targetRole ) , 'target response keeps policiesCount (count opt-in, not gated)' , $passed , $errors ) ;
         }
 
         return [ $passed , $errors ] ;
@@ -271,7 +273,7 @@ class AuthTestFieldGatingCommand extends Kernel
 
         // Pick the first policy visible to admin
         $policies = $this->apiGet( $adminClient , '/policies?limit=1' ) ;
-        $policyKey = is_array( $policies ) && !empty( $policies[ 0 ][ '_key' ] ) ? (string) $policies[ 0 ][ '_key' ] : null ;
+        $policyKey = is_array( $policies ) && !empty( $policies[ 0 ][ Schema::_KEY ] ) ? (string) $policies[ 0 ][ Schema::_KEY ] : null ;
 
         [ $passed , $errors ] = $this->check( $io , $policyKey !== null , 'GET /policies?limit=1 → first policy found' , $passed , $errors ) ;
 
@@ -284,8 +286,8 @@ class AuthTestFieldGatingCommand extends Kernel
         $adminPolicy = $this->apiGet( $adminClient , "/policies/$policyKey?skin=full" ) ;
 
         [ $passed , $errors ] = $this->check( $io , is_array( $adminPolicy ) , 'admin GET /policies/' . $policyKey . '?skin=full → 200' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $adminPolicy ) && array_key_exists( 'permissions' , $adminPolicy ) , 'admin response carries permissions[] (positive)' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $adminPolicy ) && array_key_exists( 'roles'       , $adminPolicy ) , 'admin response carries roles[] (positive)'       , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $adminPolicy ) && array_key_exists( Oihana::PERMISSIONS , $adminPolicy ) , 'admin response carries permissions[] (positive)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $adminPolicy ) && array_key_exists( Oihana::ROLES      , $adminPolicy ) , 'admin response carries roles[] (positive)'       , $passed , $errors ) ;
 
         // Target — negative assertions
         if( $targetClient !== null )
@@ -293,10 +295,10 @@ class AuthTestFieldGatingCommand extends Kernel
             $targetPolicy = $this->apiGet( $targetClient , "/policies/$policyKey?skin=full" ) ;
 
             [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) , 'target GET /policies/' . $policyKey . '?skin=full → 200' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && !array_key_exists( 'permissions' , $targetPolicy ) , 'target response DROPS permissions[] (gated by policies.permissions:list)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && !array_key_exists( 'roles'       , $targetPolicy ) , 'target response DROPS roles[] (gated by policies.roles:list)'             , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && array_key_exists( 'permissionsCount' , $targetPolicy ) , 'target response keeps permissionsCount' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && array_key_exists( 'rolesCount'       , $targetPolicy ) , 'target response keeps rolesCount'       , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && !array_key_exists( Oihana::PERMISSIONS , $targetPolicy ) , 'target response DROPS permissions[] (gated by policies.permissions:list)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && !array_key_exists( Oihana::ROLES      , $targetPolicy ) , 'target response DROPS roles[] (gated by policies.roles:list)'             , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && array_key_exists( Oihana::PERMISSIONS_COUNT , $targetPolicy ) , 'target response keeps permissionsCount' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetPolicy ) && array_key_exists( Oihana::ROLES_COUNT      , $targetPolicy ) , 'target response keeps rolesCount'       , $passed , $errors ) ;
         }
 
         return [ $passed , $errors ] ;
@@ -329,11 +331,11 @@ class AuthTestFieldGatingCommand extends Kernel
         $adminHasDirect   = is_array( $adminDirectPerms ) && count( $adminDirectPerms ) > 0 ;
 
         [ $passed , $errors ] = $this->check( $io , is_array( $adminMe ) , 'admin GET /me?skin=full → 200' , $passed , $errors ) ;
-        [ $passed , $errors ] = $this->check( $io , is_array( $adminMe ) && array_key_exists( 'roles' , $adminMe ) , 'admin /me carries roles[] (positive)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $adminMe ) && array_key_exists( Oihana::ROLES , $adminMe ) , 'admin /me carries roles[] (positive)' , $passed , $errors ) ;
 
         if( $adminHasDirect )
         {
-            [ $passed , $errors ] = $this->check( $io , is_array( $adminMe ) && array_key_exists( 'permissions' , $adminMe ) , 'admin /me carries permissions[] (positive)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $adminMe ) && array_key_exists( Oihana::PERMISSIONS , $adminMe ) , 'admin /me carries permissions[] (positive)' , $passed , $errors ) ;
         }
         else
         {
@@ -348,11 +350,11 @@ class AuthTestFieldGatingCommand extends Kernel
             $targetHasDirect   = is_array( $targetDirectPerms ) && count( $targetDirectPerms ) > 0 ;
 
             [ $passed , $errors ] = $this->check( $io , is_array( $targetMe ) , 'target GET /me?skin=full → 200' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , is_array( $targetMe ) && array_key_exists( 'roles' , $targetMe ) , 'target /me carries roles[] (OR-list opens via me.roles:list)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , is_array( $targetMe ) && array_key_exists( Oihana::ROLES , $targetMe ) , 'target /me carries roles[] (OR-list opens via me.roles:list)' , $passed , $errors ) ;
 
             if( $targetHasDirect )
             {
-                [ $passed , $errors ] = $this->check( $io , is_array( $targetMe ) && array_key_exists( 'permissions' , $targetMe ) , 'target /me carries permissions[] (OR-list opens via me.permissions:list)' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , is_array( $targetMe ) && array_key_exists( Oihana::PERMISSIONS , $targetMe ) , 'target /me carries permissions[] (OR-list opens via me.permissions:list)' , $passed , $errors ) ;
             }
             else
             {

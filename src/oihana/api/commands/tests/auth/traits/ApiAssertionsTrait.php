@@ -5,6 +5,8 @@ namespace oihana\api\commands\tests\auth\traits ;
 use GuzzleHttp\Client;
 
 use Symfony\Component\Console\Style\SymfonyStyle;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Shared assertion + scenario helpers for the `auth:test:*` integration
@@ -104,7 +106,7 @@ trait ApiAssertionsTrait
                 return count( $result ) > 0 ;
             }
 
-            return !empty( $result[ '_key' ] ?? $result[ '_id' ] ?? null ) ;
+            return !empty( $result[ Schema::_KEY ] ?? $result[ Schema::_ID ] ?? null ) ;
         }
 
         if( is_object( $result ) )
@@ -202,7 +204,7 @@ trait ApiAssertionsTrait
 
         foreach( $excludedPerms as $p )
         {
-            $key = is_array( $p ) ? ( $p[ '_key' ] ?? null ) : ( is_object( $p ) ? ( $p->_key ?? null ) : null ) ;
+            $key = is_array( $p ) ? ( $p[ Schema::_KEY ] ?? null ) : ( is_object( $p ) ? ( $p->_key ?? null ) : null ) ;
 
             if( is_string( $key ) && $key !== '' )
             {
@@ -217,8 +219,8 @@ trait ApiAssertionsTrait
                 continue ;
             }
 
-            $object = $entry[ 2 ] ?? $entry[ 'object' ] ?? null ;
-            $action = $entry[ 3 ] ?? $entry[ 'action' ] ?? null ;
+            $object = $entry[ 2 ] ?? $entry[ Oihana::OBJECT ] ?? null ;
+            $action = $entry[ 3 ] ?? $entry[ Oihana::ACTION ] ?? null ;
 
             if( !$object || !$action || $object === '*' || $action === '*' )
             {
@@ -232,9 +234,9 @@ trait ApiAssertionsTrait
                     continue ;
                 }
 
-                if( ( $p[ 'object' ] ?? null ) === $object && ( $p[ 'action' ] ?? null ) === $action )
+                if( ( $p[ Oihana::OBJECT ] ?? null ) === $object && ( $p[ Oihana::ACTION ] ?? null ) === $action )
                 {
-                    $key = $p[ '_key' ] ?? null ;
+                    $key = $p[ Schema::_KEY ] ?? null ;
 
                     if( is_string( $key ) && !isset( $excludedKeys[ $key ] ) )
                     {

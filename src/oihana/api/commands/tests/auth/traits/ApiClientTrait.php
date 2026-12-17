@@ -8,7 +8,9 @@ use GuzzleHttp\Handler\StreamHandler;
 use GuzzleHttp\HandlerStack;
 
 use oihana\enums\http\AuthScheme;
+use oihana\enums\http\GuzzleOption;
 use oihana\enums\http\HttpHeader;
+use oihana\enums\Output;
 use oihana\files\enums\FileMimeType;
 
 use Psr\Http\Message\ResponseInterface;
@@ -201,12 +203,12 @@ trait ApiClientTrait
     {
         return new Client
         ([
-            'base_uri'    => rtrim( $baseUrl , '/' ) ,
-            'handler'     => $this->resolveHandler( $baseUrl ) ,
-            'timeout'     => $timeout ,
-            'verify'      => false ,
-            'http_errors' => false ,
-            'headers'     =>
+            GuzzleOption::BASE_URI    => rtrim( $baseUrl , '/' ) ,
+            GuzzleOption::HANDLER     => $this->resolveHandler( $baseUrl ) ,
+            GuzzleOption::TIMEOUT     => $timeout ,
+            GuzzleOption::VERIFY      => false ,
+            GuzzleOption::HTTP_ERRORS => false ,
+            GuzzleOption::HEADERS     =>
             [
                 HttpHeader::CONTENT_TYPE => FileMimeType::JSON ,
                 HttpHeader::ACCEPT       => FileMimeType::JSON ,
@@ -297,12 +299,12 @@ trait ApiClientTrait
     {
         return new Client
         ([
-            'base_uri'    => rtrim( $baseUrl , '/' ) ,
-            'handler'     => $this->resolveHandler( $baseUrl ) ,
-            'timeout'     => $timeout ,
-            'verify'      => false ,
-            'http_errors' => false ,
-            'headers'     =>
+            GuzzleOption::BASE_URI    => rtrim( $baseUrl , '/' ) ,
+            GuzzleOption::HANDLER     => $this->resolveHandler( $baseUrl ) ,
+            GuzzleOption::TIMEOUT     => $timeout ,
+            GuzzleOption::VERIFY      => false ,
+            GuzzleOption::HTTP_ERRORS => false ,
+            GuzzleOption::HEADERS     =>
             [
                 HttpHeader::AUTHORIZATION => AuthScheme::prefix( AuthScheme::BEARER ) . $token ,
                 HttpHeader::CONTENT_TYPE  => FileMimeType::JSON ,
@@ -524,7 +526,7 @@ trait ApiClientTrait
      */
     protected function apiPatchStatus( Client $client , string $path , array $body ) :int
     {
-        return $this->executeSafeStatus( fn() => $client->patch( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeStatus( fn() => $client->patch( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -539,7 +541,7 @@ trait ApiClientTrait
      */
     protected function apiPatchVerbose( Client $client , string $path , array $body ) :array
     {
-        return $this->executeSafeVerbose( fn() => $client->patch( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeVerbose( fn() => $client->patch( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -570,7 +572,7 @@ trait ApiClientTrait
      */
     protected function apiPostStatus( Client $client , string $path , array $body ) :int
     {
-        return $this->executeSafeStatus( fn() => $client->post( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeStatus( fn() => $client->post( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -585,7 +587,7 @@ trait ApiClientTrait
      */
     protected function apiPostVerbose( Client $client , string $path , array $body ) :array
     {
-        return $this->executeSafeVerbose( fn() => $client->post( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeVerbose( fn() => $client->post( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -621,7 +623,7 @@ trait ApiClientTrait
      */
     protected function apiPutStatus( Client $client , string $path , array $body ) :int
     {
-        return $this->executeSafeStatus( fn() => $client->put( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeStatus( fn() => $client->put( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -636,7 +638,7 @@ trait ApiClientTrait
      */
     protected function apiPutVerbose( Client $client , string $path , array $body ) :array
     {
-        return $this->executeSafeVerbose( fn() => $client->put( $path , [ 'json' => $body ] ) ) ;
+        return $this->executeSafeVerbose( fn() => $client->put( $path , [ GuzzleOption::JSON => $body ] ) ) ;
     }
 
     /**
@@ -800,7 +802,7 @@ trait ApiClientTrait
 
         if( $status >= 200 && $status < 300 )
         {
-            $result = is_array( $data ) && array_key_exists( 'result' , $data ) ? $data[ 'result' ] : $data ;
+            $result = is_array( $data ) && array_key_exists( Output::RESULT , $data ) ? $data[ Output::RESULT ] : $data ;
             return [ $result , $status , $raw ] ;
         }
 

@@ -463,19 +463,19 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
 
             $doc =
             [
-                'name'                        => '__test_sessions_anonymize_' . $tag ,
-                'userId'                      => '__test_sessions_anonymize_user' ,
-                Schema::IDENTIFIER            => '__test_sessions_anonymize_identifier_' . $tag ,
-                'clientId'                    => 'test-sessions-anonymize' ,
-                Session::IP                   => $ip ,
-                Session::USER_AGENT           => $userAgent ,
-                Session::TOKEN_HASH           => hash( HashAlgorithm::SHA256 , 'fake-token-' . $tag ) ,
-                Schema::ACTIVE                => $active ,
-                Session::REVOKED_AT           => $revokedAt ,
-                Session::REVOCATION_REASON    => $active ? null : SessionRevocationReason::USER_REVOKED ,
-                Session::METADATA             => (object) [] ,
-                Schema::CREATED               => $now ,
-                Schema::MODIFIED              => $now ,
+                Schema::NAME               => '__test_sessions_anonymize_' . $tag ,
+                Session::USER_ID           => '__test_sessions_anonymize_user' ,
+                Schema::IDENTIFIER         => '__test_sessions_anonymize_identifier_' . $tag ,
+                Session::CLIENT_ID         => 'test-sessions-anonymize' ,
+                Session::IP                => $ip ,
+                Session::USER_AGENT        => $userAgent ,
+                Session::TOKEN_HASH        => hash( HashAlgorithm::SHA256 , 'fake-token-' . $tag ) ,
+                Schema::ACTIVE             => $active ,
+                Session::REVOKED_AT        => $revokedAt ,
+                Session::REVOCATION_REASON => $active ? null : SessionRevocationReason::USER_REVOKED ,
+                Session::METADATA          => (object) [] ,
+                Schema::CREATED            => $now ,
+                Schema::MODIFIED           => $now ,
             ] ;
 
             $inserted = $this->sessionsModel->insert([ Arango::DOC => $doc ]) ;

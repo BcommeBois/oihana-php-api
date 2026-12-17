@@ -16,6 +16,7 @@ use oihana\api\controllers\auth\enums\InvitationValidateReason;
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
 use oihana\commands\Kernel;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -27,6 +28,9 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\InvitationStatus;
+use xyz\oihana\schema\constants\Oihana;
 
 
 /**
@@ -117,6 +121,12 @@ class AuthTestInvitationsCommand extends Kernel
     private const array STEPS_REQUIRING_USER = [ 1 , 2 , 3 , 4 , 5 , 6 ] ;
 
     /**
+     * The keys of the state the steps share : the target user, and the invitation row Step 2 reads.
+     */
+    private const string STATE_INVITATION_KEY = 'invitationKey' ;
+    private const string STATE_USER_KEY       = 'userKey'       ;
+
+    /**
      * Configures the current command.
      */
     protected function configure() :void
@@ -170,8 +180,8 @@ class AuthTestInvitationsCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'userKey'       => $userKey === '' ? null : $userKey ,
-            'invitationKey' => null ,
+            self::STATE_USER_KEY       => $userKey === '' ? null : $userKey ,
+            self::STATE_INVITATION_KEY => null ,
         ] ;
 
         try
@@ -180,7 +190,7 @@ class AuthTestInvitationsCommand extends Kernel
             {
                 [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-                if( ( $state[ 'userKey' ] ?? null ) === null )
+                if( ( $state[ self::STATE_USER_KEY ] ?? null ) === null )
                 {
                     $io->error( 'Setup failed — cannot exercise the rest of the suite.' ) ;
                     $errors++ ;
@@ -254,20 +264,20 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Setup — Verify target user' ) ;
 
-        $userKey = (string) ( $state[ 'userKey' ] ?? '' ) ;
+        $userKey = (string) ( $state[ self::STATE_USER_KEY ] ?? '' ) ;
         $user    = $this->apiGet( $client , "/users/$userKey" ) ;
 
         if( !$user )
         {
             $io->error( "User $userKey not found." ) ;
-            $state[ 'userKey' ] = null ;
+            $state[ self::STATE_USER_KEY ] = null ;
             return [ $passed , $errors , $state ] ;
         }
 
-        if( ( $user[ 'activated' ] ?? false ) === true )
+        if( ( $user[ Oihana::ACTIVATED ] ?? false ) === true )
         {
             $io->error( "User $userKey is already activated — invitation flow is for non-activated users only." ) ;
-            $state[ 'userKey' ] = null ;
+            $state[ self::STATE_USER_KEY ] = null ;
             return [ $passed , $errors , $state ] ;
         }
 
@@ -285,7 +295,7 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Step 1 — Initial status (GET /users/{id}/invite)' ) ;
 
-        $userKey      = $state[ 'userKey' ] ;
+        $userKey      = $state[ self::STATE_USER_KEY ] ;
         $statusBefore = $this->apiGet( $client , "/users/$userKey/invite" ) ;
 
         [ $passed , $errors ] = $this->check( $io , $statusBefore !== null , 'GET /users/{id}/invite returned a payload' , $passed , $errors ) ;
@@ -305,17 +315,17 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Step 2 — Send invitation (POST /users/{id}/invite)' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
         $first   = $this->apiPost( $client , "/users/$userKey/invite" , [] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $first !== null , 'POST /users/{id}/invite returned 2xx' , $passed , $errors ) ;
 
-        $invitationKey = $first[ '_key' ] ?? null ;
+        $invitationKey = $first[ Schema::_KEY ] ?? null ;
 
         if( $invitationKey )
         {
             $io->writeln( "  <comment>·</comment> invitation _key = $invitationKey" ) ;
-            $state[ 'invitationKey' ] = $invitationKey ;
+            $state[ self::STATE_INVITATION_KEY ] = $invitationKey ;
         }
 
         return [ $passed , $errors , $state ] ;
@@ -330,7 +340,7 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Step 3 — Resend (POST /users/{id}/invite again)' ) ;
 
-        $userKey = $state[ 'userKey' ] ;
+        $userKey = $state[ self::STATE_USER_KEY ] ;
         $second  = $this->apiPost( $client , "/users/$userKey/invite" , [] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $second !== null , 'Second POST reuses the pending invitation' , $passed , $errors ) ;
@@ -348,7 +358,7 @@ class AuthTestInvitationsCommand extends Kernel
      */
     protected function runStep4( SymfonyStyle $io , Client $client , array $state , int $passed , int $errors ) :array
     {
-        $invitationKey = $state[ 'invitationKey' ] ?? null ;
+        $invitationKey = $state[ self::STATE_INVITATION_KEY ] ?? null ;
 
         if( !$invitationKey )
         {
@@ -374,7 +384,7 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Step 5 — Cancel (DELETE /users/{id}/invite)' ) ;
 
-        $userKey   = $state[ 'userKey' ] ;
+        $userKey   = $state[ self::STATE_USER_KEY ] ;
         $cancelled = $this->apiDelete( $client , "/users/$userKey/invite" ) ;
 
         [ $passed , $errors ] = $this->check( $io , $cancelled , 'DELETE /users/{id}/invite soft-cancelled the invitation' , $passed , $errors ) ;
@@ -391,9 +401,9 @@ class AuthTestInvitationsCommand extends Kernel
     {
         $io->section( 'Step 6 — Status after cancel (GET /users/{id}/invite)' ) ;
 
-        $userKey     = $state[ 'userKey' ] ;
+        $userKey     = $state[ self::STATE_USER_KEY ] ;
         $statusAfter = $this->apiGet( $client , "/users/$userKey/invite" ) ;
-        $noPending   = ( $statusAfter[ 'status' ] ?? '' ) !== 'pending' ;
+        $noPending   = ( $statusAfter[ Oihana::STATUS ] ?? '' ) !== InvitationStatus::PENDING ;
 
         [ $passed , $errors ] = $this->check( $io , $noPending , 'No pending invitation after cancel' , $passed , $errors ) ;
 
@@ -430,7 +440,7 @@ class AuthTestInvitationsCommand extends Kernel
 
         [ $body , $status ] = $this->apiGetVerbose( $client , '/invitations/validate' ) ;
         $missingTokenOk     = $status === 400
-            && ( $body[ 'reason' ] ?? null ) === InvitationValidateReason::MISSING_TOKEN ;
+            && ( $body[ Output::REASON ] ?? null ) === InvitationValidateReason::MISSING_TOKEN ;
 
         [ $passed , $errors ] = $this->check
         (
@@ -444,7 +454,7 @@ class AuthTestInvitationsCommand extends Kernel
         $ghost              = 'invalid-' . bin2hex( random_bytes( 8 ) ) ;
         [ $body , $status ] = $this->apiGetVerbose( $client , "/invitations/validate?token=$ghost" ) ;
         $notFoundOk         = $status === 410
-            && ( $body[ 'reason' ] ?? null ) === InvitationValidateReason::NOT_FOUND ;
+            && ( $body[ Output::REASON ] ?? null ) === InvitationValidateReason::NOT_FOUND ;
 
         [ $passed , $errors ] = $this->check
         (

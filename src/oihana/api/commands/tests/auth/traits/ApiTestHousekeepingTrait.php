@@ -5,6 +5,7 @@ namespace oihana\api\commands\tests\auth\traits ;
 use GuzzleHttp\Client;
 
 use Symfony\Component\Console\Style\SymfonyStyle;
+use org\schema\constants\Schema;
 
 /**
  * Self-healing housekeeping helpers for the `auth:test:*` integration commands.
@@ -65,9 +66,9 @@ trait ApiTestHousekeepingTrait
 
         foreach( $users as $user )
         {
-            if( is_array( $user ) && ( $user[ 'email' ] ?? null ) === $email )
+            if( is_array( $user ) && ( $user[ Schema::EMAIL ] ?? null ) === $email )
             {
-                $key = $user[ '_key' ] ?? null ;
+                $key = $user[ Schema::_KEY ] ?? null ;
 
                 return is_string( $key ) ? $key : null ;
             }
@@ -100,8 +101,8 @@ trait ApiTestHousekeepingTrait
 
         foreach( $users as $user )
         {
-            $email = is_array( $user ) ? (string) ( $user[ 'email' ] ?? '' ) : '' ;
-            $key   = is_array( $user ) ? ( $user[ '_key' ] ?? null )        : null ;
+            $email = is_array( $user ) ? (string) ( $user[ Schema::EMAIL ] ?? '' ) : '' ;
+            $key   = is_array( $user ) ? ( $user[ Schema::_KEY ] ?? null )         : null ;
 
             if( $key !== null && str_starts_with( $email , $prefix ) && $this->apiDelete( $client , "/users/$key" ) )
             {
@@ -140,8 +141,8 @@ trait ApiTestHousekeepingTrait
 
         foreach( $rows as $row )
         {
-            $name = is_array( $row ) ? (string) ( $row[ 'name' ] ?? '' ) : '' ;
-            $key  = is_array( $row ) ? ( $row[ '_key' ] ?? null )        : null ;
+            $name = is_array( $row ) ? (string) ( $row[ Schema::NAME ] ?? '' ) : '' ;
+            $key  = is_array( $row ) ? ( $row[ Schema::_KEY ] ?? null )        : null ;
 
             if( $key !== null && str_starts_with( $name , $prefix ) && $this->apiDelete( $client , "$route/$key" ) )
             {

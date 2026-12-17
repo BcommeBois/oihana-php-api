@@ -15,6 +15,7 @@ use oihana\api\webhooks\ZitadelSignatureVerifier;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\HashAlgorithm;
+use oihana\enums\http\GuzzleOption;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\files\enums\FileMimeType;
@@ -128,6 +129,16 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
     public const string WEBHOOK_SECRET = 'webhookSecret' ;
 
     /**
+     * The fields of the Zitadel event the command forges : its id, the user it is about, the type of
+     * that user, the type of the event and when it happened.
+     */
+    private const string EVENT_AGGREGATE_ID   = 'aggregateID'   ;
+    private const string EVENT_AGGREGATE_TYPE = 'aggregateType' ;
+    private const string EVENT_CREATION_DATE  = 'creationDate'  ;
+    private const string EVENT_ID             = 'id'            ;
+    private const string EVENT_TYPE_FIELD     = 'eventType'     ;
+
+    /**
      * The API base URL injected from the DI container.
      */
     protected ?string $baseUrl = null ;
@@ -181,10 +192,10 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
         $client = new Client
         ([
-            'base_uri'    => $baseUrl ,
-            'timeout'     => 15 ,
-            'verify'      => false ,
-            'http_errors' => false ,
+            GuzzleOption::BASE_URI    => $baseUrl ,
+            GuzzleOption::TIMEOUT     => 15 ,
+            GuzzleOption::VERIFY      => false ,
+            GuzzleOption::HTTP_ERRORS => false ,
         ]) ;
 
         $errors = 0 ;
@@ -254,7 +265,7 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
             $io->section( 'Step 6 — Missing aggregate_id' ) ;
 
-            $body   = json_encode([ 'id' => 'evt_step6' , 'eventType' => self::EVENT_TYPE ]) ;
+            $body   = json_encode([ self::EVENT_ID => 'evt_step6' , self::EVENT_TYPE_FIELD => self::EVENT_TYPE ]) ;
             $status = $this->postSigned( $client , $body , $secret ) ;
 
             [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::BAD_REQUEST , "Missing aggregate_id → expected 400, got $status" , $passed , $errors ) ;
@@ -318,11 +329,11 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
     {
         return json_encode
         ([
-            'id'           => $eventId ,
-            'aggregateID'  => $aggregateId ,
-            'aggregateType'=> 'user' ,
-            'eventType'    => self::EVENT_TYPE ,
-            'creationDate' => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
+            self::EVENT_ID             => $eventId ,
+            self::EVENT_AGGREGATE_ID   => $aggregateId ,
+            self::EVENT_AGGREGATE_TYPE => 'user' ,
+            self::EVENT_TYPE_FIELD     => self::EVENT_TYPE ,
+            self::EVENT_CREATION_DATE  => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
         ]) ;
     }
 
@@ -341,8 +352,8 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
         (
             self::ENDPOINT ,
             [
-                'headers' => $headers ,
-                'body'    => $body ,
+                GuzzleOption::HEADERS => $headers ,
+                GuzzleOption::BODY    => $body ,
             ]
         ) ;
 

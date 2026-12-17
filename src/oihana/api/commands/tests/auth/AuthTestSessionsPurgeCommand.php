@@ -12,6 +12,7 @@ use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 
 use org\iso\Iso8601Format;
+use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -24,6 +25,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
+use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
@@ -298,7 +300,7 @@ class AuthTestSessionsPurgeCommand extends Kernel
         {
             try
             {
-                $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $key ]) ;
+                $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
                 $dropped++ ;
             }
             catch( Throwable )
@@ -385,19 +387,19 @@ class AuthTestSessionsPurgeCommand extends Kernel
 
             $doc =
             [
-                'name'             => '__test_sessions_purge_' . $tag ,
-                'userId'           => '__test_sessions_purge_user' ,
-                'identifier'       => '__test_sessions_purge_identifier_' . $tag ,
-                'clientId'         => 'test-sessions-purge' ,
-                'ip'               => '203.0.113.99' ,
-                'userAgent'        => 'AuthTestSessionsPurgeCommand/1.0/' . $tag ,
-                'tokenHash'        => 'fake-purge-hash-' . bin2hex( random_bytes( 8 ) ) ,
-                'active'           => $active ,
-                'revokedAt'        => $active ? null : $revokedAt ,
-                'revocationReason' => $active ? null : SessionRevocationReason::EMERGENCY_REVOKE ,
-                'metadata'         => (object) [] ,
-                'created'          => $now ,
-                'modified'         => $now ,
+                Schema::NAME               => '__test_sessions_purge_' . $tag ,
+                Session::USER_ID           => '__test_sessions_purge_user' ,
+                Schema::IDENTIFIER         => '__test_sessions_purge_identifier_' . $tag ,
+                Session::CLIENT_ID         => 'test-sessions-purge' ,
+                Session::IP                => '203.0.113.99' ,
+                Session::USER_AGENT        => 'AuthTestSessionsPurgeCommand/1.0/' . $tag ,
+                Session::TOKEN_HASH        => 'fake-purge-hash-' . bin2hex( random_bytes( 8 ) ) ,
+                Schema::ACTIVE             => $active ,
+                Session::REVOKED_AT        => $active ? null : $revokedAt ,
+                Session::REVOCATION_REASON => $active ? null : SessionRevocationReason::EMERGENCY_REVOKE ,
+                Session::METADATA          => (object) [] ,
+                Schema::CREATED            => $now ,
+                Schema::MODIFIED           => $now ,
             ] ;
 
             $inserted = $sessionsModel->insert([ Arango::DOC => $doc ]) ;

@@ -214,14 +214,14 @@ class TestSmtpCommand extends Kernel
 
         $io->definitionList
         (
-            [ 'host'     => $this->stringify( $smtp[ Config::HOST      ] ?? null ) ] ,
-            [ 'port'     => $this->stringify( $smtp[ Config::PORT      ] ?? null ) ] ,
-            [ 'secure'   => $this->stringify( $smtp[ Config::SECURE    ] ?? null ) ] ,
-            [ 'username' => $this->stringify( $smtp[ Config::USERNAME  ] ?? null ) ] ,
-            [ 'password' => $hasPassword ? '••••••••' : '—' ] ,
-            [ 'from'     => $this->stringify( $smtp[ Config::FROM      ] ?? null ) ] ,
-            [ 'fromName' => $this->stringify( $smtp[ Config::FROM_NAME ] ?? null ) ] ,
-            [ 'dsn'      => isset( $smtp[ Config::DSN ] ) ? '(explicit override set)' : '—' ] ,
+            [ Config::HOST      => $this->stringify( $smtp[ Config::HOST      ] ?? null ) ] ,
+            [ Config::PORT      => $this->stringify( $smtp[ Config::PORT      ] ?? null ) ] ,
+            [ Config::SECURE    => $this->stringify( $smtp[ Config::SECURE    ] ?? null ) ] ,
+            [ Config::USERNAME  => $this->stringify( $smtp[ Config::USERNAME  ] ?? null ) ] ,
+            [ Config::PASSWORD  => $hasPassword ? '••••••••' : '—' ] ,
+            [ Config::FROM      => $this->stringify( $smtp[ Config::FROM      ] ?? null ) ] ,
+            [ Config::FROM_NAME => $this->stringify( $smtp[ Config::FROM_NAME ] ?? null ) ] ,
+            [ Config::DSN       => isset( $smtp[ Config::DSN ] ) ? '(explicit override set)' : '—' ] ,
         ) ;
     }
 

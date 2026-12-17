@@ -12,6 +12,7 @@ use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 
 use org\iso\Iso8601Format;
+use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -24,6 +25,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
+use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
@@ -187,7 +189,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $orphan !== null && ( $orphan[ 'active' ] ?? null ) === false ,
+                $orphan !== null && ( $orphan[ Schema::ACTIVE ] ?? null ) === false ,
                 'orphan row was flipped to active=false' ,
                 $passed , $errors
             ) ;
@@ -195,7 +197,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $orphan !== null && ( $orphan[ 'revocationReason' ] ?? null ) === SessionRevocationReason::ORPHANED ,
+                $orphan !== null && ( $orphan[ Session::REVOCATION_REASON ] ?? null ) === SessionRevocationReason::ORPHANED ,
                 'orphan row carries revocationReason=orphaned' ,
                 $passed , $errors
             ) ;
@@ -203,7 +205,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $orphan !== null && is_string( $orphan[ 'revokedAt' ] ?? null ) && ( $orphan[ 'revokedAt' ] !== '' ) ,
+                $orphan !== null && is_string( $orphan[ Session::REVOKED_AT ] ?? null ) && ( $orphan[ Session::REVOKED_AT ] !== '' ) ,
                 'orphan row carries a non-empty revokedAt timestamp' ,
                 $passed , $errors
             ) ;
@@ -212,7 +214,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $m2m !== null && ( $m2m[ 'active' ] ?? null ) === true ,
+                $m2m !== null && ( $m2m[ Schema::ACTIVE ] ?? null ) === true ,
                 'M2M-like row (no sid, no userId) survived untouched' ,
                 $passed , $errors
             ) ;
@@ -221,7 +223,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $userNoSid !== null && ( $userNoSid[ 'active' ] ?? null ) === true ,
+                $userNoSid !== null && ( $userNoSid[ Schema::ACTIVE ] ?? null ) === true ,
                 'user-bound legacy row (no sid, with userId) survived untouched' ,
                 $passed , $errors
             ) ;
@@ -230,7 +232,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
             [ $passed , $errors ] = $this->check
             (
                 $io ,
-                $dead !== null && ( $dead[ 'active' ] ?? null ) === false ,
+                $dead !== null && ( $dead[ Schema::ACTIVE ] ?? null ) === false ,
                 'already-revoked row (active=false) stays as-is' ,
                 $passed , $errors
             ) ;
@@ -306,7 +308,7 @@ class AuthTestSessionsReconcileCommand extends Kernel
         {
             try
             {
-                $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => '_key' , Arango::VALUE => $key ]) ;
+                $this->container->get( $this->sessionsModel )->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
                 $dropped++ ;
             }
             catch( Throwable )
@@ -409,24 +411,24 @@ class AuthTestSessionsReconcileCommand extends Kernel
 
             $doc =
             [
-                'name'             => '__test_sessions_reconcile_' . $tag ,
-                'userId'           => $userId ?? '' ,
-                'identifier'       => '__test_sessions_reconcile_identifier_' . $tag ,
-                'clientId'         => 'test-sessions-reconcile' ,
-                'ip'               => '203.0.113.77' ,
-                'userAgent'        => 'AuthTestSessionsReconcileCommand/1.0/' . $tag ,
-                'tokenHash'        => 'fake-reconcile-hash-' . bin2hex( random_bytes( 8 ) ) ,
-                'active'           => $active ,
-                'revokedAt'        => $revokedAt ,
-                'revocationReason' => $active ? null : SessionRevocationReason::ADMIN_REVOKED ,
-                'metadata'         => (object) [] ,
-                'created'          => $now ,
-                'modified'         => $now ,
+                Schema::NAME               => '__test_sessions_reconcile_' . $tag ,
+                Session::USER_ID           => $userId ?? '' ,
+                Schema::IDENTIFIER         => '__test_sessions_reconcile_identifier_' . $tag ,
+                Session::CLIENT_ID         => 'test-sessions-reconcile' ,
+                Session::IP                => '203.0.113.77' ,
+                Session::USER_AGENT        => 'AuthTestSessionsReconcileCommand/1.0/' . $tag ,
+                Session::TOKEN_HASH        => 'fake-reconcile-hash-' . bin2hex( random_bytes( 8 ) ) ,
+                Schema::ACTIVE             => $active ,
+                Session::REVOKED_AT        => $revokedAt ,
+                Session::REVOCATION_REASON => $active ? null : SessionRevocationReason::ADMIN_REVOKED ,
+                Session::METADATA          => (object) [] ,
+                Schema::CREATED            => $now ,
+                Schema::MODIFIED           => $now ,
             ] ;
 
             if( is_string( $sid ) && $sid !== '' )
             {
-                $doc[ 'id' ] = $sid ;
+                $doc[ Schema::ID ] = $sid ;
             }
 
             $inserted = $sessionsModel->insert([ Arango::DOC => $doc ]) ;

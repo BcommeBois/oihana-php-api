@@ -11,7 +11,11 @@ use GuzzleHttp\Client;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\http\AuthScheme;
+use oihana\enums\http\GuzzleOption;
 use oihana\enums\http\HttpHeader;
+use oihana\enums\http\HttpMethod;
+use oihana\enums\jwt\JwtClaim;
+use oihana\files\enums\FileMimeType;
 use oihana\m2m\exceptions\IdentityProviderUnavailableException;
 use oihana\m2m\exceptions\M2MException;
 use oihana\m2m\M2MApiClient;
@@ -266,9 +270,9 @@ class AuthTestServicePocCommand extends Kernel
             // configured Guzzle client with `verify => true`.
             $insecureHttp = new Client
             ([
-                'http_errors' => false ,
-                'verify'      => false ,
-                'timeout'     => 15 ,
+                GuzzleOption::HTTP_ERRORS => false ,
+                GuzzleOption::VERIFY      => false ,
+                GuzzleOption::TIMEOUT     => 15 ,
             ]) ;
 
             $m2m = new M2MApiClient( $enrichedKeyfile , http : $insecureHttp ) ;
@@ -302,9 +306,9 @@ class AuthTestServicePocCommand extends Kernel
             }
             else
             {
-                $iss = is_string( $claims[ 'iss' ] ?? null ) ? $claims[ 'iss' ] : '' ;
-                $aud = $claims[ 'aud' ] ?? [] ;
-                $sub = is_string( $claims[ 'sub' ] ?? null ) ? $claims[ 'sub' ] : '' ;
+                $iss = is_string( $claims[ JwtClaim::ISS ] ?? null ) ? $claims[ JwtClaim::ISS ] : '' ;
+                $aud = $claims[ JwtClaim::AUD ] ?? [] ;
+                $sub = is_string( $claims[ JwtClaim::SUB ] ?? null ) ? $claims[ JwtClaim::SUB ] : '' ;
 
                 $audList   = is_array( $aud ) ? $aud : [ $aud ] ;
                 $audOk     = in_array( $this->zitadelProjectId , $audList , true ) ;
@@ -328,12 +332,12 @@ class AuthTestServicePocCommand extends Kernel
             // -------- Step 6 — Hit the API
             $io->section( 'Step 6 — hit the API with the M2M Bearer' ) ;
             $apiPath  = '/permissions?limit=1' ;
-            $response = $insecureHttp->request( 'GET' , $this->apiBaseUrl . $apiPath ,
+            $response = $insecureHttp->request( HttpMethod::GET , $this->apiBaseUrl . $apiPath ,
             [
-                'headers' =>
+                GuzzleOption::HEADERS =>
                 [
                     HttpHeader::AUTHORIZATION => AuthScheme::prefix( AuthScheme::BEARER ) . $token ,
-                    HttpHeader::ACCEPT        => 'application/json' ,
+                    HttpHeader::ACCEPT        => FileMimeType::JSON ,
                 ] ,
             ]) ;
 

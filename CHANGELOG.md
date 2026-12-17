@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `KEY_ID` and `KEYFILE`, and the keyfile of a new service through `Oihana::KEYFILE`, the key it was written under. The
   new `RoleName` holds `GUEST` and `SUPERADMIN`, the roles the controllers and the commands fall back to when the
   configuration names none ; `SuperadminGuardTrait` and `AuthEdgesController` compare with it. Every value is unchanged.
+- **The end-to-end test commands read and write their keys through constants — first part.** The shared traits
+  (`ApiClientTrait`, `ApiAssertionsTrait`, `ApiTestHousekeepingTrait`), `TestSmtpCommand` and the commands of the
+  sessions, invitations, password reset, Zitadel webhook, service proof of concept and field gating : the fields go
+  through `Schema`, `Oihana` and `Session`, the Guzzle options through `GuzzleOption`, the claims of a token through
+  `JwtClaim`, the rows of `[smtp]` the command prints through `Config`. The state the steps of a command share and the
+  fields of the Zitadel event the webhook command forges are private constants. Every value is unchanged.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`
