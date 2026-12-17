@@ -54,6 +54,7 @@
             "src/oihana/api/medias/helpers/mediaKeptPhotoData.php" ,
             "src/oihana/api/medias/helpers/mediaManageCapability.php" ,
             "src/oihana/api/medias/helpers/mediaPhotoFields.php" ,
+            "src/oihana/api/medias/helpers/mediaPropertyFields.php" ,
             "src/oihana/api/medias/helpers/mediaPurgeDate.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaTrashCondition.php" ,

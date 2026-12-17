@@ -1,0 +1,86 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * Tests of {@see MediaResource} and {@see MediaResources} : the types of resource that receive media, declared in the
+ * code.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaResource::class )]
+#[CoversClass( MediaResources::class )]
+final class MediaResourcesTest extends TestCase
+{
+    /**
+     * @return array<string, string>
+     */
+    private static function posters() :array
+    {
+        return [ MediaResource::COLLECTION => 'posters' , MediaResource::MODEL => 'models:posters' , MediaResource::PATH => '/posters' ] ;
+    }
+
+    public function testReadsTheTypesInTheOrderOfTheirDeclaration() :void
+    {
+        $resources = MediaResources::fromArray( [ 'posters' => self::posters() , 'shops' => [ ...self::posters() , MediaResource::PATH => '/places/shops' ] ] ) ;
+
+        $this->assertSame( [ 'posters' , 'shops' ] , $resources->keys() ) ;
+        $this->assertTrue( $resources->has( 'shops' ) ) ;
+        $this->assertFalse( $resources->has( 'avatars' ) ) ;
+        $this->assertSame( '/places/shops' , $resources->get( 'shops' )?->path ) ;
+        $this->assertSame( 'models:posters' , $resources->get( 'posters' )?->model ) ;
+        $this->assertNull( $resources->get( 'avatars' ) ) ;
+        $this->assertCount( 2 , $resources->values() ) ;
+    }
+
+    public function testNoTypeIsAValidRegister() :void
+    {
+        $this->assertSame( [] , MediaResources::fromArray( [] )->keys() ) ;
+    }
+
+    public function testATypeIsDeclaredOnce() :void
+    {
+        $poster = MediaResource::fromArray( 'posters' , self::posters() ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        new MediaResources( [ $poster , $poster ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: int|string, 1: mixed}>
+     */
+    public static function unreadableDeclarations() :array
+    {
+        return
+        [
+            'a key not a text'         => [ 0 , self::posters() ] ,
+            'a declaration not a table' => [ 'posters' , '/posters' ] ,
+            'a key in uppercase'       => [ 'Posters' , self::posters() ] ,
+            'an unknown key'           => [ 'posters' , [ ...self::posters() , 'paht' => '/posters' ] ] ,
+            'no model'                 => [ 'posters' , [ MediaResource::COLLECTION => 'posters' , MediaResource::PATH => '/posters' ] ] ,
+            'an empty model'           => [ 'posters' , [ ...self::posters() , MediaResource::MODEL => ' ' ] ] ,
+            'a collection with a slash' => [ 'posters' , [ ...self::posters() , MediaResource::COLLECTION => 'posters/1' ] ] ,
+            'a path without a slash'   => [ 'posters' , [ ...self::posters() , MediaResource::PATH => 'posters' ] ] ,
+            'a path ending in a slash' => [ 'posters' , [ ...self::posters() , MediaResource::PATH => '/posters/' ] ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'unreadableDeclarations' )]
+    public function testAnUnreadableDeclarationIsRefused( int|string $key , mixed $definition ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        MediaResources::fromArray( [ $key => $definition ] ) ;
+    }
+}

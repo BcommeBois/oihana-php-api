@@ -1,0 +1,135 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * The model of the properties, in memory : its documents by key, and the count of its writings.
+ */
+final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateModel
+{
+    /**
+     * The documents, by key.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    public array $documents = [] ;
+
+    /**
+     * How many times the model wrote.
+     */
+    public int $writes = 0 ;
+
+    /**
+     * Removes the document of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function delete( array $init = [] ) :?object
+    {
+        $key      = $init[ Arango::VALUE ] ?? null ;
+        $document = is_string( $key ) ? ( $this->documents[ $key ] ?? null ) : null ;
+
+        if ( $document === null )
+        {
+            return null ;
+        }
+
+        unset( $this->documents[ $key ] ) ;
+
+        return (object) $document ;
+    }
+
+    /**
+     * Whether the document of a key is there.
+     *
+     * @param array<mixed> $init
+     */
+    public function exist( array $init = [] ) :bool
+    {
+        return $this->get( $init ) !== null ;
+    }
+
+    /**
+     * Returns the document of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        $key = $init[ Arango::VALUE ] ?? null ;
+
+        return is_string( $key ) && isset( $this->documents[ $key ] ) ? (object) $this->documents[ $key ] : null ;
+    }
+
+    /**
+     * Writes a document, with its key.
+     *
+     * @param array<mixed> $init
+     */
+    public function insert( array $init = [] ) :mixed
+    {
+        $document = [] ;
+
+        foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+        {
+            $document[ (string) $name ] = $value ;
+        }
+
+        $key = $document[ Schema::_KEY ] ?? null ;
+
+        if ( !is_string( $key ) )
+        {
+            return null ;
+        }
+
+        $this->documents[ $key ] = $document ;
+        $this->writes++ ;
+
+        return (object) $document ;
+    }
+
+    /**
+     * Returns every document, in the order they were written.
+     *
+     * @param array<mixed> $init
+     *
+     * @return list<object>
+     */
+    public function list( array $init = [] ) :array
+    {
+        return array_values( array_map( static fn( array $document ) :object => (object) $document , $this->documents ) ) ;
+    }
+
+    /**
+     * Changes the fields of the document of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function update( array $init = [] ) :mixed
+    {
+        $key = $init[ Arango::VALUE ] ?? null ;
+
+        if ( !is_string( $key ) || !isset( $this->documents[ $key ] ) )
+        {
+            return null ;
+        }
+
+        foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+        {
+            $this->documents[ $key ][ (string) $name ] = $value ;
+        }
+
+        $this->writes++ ;
+
+        return (object) $this->documents[ $key ] ;
+    }
+}

@@ -1,0 +1,91 @@
+<?php
+
+namespace oihana\api\medias\enums ;
+
+use oihana\reflect\traits\ConstantsTrait ;
+
+/**
+ * The fields of a property of a type of resource that holds media ({@see \oihana\api\medias\MediaProperty}).
+ *
+ * ```json
+ * {
+ *     "resource"   : "products" ,
+ *     "name"       : "photos" ,
+ *     "max"        : 20 ,
+ *     "catalogues" : [ "products" ] ,
+ *     "mimeTypes"  : [ "image/jpeg" , "image/webp" ] ,
+ *     "maxBytes"   : 5242880 ,
+ *     "minWidth"   : 800 ,
+ *     "photoData"  : { "location" : "drop" } ,
+ *     "active"     : true
+ * }
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\enums
+ */
+class MediaPropertyField
+{
+    use ConstantsTrait ;
+
+    /**
+     * Whether the property still takes new media ; `false` keeps those it holds.
+     */
+    public const string ACTIVE = 'active' ;
+
+    /**
+     * The label of the property : a text, or a text by language.
+     */
+    public const string ALTERNATE_NAME = 'alternateName' ;
+
+    /**
+     * The catalogues its media come from ; the first takes a file sent through the property.
+     */
+    public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * What the property is for : a text, or a text by language.
+     */
+    public const string DESCRIPTION = 'description' ;
+
+    /**
+     * The most media the property holds : 1, one media ; more, an ordered list.
+     */
+    public const string MAX = 'max' ;
+
+    /**
+     * The largest file the property takes, in bytes ; no more than the largest of its catalogues.
+     */
+    public const string MAX_BYTES = 'maxBytes' ;
+
+    /**
+     * The types of file the property takes, each one a catalogue of the property takes.
+     */
+    public const string MIME_TYPES = 'mimeTypes' ;
+
+    /**
+     * The smallest height of an image the property takes, in pixels.
+     */
+    public const string MIN_HEIGHT = 'minHeight' ;
+
+    /**
+     * The smallest width of an image the property takes, in pixels.
+     */
+    public const string MIN_WIDTH = 'minWidth' ;
+
+    /**
+     * The name of the property, its identity with the type : it never changes.
+     */
+    public const string NAME = 'name' ;
+
+    /**
+     * What the property keeps of the data of a photo sent through it : a rule of {@see MediaPhotoRule} by data of
+     * {@see MediaPhotoData}, the stricter of its rule and the one of the catalogue applying.
+     */
+    public const string PHOTO_DATA = 'photoData' ;
+
+    /**
+     * The type of resource of the property, its identity with the name : it never changes.
+     */
+    public const string RESOURCE = 'resource' ;
+}

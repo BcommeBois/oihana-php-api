@@ -1,0 +1,493 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaPropertyChange ;
+use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * The properties of the types of resource that hold media ({@see MediaProperty}) : what the routes of the
+ * administrator and the import ask of them before they write.
+ *
+ * - {@see create()} makes a property, {@see change()} changes it — its type and its name never change ;
+ * - {@see find()} returns the document of a key, {@see get()} the property of a type and a name ;
+ * - {@see all()} returns every document, in the order of their keys — the export ;
+ * - {@see import()} writes a list of documents, all of them read before one is written.
+ *
+ * Every writing checks the property against its type and its catalogues ({@see MediaProperty::check()}) : a property
+ * never asks more than its catalogues allow. The key of a property is its type and its name : `products.photos`.
+ *
+ * ```php
+ * $properties = new MediaProperties( $model , $resources , $catalogues ) ;
+ *
+ * $properties->create( [ 'resource' => 'products' , 'name' => 'image' , 'catalogues' => [ 'products' ] ] , 'u42' ) ;
+ * $properties->get( 'products' , 'image' )?->isList() ; // false
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaProperties
+{
+    /**
+     * Creates the properties.
+     *
+     * @param GetModel&InsertModel&ListModel&UpdateModel $model      The model of the properties.
+     * @param MediaResources                             $resources  The register of the types of resource.
+     * @param Catalogues                                 $catalogues The register of the catalogues.
+     */
+    public function __construct
+    (
+        private GetModel&InsertModel&ListModel&UpdateModel $model ,
+        private MediaResources                             $resources ,
+        private Catalogues                                 $catalogues
+    )
+    {
+    }
+
+    /**
+     * The fields of a property that change : its rules, but its type and its name, and its label.
+     */
+    public const array CHANGE_FIELDS =
+    [
+        MediaPropertyField::ACTIVE         ,
+        MediaPropertyField::ALTERNATE_NAME ,
+        MediaPropertyField::CATALOGUES     ,
+        MediaPropertyField::DESCRIPTION    ,
+        MediaPropertyField::MAX            ,
+        MediaPropertyField::MAX_BYTES      ,
+        MediaPropertyField::MIME_TYPES     ,
+        MediaPropertyField::MIN_HEIGHT     ,
+        MediaPropertyField::MIN_WIDTH      ,
+        MediaPropertyField::PHOTO_DATA     ,
+    ] ;
+
+    /**
+     * The fields a property takes when it is made : its type, its name, and those that change.
+     */
+    public const array CREATE_FIELDS =
+    [
+        MediaPropertyField::NAME     ,
+        MediaPropertyField::RESOURCE ,
+        ...self::CHANGE_FIELDS ,
+    ] ;
+
+    /**
+     * The fields of a property read and exported : its key, its rules, its label.
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY                       => Filter::DEFAULT ,
+        MediaPropertyField::RESOURCE       => Filter::DEFAULT ,
+        MediaPropertyField::NAME           => Filter::DEFAULT ,
+        MediaPropertyField::ALTERNATE_NAME => Filter::DEFAULT ,
+        MediaPropertyField::DESCRIPTION    => Filter::DEFAULT ,
+        MediaPropertyField::MAX            => Filter::DEFAULT ,
+        MediaPropertyField::CATALOGUES     => Filter::DEFAULT ,
+        MediaPropertyField::MIME_TYPES     => Filter::DEFAULT ,
+        MediaPropertyField::MAX_BYTES      => Filter::DEFAULT ,
+        MediaPropertyField::MIN_WIDTH      => Filter::DEFAULT ,
+        MediaPropertyField::MIN_HEIGHT     => Filter::DEFAULT ,
+        MediaPropertyField::PHOTO_DATA     => Filter::DEFAULT ,
+        MediaPropertyField::ACTIVE         => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The fields that hold a label : a text, or a text by language.
+     */
+    public const array LABELS =
+    [
+        MediaPropertyField::ALTERNATE_NAME ,
+        MediaPropertyField::DESCRIPTION    ,
+    ] ;
+
+    /**
+     * The pattern of a language of a label : `fr`, `en`, `fr-CA`.
+     */
+    public const string LANGUAGE_PATTERN = '/^[a-z]{2}(-[A-Z]{2})?$/' ;
+
+    /**
+     * The fields of a property that a change may empty : its limits, its types of file, its rules of the photo, its label.
+     */
+    public const array NULLABLE =
+    [
+        MediaPropertyField::ALTERNATE_NAME ,
+        MediaPropertyField::DESCRIPTION    ,
+        MediaPropertyField::MAX_BYTES      ,
+        MediaPropertyField::MIME_TYPES     ,
+        MediaPropertyField::MIN_HEIGHT     ,
+        MediaPropertyField::MIN_WIDTH      ,
+        MediaPropertyField::PHOTO_DATA     ,
+    ] ;
+
+    /**
+     * Returns every property, as written, in the order of their keys : the fields of {@see self::FIELDS}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function all() :array
+    {
+        $documents = [] ;
+
+        foreach ( $this->model->list( [ Arango::QUERY_FIELDS => self::FIELDS ] ) as $document )
+        {
+            if ( is_object( $document ) || is_array( $document ) )
+            {
+                $documents[] = array_intersect_key( self::fields( $document ) , self::FIELDS ) ;
+            }
+        }
+
+        usort( $documents , static fn( array $a , array $b ) :int => strcmp( self::text( $a[ Schema::_KEY ] ?? null ) , self::text( $b[ Schema::_KEY ] ?? null ) ) ) ;
+
+        return $documents ;
+    }
+
+    /**
+     * Changes a property : the fields of {@see self::CHANGE_FIELDS} ; its type and its name never change.
+     *
+     * A field of {@see self::NULLABLE} set to null is emptied — its limit removed —, and the property, changed, is
+     * checked again.
+     *
+     * @param string               $key    The key of the property.
+     * @param array<mixed, mixed>  $fields The fields to change.
+     *
+     * @return object|null The property changed ; null when no property has this key.
+     *
+     * @throws InvalidArgumentException When a field cannot be written, or the property changed breaks a rule.
+     */
+    public function change( string $key , array $fields ) :?object
+    {
+        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $property = $this->checked( [ ...self::fields( $current ) , ...$fields ] ) ;
+
+        return $this->writeObject( $this->model->update
+        ([
+            Arango::DOC   => [ ...$property->toArray() , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ,
+            Arango::VALUE => $key ,
+        ])) ;
+    }
+
+    /**
+     * Makes a property : the fields of {@see self::CREATE_FIELDS} ; `resource`, `name` and `catalogues` are required.
+     *
+     * @param array<mixed, mixed> $fields The fields of the property.
+     * @param string|null         $author The identifier of the account that makes it.
+     *
+     * @return object|null The property made ; null when a property of the same type and name is already there.
+     *
+     * @throws InvalidArgumentException When a field cannot be written, or the property breaks a rule.
+     */
+    public function create( array $fields , ?string $author = null ) :?object
+    {
+        $fields   = $this->read( $fields , self::CREATE_FIELDS ) ;
+        $property = $this->checked( $fields ) ;
+
+        if ( $this->find( $property->key() ) !== null )
+        {
+            return null ;
+        }
+
+        return $this->writeObject( $this->model->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_KEY   => $property->key() ,
+                ...$property->toArray() ,
+                ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ,
+                Schema::AUTHOR => $author ,
+            ] ,
+        ])) ;
+    }
+
+    /**
+     * Returns the document of a property, with the fields of {@see self::FIELDS}.
+     *
+     * @param string $key The key of the property : `products.photos`.
+     *
+     * @return object|null Null when no property has this key.
+     */
+    public function find( string $key ) :?object
+    {
+        if ( $key === '' )
+        {
+            return null ;
+        }
+
+        $document = $this->model->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+            Arango::VALUE        => $key ,
+        ]) ;
+
+        return is_object( $document ) ? $document : null ;
+    }
+
+    /**
+     * Returns the property of a type and a name.
+     *
+     * @param string $resource The key of the type of resource.
+     * @param string $name     The name of the property.
+     *
+     * @return MediaProperty|null Null when the type has no property of this name.
+     *
+     * @throws InvalidArgumentException When the document of the property cannot be read.
+     */
+    public function get( string $resource , string $name ) :?MediaProperty
+    {
+        $document = $this->find( $resource . MediaProperty::SEPARATOR . $name ) ;
+
+        return $document === null ? null : MediaProperty::fromArray( $document ) ;
+    }
+
+    /**
+     * Writes a list of properties — an export —, each one made or rewritten by its type and its name.
+     *
+     * Every document is read and checked before one is written : the first that cannot be read, breaks a rule, or
+     * names a property twice, stops the whole import. A property the list does not name is left as it is.
+     *
+     * @param array<mixed> $documents The documents : the fields of {@see self::CREATE_FIELDS} ; a `_key`, when given,
+     *                                is the type and the name.
+     * @param bool         $apply     Whether to write ; false only tells what would change.
+     *
+     * @return array<string, string> What each property becomes, by key : one of {@see MediaPropertyChange}.
+     *
+     * @throws InvalidArgumentException When a document cannot be read, breaks a rule, or names a property twice.
+     */
+    public function import( array $documents , bool $apply = false ) :array
+    {
+        $planned = [] ;
+
+        foreach ( array_values( $documents ) as $index => $document )
+        {
+            if ( !is_array( $document ) && !is_object( $document ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property n° %d must be a table.' , $index + 1 ) ) ;
+            }
+
+            $document = (array) $document ;
+            $key      = $document[ Schema::_KEY ] ?? null ;
+
+            unset( $document[ Schema::_KEY ] ) ;
+
+            $fields   = $this->read( $document , self::CREATE_FIELDS ) ;
+            $property = $this->checked( $fields ) ;
+
+            if ( $key !== null && $key !== $property->key() )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property n° %d has the key "%s", but its type and its name say "%s".' , $index + 1 , self::text( $key ) , $property->key() ) ) ;
+            }
+
+            if ( isset( $planned[ $property->key() ] ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" is named twice.' , $property->key() ) ) ;
+            }
+
+            $planned[ $property->key() ] = [ ...$property->toArray() , ...array_fill_keys( self::LABELS , null ) , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ;
+        }
+
+        $changes = [] ;
+
+        foreach ( $planned as $key => $values )
+        {
+            $current = $this->find( $key ) ;
+
+            if ( $current === null )
+            {
+                $changes[ $key ] = MediaPropertyChange::CREATED ;
+
+                if ( $apply )
+                {
+                    $this->model->insert( [ Arango::DOC => [ Schema::_KEY => $key , ...$values ] ] ) ;
+                }
+
+                continue ;
+            }
+
+            $stored = self::fields( $current ) ;
+            $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
+
+            if ( self::same( $stored , $values ) )
+            {
+                $changes[ $key ] = MediaPropertyChange::UNCHANGED ;
+                continue ;
+            }
+
+            $changes[ $key ] = MediaPropertyChange::UPDATED ;
+
+            if ( $apply )
+            {
+                $this->model->update( [ Arango::DOC => $values , Arango::VALUE => $key ] ) ;
+            }
+        }
+
+        return $changes ;
+    }
+
+    /**
+     * Reads a property, and checks it against its type and its catalogues.
+     *
+     * @param array<string, mixed> $fields The fields of the property.
+     *
+     * @return MediaProperty
+     *
+     * @throws InvalidArgumentException When the property cannot be read, or breaks a rule.
+     */
+    private function checked( array $fields ) :MediaProperty
+    {
+        $property = MediaProperty::fromArray( $fields ) ;
+
+        $property->check( $this->resources , $this->catalogues ) ;
+
+        return $property ;
+    }
+
+    /**
+     * Returns the fields of a document, as a table with string keys.
+     *
+     * @param array<mixed>|object $document The document.
+     *
+     * @return array<string, mixed>
+     */
+    private static function fields( array|object $document ) :array
+    {
+        $fields = [] ;
+
+        foreach ( (array) $document as $name => $value )
+        {
+            $fields[ (string) $name ] = is_object( $value ) ? (array) $value : $value ;
+        }
+
+        return $fields ;
+    }
+
+    /**
+     * Tells whether a value is a label : a text, or a text by language.
+     *
+     * @param mixed $value The value.
+     *
+     * @return bool
+     */
+    private static function isLabel( mixed $value ) :bool
+    {
+        if ( is_string( $value ) )
+        {
+            return true ;
+        }
+
+        if ( !is_array( $value ) || $value === [] )
+        {
+            return false ;
+        }
+
+        foreach ( $value as $language => $text )
+        {
+            if ( !is_string( $language ) || preg_match( self::LANGUAGE_PATTERN , $language ) !== 1 || !is_string( $text ) )
+            {
+                return false ;
+            }
+        }
+
+        return true ;
+    }
+
+    /**
+     * Reads the fields of a body : only those allowed, a label a text or a text by language, null only for a field of
+     * {@see self::NULLABLE}.
+     *
+     * @param array<mixed, mixed> $fields  The fields.
+     * @param list<string>        $allowed The fields the body may hold.
+     *
+     * @return array<string, mixed> The fields, by name ; an object becomes a table.
+     *
+     * @throws InvalidArgumentException When the body is empty, or holds a field it may not hold.
+     */
+    private function read( array $fields , array $allowed ) :array
+    {
+        $fields = self::fields( $fields ) ;
+
+        if ( $fields === [] )
+        {
+            throw new InvalidArgumentException( 'The body changes nothing.' ) ;
+        }
+
+        $unknown = array_diff( array_keys( $fields ) , $allowed ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The body holds fields a property does not take, or that cannot change : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        foreach ( $fields as $name => $value )
+        {
+            if ( $value === null && !in_array( $name , self::NULLABLE , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The field "%s" of a property is never empty.' , $name ) ) ;
+            }
+
+            if ( $value !== null && in_array( $name , self::LABELS , true ) && !self::isLabel( $value ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The field "%s" of a property is a text, or a text by language.' , $name ) ) ;
+            }
+        }
+
+        return $fields ;
+    }
+
+    /**
+     * Tells whether two sets of fields hold the same values, whatever the order of their keys.
+     *
+     * @param array<string, mixed> $a A set.
+     * @param array<string, mixed> $b The other.
+     *
+     * @return bool
+     */
+    private static function same( array $a , array $b ) :bool
+    {
+        ksort( $a ) ;
+        ksort( $b ) ;
+
+        return json_encode( $a ) === json_encode( $b ) ;
+    }
+
+    /**
+     * Returns a value as a text : itself when it is a string or a number, else an empty text.
+     *
+     * @param mixed $value The value.
+     *
+     * @return string
+     */
+    private static function text( mixed $value ) :string
+    {
+        return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
+    }
+
+    /**
+     * Returns the object a writing gives back, or null when it gives none.
+     *
+     * @param mixed $written What the model returns.
+     *
+     * @return object|null
+     */
+    private function writeObject( mixed $written ) :?object
+    {
+        return is_object( $written ) ? $written : null ;
+    }
+}

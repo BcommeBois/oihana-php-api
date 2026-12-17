@@ -1,0 +1,373 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaPhotoData ;
+use oihana\api\medias\enums\MediaPhotoRule ;
+use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\enums\Char ;
+
+use function oihana\files\matchesMimeType ;
+
+/**
+ * A property of a type of resource that holds media : `product.image`, `product.photos`, `product.notice`.
+ *
+ * A property lives in the data — the administrator of the media library makes it, no deployment needed —, while its
+ * type of resource is declared in the code ({@see MediaResource}). It only **narrows** the rules of its catalogues,
+ * never widens them : a file sent through it passes the rules of its catalogue, then its own.
+ *
+ * ```php
+ * $photos = MediaProperty::fromArray
+ * ([
+ *     MediaPropertyField::RESOURCE   => 'products' ,
+ *     MediaPropertyField::NAME       => 'photos' ,
+ *     MediaPropertyField::MAX        => 20 ,
+ *     MediaPropertyField::CATALOGUES => [ 'products' ] ,
+ *     MediaPropertyField::MIME_TYPES => [ 'image/jpeg' , 'image/webp' ] ,
+ *     MediaPropertyField::MIN_WIDTH  => 800 ,
+ * ]) ;
+ *
+ * $photos->key() ;    // 'products.photos'
+ * $photos->isList() ; // true
+ *
+ * $photos->check( $resources , $catalogues ) ; // throws when it asks more than its catalogues
+ * ```
+ *
+ * `max` gives its shape : 1, one media ; more, an ordered list. An empty `mimeTypes` takes the types of its
+ * catalogues ; a null `maxBytes`, `minWidth` or `minHeight` sets no limit of its own.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaProperty
+{
+    /**
+     * Creates a property.
+     *
+     * @param string                $resource   The key of its type of resource.
+     * @param string                $name       Its name : a lowercase letter, then letters and digits (`photos`, `technicalSheet`).
+     * @param int                   $max        The most media it holds, at least one.
+     * @param list<string>          $catalogues The keys of the catalogues its media come from, at least one, each once.
+     * @param list<string>          $mimeTypes  The types of file it takes ; none, those of its catalogues.
+     * @param int|null              $maxBytes   The largest file it takes, in bytes ; null for the limit of its catalogues.
+     * @param int|null              $minWidth   The smallest width of an image it takes, in pixels ; null for none.
+     * @param int|null              $minHeight  The smallest height of an image it takes, in pixels ; null for none.
+     * @param array<string, string> $photoData  What it keeps of the data of a photo sent through it : a rule of
+     *                                          {@see MediaPhotoRule} by data of {@see MediaPhotoData}.
+     * @param bool                  $active     Whether it takes new media.
+     *
+     * @throws InvalidArgumentException If a value cannot be read.
+     */
+    public function __construct
+    (
+        public string $resource ,
+        public string $name ,
+        public int    $max ,
+        public array  $catalogues ,
+        public array  $mimeTypes = [] ,
+        public ?int   $maxBytes  = null ,
+        public ?int   $minWidth  = null ,
+        public ?int   $minHeight = null ,
+        public array  $photoData = [] ,
+        public bool   $active    = true
+    )
+    {
+        if ( preg_match( Catalogue::KEY_PATTERN , $resource ) !== 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource of a property must match %s, "%s" given.' , Catalogue::KEY_PATTERN , $resource ) ) ;
+        }
+
+        if ( preg_match( self::NAME_PATTERN , $name ) !== 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The name of a property must match %s, "%s" given.' , self::NAME_PATTERN , $name ) ) ;
+        }
+
+        $label = $resource . self::SEPARATOR . $name ;
+
+        if ( $max < 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" must hold at least one media, %d given.' , $label , $max ) ) ;
+        }
+
+        if ( $catalogues === [] || count( array_unique( $catalogues ) ) !== count( $catalogues ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" must name the catalogues of its media, each once.' , $label ) ) ;
+        }
+
+        if ( count( array_unique( $mimeTypes ) ) !== count( $mimeTypes ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" must name each type of file once.' , $label ) ) ;
+        }
+
+        foreach ( $mimeTypes as $mimeType )
+        {
+            if ( preg_match( Catalogue::MIME_TYPE_PATTERN , $mimeType ) !== 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" takes a type of file it cannot read : "%s".' , $label , $mimeType ) ) ;
+            }
+        }
+
+        foreach ( [ MediaPropertyField::MAX_BYTES => $maxBytes , MediaPropertyField::MIN_WIDTH => $minWidth , MediaPropertyField::MIN_HEIGHT => $minHeight ] as $field => $value )
+        {
+            if ( $value !== null && $value < 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The "%s" of the property "%s" must be at least one, %d given.' , $field , $label , $value ) ) ;
+            }
+        }
+
+        foreach ( $photoData as $data => $rule )
+        {
+            if ( !MediaPhotoData::includes( $data , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" names a data of a photo it does not know : "%s".' , $label , $data ) ) ;
+            }
+
+            if ( !MediaPhotoRule::includes( $rule , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" gives the data "%s" a rule it does not know : "%s".' , $label , $data , $rule ) ) ;
+            }
+        }
+    }
+
+    /**
+     * The pattern of the name of a property : a lowercase letter, then letters and digits.
+     */
+    public const string NAME_PATTERN = '/^[a-z][a-zA-Z0-9]*$/' ;
+
+    /**
+     * The separator of the type and the name, in the key of a property : `products.photos`.
+     */
+    public const string SEPARATOR = '.' ;
+
+    /**
+     * The fields that hold the rules of a property, in the order {@see toArray()} writes them.
+     */
+    public const array RULES =
+    [
+        MediaPropertyField::RESOURCE   ,
+        MediaPropertyField::NAME       ,
+        MediaPropertyField::MAX        ,
+        MediaPropertyField::CATALOGUES ,
+        MediaPropertyField::MIME_TYPES ,
+        MediaPropertyField::MAX_BYTES  ,
+        MediaPropertyField::MIN_WIDTH  ,
+        MediaPropertyField::MIN_HEIGHT ,
+        MediaPropertyField::PHOTO_DATA ,
+        MediaPropertyField::ACTIVE     ,
+    ] ;
+
+    /**
+     * Tells whether the property asks no more than its type and its catalogues allow ; throws the first rule it breaks.
+     *
+     * 1. its type of resource is declared ;
+     * 2. its catalogues are declared ;
+     * 3. each of its types of file is taken by one of its catalogues — a wildcard (`image/*`) only by a catalogue that
+     *    names the same one ;
+     * 4. its largest file is no larger than the largest of its catalogues ;
+     * 5. a smallest width or height asks for a catalogue that takes images.
+     *
+     * @param MediaResources $resources  The register of the types of resource.
+     * @param Catalogues     $catalogues The register of the catalogues.
+     *
+     * @return void
+     *
+     * @throws InvalidArgumentException When the property breaks a rule : the message says which.
+     */
+    public function check( MediaResources $resources , Catalogues $catalogues ) :void
+    {
+        $label = $this->key() ;
+
+        if ( !$resources->has( $this->resource ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" names a type of resource that receives no media : "%s".' , $label , $this->resource ) ) ;
+        }
+
+        $declared = [] ;
+
+        foreach ( $this->catalogues as $key )
+        {
+            $catalogue = $catalogues->get( $key ) ;
+
+            if ( $catalogue === null )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" names a catalogue that is not declared : "%s".' , $label , $key ) ) ;
+            }
+
+            $declared[] = $catalogue ;
+        }
+
+        foreach ( $this->mimeTypes as $mimeType )
+        {
+            if ( !array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue , $mimeType ) ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The property "%s" takes a type of file none of its catalogues takes : "%s".' , $label , $mimeType ) ) ;
+            }
+        }
+
+        $largest = array_reduce( $declared , static fn( int $largest , Catalogue $catalogue ) :int => max( $largest , $catalogue->maxBytes ) , 0 ) ;
+
+        if ( $this->maxBytes !== null && $this->maxBytes > $largest )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" takes files of %d bytes, larger than its catalogues take : %d.' , $label , $this->maxBytes , $largest ) ) ;
+        }
+
+        if ( ( $this->minWidth !== null || $this->minHeight !== null ) && !array_any( $declared , static fn( Catalogue $catalogue ) :bool => $catalogue->takesImages() ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" sets a smallest image, but none of its catalogues takes images.' , $label ) ) ;
+        }
+    }
+
+    /**
+     * Creates a property from a document or a body : the fields of {@see self::RULES} ; any other is left aside.
+     *
+     * `max` falls back on 1, `mimeTypes` on none, `maxBytes`, `minWidth` and `minHeight` on null, `photoData` on none,
+     * `active` on true ; `resource`, `name` and `catalogues` are required.
+     *
+     * @param array<mixed>|object $document The document.
+     *
+     * @return MediaProperty
+     *
+     * @throws InvalidArgumentException If the document cannot be read.
+     */
+    public static function fromArray( array|object $document ) :MediaProperty
+    {
+        $document   = (array) $document ;
+        $resource   = $document[ MediaPropertyField::RESOURCE   ] ?? null ;
+        $name       = $document[ MediaPropertyField::NAME       ] ?? null ;
+        $max        = $document[ MediaPropertyField::MAX        ] ?? 1 ;
+        $catalogues = $document[ MediaPropertyField::CATALOGUES ] ?? null ;
+        $mimeTypes  = $document[ MediaPropertyField::MIME_TYPES ] ?? [] ;
+        $maxBytes   = $document[ MediaPropertyField::MAX_BYTES  ] ?? null ;
+        $minWidth   = $document[ MediaPropertyField::MIN_WIDTH  ] ?? null ;
+        $minHeight  = $document[ MediaPropertyField::MIN_HEIGHT ] ?? null ;
+        $photoData  = $document[ MediaPropertyField::PHOTO_DATA ] ?? [] ;
+        $active     = $document[ MediaPropertyField::ACTIVE     ] ?? true ;
+
+        if ( !is_string( $resource ) || !is_string( $name ) )
+        {
+            throw new InvalidArgumentException( 'A property needs its type of resource and its name, as strings.' ) ;
+        }
+
+        $label = $resource . self::SEPARATOR . $name ;
+
+        if ( !is_int( $max ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "max" of the property "%s" must be a number.' , $label ) ) ;
+        }
+
+        if ( !self::isTextList( $catalogues ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogues of the property "%s" must be a list of strings.' , $label ) ) ;
+        }
+
+        if ( !self::isTextList( $mimeTypes ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The types of file of the property "%s" must be a list of strings.' , $label ) ) ;
+        }
+
+        foreach ( [ MediaPropertyField::MAX_BYTES => $maxBytes , MediaPropertyField::MIN_WIDTH => $minWidth , MediaPropertyField::MIN_HEIGHT => $minHeight ] as $field => $value )
+        {
+            if ( $value !== null && !is_int( $value ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The "%s" of the property "%s" must be a number, or null.' , $field , $label ) ) ;
+            }
+        }
+
+        if ( is_object( $photoData ) )
+        {
+            $photoData = (array) $photoData ;
+        }
+
+        if ( !is_array( $photoData ) || array_filter( $photoData , is_string( ... ) ) !== $photoData || array_filter( array_keys( $photoData ) , is_string( ... ) ) !== array_keys( $photoData ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "photoData" of the property "%s" must give a rule, as a string, by data.' , $label ) ) ;
+        }
+
+        if ( !is_bool( $active ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "active" of the property "%s" must be true or false.' , $label ) ) ;
+        }
+
+        /**
+         * @var list<string>          $catalogues
+         * @var list<string>          $mimeTypes
+         * @var int|null              $maxBytes
+         * @var int|null              $minWidth
+         * @var int|null              $minHeight
+         * @var array<string, string> $photoData
+         */
+        return new MediaProperty( $resource , $name , $max , $catalogues , $mimeTypes , $maxBytes , $minWidth , $minHeight , $photoData , $active ) ;
+    }
+
+    /**
+     * Tells whether the property holds an ordered list of media — more than one —, or one media.
+     *
+     * @return bool
+     */
+    public function isList() :bool
+    {
+        return $this->max > 1 ;
+    }
+
+    /**
+     * Returns the key of the property : its type and its name, `products.photos`.
+     *
+     * @return string
+     */
+    public function key() :string
+    {
+        return $this->resource . self::SEPARATOR . $this->name ;
+    }
+
+    /**
+     * Returns the rules of the property, as they are written : the fields of {@see self::RULES}.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray() :array
+    {
+        return
+        [
+            MediaPropertyField::RESOURCE   => $this->resource   ,
+            MediaPropertyField::NAME       => $this->name       ,
+            MediaPropertyField::MAX        => $this->max        ,
+            MediaPropertyField::CATALOGUES => $this->catalogues ,
+            MediaPropertyField::MIME_TYPES => $this->mimeTypes  ,
+            MediaPropertyField::MAX_BYTES  => $this->maxBytes   ,
+            MediaPropertyField::MIN_WIDTH  => $this->minWidth   ,
+            MediaPropertyField::MIN_HEIGHT => $this->minHeight  ,
+            MediaPropertyField::PHOTO_DATA => $this->photoData  ,
+            MediaPropertyField::ACTIVE     => $this->active     ,
+        ] ;
+    }
+
+    /**
+     * Tells whether a value is a list of strings.
+     *
+     * @param mixed $value The value.
+     *
+     * @return bool
+     */
+    private static function isTextList( mixed $value ) :bool
+    {
+        return is_array( $value ) && array_is_list( $value ) && array_filter( $value , is_string( ... ) ) === $value ;
+    }
+
+    /**
+     * Tells whether a catalogue takes a type of file of a property : a full type by its rules, a wildcard only when the
+     * catalogue names the same one.
+     *
+     * @param Catalogue $catalogue The catalogue.
+     * @param string    $mimeType  The type of the property.
+     *
+     * @return bool
+     */
+    private static function takes( Catalogue $catalogue , string $mimeType ) :bool
+    {
+        return str_ends_with( $mimeType , Char::SLASH . Char::ASTERISK )
+             ? in_array( $mimeType , $catalogue->mimeTypes , true )
+             : matchesMimeType( $mimeType , $catalogue->mimeTypes ) ;
+    }
+}

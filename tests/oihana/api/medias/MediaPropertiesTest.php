@@ -1,0 +1,225 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * Tests of {@see MediaProperties} : make, change, read, export and import the properties of the types of resource.
+ *
+ * The type of the test is `shops` ; its catalogue `posters` takes every image, 2 MiB at most.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaProperties::class )]
+final class MediaPropertiesTest extends TestCase
+{
+    private MediaPropertiesModel $model ;
+
+    private MediaProperties $properties ;
+
+    protected function setUp() :void
+    {
+        $this->model      = new MediaPropertiesModel() ;
+        $this->properties = new MediaProperties
+        (
+            $this->model ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ,
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 2097152 , maxPixels : 1000000 ) ] )
+        ) ;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function photos() :array
+    {
+        return [ 'resource' => 'shops' , 'name' => 'photos' , 'max' => 12 , 'catalogues' => [ 'posters' ] ] ;
+    }
+
+    public function testMakesAPropertyUnderTheKeyOfItsTypeAndName() :void
+    {
+        $made = $this->properties->create( [ ...self::photos() , 'alternateName' => [ 'fr' => 'Galerie' , 'en' => 'Gallery' ] ] , 'u42' ) ;
+
+        $this->assertNotNull( $made ) ;
+        $this->assertSame( [ 'shops.photos' ] , array_keys( $this->model->documents ) ) ;
+
+        $document = $this->model->documents[ 'shops.photos' ] ;
+
+        $this->assertSame( 'u42' , $document[ 'author' ] ) ;
+        $this->assertSame( 12 , $document[ 'max' ] ) ;
+        $this->assertSame( [] , $document[ 'mimeTypes' ] ) ;
+        $this->assertTrue( $document[ 'active' ] ) ;
+        $this->assertSame( [ 'fr' => 'Galerie' , 'en' => 'Gallery' ] , $document[ 'alternateName' ] ) ;
+        $this->assertTrue( $this->properties->get( 'shops' , 'photos' )?->isList() ) ;
+        $this->assertNull( $this->properties->get( 'shops' , 'logo' ) ) ;
+    }
+
+    public function testATypeNeverHasTwoPropertiesOfOneName() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $this->assertNull( $this->properties->create( [ ...self::photos() , 'max' => 3 ] ) ) ;
+        $this->assertSame( 12 , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<mixed>}>
+     */
+    public static function refusedCreations() :array
+    {
+        return
+        [
+            'an empty body'          => [ [] ] ,
+            'an unknown field'       => [ [ ...self::photos() , 'colour' => 'red' ] ] ,
+            'a key in the body'      => [ [ ...self::photos() , '_key' => 'shops.photos' ] ] ,
+            'an empty max'           => [ [ ...self::photos() , 'max' => null ] ] ,
+            'a label not a text'     => [ [ ...self::photos() , 'description' => 12 ] ] ,
+            'a label in no language' => [ [ ...self::photos() , 'alternateName' => [ 'french' => 'Galerie' ] ] ] ,
+            'an undeclared type'     => [ [ ...self::photos() , 'resource' => 'customers' ] ] ,
+            'more than the catalogue' => [ [ ...self::photos() , 'maxBytes' => 4194304 ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<mixed> $fields
+     */
+    #[DataProvider( 'refusedCreations' )]
+    public function testARefusedPropertyIsNeverWritten( array $fields ) :void
+    {
+        try
+        {
+            $this->properties->create( $fields ) ;
+            $this->fail( 'The property should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException )
+        {
+            $this->assertSame( 0 , $this->model->writes ) ;
+        }
+    }
+
+    public function testChangesTheRulesAndEmptiesALimit() :void
+    {
+        $this->properties->create( [ ...self::photos() , 'maxBytes' => 1048576 , 'description' => 'The gallery.' ] ) ;
+
+        $changed = $this->properties->change( 'shops.photos' , [ 'max' => 20 , 'maxBytes' => null , 'active' => false ] ) ;
+
+        $this->assertNotNull( $changed ) ;
+
+        $document = $this->model->documents[ 'shops.photos' ] ;
+
+        $this->assertSame( 20 , $document[ 'max' ] ) ;
+        $this->assertNull( $document[ 'maxBytes' ] ) ;
+        $this->assertFalse( $document[ 'active' ] ) ;
+        $this->assertSame( 'The gallery.' , $document[ 'description' ] ) ;
+    }
+
+    public function testATypeAndANameNeverChange() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'name' ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'name' => 'gallery' ] ) ;
+    }
+
+    public function testAChangeIsCheckedAgain() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'mimeTypes' => [ 'application/pdf' ] ] ) ;
+    }
+
+    public function testChangingAPropertyThatIsNotThereChangesNothing() :void
+    {
+        $this->assertNull( $this->properties->change( 'shops.logo' , [ 'max' => 2 ] ) ) ;
+        $this->assertSame( 0 , $this->model->writes ) ;
+    }
+
+    public function testExportsEveryPropertyInTheOrderOfTheirKeys() :void
+    {
+        $this->properties->create( self::photos() ) ;
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        $this->assertSame( [ 'shops.logo' , 'shops.photos' ] , array_column( $this->properties->all() , '_key' ) ) ;
+    }
+
+    public function testImportTellsWhatWouldChangeAndWritesNothing() :void
+    {
+        $this->properties->create( self::photos() ) ;
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        $writes  = $this->model->writes ;
+        $changes = $this->properties->import
+        ([
+            self::photos() ,
+            [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] , 'minWidth' => 200 ] ,
+            [ 'resource' => 'shops' , 'name' => 'signs' , 'max' => 4 , 'catalogues' => [ 'posters' ] ] ,
+        ]) ;
+
+        $this->assertSame( [ 'shops.photos' => 'unchanged' , 'shops.logo' => 'updated' , 'shops.signs' => 'created' ] , $changes ) ;
+        $this->assertSame( $writes , $this->model->writes ) ;
+    }
+
+    public function testImportWritesAnExportBack() :void
+    {
+        $this->properties->create( [ ...self::photos() , 'alternateName' => 'Gallery' , 'photoData' => [ 'location' => 'drop' ] ] ) ;
+
+        $export = $this->properties->all() ;
+
+        $this->model->documents = [] ;
+
+        $this->assertSame( [ 'shops.photos' => 'created' ] , $this->properties->import( $export , true ) ) ;
+        $this->assertSame( [ 'shops.photos' => 'unchanged' ] , $this->properties->import( $export , true ) ) ;
+        $document = (array) $this->properties->find( 'shops.photos' ) ;
+
+        $this->assertSame( 'Gallery' , $document[ 'alternateName' ] ?? null ) ;
+        $this->assertSame( [ 'location' => 'drop' ] , $document[ 'photoData' ] ?? null ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<mixed>, 1: string}>
+     */
+    public static function refusedImports() :array
+    {
+        return
+        [
+            'a property not a table' => [ [ 'shops.photos' ] , 'must be a table' ] ,
+            'a key that lies'        => [ [ [ '_key' => 'shops.logo' , ...self::photos() ] ] , 'its type and its name say' ] ,
+            'a property twice'       => [ [ self::photos() , self::photos() ] , 'named twice' ] ,
+            'a property too greedy'  => [ [ self::photos() , [ ...self::photos() , 'name' => 'big' , 'maxBytes' => 4194304 ] ] , 'larger than' ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<mixed> $documents
+     */
+    #[DataProvider( 'refusedImports' )]
+    public function testAnImportIsReadWholeBeforeOnePropertyIsWritten( array $documents , string $reason ) :void
+    {
+        try
+        {
+            $this->properties->import( $documents , true ) ;
+            $this->fail( 'The import should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( $reason , $exception->getMessage() ) ;
+            $this->assertSame( 0 , $this->model->writes ) ;
+        }
+    }
+}

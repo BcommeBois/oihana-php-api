@@ -1,0 +1,200 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\MediaProperty ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * Tests of {@see MediaProperty} : a property of a type of resource, its rules, and what its catalogues allow.
+ *
+ * The catalogues of the test : `posters` takes every image and SVG, 2 MiB at most ; `sheets` takes PDF, 4 MiB at most.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaProperty::class )]
+final class MediaPropertyTest extends TestCase
+{
+    private static function catalogues() :Catalogues
+    {
+        return new Catalogues
+        ([
+            new Catalogue( 'posters' , 'Posters' , [ 'image/*' , 'image/svg+xml' ] , 2097152 , maxPixels : 1000000 ) ,
+            new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ]           , 4194304 ) ,
+        ]) ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    private static function property( array $fields = [] ) :MediaProperty
+    {
+        return MediaProperty::fromArray
+        ([
+            MediaPropertyField::RESOURCE   => 'shops' ,
+            MediaPropertyField::NAME       => 'photos' ,
+            MediaPropertyField::MAX        => 12 ,
+            MediaPropertyField::CATALOGUES => [ 'posters' ] ,
+            ...$fields ,
+        ]) ;
+    }
+
+    private static function resources() :MediaResources
+    {
+        return new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ;
+    }
+
+    public function testReadsAPropertyWithItsDefaults() :void
+    {
+        $property = MediaProperty::fromArray( [ MediaPropertyField::RESOURCE => 'shops' , MediaPropertyField::NAME => 'logo' , MediaPropertyField::CATALOGUES => [ 'posters' ] ] ) ;
+
+        $this->assertSame( 'shops.logo' , $property->key() ) ;
+        $this->assertSame( 1 , $property->max ) ;
+        $this->assertFalse( $property->isList() ) ;
+        $this->assertSame( [] , $property->mimeTypes ) ;
+        $this->assertNull( $property->maxBytes ) ;
+        $this->assertNull( $property->minWidth ) ;
+        $this->assertNull( $property->minHeight ) ;
+        $this->assertSame( [] , $property->photoData ) ;
+        $this->assertTrue( $property->active ) ;
+    }
+
+    public function testAPropertyOfMoreThanOneMediaIsAList() :void
+    {
+        $this->assertTrue( self::property()->isList() ) ;
+    }
+
+    public function testReadsADocumentAndLeavesItsOtherFieldsAside() :void
+    {
+        $property = MediaProperty::fromArray
+        ((object)
+        [
+            '_key'                         => 'shops.photos' ,
+            'created'                      => '2027-01-12T09:30:00+01:00' ,
+            MediaPropertyField::RESOURCE   => 'shops' ,
+            MediaPropertyField::NAME       => 'photos' ,
+            MediaPropertyField::CATALOGUES => [ 'posters' ] ,
+            MediaPropertyField::PHOTO_DATA => (object) [ 'location' => 'drop' ] ,
+        ]) ;
+
+        $this->assertSame( [ 'location' => 'drop' ] , $property->photoData ) ;
+    }
+
+    public function testWritesItsRules() :void
+    {
+        $this->assertSame
+        (
+            [
+                'resource'   => 'shops' ,
+                'name'       => 'photos' ,
+                'max'        => 12 ,
+                'catalogues' => [ 'posters' ] ,
+                'mimeTypes'  => [ 'image/webp' ] ,
+                'maxBytes'   => 1048576 ,
+                'minWidth'   => 800 ,
+                'minHeight'  => null ,
+                'photoData'  => [ 'location' => 'drop' ] ,
+                'active'     => false ,
+            ] ,
+            self::property
+            ([
+                MediaPropertyField::MIME_TYPES => [ 'image/webp' ] ,
+                MediaPropertyField::MAX_BYTES  => 1048576 ,
+                MediaPropertyField::MIN_WIDTH  => 800 ,
+                MediaPropertyField::PHOTO_DATA => [ 'location' => 'drop' ] ,
+                MediaPropertyField::ACTIVE     => false ,
+            ])->toArray()
+        ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function unreadableProperties() :array
+    {
+        return
+        [
+            'no type'                  => [ [ MediaPropertyField::RESOURCE => null ] ] ,
+            'a type in uppercase'      => [ [ MediaPropertyField::RESOURCE => 'Shops' ] ] ,
+            'no name'                  => [ [ MediaPropertyField::NAME => null ] ] ,
+            'a name with a dot'        => [ [ MediaPropertyField::NAME => 'photos.main' ] ] ,
+            'a name in capitals'       => [ [ MediaPropertyField::NAME => 'Photos' ] ] ,
+            'no media'                 => [ [ MediaPropertyField::MAX => 0 ] ] ,
+            'a max as text'            => [ [ MediaPropertyField::MAX => '12' ] ] ,
+            'no catalogue'             => [ [ MediaPropertyField::CATALOGUES => [] ] ] ,
+            'catalogues as text'       => [ [ MediaPropertyField::CATALOGUES => 'posters' ] ] ,
+            'a catalogue twice'        => [ [ MediaPropertyField::CATALOGUES => [ 'posters' , 'posters' ] ] ] ,
+            'a type of file twice'     => [ [ MediaPropertyField::MIME_TYPES => [ 'image/webp' , 'image/webp' ] ] ] ,
+            'an unreadable type'       => [ [ MediaPropertyField::MIME_TYPES => [ 'webp' ] ] ] ,
+            'no byte'                  => [ [ MediaPropertyField::MAX_BYTES => 0 ] ] ,
+            'a width as text'          => [ [ MediaPropertyField::MIN_WIDTH => '800' ] ] ,
+            'a negative height'        => [ [ MediaPropertyField::MIN_HEIGHT => -1 ] ] ,
+            'an unknown data'          => [ [ MediaPropertyField::PHOTO_DATA => [ 'weather' => 'drop' ] ] ] ,
+            'an unknown rule'          => [ [ MediaPropertyField::PHOTO_DATA => [ 'location' => 'hide' ] ] ] ,
+            'active as text'           => [ [ MediaPropertyField::ACTIVE => 'yes' ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'unreadableProperties' )]
+    public function testAnUnreadablePropertyIsRefused( array $fields ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        self::property( $fields ) ;
+    }
+
+    public function testAPropertyWithinItsCataloguesIsAccepted() :void
+    {
+        self::property
+        ([
+            MediaPropertyField::CATALOGUES => [ 'posters' , 'sheets' ] ,
+            MediaPropertyField::MIME_TYPES => [ 'image/webp' , 'image/svg+xml' , 'application/pdf' , 'image/*' ] ,
+            MediaPropertyField::MAX_BYTES  => 4194304 ,
+            MediaPropertyField::MIN_WIDTH  => 800 ,
+        ])->check( self::resources() , self::catalogues() ) ;
+
+        $this->addToAssertionCount( 1 ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function propertiesAskingTooMuch() :array
+    {
+        return
+        [
+            'an undeclared type'           => [ [ MediaPropertyField::RESOURCE => 'customers' ] , 'receives no media' ] ,
+            'an undeclared catalogue'      => [ [ MediaPropertyField::CATALOGUES => [ 'posters' , 'avatars' ] ] , 'not declared' ] ,
+            'a type no catalogue takes'    => [ [ MediaPropertyField::MIME_TYPES => [ 'application/pdf' ] ] , 'none of its catalogues takes' ] ,
+            'a wildcard no catalogue names' => [ [ MediaPropertyField::CATALOGUES => [ 'sheets' ] , MediaPropertyField::MIME_TYPES => [ 'application/*' ] ] , 'none of its catalogues takes' ] ,
+            'larger files'                 => [ [ MediaPropertyField::MAX_BYTES => 2097153 ] , 'larger than its catalogues' ] ,
+            'a smallest image without one' => [ [ MediaPropertyField::CATALOGUES => [ 'sheets' ] , MediaPropertyField::MIN_HEIGHT => 600 ] , 'none of its catalogues takes images' ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'propertiesAskingTooMuch' )]
+    public function testAPropertyNeverAsksMoreThanItsCataloguesAllow( array $fields , string $reason ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $reason ) ;
+
+        self::property( $fields )->check( self::resources() , self::catalogues() ) ;
+    }
+}

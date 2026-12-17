@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The properties of the types of resource that hold media** — the first half of the attachment of a media to a
+  resource. A type of resource that receives media is declared in the code of the application : `MediaResource`
+  (`collection`, `model` — the service of its model —, `path`) in the register `MediaResources`. Its properties —
+  `product.image`, `product.photos`, `product.notice` — live in the data, made by the administrator of the media
+  library, no deployment needed : `MediaProperty` (`resource`, `name`, `max` — 1, one media ; more, an ordered list —,
+  `catalogues`, and limits of its own : `mimeTypes`, `maxBytes`, `minWidth`, `minHeight`, `photoData`, `active`). A
+  property only narrows its catalogues, never widens them (`MediaProperty::check()`) : its type is declared, its
+  catalogues too, each of its types of file is taken by one of them, its largest file is no larger than theirs, a
+  smallest image asks for a catalogue that takes images. Its key is its type and its name, `products.photos` ; both
+  never change.
+- `MediaProperties` makes (`create()`), changes (`change()` — a limit set to null is removed), reads (`find()`, `get()`,
+  `all()`) and imports (`import()`) the properties, each writing checked again ; an import is read and checked whole
+  before one property is written, and leaves the properties it does not name as they are (`MediaPropertyChange` :
+  `created`, `updated`, `unchanged`). A label (`alternateName`, `description`) is a text, or a text by language.
+- `MediaPropertiesController` : `POST /medias/properties` (`422` when the property cannot be read or asks more than
+  its catalogues, `409` when its type already has a property of that name), `PATCH` and `DELETE
+  /medias/properties/{id}` (`404`) ; the list and the reading are those of a documents controller. Its fields :
+  `mediaPropertyFields()`.
+- `MediasPropertiesCommand` : `export [file]` writes every property in a JSON file — or prints it —, `import <file>`
+  tells what each would become, `--yes` writes them.
+
 - **The copies of an image.** A catalogue names the sizes of its copies — `sizes`, a list of `MediaSize` (`name`,
   `width`, `height`, `fit` : `contain` by default, or `cover`, cut around the center) — and `MediaCopier` makes them from
   the original (`fitImage()` of `oihana/php-files`, `28771b0` or later) : turned upright, fitted into the box, never
