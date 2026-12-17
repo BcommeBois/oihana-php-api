@@ -23,7 +23,7 @@ use org\schema\constants\Schema ;
  * | Group        | Fields                                                                                          |
  * | :--          | :--                                                                                             |
  * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
- * | Rules        | `catalogue`, `nature`                                                                           |
+ * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `nature`                                |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
@@ -59,6 +59,7 @@ function mediaFields( string $path ) :array
         Schema::IN_LANGUAGE      => Filter::DEFAULT ,
 
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
+        Schema::IS_PART_OF       => Filter::DEFAULT ,
         MediaProp::NATURE        => Filter::DEFAULT ,
 
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,

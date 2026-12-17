@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
+use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\enums\MediaProp ;
@@ -44,13 +45,27 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     public array $records = [] ;
 
     /**
-     * Counts the records of a storage that hold a hash.
+     * Counts the records of a storage that hold a hash — or, when a folder is bound, the records of the folder out of
+     * the trash.
      *
      * @param array<mixed> $init
      */
     public function count( array $init = [] ) :int
     {
         $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        if ( array_key_exists( MediaFolders::BIND_PARENT , $binds ) )
+        {
+            return count
+            (
+                array_filter
+                (
+                    $this->records ,
+                    fn( array $record ) :bool => ( $record[ Schema::IS_PART_OF ] ?? null ) === $binds[ MediaFolders::BIND_PARENT ]
+                                               && ( $record[ MediaProp::TRASHED ] ?? null ) === null
+                )
+            ) ;
+        }
 
         return count
         (

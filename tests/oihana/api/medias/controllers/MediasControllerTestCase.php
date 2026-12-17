@@ -11,6 +11,7 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\Storages ;
@@ -31,6 +32,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 
 use function oihana\api\medias\helpers\mediaTrashCondition ;
@@ -50,6 +52,11 @@ abstract class MediasControllerTestCase extends TestCase
      * The catalogues.
      */
     protected Catalogues $catalogues ;
+
+    /**
+     * The folders, in memory.
+     */
+    protected MediaFoldersModel $folderRecords ;
 
     /**
      * The records, in memory.
@@ -81,7 +88,8 @@ abstract class MediasControllerTestCase extends TestCase
         mkdir( $this->root , 0700 , true ) ;
         mkdir( $this->work , 0700 , true ) ;
 
-        $this->records = new MediaRecordsModel() ;
+        $this->folderRecords = new MediaFoldersModel() ;
+        $this->records       = new MediaRecordsModel() ;
 
         $this->catalogues = new Catalogues
         ([
@@ -122,6 +130,7 @@ abstract class MediasControllerTestCase extends TestCase
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
         $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;

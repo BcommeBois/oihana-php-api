@@ -167,6 +167,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media library : the folders** (`MediaFoldersController`, `MediaFolders`).
+  - A folder belongs to one catalogue and follows its rights : `name`, `description`, `catalogue`, `isPartOf` (the
+    key of its parent, null at the root of the catalogue), `author` (the `sub` of the account that made it),
+    `created`, `modified`, `url` — the fields of `mediaFolderFields()`.
+  - `MediaFoldersController` reads the folders under the rule of the catalogues — `doc.catalogue IN
+    @mediaFoldersCatalogues` —, and writes them under the capability `PARAM:manage.<catalogue>` : `post()` makes a
+    folder (`201`), `patch()` renames it, changes its description or moves it, `delete()` removes it (`204`). Its
+    catalogue never changes, and its parent is a folder of the same catalogue — else `422` ; a folder never goes
+    under itself or one of its descendants (`422`) ; two folders of the same parent never share a name, case and
+    edge spaces ignored (`409`) ; only an empty folder goes — no folder and no media out of the trash in it (`409`).
+    Its options : `CATALOGUES` and `FOLDERS`.
+  - `MediaFolders` holds what the controllers ask of the tree : `find()`, `belongsTo()`, `isWithin()`, `nameTaken()`,
+    `isEmpty()`.
+  - `CatalogueRuleTrait::readManaged()` reads the document a caller asks to manage — under the rule of the
+    catalogues, then the capability `PARAM:manage.<catalogue>`, else `403` — for the media and the folders alike.
+  - A media lies in a folder of its catalogue, or at its root : `isPartOf`. `MediasController::post()` and `patch()`
+    take it — a folder of another catalogue, or none, answers `422`, an empty text is the root ; `restore()` brings a
+    media whose folder is gone back to the root. The tree is the option `MediasController::FOLDERS`.
+  - `mediaFields()` returns `isPartOf` ; `mediaFolderCondition()` writes the condition of what a folder holds —
+    `doc.isPartOf == @folder`, or `doc.isPartOf == null` for the root.
 - **The media library : changing a record, the trash, the purge** (`MediasController`, `MediaPurger`,
   `MediasTrashPurgeCommand`).
   - `patch()` changes the properties of a record : `name`, `alternateName`, `description`, `caption`, `keywords`,

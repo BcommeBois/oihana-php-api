@@ -1,0 +1,168 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\api\medias\controllers\MediaFoldersController ;
+use oihana\api\medias\MediaFolders ;
+use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * The model of the folders, in memory : it reads a folder under the rule of the catalogues it is given, and counts the
+ * folders of a parent — by name too — the way the tree of the folders asks for them.
+ */
+final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , InsertModel , UpdateModel
+{
+    /**
+     * The folders.
+     *
+     * @var list<array<string, mixed>>
+     */
+    public array $folders = [] ;
+
+    /**
+     * Adds a folder.
+     *
+     * @return string Its key.
+     */
+    public function add( string $name , string $catalogue , ?string $parent = null ) :string
+    {
+        $key = (string) ( 100 + count( $this->folders ) ) ;
+
+        $this->folders[] = [ Schema::_KEY => $key , Schema::NAME => $name , 'catalogue' => $catalogue , Schema::IS_PART_OF => $parent ] ;
+
+        return $key ;
+    }
+
+    /**
+     * Counts the folders of a parent — with a name, out of a key, in a catalogue, when the binds say so.
+     *
+     * @param array<mixed> $init
+     */
+    public function count( array $init = [] ) :int
+    {
+        $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+        $parent = $binds[ MediaFolders::BIND_PARENT ] ?? null ;
+
+        return count
+        (
+            array_filter
+            (
+                $this->folders ,
+                fn( array $folder ) :bool =>
+                    ( $folder[ Schema::IS_PART_OF ] ?? null ) === $parent
+                    && ( !array_key_exists( MediaFolders::BIND_CATALOGUE , $binds ) || $folder[ 'catalogue' ] === $binds[ MediaFolders::BIND_CATALOGUE ] )
+                    && ( !array_key_exists( MediaFolders::BIND_NAME      , $binds ) || mb_strtolower( is_string( $folder[ Schema::NAME ] ) ? $folder[ Schema::NAME ] : '' ) === $binds[ MediaFolders::BIND_NAME ] )
+                    && ( !array_key_exists( MediaFolders::BIND_EXCEPT    , $binds ) || $folder[ Schema::_KEY ] !== $binds[ MediaFolders::BIND_EXCEPT ] )
+            )
+        ) ;
+    }
+
+    /**
+     * Removes the folder of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function delete( array $init = [] ) :?object
+    {
+        foreach ( $this->folders as $index => $folder )
+        {
+            if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            {
+                array_splice( $this->folders , $index , 1 ) ;
+                return (object) $folder ;
+            }
+        }
+
+        return null ;
+    }
+
+    /**
+     * Whether a folder of a key is there, under the rule of the catalogues.
+     *
+     * @param array<mixed> $init
+     */
+    public function exist( array $init = [] ) :bool
+    {
+        return $this->get( $init ) !== null ;
+    }
+
+    /**
+     * Returns the folder of a key — none when the rule of the catalogues leaves it out —, with the fields asked.
+     *
+     * @param array<mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        $binds    = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+        $readable = array_key_exists( MediaFoldersController::BIND , $binds ) ? (array) $binds[ MediaFoldersController::BIND ] : null ;
+        $fields   = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+
+        foreach ( $this->folders as $folder )
+        {
+            if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            {
+                if ( $readable !== null && !in_array( $folder[ 'catalogue' ] , $readable , true ) )
+                {
+                    return null ;
+                }
+
+                return (object) ( $fields === [] ? $folder : array_intersect_key( $folder , $fields ) ) ;
+            }
+        }
+
+        return null ;
+    }
+
+    /**
+     * Writes a folder, with a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function insert( array $init = [] ) :mixed
+    {
+        $folder = [] ;
+
+        foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+        {
+            $folder[ (string) $name ] = $value ;
+        }
+
+        $folder[ Schema::_KEY ] = (string) ( 100 + count( $this->folders ) ) ;
+
+        $this->folders[] = $folder ;
+
+        return (object) $folder ;
+    }
+
+    /**
+     * Changes the properties of the folder of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function update( array $init = [] ) :mixed
+    {
+        foreach ( $this->folders as $index => $folder )
+        {
+            if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            {
+                foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+                {
+                    $folder[ (string) $name ] = $value ;
+                }
+
+                $this->folders[ $index ] = $folder ;
+
+                return (object) $folder ;
+            }
+        }
+
+        return null ;
+    }
+}

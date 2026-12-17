@@ -15,12 +15,14 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\exceptions\BindException ;
 
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
@@ -34,7 +36,8 @@ use function oihana\core\strings\key ;
  * ```
  *
  * The class that uses it builds an authorizer (`buildAuthorizer()`) and holds a capability enforcer
- * (`$capabilityEnforcer`, `$capabilityObject`), as every controller with capabilities does.
+ * (`$capabilityEnforcer`, `$capabilityObject`), as every controller with capabilities does ; {@see readManaged()}
+ * asks it to be a documents controller too : a model (`$model`), and `beforeModelCall()` that adds the rule.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
@@ -174,5 +177,46 @@ trait CatalogueRuleTrait
         $key = $args[ Arango::ID ] ?? null ;
 
         return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+    }
+
+    /**
+     * Returns the document a caller asks to manage — read under the rule of the catalogues — when the caller holds the
+     * capability {@see mediaManageCapability()} of its catalogue.
+     *
+     * ```php
+     * $media = $this->readManaged( $request , [ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ] , $denial ) ;
+     * ```
+     *
+     * @param Request|null        $request The request.
+     * @param array<string,mixed> $init    The options of the reading, given to `beforeModelCall()` then to the model.
+     * @param int|null            $denial  Set to `403` when the document exists but the capability is missing.
+     *
+     * @return object|null The document ; null when it is not found — or of a catalogue the caller cannot read —, or
+     *                     not managed.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    protected function readManaged( ?Request $request , array $init , ?int &$denial = null ) :?object
+    {
+        $denial = null ;
+
+        $this->beforeModelCall( $request , $init ) ;
+
+        $document  = $this->model->get( $init ) ;
+        $catalogue = is_object( $document ) ? ( $document->{ MediaProp::CATALOGUE } ?? null ) : null ;
+
+        if ( !is_object( $document ) || !is_string( $catalogue ) )
+        {
+            return null ;
+        }
+
+        if ( !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        {
+            $denial = HttpStatusCode::FORBIDDEN ;
+            return null ;
+        }
+
+        return $document ;
     }
 }

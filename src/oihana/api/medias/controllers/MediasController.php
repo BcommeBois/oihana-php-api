@@ -24,6 +24,7 @@ use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\Storages ;
@@ -94,6 +95,9 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
  *   of it, {@see purge()} removes it for good ({@see MediaPurger}).
  *
+ * A media lies in one folder of its catalogue, or at its root : `isPartOf` holds the key of the folder, null at the
+ * root. {@see post()} and {@see patch()} take it, when it names a folder of the same catalogue ({@see MediaFolders}).
+ *
  * ```php
  * new MediasController
  * (
@@ -101,6 +105,7 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *     [
  *         Arango::MODEL                 => 'medias' ,
  *         MediasController::CATALOGUES  => Catalogues::class ,
+ *         MediasController::FOLDERS     => MediaFolders::class ,
  *         MediasController::PURGER      => MediaPurger::class ,
  *         MediasController::RECORDER    => MediaRecorder::class ,
  *         MediasController::STORAGES    => Storages::class ,
@@ -119,8 +124,8 @@ class MediasController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES}, and
-     *                                       {@see self::RECORDER}, {@see self::STORAGES} and {@see self::PURGER} for the
-     *                                       sending, the content and the purge.
+     *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER} and
+     *                                       {@see self::FOLDERS} for the sending, the content, the purge and the folders.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -135,9 +140,15 @@ class MediasController extends DocumentsController
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
+        $folders  = $init[ self::FOLDERS  ] ?? null ;
         $purger   = $init[ self::PURGER   ] ?? null ;
         $recorder = $init[ self::RECORDER ] ?? null ;
         $storages = $init[ self::STORAGES ] ?? null ;
+
+        if ( is_string( $folders ) && $container->has( $folders ) )
+        {
+            $folders = $container->get( $folders ) ;
+        }
 
         if ( is_string( $purger ) && $container->has( $purger ) )
         {
@@ -154,6 +165,7 @@ class MediasController extends DocumentsController
             $storages = $container->get( $storages ) ;
         }
 
+        $this->folders  = $folders  instanceof MediaFolders  ? $folders  : null ;
         $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
         $this->recorder = $recorder instanceof MediaRecorder ? $recorder : null ;
         $this->storages = $storages instanceof Storages      ? $storages : null ;
@@ -198,6 +210,20 @@ class MediasController extends DocumentsController
         MediaProp::CATALOGUE    => Filter::DEFAULT ,
         MediaProp::NATURE       => Filter::DEFAULT ,
         MediaProp::STORAGE      => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
+     */
+    public const string FOLDERS = 'folders' ;
+
+    /**
+     * The fields of a record read before it is managed : those of the purge, and its folder.
+     */
+    public const array MANAGED_FIELDS =
+    [
+        ...MediaPurger::FIELDS ,
+        Schema::IS_PART_OF => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -254,6 +280,11 @@ class MediasController extends DocumentsController
      * The method that lists the trash, {@see trash()} : the method of its route.
      */
     public const string TRASH = 'trash' ;
+
+    /**
+     * The tree of the folders, needed to put a media in a folder.
+     */
+    protected ?MediaFolders $folders = null ;
 
     /**
      * The way out, needed by {@see purge()}.
@@ -408,12 +439,14 @@ class MediasController extends DocumentsController
      * Changes the properties of a record : `PATCH /medias/{id}`, a JSON body.
      *
      * 1. The body holds only the properties of {@see MediaUploadField::RECORD_FIELDS} and {@see self::RIGHTS_FIELDS},
-     *    each a text or null — null, or an empty text, clears it. Anything else answers `422` : what the way in read
-     *    from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires` must be a date.
+     *    and `isPartOf`, each a text or null — null, or an empty text, clears it. Anything else answers `422` : what
+     *    the way in read from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires`
+     *    must be a date.
      * 2. The record : one that does not exist, is in the trash, or is of a catalogue the caller cannot read answers
      *    `404`.
      * 3. The rights : the capability {@see mediaManageCapability()} of its catalogue, and `FIELDS:`
      *    {@see MediaCapability::RIGHTS_UPDATE} when the body holds a right of use. Without them, `403`.
+     * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`.
      *
      * The answer is the record, changed.
      *
@@ -426,6 +459,7 @@ class MediasController extends DocumentsController
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When a capability cannot be checked.
+     * @throws LogicException  When the body names a folder and the controller has no tree of the folders.
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -438,7 +472,7 @@ class MediasController extends DocumentsController
         }
 
         $names   = array_map( strval( ... ) , array_keys( $body ) ) ;
-        $unknown = array_diff( $names , [ ...MediaUploadField::RECORD_FIELDS , ...self::RIGHTS_FIELDS ] ) ;
+        $unknown = array_diff( $names , [ ...MediaUploadField::RECORD_FIELDS , ...self::RIGHTS_FIELDS , Schema::IS_PART_OF ] ) ;
 
         if ( $unknown !== [] )
         {
@@ -477,6 +511,13 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
         }
 
+        $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
+
+        if ( !$this->inFolderOf( $fields , is_string( $catalogue ) ? $catalogue : '' ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue of the media.' ) ;
+        }
+
         $key = $this->keyOf( $args ) ;
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
@@ -488,13 +529,15 @@ class MediasController extends DocumentsController
      * Sends a file into a catalogue : `POST /medias`, a `multipart/form-data` form.
      *
      * 1. The form : the key of the catalogue under `catalogue`, and only the properties of
-     *    {@see MediaUploadField::RECORD_FIELDS}, as text. Anything else answers `422`.
+     *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text. Anything else answers `422`.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
      *    catalogue exists or not.
-     * 3. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
-     * 4. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
+     * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
+     *    catalogue. A record the rule `reuse` returns keeps its folder.
+     * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
+     * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
      *    removed, whatever happens.
-     * 5. A refusal of the way in answers with the status of {@see self::REJECTION_STATUS}, and its reason under
+     * 6. A refusal of the way in answers with the status of {@see self::REJECTION_STATUS}, and its reason under
      *    `reason`.
      *
      * The answer is the record : `201` — or `200` with the rule `reuse`, the record that already held the file.
@@ -507,7 +550,8 @@ class MediasController extends DocumentsController
      * @return mixed The response, or the record without a response.
      *
      * @throws FileException    When the file sent cannot be read.
-     * @throws LogicException   When the controller has no way in, or no temporary file can be made.
+     * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
+     *                          a folder and the controller has no tree of the folders.
      * @throws StorageException When the file cannot be stored.
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
@@ -526,7 +570,7 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must name the catalogue under "%s".' , MediaUploadField::CATALOGUE ) ) ;
         }
 
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , MediaUploadField::RECORD_FIELDS ) ;
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , Schema::IS_PART_OF ] ) ;
 
         if ( $unknown !== [] )
         {
@@ -555,6 +599,11 @@ class MediasController extends DocumentsController
         if ( $authorizer === null || $authorizer( mediaUploadCapability( $catalogue ) ) !== true )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
+        }
+
+        if ( !$this->inFolderOf( $fields , $catalogue ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue.' ) ;
         }
 
         $file = $request?->getUploadedFiles()[ MediaUploadField::FILE ] ?? null ;
@@ -679,9 +728,9 @@ class MediasController extends DocumentsController
     /**
      * Takes a media out of the trash : `POST /medias/trash/{id}`.
      *
-     * `trashed` and `trashedBy` are cleared, and the record is answered. A media that is not in the trash, or of a
-     * catalogue the caller cannot read, answers `404` ; without the capability {@see mediaManageCapability()} of its
-     * catalogue, `403`.
+     * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
+     * root of its catalogue (`isPartOf` null). A media that is not in the trash, or of a catalogue the caller cannot
+     * read, answers `404` ; without the capability {@see mediaManageCapability()} of its catalogue, `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -702,13 +751,17 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $key = $this->keyOf( $args ) ;
+        $key       = $this->keyOf( $args ) ;
+        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null ] ;
+        $folder    = $media->{ Schema::IS_PART_OF } ?? null ;
+        $catalogue = $media->{ MediaProp::CATALOGUE  } ?? null ;
 
-        $this->model->update
-        ([
-            Arango::DOC   => [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null ] ,
-            Arango::VALUE => $key ,
-        ]) ;
+        if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
+        {
+            $fields[ Schema::IS_PART_OF ] = null ;
+        }
+
+        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
     }
@@ -807,6 +860,30 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Whether the folder the fields name, `isPartOf`, is one of a catalogue — true when they name none, or the root.
+     *
+     * @param array<string,string|null> $fields    The fields of the record.
+     * @param string                    $catalogue The key of the catalogue.
+     *
+     * @return bool
+     *
+     * @throws LogicException When the fields name a folder and the controller has no tree of the folders.
+     */
+    private function inFolderOf( array $fields , string $catalogue ) :bool
+    {
+        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+
+        if ( $folder === null )
+        {
+            return true ;
+        }
+
+        $folders = $this->folders ?? throw new LogicException( 'The media controller needs the tree of the folders to put a media in a folder.' ) ;
+
+        return $folders->belongsTo( $folder , $catalogue ) ;
+    }
+
+    /**
      * Returns the record a caller asks to manage — read under the rule of reading, in the trash or out of it — when
      * the caller holds the capability {@see mediaManageCapability()} of its catalogue.
      *
@@ -815,7 +892,7 @@ class MediasController extends DocumentsController
      * @param bool                $trashed True for a media of the trash, false for one out of it.
      * @param int|null            $denial  Set to `403` when the record exists but the capability is missing.
      *
-     * @return object|null The record, with the fields of {@see MediaPurger::FIELDS} ; null when it is not found or
+     * @return object|null The record, with the fields of {@see self::MANAGED_FIELDS} ; null when it is not found or
      *                     not managed.
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
@@ -823,34 +900,16 @@ class MediasController extends DocumentsController
      */
     private function managed( ?Request $request , array $args , bool $trashed , ?int &$denial = null ) :?object
     {
-        $denial = null ;
-
         $init =
         [
             Arango::CONDITIONS   => [ mediaTrashCondition( $trashed ) ] ,
             Arango::KEY          => Schema::_KEY ,
             Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => MediaPurger::FIELDS ,
+            Arango::QUERY_FIELDS => self::MANAGED_FIELDS ,
             Arango::VALUE        => $args[ Arango::ID ] ?? null ,
         ] ;
 
-        $this->beforeModelCall( $request , $init ) ;
-
-        $media     = $this->model->get( $init ) ;
-        $catalogue = is_object( $media ) ? ( $media->{ MediaProp::CATALOGUE } ?? null ) : null ;
-
-        if ( !is_object( $media ) || !is_string( $catalogue ) )
-        {
-            return null ;
-        }
-
-        if ( !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
-        {
-            $denial = HttpStatusCode::FORBIDDEN ;
-            return null ;
-        }
-
-        return $media ;
+        return $this->readManaged( $request , $init , $denial ) ;
     }
 
     /**

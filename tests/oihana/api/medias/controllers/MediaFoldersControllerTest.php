@@ -1,0 +1,268 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use ReflectionClass ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\MediaFoldersController ;
+use oihana\api\medias\MediaFolders ;
+use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\CapabilityAction ;
+use oihana\enums\http\RequestAttribute ;
+use oihana\models\interfaces\DocumentsModel ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+
+use Slim\Psr7\Factory\ServerRequestFactory ;
+use Slim\Psr7\Response as SlimResponse ;
+
+use tests\oihana\api\medias\MediaFoldersModel ;
+use tests\oihana\api\medias\MediaRecordsModel ;
+
+/**
+ * Tests of {@see MediaFoldersController} : make a folder, change it, move it, remove it — under the rights of its
+ * catalogue.
+ *
+ * The tree of the test : in `posters`, « Decks » (100) holds « Pine » (101), which holds « Old » (102) ; « Fences »
+ * (103) lies at the root. In `invoices`, « Paid » (104).
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaFoldersController::class )]
+final class MediaFoldersControllerTest extends TestCase
+{
+    /**
+     * The capabilities of a manager of the posters.
+     */
+    private const array MANAGER = [ 'catalogue.posters' , 'manage.posters' ] ;
+
+    private MediaFoldersModel $folders ;
+
+    private MediaRecordsModel $records ;
+
+    protected function setUp() :void
+    {
+        $this->folders = new MediaFoldersModel() ;
+        $this->records = new MediaRecordsModel() ;
+
+        $decks = $this->folders->add( 'Decks' , 'posters' ) ;
+        $pine  = $this->folders->add( 'Pine'  , 'posters' , $decks ) ;
+
+        $this->folders->add( 'Old'    , 'posters'  , $pine ) ;
+        $this->folders->add( 'Fences' , 'posters'  ) ;
+        $this->folders->add( 'Paid'   , 'invoices' ) ;
+    }
+
+    /**
+     * Asks a method of the controller, and returns its response.
+     *
+     * @param list<string>              $granted The capabilities of the caller.
+     * @param array<string, mixed>|null $body    The body of the request.
+     */
+    private function ask( string $method , array $granted , ?array $body = null , ?string $key = null ) :Response
+    {
+        $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+
+        if ( $body !== null )
+        {
+            $request = $request->withParsedBody( $body ) ;
+        }
+
+        $args     = $key === null ? [] : [ 'id' => $key ] ;
+        $response = $this->controller( $granted )->{ $method }( $request , new SlimResponse() , $args ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * Builds the controller, granting the given capabilities on `/medias` to the user `u42`.
+     *
+     * @param list<string> $granted
+     */
+    private function controller( array $granted ) :MediaFoldersController
+    {
+        $reflection = new ReflectionClass( MediaFoldersController::class ) ;
+        $controller = $reflection->newInstanceWithoutConstructor() ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
+        ) ;
+
+        $catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 ) ,
+            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
+        ]) ;
+
+        $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'catalogues'         )->setValue( $controller , $catalogues ) ;
+        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folders , $this->records ) ) ;
+        $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * Returns the folder of a key.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function folder( string $key ) :?array
+    {
+        return array_find( $this->folders->folders , fn( array $folder ) :bool => $folder[ Schema::_KEY ] === $key ) ;
+    }
+
+    /**
+     * The model of the controller, over the folders in memory.
+     */
+    private function model() :DocumentsModel
+    {
+        $model = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'delete' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folders->delete( $init ) ) ;
+        $model->method( 'get'    )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folders->get( $init ) ) ;
+        $model->method( 'insert' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folders->insert( $init ) ) ;
+        $model->method( 'update' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folders->update( $init ) ) ;
+
+        return $model ;
+    }
+
+    public function testAManagerMakesAFolder() :void
+    {
+        $response = $this->ask( 'post' , self::MANAGER , [ 'name' => ' Larch ' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'description' => '' ] ) ;
+        $folder   = $this->folder( '105' ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $folder ) ;
+        $this->assertSame( 'Larch'   , $folder[ Schema::NAME       ] ) ;
+        $this->assertSame( '100'     , $folder[ Schema::IS_PART_OF ] ) ;
+        $this->assertSame( 'u42'     , $folder[ Schema::AUTHOR     ] ) ;
+        $this->assertNull( $folder[ Schema::DESCRIPTION ] ) ;
+    }
+
+    public function testAFolderMadeWithoutAParentLiesAtTheRoot() :void
+    {
+        $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' ] )->getStatusCode() ) ;
+        $this->assertNull( $this->folder( '105' )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testMakingAFolderAsksToManageItsCatalogue() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'post' , [ 'catalogue.posters' ] , [ 'name' => 'Larch' , 'catalogue' => 'posters'  ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'post' , self::MANAGER          , [ 'name' => 'Larch' , 'catalogue' => 'invoices' ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'post' , [ 'manage.unknown' ]   , [ 'name' => 'Larch' , 'catalogue' => 'unknown'  ] )->getStatusCode() ) ;
+    }
+
+    public function testABodyThatCannotBeReadIsRefused() :void
+    {
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'catalogue' => 'posters' ] )->getStatusCode() , 'no name' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => '  ' , 'catalogue' => 'posters' ] )->getStatusCode() , 'an empty name' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' ] )->getStatusCode() , 'no catalogue' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'author' => 'u7' ] )->getStatusCode() , 'a property it does not take' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => [ 'Larch' ] , 'catalogue' => 'posters' ] )->getStatusCode() , 'not a text' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [] )->getStatusCode() , 'nothing' ) ;
+    }
+
+    public function testTheParentIsAFolderOfTheSameCatalogue() :void
+    {
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '104' ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '999' ] )->getStatusCode() ) ;
+    }
+
+    public function testTwoBrothersNeverShareAName() :void
+    {
+        $this->assertSame( 409 , $this->ask( 'post' , self::MANAGER , [ 'name' => ' PINE' , 'catalogue' => 'posters' , 'isPartOf' => '100' ] )->getStatusCode() ) ;
+        $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Pine'  , 'catalogue' => 'posters' ] )->getStatusCode() , 'at the root, the name is free' ) ;
+    }
+
+    public function testAManagerRenamesAFolder() :void
+    {
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'Pine wood' , 'description' => 'Boards' ] , '101' )->getStatusCode() ) ;
+        $this->assertSame( 'Pine wood' , $this->folder( '101' )[ Schema::NAME        ] ?? null ) ;
+        $this->assertSame( 'Boards'    , $this->folder( '101' )[ Schema::DESCRIPTION ] ?? null ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'PINE WOOD' ] , '101' )->getStatusCode() , 'its own name is not a brother' ) ;
+    }
+
+    public function testARenamingNeverTakesTheNameOfABrother() :void
+    {
+        $this->assertSame( 409 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'decks' ] , '103' )->getStatusCode() ) ;
+        $this->assertSame( 'Fences' , $this->folder( '103' )[ Schema::NAME ] ?? null ) ;
+    }
+
+    public function testAMoveNeverBringsAFolderBesideABrotherOfTheSameName() :void
+    {
+        $this->folders->add( 'Old' , 'posters' ) ;
+
+        $this->assertSame( 409 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => null ] , '102' )->getStatusCode() ) ;
+        $this->assertSame( '101' , $this->folder( '102' )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAFolderMovesUnderAnotherOfItsCatalogue() :void
+    {
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => '103' ] , '102' )->getStatusCode() ) ;
+        $this->assertSame( '103' , $this->folder( '102' )[ Schema::IS_PART_OF ] ?? null ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => null ] , '102' )->getStatusCode() ) ;
+        $this->assertNull( $this->folder( '102' )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAFolderNeverGoesUnderItselfOrOneOfItsDescendants() :void
+    {
+        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => '100' ] , '100' )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => '102' ] , '100' )->getStatusCode() ) ;
+        $this->assertNull( $this->folder( '100' )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAFolderNeverChangesItsCatalogue() :void
+    {
+        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'catalogue' => 'invoices' ] , '103' )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf'  => '104'      ] , '103' )->getStatusCode() , 'a parent of another catalogue' ) ;
+    }
+
+    public function testChangingAFolderAsksToManageItsCatalogue() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'patch'  , [ 'catalogue.posters' ] , [ 'name' => 'Larch' ] , '103' )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'patch'  , self::MANAGER          , [ 'name' => 'Larch' ] , '104' )->getStatusCode() , 'a catalogue not read' ) ;
+        $this->assertSame( 404 , $this->ask( 'patch'  , self::MANAGER          , [ 'name' => 'Larch' ] , '999' )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'delete' , [ 'catalogue.posters' ] , null                , '103' )->getStatusCode() ) ;
+    }
+
+    public function testAnEmptyFolderIsRemoved() :void
+    {
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '102' )->getStatusCode() ) ;
+        $this->assertNull( $this->folder( '102' ) ) ;
+    }
+
+    public function testAFolderThatHoldsAFolderStays() :void
+    {
+        $this->assertSame( 409 , $this->ask( 'delete' , self::MANAGER , null , '101' )->getStatusCode() ) ;
+        $this->assertIsArray( $this->folder( '101' ) ) ;
+    }
+
+    public function testAFolderThatHoldsAMediaStaysButAMediaOfTheTrashDoesNotHoldIt() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '103' ] ;
+
+        $this->assertSame( 409 , $this->ask( 'delete' , self::MANAGER , null , '103' )->getStatusCode() ) ;
+
+        $this->records->records[ 0 ][ 'trashed' ] = '2027-01-12T09:30:00.000Z' ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '103' )->getStatusCode() ) ;
+    }
+}
