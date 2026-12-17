@@ -1,0 +1,53 @@
+<?php
+
+namespace oihana\api\medias\diagnosis ;
+
+use oihana\api\medias\MediaDoctor ;
+
+/**
+ * What a {@see MediaDoctor} found : the room of each storage and of each catalogue, and where the records and the
+ * files of the media library no longer agree.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\diagnosis
+ */
+final readonly class MediaDiagnosis
+{
+    /**
+     * Creates a diagnosis.
+     *
+     * @param array<string, StorageRoom>   $storages   Each storage, by its key.
+     * @param array<string, CatalogueRoom> $catalogues Each catalogue, by its key : the declared ones, and those no longer
+     *                                                 declared that still hold records.
+     * @param list<FileIssue>              $missing    The records whose file is not on their storage, or whose storage
+     *                                                 is no longer declared.
+     * @param list<FileIssue>              $mismatched The records whose file does not weigh what the record says.
+     * @param list<FileIssue>              $corrupt    The records whose file no longer gives its hash — only when the
+     *                                                 content was read again.
+     * @param list<OrphanFile>             $orphans    The files no record holds, in the trash or not.
+     * @param bool                         $verified   Whether the content of every file was read again.
+     */
+    public function __construct
+    (
+        public array $storages   = [] ,
+        public array $catalogues = [] ,
+        public array $missing    = [] ,
+        public array $mismatched = [] ,
+        public array $corrupt    = [] ,
+        public array $orphans    = [] ,
+        public bool  $verified   = false
+    )
+    {
+    }
+
+    /**
+     * Tells whether the records and the files agree : no record without its file, no file that changed. A file no
+     * record holds is not a disagreement — it takes room, it loses nothing.
+     *
+     * @return bool
+     */
+    public function agrees() :bool
+    {
+        return $this->missing === [] && $this->mismatched === [] && $this->corrupt === [] ;
+    }
+}

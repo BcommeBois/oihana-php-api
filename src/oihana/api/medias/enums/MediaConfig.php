@@ -9,6 +9,11 @@ use oihana\reflect\traits\ConstantsTrait ;
  * `[[medias.storages]]` blocks and each of its `[[medias.catalogues]]` blocks.
  *
  * ```toml
+ * [medias]
+ * alertFreeBytes = 26843545600 # 25 GiB : the diagnosis alerts below
+ * minFreeBytes   = 10737418240 # 10 GiB : no file enters below
+ * pruneAfterDays = 7
+ *
  * [[medias.storages]]
  * key    = "disk"
  * driver = "disk"
@@ -23,6 +28,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * duplicates = "reuse"
  * storage    = "disk"
  * public     = true
+ * maxTotalBytes = 5368709120 # 5 GiB for all its files
  * ```
  *
  * @author  Marc Alcaraz
@@ -31,6 +37,11 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaConfig
 {
     use ConstantsTrait ;
+
+    /**
+     * The room left on a storage under which the diagnosis alerts, in bytes, in the `[medias]` section.
+     */
+    public const string ALERT_FREE_BYTES = 'alertFreeBytes' ;
 
     /**
      * The list of the catalogues, in the `[medias]` section.
@@ -63,14 +74,30 @@ class MediaConfig
     public const string MAX_PIXELS = 'maxPixels' ;
 
     /**
+     * The room all the files of a catalogue may take, in bytes, its trash included ; no limit when absent.
+     */
+    public const string MAX_TOTAL_BYTES = 'maxTotalBytes' ;
+
+    /**
      * The types of file a catalogue takes (`image/webp`, or `image/*` for every image).
      */
     public const string MIME_TYPES = 'mimeTypes' ;
 
     /**
+     * The room left on a storage under which no file enters, in bytes, in the `[medias]` section.
+     */
+    public const string MIN_FREE_BYTES = 'minFreeBytes' ;
+
+    /**
      * The label of a catalogue.
      */
     public const string NAME = 'name' ;
+
+    /**
+     * How many days a file no record holds stays on its storage before the diagnosis may remove it, in the `[medias]`
+     * section.
+     */
+    public const string PRUNE_AFTER_DAYS = 'pruneAfterDays' ;
 
     /**
      * Whether the media of a catalogue may be read without a token — one of the three conditions of a public read.

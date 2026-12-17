@@ -77,6 +77,41 @@ final class CatalogueTest extends TestCase
         $this->assertSame( 30 , Catalogue::TRASH_DAYS ) ;
     }
 
+    public function testTheRoomOfAllItsFilesIsRead() :void
+    {
+        $definition = self::posters() ;
+
+        $this->assertNull( Catalogue::fromArray( $definition )->maxTotalBytes , 'no limit by default' ) ;
+
+        $definition[ MediaConfig::MAX_TOTAL_BYTES ] = 5368709120 ;
+
+        $this->assertSame( 5368709120 , Catalogue::fromArray( $definition )->maxTotalBytes ) ;
+    }
+
+    public function testTheRoomOfAllItsFilesIsANumberOfBytes() :void
+    {
+        $definition = self::posters() ;
+
+        $definition[ MediaConfig::MAX_TOTAL_BYTES ] = '5G' ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'number of bytes' ) ;
+
+        Catalogue::fromArray( $definition ) ;
+    }
+
+    public function testTheRoomOfAllItsFilesHoldsItsLargestFile() :void
+    {
+        $definition = self::posters() ;
+
+        $definition[ MediaConfig::MAX_TOTAL_BYTES ] = 1024 ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'room for its largest file' ) ;
+
+        Catalogue::fromArray( $definition ) ;
+    }
+
     public function testACatalogueOfImagesMustSayItsLargestImage() :void
     {
         $definition = self::posters() ;

@@ -1,0 +1,536 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\diagnosis\CatalogueRoom ;
+use oihana\api\medias\diagnosis\FileIssue ;
+use oihana\api\medias\diagnosis\MediaDiagnosis ;
+use oihana\api\medias\diagnosis\OrphanFile ;
+use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\exceptions\BindException ;
+use oihana\files\exceptions\StorageException ;
+use oihana\files\storage\Storage ;
+use oihana\files\storage\StorageInventory ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\StreamModel ;
+
+use org\schema\constants\Schema ;
+
+use function oihana\api\medias\helpers\mediaTrashCondition ;
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\length ;
+use function oihana\arango\db\functions\numerics\sum ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\core\strings\key ;
+use function oihana\files\formatFileSize ;
+
+/**
+ * The diagnosis of the media library : it measures the room of the storages and of the catalogues, and checks that the
+ * records and the files agree. It reads, and writes nothing — but {@see prune()}, when it is asked to.
+ *
+ * Four checks, from the cheapest :
+ *
+ * 1. **a record without its file** — the file is not on its storage, or the storage is no longer declared : a loss ;
+ * 2. **a file that does not weigh what its record says** — a file damaged or replaced ;
+ * 3. **a file no record holds** — room taken for nothing (the record goes before the file when a media is purged, and
+ *    a restored database may lack the records of its last files) : reported, never an alert ;
+ * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte.
+ *
+ * A file several records hold is checked once. Only a storage that lists itself ({@see StorageInventory}) is searched
+ * for the files no record holds, and measured.
+ *
+ * ```php
+ * $doctor    = new MediaDoctor( $catalogues , $storages , $model , alertFreeBytes : 26843545600 ) ;
+ * $diagnosis = $doctor->diagnose() ;
+ *
+ * foreach ( $doctor->alerts( $diagnosis ) as $alert )
+ * {
+ *     echo $alert ; // The storage "disk" has 20 GB left, under the 25 GB of the alert.
+ * }
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final class MediaDoctor
+{
+    /**
+     * Creates the diagnosis.
+     *
+     * @param Catalogues                         $catalogues     The catalogues.
+     * @param Storages                           $storages       The storages.
+     * @param CountModel&ListModel&StreamModel   $model          The model of the collection of the records.
+     * @param int|null                           $alertFreeBytes The room left on a storage under which it alerts, in
+     *                                                           bytes ; null for no alert on the room.
+     * @param int                                $pruneAfterDays How many days a file no record holds stays before
+     *                                                           {@see prune()} may remove it ; at least one.
+     * @param callable():int|null                $clock          Returns the current Unix time ; `time()` when null.
+     *
+     * @throws InvalidArgumentException When the days before a prune are fewer than one.
+     */
+    public function __construct
+    (
+        private readonly Catalogues                       $catalogues ,
+        private readonly Storages                         $storages   ,
+        private readonly CountModel&ListModel&StreamModel $model      ,
+        public  readonly ?int                             $alertFreeBytes = null ,
+        public  readonly int                              $pruneAfterDays = self::PRUNE_AFTER_DAYS ,
+        ?callable                                         $clock          = null
+    )
+    {
+        if ( $pruneAfterDays < 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'A file no record holds must stay at least one day before it is pruned, %d given.' , $pruneAfterDays ) ) ;
+        }
+
+        $this->clock = $clock ;
+    }
+
+    /**
+     * The share of its room a catalogue may take before it alerts.
+     */
+    public const float ALERT_RATIO = 0.9 ;
+
+    /**
+     * The bind variable of the nature of the records read.
+     */
+    public const string BIND_NATURE = 'mediaDoctorNature' ;
+
+    /**
+     * The bind variable of the hash of a file, when its holders are counted.
+     */
+    public const string BIND_SHA256 = 'mediaDoctorSha256' ;
+
+    /**
+     * The bind variable of the storage of a file, when its holders are counted.
+     */
+    public const string BIND_STORAGE = 'mediaDoctorStorage' ;
+
+    /**
+     * The variable of the sum of the sizes, in the room of the catalogues.
+     */
+    public const string BYTES = 'bytes' ;
+
+    /**
+     * The variable of the catalogue, in the room of the catalogues.
+     */
+    public const string CATALOGUE = 'catalogue' ;
+
+    /**
+     * The seconds of a day.
+     */
+    private const int DAY_SECONDS = 86400 ;
+
+    /**
+     * The fields of a record the diagnosis reads.
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY          ,
+        Schema::CONTENT_SIZE  ,
+        Schema::SHA256        ,
+        MediaProp::CATALOGUE  ,
+        MediaProp::STORAGE    ,
+    ] ;
+
+    /**
+     * How many days a file no record holds stays before it may be pruned, when nothing says.
+     */
+    public const int PRUNE_AFTER_DAYS = 7 ;
+
+    /**
+     * The variable of the count of the records, in the room of the catalogues.
+     */
+    public const string RECORDS = 'records' ;
+
+    /**
+     * The variable that tells the trash, in the room of the catalogues.
+     */
+    public const string TRASHED = 'trashed' ;
+
+    /**
+     * The injected clock, if any.
+     *
+     * @var callable():int|null
+     */
+    private $clock ;
+
+    /**
+     * Returns what goes wrong in a diagnosis, one sentence each — what an alert says. Empty when all is well.
+     *
+     * - a storage with less room left than `alertFreeBytes` ;
+     * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
+     * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
+     *
+     * A file no record holds is not an alert.
+     *
+     * @param MediaDiagnosis $diagnosis The diagnosis.
+     *
+     * @return list<string>
+     */
+    public function alerts( MediaDiagnosis $diagnosis ) :array
+    {
+        $alerts = [] ;
+
+        if ( $this->alertFreeBytes !== null )
+        {
+            foreach ( $diagnosis->storages as $key => $storage )
+            {
+                if ( $storage->free !== null && $storage->free < $this->alertFreeBytes )
+                {
+                    $alerts[] = sprintf
+                    (
+                        'The storage "%s" has %s left, under the %s of the alert.' ,
+                        $key ,
+                        formatFileSize( $storage->free ) ,
+                        formatFileSize( $this->alertFreeBytes )
+                    ) ;
+                }
+            }
+        }
+
+        if ( $diagnosis->missing !== [] )
+        {
+            $alerts[] = sprintf( '%d record(s) without their file.' , count( $diagnosis->missing ) ) ;
+        }
+
+        if ( $diagnosis->mismatched !== [] )
+        {
+            $alerts[] = sprintf( '%d file(s) that do not weigh what their record says.' , count( $diagnosis->mismatched ) ) ;
+        }
+
+        if ( $diagnosis->corrupt !== [] )
+        {
+            $alerts[] = sprintf( '%d file(s) that no longer give their hash.' , count( $diagnosis->corrupt ) ) ;
+        }
+
+        foreach ( $diagnosis->catalogues as $key => $catalogue )
+        {
+            $share = $catalogue->share() ;
+
+            if ( $share !== null && $share >= self::ALERT_RATIO )
+            {
+                $alerts[] = sprintf
+                (
+                    'The catalogue "%s" takes %s of its %s (%d %%).' ,
+                    $key ,
+                    formatFileSize( $catalogue->bytes ) ,
+                    formatFileSize( $catalogue->maxTotalBytes ?? 0 ) ,
+                    (int) floor( $share * 100 )
+                ) ;
+            }
+        }
+
+        return $alerts ;
+    }
+
+    /**
+     * Measures the storages and the catalogues, and checks every hosted record against its file.
+     *
+     * @param bool $verify Whether to read every file again and compare its hash : thorough, and as long as reading
+     *                     the whole storage.
+     *
+     * @return MediaDiagnosis
+     *
+     * @throws BindException
+     * @throws StorageException When a storage cannot be read.
+     */
+    public function diagnose( bool $verify = false ) :MediaDiagnosis
+    {
+        $held       = [] ;
+        $checked    = [] ;
+        $missing    = [] ;
+        $mismatched = [] ;
+        $corrupt    = [] ;
+
+        foreach ( $this->records() as $record )
+        {
+            [ $key , $catalogue , $storageKey , $sha256 , $size ] = $record ;
+
+            $held[ $storageKey ][ $sha256 ] = true ;
+
+            $storage = $this->storages->get( $storageKey ) ;
+
+            if ( $storage === null || !( $checked[ $storageKey ][ $sha256 ] ??= $storage->has( $sha256 ) ) )
+            {
+                $missing[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 ) ;
+                continue ;
+            }
+
+            $actual = $storage->size( $sha256 ) ;
+
+            if ( $size !== null && $actual !== $size )
+            {
+                $mismatched[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , $size , $actual ) ;
+                continue ;
+            }
+
+            if ( $verify && !$this->givesItsHash( $storage , $sha256 ) )
+            {
+                $corrupt[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 ) ;
+            }
+        }
+
+        [ $storages , $orphans ] = $this->inventory( $held ) ;
+
+        return new MediaDiagnosis
+        (
+            storages   : $storages ,
+            catalogues : $this->rooms() ,
+            missing    : $missing ,
+            mismatched : $mismatched ,
+            corrupt    : $corrupt ,
+            orphans    : $orphans ,
+            verified   : $verify
+        ) ;
+    }
+
+    /**
+     * Removes the files no record holds, once they are older than `pruneAfterDays` and still held by no record.
+     *
+     * The age guards a file being written : the way in stores the file, then writes its record ; a diagnosis between
+     * the two sees a file no record holds, which a young age keeps. A file is counted again just before it goes.
+     *
+     * @param MediaDiagnosis $diagnosis The diagnosis that found the files.
+     * @param bool           $apply     Whether to remove them ; false only lists them.
+     *
+     * @return list<OrphanFile> The files removed — or that would be.
+     *
+     * @throws BindException
+     * @throws StorageException When a file cannot be removed.
+     */
+    public function prune( MediaDiagnosis $diagnosis , bool $apply = false ) :array
+    {
+        $now    = $this->clock !== null ? ( $this->clock )() : time() ;
+        $cutoff = $now - $this->pruneAfterDays * self::DAY_SECONDS ;
+        $pruned = [] ;
+
+        foreach ( $diagnosis->orphans as $orphan )
+        {
+            if ( $orphan->modified === null || $orphan->modified > $cutoff )
+            {
+                continue ;
+            }
+
+            $storage = $this->storages->get( $orphan->storage ) ;
+
+            if ( $storage === null || $this->holders( $orphan->storage , $orphan->key ) > 0 )
+            {
+                continue ;
+            }
+
+            if ( $apply )
+            {
+                $storage->delete( $orphan->key ) ;
+            }
+
+            $pruned[] = $orphan ;
+        }
+
+        return $pruned ;
+    }
+
+    /**
+     * Reads the content of a file again, and tells whether it still gives its hash.
+     *
+     * @throws StorageException When the file cannot be opened.
+     */
+    private function givesItsHash( Storage $storage , string $sha256 ) :bool
+    {
+        $stream  = $storage->open( $sha256 ) ;
+        $context = hash_init( 'sha256' ) ;
+
+        try
+        {
+            hash_update_stream( $context , $stream ) ;
+        }
+        finally
+        {
+            fclose( $stream ) ;
+        }
+
+        return hash_final( $context ) === $sha256 ;
+    }
+
+    /**
+     * Counts the records, in the trash or not, that hold a file of a storage.
+     *
+     * @throws BindException
+     */
+    private function holders( string $storageKey , string $sha256 ) :int
+    {
+        $binds = [] ;
+
+        return $this->model->count
+        ([
+            Arango::CONDITIONS =>
+            [
+                equal( key( MediaProp::STORAGE , AQL::DOC ) , aqlBind( $storageKey , $binds , self::BIND_STORAGE ) ) ,
+                equal( key( Schema::SHA256     , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256  ) ) ,
+            ] ,
+            Arango::BINDS => $binds ,
+        ]) ;
+    }
+
+    /**
+     * Walks the storages that list themselves : their room, their files, and the files no record holds.
+     *
+     * @param array<string, array<string, true>> $held The hashes the records hold, by storage.
+     *
+     * @return array{0: array<string, StorageRoom>, 1: list<OrphanFile>}
+     *
+     * @throws StorageException When a storage cannot be read.
+     */
+    private function inventory( array $held ) :array
+    {
+        $storages = [] ;
+        $orphans  = [] ;
+
+        foreach ( $this->storages->keys() as $storageKey )
+        {
+            $storage = $this->storages->get( $storageKey ) ;
+
+            if ( !$storage instanceof StorageInventory )
+            {
+                $storages[ $storageKey ] = new StorageRoom() ;
+                continue ;
+            }
+
+            $files = 0 ;
+            $bytes = 0 ;
+
+            foreach ( $storage->keys() as $key )
+            {
+                $size = $storage->size( $key ) ;
+
+                $files++ ;
+                $bytes += $size ;
+
+                if ( !isset( $held[ $storageKey ][ $key ] ) )
+                {
+                    $orphans[] = new OrphanFile( $storageKey , $key , $size , $storage->modified( $key ) ) ;
+                }
+            }
+
+            $storages[ $storageKey ] = new StorageRoom( $storage->freeBytes() , $storage->totalBytes() , $files , $bytes ) ;
+        }
+
+        return [ $storages , $orphans ] ;
+    }
+
+    /**
+     * Reads the hosted records, one at a time, with what the checks need.
+     *
+     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int}> key, catalogue, storage, hash, size.
+     *
+     * @throws BindException
+     */
+    private function records() :iterable
+    {
+        $binds = [] ;
+
+        $records = $this->model->stream
+        ([
+            Arango::CONDITIONS   => [ equal( key( MediaProp::NATURE , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+
+        foreach ( $records as $record )
+        {
+            if ( !is_object( $record ) )
+            {
+                continue ;
+            }
+
+            $text = static fn( string $property ) :string => is_string( $record->{ $property } ?? null ) ? $record->{ $property } : '' ;
+
+            $sha256     = $text( Schema::SHA256     ) ;
+            $storageKey = $text( MediaProp::STORAGE ) ;
+
+            if ( $sha256 === '' || $storageKey === '' )
+            {
+                continue ;
+            }
+
+            $size = $record->{ Schema::CONTENT_SIZE } ?? null ;
+
+            yield [ $text( Schema::_KEY ) , $text( MediaProp::CATALOGUE ) , $storageKey , $sha256 , is_int( $size ) ? $size : null ] ;
+        }
+    }
+
+    /**
+     * The room each catalogue takes : its records and their bytes, the part in the trash, and the room it has.
+     *
+     * @return array<string, CatalogueRoom>
+     */
+    private function rooms() :array
+    {
+        $rows = $this->model->list
+        ([
+            Arango::COLLECT =>
+            [
+                AQL::ASSIGN =>
+                [
+                    self::CATALOGUE => key( MediaProp::CATALOGUE , AQL::DOC ) ,
+                    self::TRASHED   => mediaTrashCondition( true ) ,
+                ] ,
+                AQL::AGGREGATE =>
+                [
+                    self::BYTES   => sum( key( Schema::CONTENT_SIZE , AQL::DOC ) ) ,
+                    self::RECORDS => length( 1 ) ,
+                ] ,
+            ] ,
+        ]) ;
+
+        $counts = [] ;
+
+        foreach ( $this->catalogues->keys() as $key )
+        {
+            $counts[ $key ] = [ 0 , 0 , 0 , 0 ] ;
+        }
+
+        foreach ( $rows as $row )
+        {
+            if ( !is_object( $row ) || !is_string( $row->{ self::CATALOGUE } ?? null ) )
+            {
+                continue ;
+            }
+
+            $key     = $row->{ self::CATALOGUE } ;
+            $records = is_numeric( $row->{ self::RECORDS } ?? null ) ? (int) $row->{ self::RECORDS } : 0 ;
+            $bytes   = is_numeric( $row->{ self::BYTES   } ?? null ) ? (int) $row->{ self::BYTES   } : 0 ;
+            $trashed = ( $row->{ self::TRASHED } ?? false ) === true ;
+
+            $counts[ $key ] ??= [ 0 , 0 , 0 , 0 ] ;
+
+            $counts[ $key ][ 0 ] += $records ;
+            $counts[ $key ][ 1 ] += $bytes ;
+            $counts[ $key ][ 2 ] += $trashed ? $records : 0 ;
+            $counts[ $key ][ 3 ] += $trashed ? $bytes   : 0 ;
+        }
+
+        $rooms = [] ;
+
+        foreach ( $counts as $key => [ $records , $bytes , $trashedRecords , $trashedBytes ] )
+        {
+            $rooms[ (string) $key ] = new CatalogueRoom
+            (
+                $records ,
+                $bytes ,
+                $trashedRecords ,
+                $trashedBytes ,
+                $this->catalogues->get( (string) $key )?->maxTotalBytes
+            ) ;
+        }
+
+        return $rooms ;
+    }
+}

@@ -193,4 +193,10 @@ final class MediasControllerPostTest extends MediasControllerTestCase
     {
         $this->assertEqualsCanonicalizing( array_values( MediaRejection::getAll() ) , array_keys( MediasController::REJECTION_STATUS ) ) ;
     }
+
+    public function testNoRoomAnswersInsufficientStorage() :void
+    {
+        $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::CATALOGUE_FULL ] ) ;
+        $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::STORAGE_FULL   ] ) ;
+    }
 }

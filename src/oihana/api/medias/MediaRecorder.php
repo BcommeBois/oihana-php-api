@@ -16,6 +16,8 @@ use oihana\arango\enums\Arango ;
 use oihana\files\enums\ImageMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
+use oihana\files\storage\Storage ;
+use oihana\files\storage\StorageInventory ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 
@@ -24,11 +26,13 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
+use function oihana\files\formatFileSize ;
 use function oihana\files\getMimeType ;
 use function oihana\files\images\getImageDimensions ;
 use function oihana\files\matchesMimeType ;
@@ -45,8 +49,10 @@ use function oihana\files\normalizeMimeType ;
  * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes ;
  * 4. an image gives its dimensions without being decoded, and has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
- * 6. the file is stored by its hash, in the storage of the catalogue ;
- * 7. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
+ * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and the storage
+ *    keeps the `minFreeBytes` of the media library free — a file the storage already holds takes no more room on it ;
+ * 7. the file is stored by its hash, in the storage of the catalogue ;
+ * 8. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`) —, and returned.
  *
  * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
@@ -71,19 +77,23 @@ final class MediaRecorder
     /**
      * Creates the way in.
      *
-     * @param Catalogues                $catalogues The catalogues.
-     * @param Storages                  $storages   The storages of the catalogues.
-     * @param InsertModel&ListModel     $model      The model of the collection of the records.
-     * @param callable():string|null    $clock      Returns the current date, as `now()` writes it (ISO 8601, UTC, with
-     *                                              milliseconds) — the format of `created` and `modified`, which the
-     *                                              model sets ; `now()` when null.
+     * @param Catalogues             $catalogues   The catalogues.
+     * @param Storages               $storages     The storages of the catalogues.
+     * @param InsertModel&ListModel  $model        The model of the collection of the records.
+     * @param callable():string|null $clock        Returns the current date, as `now()` writes it (ISO 8601, UTC, with
+     *                                             milliseconds) — the format of `created` and `modified`, which the
+     *                                             model sets ; `now()` when null.
+     * @param int|null               $minFreeBytes The room a storage keeps free, in bytes : no file enters when it would
+     *                                             leave less ; null for no guard. Only a storage that measures itself
+     *                                             ({@see StorageInventory}) is guarded.
      */
     public function __construct
     (
         private readonly Catalogues            $catalogues ,
         private readonly Storages              $storages   ,
         private readonly InsertModel&ListModel $model      ,
-        ?callable                              $clock = null
+        ?callable                              $clock        = null ,
+        private readonly ?int                  $minFreeBytes = null
     )
     {
         $this->clock = $clock ;
@@ -98,6 +108,11 @@ final class MediaRecorder
      * The bind variable of the hash, when a duplicate is looked for.
      */
     public const string BIND_SHA256 = 'mediaRecorderSha256' ;
+
+    /**
+     * The variable of the sum of the sizes of the files of a catalogue.
+     */
+    public const string BYTES = 'bytes' ;
 
     /**
      * The properties the way in writes itself : the fields given by the caller can never write them.
@@ -254,6 +269,8 @@ final class MediaRecorder
             }
         }
 
+        $this->assertRoom( $rules , $storage , $sha256 , $size ) ;
+
         $storage->put( $sha256 , $file ) ;
 
         $now = $this->clock !== null ? ( $this->clock )() : now() ;
@@ -283,6 +300,95 @@ final class MediaRecorder
         }
 
         return $this->model->insert( [ Arango::DOC => $record ] ) ;
+    }
+
+    /**
+     * Refuses a file there is no room for : in its catalogue, or on its storage.
+     *
+     * @param Catalogue $rules   The catalogue.
+     * @param Storage   $storage The storage of the catalogue.
+     * @param string    $sha256  The hash of the file.
+     * @param int       $size    The size of the file, in bytes.
+     *
+     * @return void
+     *
+     * @throws MediaRejectedException When the catalogue or the storage has no room for the file.
+     */
+    private function assertRoom( Catalogue $rules , Storage $storage , string $sha256 , int $size ) :void
+    {
+        if ( $rules->maxTotalBytes !== null )
+        {
+            $used = $this->catalogueBytes( $rules->key ) ;
+
+            if ( $used + $size > $rules->maxTotalBytes )
+            {
+                throw new MediaRejectedException
+                (
+                    MediaRejection::CATALOGUE_FULL ,
+                    $rules->key ,
+                    sprintf
+                    (
+                        'The files of the catalogue "%s" take %s of the %s it has room for : the file of %s does not fit.' ,
+                        $rules->key ,
+                        formatFileSize( $used ) ,
+                        formatFileSize( $rules->maxTotalBytes ) ,
+                        formatFileSize( $size )
+                    )
+                ) ;
+            }
+        }
+
+        if ( $this->minFreeBytes === null || !$storage instanceof StorageInventory || $storage->has( $sha256 ) )
+        {
+            return ;
+        }
+
+        $free = $storage->freeBytes() ;
+
+        if ( $free !== null && $free - $size < $this->minFreeBytes )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::STORAGE_FULL ,
+                $rules->key ,
+                sprintf
+                (
+                    'The storage of the catalogue "%s" has %s left, and keeps %s free : the file of %s does not fit.' ,
+                    $rules->key ,
+                    formatFileSize( $free ) ,
+                    formatFileSize( $this->minFreeBytes ) ,
+                    formatFileSize( $size )
+                )
+            ) ;
+        }
+    }
+
+    /**
+     * The room the files of a catalogue take, in bytes : the sum of the sizes of its records, its trash included — a
+     * media thrown away keeps its file until the purge.
+     *
+     * @param string $catalogue The key of the catalogue.
+     *
+     * @return int
+     */
+    private function catalogueBytes( string $catalogue ) :int
+    {
+        $binds = [] ;
+
+        $rows = $this->model->list
+        ([
+            Arango::CONDITIONS =>
+            [
+                equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
+            ] ,
+            Arango::BINDS   => $binds ,
+            Arango::COLLECT => [ AQL::AGGREGATE => [ self::BYTES => sum( key( Schema::CONTENT_SIZE , AQL::DOC ) ) ] ] ,
+        ]) ;
+
+        $row   = $rows[ 0 ] ?? null ;
+        $bytes = is_object( $row ) ? ( $row->{ self::BYTES } ?? 0 ) : 0 ;
+
+        return is_numeric( $bytes ) ? (int) $bytes : 0 ;
     }
 
     /**

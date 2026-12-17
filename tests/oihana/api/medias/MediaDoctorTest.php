@@ -1,0 +1,324 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\Storages ;
+use oihana\api\medias\diagnosis\CatalogueRoom ;
+use oihana\api\medias\diagnosis\FileIssue ;
+use oihana\api\medias\diagnosis\MediaDiagnosis ;
+use oihana\api\medias\diagnosis\OrphanFile ;
+use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Arango ;
+use oihana\files\storage\DiskStorage ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+use function oihana\files\deleteDirectory ;
+use function oihana\files\storage\hashPath ;
+
+/**
+ * The diagnosis of the media library : the room of the storages and the catalogues, the records against their files,
+ * the files no record holds, the alerts, and the prune.
+ */
+#[CoversClass( MediaDoctor::class )]
+#[CoversClass( MediaDiagnosis::class )]
+#[CoversClass( CatalogueRoom::class )]
+final class MediaDoctorTest extends TestCase
+{
+    /**
+     * The time of the tests.
+     */
+    private const int NOW = 1_800_000_000 ;
+
+    private string $directory ;
+
+    private MediaDoctorModel $model ;
+
+    private RoomStorage $storage ;
+
+    protected function setUp() :void
+    {
+        $this->directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'oihana-media-doctor-' . bin2hex( random_bytes( 4 ) ) ;
+
+        mkdir( $this->directory . '/storage' , 0777 , true ) ;
+
+        $this->model   = new MediaDoctorModel() ;
+        $this->storage = new RoomStorage( new DiskStorage( $this->directory . '/storage' ) , free : 5_000 , total : 10_000 ) ;
+    }
+
+    protected function tearDown() :void
+    {
+        if ( is_dir( $this->directory ) )
+        {
+            deleteDirectory( $this->directory ) ;
+        }
+    }
+
+    /**
+     * The diagnosis, with two catalogues — posters, with room for 100 bytes ; notes, without a limit — and one storage.
+     */
+    private function doctor( ?int $alertFreeBytes = null , int $pruneAfterDays = 7 ) :MediaDoctor
+    {
+        return new MediaDoctor
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 50 , maxTotalBytes : 100 ) ,
+                new Catalogue( 'notes'   , 'Notes'   , [ 'text/plain' ] , 50 ) ,
+            ]) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            alertFreeBytes : $alertFreeBytes ,
+            pruneAfterDays : $pruneAfterDays ,
+            clock          : fn() :int => self::NOW
+        ) ;
+    }
+
+    /**
+     * Stores a content, and gives its hash.
+     */
+    private function store( string $content ) :string
+    {
+        $file = $this->directory . '/' . bin2hex( random_bytes( 4 ) ) . '.txt' ;
+        file_put_contents( $file , $content ) ;
+
+        $sha256 = hash( 'sha256' , $content ) ;
+        $this->storage->put( $sha256 , $file ) ;
+
+        return $sha256 ;
+    }
+
+    /**
+     * Writes a record.
+     */
+    private function record( string $key , string $catalogue , string $sha256 , int $size , ?string $trashed = null , string $nature = MediaNature::HOSTED , string $storage = 'disk' ) :void
+    {
+        $this->model->records[] =
+        [
+            Schema::_KEY          => $key ,
+            Schema::CONTENT_SIZE  => $size ,
+            Schema::SHA256        => $sha256 ,
+            MediaProp::CATALOGUE  => $catalogue ,
+            MediaProp::NATURE     => $nature ,
+            MediaProp::STORAGE    => $storage ,
+            MediaProp::TRASHED    => $trashed ,
+        ] ;
+    }
+
+    public function testRecordsAndFilesThatAgreeRaiseNothing() :void
+    {
+        $this->record( '1' , 'posters' , $this->store( 'spring fair' ) , 11 ) ;
+        $this->record( '2' , 'notes'   , $this->store( 'autumn' )      , 6  ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertTrue( $diagnosis->agrees() ) ;
+        $this->assertSame( [] , $diagnosis->orphans ) ;
+        $this->assertSame( [] , $doctor->alerts( $diagnosis ) ) ;
+        $this->assertEquals( new StorageRoom( 5_000 , 10_000 , 2 , 17 ) , $diagnosis->storages[ 'disk' ] ) ;
+        $this->assertFalse( $diagnosis->verified ) ;
+    }
+
+    public function testOnlyTheHostedRecordsAreReadWithTheFieldsTheChecksNeed() :void
+    {
+        $this->record( '1' , 'posters' , hash( 'sha256' , 'far away' ) , 8 , nature : MediaNature::REMOTE ) ;
+
+        $this->assertTrue( $this->doctor()->diagnose()->agrees() , 'a remote media has no file here' ) ;
+        $this->assertSame( MediaDoctor::FIELDS , $this->model->streams[ 0 ][ Arango::QUERY_FIELDS ] ) ;
+        $this->assertSame( [ MediaDoctor::BIND_NATURE => MediaNature::HOSTED ] , $this->model->streams[ 0 ][ Arango::BINDS ] ) ;
+    }
+
+    public function testARecordWithoutItsFileIsALoss() :void
+    {
+        $sha256 = hash( 'sha256' , 'gone' ) ;
+
+        $this->record( '1' , 'posters' , $sha256 , 4 ) ;
+        $this->record( '2' , 'posters' , $sha256 , 4 , storage : 'cloud' ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertFalse( $diagnosis->agrees() ) ;
+        $this->assertEquals
+        (
+            [
+                new FileIssue( '1' , 'posters' , 'disk'  , $sha256 ) ,
+                new FileIssue( '2' , 'posters' , 'cloud' , $sha256 ) ,
+            ] ,
+            $diagnosis->missing ,
+            'a storage no longer declared loses its files too'
+        ) ;
+        $this->assertSame( [ '2 record(s) without their file.' ] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    public function testAFileThatDoesNotWeighWhatItsRecordSaysIsReported() :void
+    {
+        $sha256 = $this->store( 'spring fair' ) ;
+
+        $this->record( '1' , 'posters' , $sha256 , 12 ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertEquals( [ new FileIssue( '1' , 'posters' , 'disk' , $sha256 , 12 , 11 ) ] , $diagnosis->mismatched ) ;
+        $this->assertSame( [ '1 file(s) that do not weigh what their record says.' ] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    public function testAFileThatNoLongerGivesItsHashIsFoundOnlyWhenItIsReadAgain() :void
+    {
+        $sha256 = $this->store( 'spring fair' ) ;
+        $file   = $this->directory . '/storage/' . hashPath( $sha256 ) ;
+
+        chmod( $file , 0640 ) ;
+        file_put_contents( $file , 'SPRING FAIR' ) ;
+
+        $this->record( '1' , 'posters' , $sha256 , 11 ) ;
+
+        $doctor = $this->doctor() ;
+
+        $this->assertTrue( $doctor->diagnose()->agrees() , 'same weight : only the content tells' ) ;
+
+        $diagnosis = $doctor->diagnose( verify : true ) ;
+
+        $this->assertTrue( $diagnosis->verified ) ;
+        $this->assertEquals( [ new FileIssue( '1' , 'posters' , 'disk' , $sha256 ) ] , $diagnosis->corrupt ) ;
+        $this->assertSame( [ '1 file(s) that no longer give their hash.' ] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    public function testAFileSeveralRecordsHoldIsNoOrphan() :void
+    {
+        $sha256 = $this->store( 'spring fair' ) ;
+
+        $this->record( '1' , 'posters' , $sha256 , 11 ) ;
+        $this->record( '2' , 'notes'   , $sha256 , 11 , '2027-01-12T09:30:00Z' ) ;
+
+        $diagnosis = $this->doctor()->diagnose() ;
+
+        $this->assertTrue( $diagnosis->agrees() ) ;
+        $this->assertSame( [] , $diagnosis->orphans ) ;
+        $this->assertSame( 1 , $diagnosis->storages[ 'disk' ]->files ) ;
+    }
+
+    public function testAFileNoRecordHoldsIsReportedWithoutAnAlert() :void
+    {
+        $sha256 = $this->store( 'lost' ) ;
+
+        touch( $this->directory . '/storage/' . hashPath( $sha256 ) , 1_700_000_000 ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertTrue( $diagnosis->agrees() ) ;
+        $this->assertEquals( [ new OrphanFile( 'disk' , $sha256 , 4 , 1_700_000_000 ) ] , $diagnosis->orphans ) ;
+        $this->assertSame( [] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    public function testTheRoomOfEachCatalogueCountsItsTrash() :void
+    {
+        $this->record( '1' , 'posters' , $this->store( 'aaaa' ) , 40 ) ;
+        $this->record( '2' , 'posters' , $this->store( 'bbbb' ) , 30 , '2027-01-12T09:30:00Z' ) ;
+        $this->record( '3' , 'archives' , $this->store( 'cccc' ) , 4 ) ;
+
+        $rooms = $this->doctor()->diagnose()->catalogues ;
+
+        $this->assertEquals( new CatalogueRoom( 2 , 70 , 1 , 30 , 100 ) , $rooms[ 'posters'  ] ) ;
+        $this->assertEquals( new CatalogueRoom( 0 , 0  , 0 , 0  , null ) , $rooms[ 'notes'    ] , 'a declared catalogue without records' ) ;
+        $this->assertEquals( new CatalogueRoom( 1 , 4  , 0 , 0  , null ) , $rooms[ 'archives' ] , 'a catalogue no longer declared' ) ;
+        $this->assertEqualsWithDelta( 0.7 , $rooms[ 'posters' ]->share() , 0.0001 ) ;
+        $this->assertNull( $rooms[ 'notes' ]->share() ) ;
+    }
+
+    public function testACatalogueNearItsRoomAlerts() :void
+    {
+        $this->record( '1' , 'posters' , $this->store( str_repeat( 'a' , 44 ) ) , 44 ) ;
+        $this->record( '2' , 'posters' , $this->store( str_repeat( 'b' , 45 ) ) , 45 ) ;
+
+        $doctor = $this->doctor() ;
+
+        $this->assertSame( [] , $doctor->alerts( $doctor->diagnose() ) , '89 % : not yet' ) ;
+
+        $this->record( '3' , 'posters' , $this->store( 'c' ) , 1 ) ;
+
+        $this->assertSame( [ 'The catalogue "posters" takes 90 B of its 100 B (90 %).' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
+    }
+
+    public function testAStorageUnderTheRoomOfTheAlertAlerts() :void
+    {
+        $doctor = $this->doctor( alertFreeBytes : 6_000 ) ;
+
+        $this->assertSame( [ 'The storage "disk" has 4.88 KB left, under the 5.86 KB of the alert.' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
+
+        $this->storage->free = 6_000 ;
+
+        $this->assertSame( [] , $doctor->alerts( $doctor->diagnose() ) , 'exactly the room of the alert : no alert' ) ;
+    }
+
+    public function testAStorageThatDoesNotListItselfTellsNothing() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 ) ] ) ,
+            new Storages( [ 'disk' => new PlainStorage( new DiskStorage( $this->directory . '/storage' ) ) ] ) ,
+            $this->model ,
+            alertFreeBytes : PHP_INT_MAX
+        ) ;
+
+        $this->store( 'lost' ) ;
+
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertEquals( new StorageRoom() , $diagnosis->storages[ 'disk' ] ) ;
+        $this->assertSame( [] , $diagnosis->orphans , 'it cannot be searched' ) ;
+        $this->assertSame( [] , $doctor->alerts( $diagnosis ) , 'nor measured' ) ;
+    }
+
+    public function testThePruneRemovesOnlyTheOldFilesStillHeldByNoRecord() :void
+    {
+        $old    = $this->store( 'old' ) ;
+        $young  = $this->store( 'young' ) ;
+        $taken  = $this->store( 'taken' ) ;
+
+        $day = 86400 ;
+
+        touch( $this->directory . '/storage/' . hashPath( $old   ) , self::NOW - 8 * $day ) ;
+        touch( $this->directory . '/storage/' . hashPath( $young ) , self::NOW - 6 * $day ) ;
+        touch( $this->directory . '/storage/' . hashPath( $taken ) , self::NOW - 8 * $day ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertCount( 3 , $diagnosis->orphans ) ;
+
+        $this->record( '1' , 'notes' , $taken , 5 ) ; // its record arrives after the diagnosis
+
+        $listed = $doctor->prune( $diagnosis ) ;
+
+        $this->assertSame( [ $old ] , array_map( fn( OrphanFile $orphan ) :string => $orphan->key , $listed ) ) ;
+        $this->assertTrue( $this->storage->has( $old ) , 'listed only' ) ;
+
+        $removed = $doctor->prune( $diagnosis , apply : true ) ;
+
+        $this->assertEquals( $listed , $removed ) ;
+        $this->assertFalse( $this->storage->has( $old ) ) ;
+        $this->assertTrue( $this->storage->has( $young ) ) ;
+        $this->assertTrue( $this->storage->has( $taken ) ) ;
+    }
+
+    public function testAFileIsKeptAtLeastOneDay() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->doctor( pruneAfterDays : 0 ) ;
+    }
+}

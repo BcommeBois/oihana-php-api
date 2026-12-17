@@ -21,7 +21,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 
 /**
  * The model of the records, in memory : it keeps what it is given, finds a record by its catalogue and its hash the
- * way the way in asks for it, and the expired records and the holders of a file the way the way out asks for them.
+ * way the way in asks for it, sums the sizes of a catalogue, and the expired records and the holders of a file the way the way out asks for them.
  */
 final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
 {
@@ -76,6 +76,25 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
                                            && ( $record[ Schema::SHA256    ] ?? null ) === ( $binds[ MediaPurger::BIND_SHA256  ] ?? null )
             )
         ) ;
+    }
+
+    /**
+     * The sum of the sizes of the records of a catalogue, its trash included — what the way in asks before a file
+     * enters.
+     */
+    public function bytes( mixed $catalogue ) :int
+    {
+        $bytes = 0 ;
+
+        foreach ( $this->records as $record )
+        {
+            if ( ( $record[ MediaProp::CATALOGUE ] ?? null ) === $catalogue && is_int( $record[ Schema::CONTENT_SIZE ] ?? null ) )
+            {
+                $bytes += $record[ Schema::CONTENT_SIZE ] ;
+            }
+        }
+
+        return $bytes ;
     }
 
     /**
@@ -147,6 +166,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         $this->lists[] = $init ;
 
         $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        if ( array_key_exists( Arango::COLLECT , $init ) && array_key_exists( MediaRecorder::BIND_CATALOGUE , $binds ) )
+        {
+            return [ (object) [ MediaRecorder::BYTES => $this->bytes( $binds[ MediaRecorder::BIND_CATALOGUE ] ) ] ] ;
+        }
 
         if ( array_key_exists( MediaPurger::BIND_CUTOFF , $binds ) )
         {

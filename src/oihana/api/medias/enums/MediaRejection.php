@@ -15,6 +15,11 @@ class MediaRejection
     use ConstantsTrait ;
 
     /**
+     * The files of the catalogue would take more room than it has (`maxTotalBytes`).
+     */
+    public const string CATALOGUE_FULL = 'catalogueFull' ;
+
+    /**
      * The catalogue refuses a file it already holds.
      */
     public const string DUPLICATE = 'duplicate' ;
@@ -23,6 +28,11 @@ class MediaRejection
      * The file holds nothing.
      */
     public const string EMPTY = 'empty' ;
+
+    /**
+     * The storage would have less room left than the media library keeps free (`minFreeBytes`).
+     */
+    public const string STORAGE_FULL = 'storageFull' ;
 
     /**
      * The file weighs more than the catalogue takes.

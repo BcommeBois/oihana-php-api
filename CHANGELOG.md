@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The media library watches its room.** `MediaDoctor` measures each storage that measures itself
+  (`StorageInventory` of `oihana/php-files`, `7388791` or later) and each catalogue — its records and their bytes, the
+  part in the trash, the room it has —, and checks every hosted record against its file : a record without its file
+  (or whose storage is no longer declared), a file that does not weigh what its record says, and, with `verify`, a file
+  that no longer gives its hash. A file several records hold is checked once. The files no record holds are listed,
+  never an alert ; `prune()` removes those older than `pruneAfterDays` (7 by default) and still held by no record — the
+  age guards a file whose record is being written. It reads every record with `stream()`, one at a time, and the room of
+  the catalogues with one `COLLECT`. Its findings are a `MediaDiagnosis` of `CatalogueRoom`, `StorageRoom`,
+  `FileIssue` and `OrphanFile` (`oihana\api\medias\diagnosis`) ; `alerts()` says what goes wrong in sentences : a
+  storage under `alertFreeBytes`, a record without its file, a changed file, a catalogue at 90 % of its room or more.
+- `MediasDoctorCommand` runs it : the room of the storages and the catalogues, every size written by `formatFileSize()`,
+  the lists of what disagrees (twenty lines each) ; `--verify` reads every file again, `--prune` lists what may go and
+  `--prune --yes` removes it. It ends on a failure when `alerts()` says something, so that the task that runs it sends
+  its alert ; a file no record holds is no failure.
+- **A catalogue may have a room** : `maxTotalBytes`, the bytes all its files may take, its trash included (a media
+  thrown away keeps its file until the purge) ; no limit when absent, and never less than its `maxBytes`. The way in
+  (`MediaRecorder`) refuses a file that would pass it : `catalogueFull`. A file the rule `reuse` takes back costs
+  nothing.
+- **The way in keeps room on the storage** : `MediaRecorder` takes `minFreeBytes`, and refuses a file that would leave
+  its storage less room than that : `storageFull`. A file the storage already holds takes no more room on it ; a
+  storage that cannot tell its room is not guarded.
+- `MediasController` answers both refusals `507 Insufficient Storage`.
+- `MediaConfig` names the keys `alertFreeBytes`, `minFreeBytes`, `pruneAfterDays` (the `[medias]` section) and
+  `maxTotalBytes` (a catalogue).
+
 ### Changed
 
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the

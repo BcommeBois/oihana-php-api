@@ -37,15 +37,16 @@ final readonly class Catalogue
     /**
      * Creates a catalogue.
      *
-     * @param string       $key        The identifier : lowercase letters, digits and underscores, starting with a letter.
-     * @param string       $name       The label.
-     * @param list<string> $mimeTypes  The types of file it takes (`image/webp`, or `image/*` for every image but SVG).
-     * @param int          $maxBytes   The largest file it takes, in bytes.
-     * @param bool         $public     Whether its media may be read without a token, once published.
-     * @param int|null     $maxPixels  The largest image it takes, in pixels (width × height) ; required when it takes images.
-     * @param string       $duplicates What it does with a file it already holds, one of {@see MediaDuplicates}.
-     * @param string|null  $storage    The key of its storage ; null for the only storage declared.
-     * @param int          $trashDays  How many days a media stays in its trash before it is purged ; at least one.
+     * @param string       $key           The identifier : lowercase letters, digits and underscores, starting with a letter.
+     * @param string       $name          The label.
+     * @param list<string> $mimeTypes     The types of file it takes (`image/webp`, or `image/*` for every image but SVG).
+     * @param int          $maxBytes      The largest file it takes, in bytes.
+     * @param bool         $public        Whether its media may be read without a token, once published.
+     * @param int|null     $maxPixels     The largest image it takes, in pixels (width × height) ; required when it takes images.
+     * @param string       $duplicates    What it does with a file it already holds, one of {@see MediaDuplicates}.
+     * @param string|null  $storage       The key of its storage ; null for the only storage declared.
+     * @param int          $trashDays     How many days a media stays in its trash before it is purged ; at least one.
+     * @param int|null     $maxTotalBytes The room all its files may take, in bytes, its trash included ; null for no limit.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -55,11 +56,12 @@ final readonly class Catalogue
         public string  $name ,
         public array   $mimeTypes ,
         public int     $maxBytes ,
-        public bool    $public     = false ,
-        public ?int    $maxPixels  = null ,
-        public string  $duplicates = MediaDuplicates::ALLOW ,
-        public ?string $storage    = null ,
-        public int     $trashDays  = self::TRASH_DAYS
+        public bool    $public        = false ,
+        public ?int    $maxPixels     = null ,
+        public string  $duplicates    = MediaDuplicates::ALLOW ,
+        public ?string $storage       = null ,
+        public int     $trashDays     = self::TRASH_DAYS ,
+        public ?int    $maxTotalBytes = null
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -114,6 +116,11 @@ final readonly class Catalogue
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must keep a media in its trash at least one day, %d given.' , $key , $trashDays ) ) ;
         }
+
+        if ( $maxTotalBytes !== null && $maxTotalBytes < $maxBytes )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must have room for its largest file : %d bytes in all, %d for one file.' , $key , $maxTotalBytes , $maxBytes ) ) ;
+        }
     }
 
     /**
@@ -140,6 +147,7 @@ final readonly class Catalogue
         MediaConfig::KEY        ,
         MediaConfig::MAX_BYTES  ,
         MediaConfig::MAX_PIXELS ,
+        MediaConfig::MAX_TOTAL_BYTES ,
         MediaConfig::MIME_TYPES ,
         MediaConfig::NAME       ,
         MediaConfig::PUBLIC     ,
@@ -153,20 +161,20 @@ final readonly class Catalogue
     public const string MIME_TYPE_PATTERN = '/^[a-z]+\/(\*|[a-z0-9][a-z0-9.+-]*)$/' ;
 
     /**
-     * The family of the video types.
-     */
-    /**
      * How many days a media stays in the trash of a catalogue that does not say.
      */
     public const int TRASH_DAYS = 30 ;
 
+    /**
+     * The family of the video types.
+     */
     public const string VIDEO_FAMILY = 'video/' ;
 
     /**
      * Creates a catalogue from one block of the configuration.
      *
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
-     * declared, `maxPixels` on nothing — but it is required when the catalogue takes images ; every other key is required, and a key the catalogue
+     * declared, `maxTotalBytes` on no limit, `maxPixels` on nothing — but it is required when the catalogue takes images ; every other key is required, and a key the catalogue
      * does not know is refused — a misspelled rule would otherwise be dropped in silence.
      *
      * @param array<mixed> $definition The block, with the keys of {@see MediaConfig}.
@@ -199,6 +207,7 @@ final readonly class Catalogue
         $duplicates = $definition[ MediaConfig::DUPLICATES ] ?? MediaDuplicates::ALLOW ;
         $storage    = $definition[ MediaConfig::STORAGE    ] ?? null ;
         $trashDays  = $definition[ MediaConfig::TRASH_DAYS ] ?? self::TRASH_DAYS ;
+        $maxTotal   = $definition[ MediaConfig::MAX_TOTAL_BYTES ] ?? null ;
 
         if ( !is_string( $name ) )
         {
@@ -240,7 +249,12 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The trash of the catalogue "%s" must keep its media a number of days.' , $key ) ) ;
         }
 
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays ) ;
+        if ( $maxTotal !== null && !is_int( $maxTotal ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The room of all the files of the catalogue "%s" must be a number of bytes.' , $key ) ) ;
+        }
+
+        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ) ;
     }
 
     /**

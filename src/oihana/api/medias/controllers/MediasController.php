@@ -246,8 +246,10 @@ class MediasController extends DocumentsController
      */
     public const array REJECTION_STATUS =
     [
+        MediaRejection::CATALOGUE_FULL    => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::DUPLICATE         => HttpStatusCode::CONFLICT               ,
         MediaRejection::EMPTY             => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::STORAGE_FULL      => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::TOO_LARGE         => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
         MediaRejection::TOO_MANY_PIXELS   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::TYPE_NOT_ALLOWED  => HttpStatusCode::UNSUPPORTED_MEDIA_TYPE ,
