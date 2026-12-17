@@ -22,27 +22,34 @@ use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaCatalogueField ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
+use oihana\api\medias\enums\MediaUsageField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\controllers\enums\FileResponseOption ;
 use oihana\controllers\traits\RangeTrait ;
+use oihana\enums\Char ;
 use oihana\enums\http\HttpHeader ;
+use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
@@ -50,6 +57,8 @@ use oihana\exceptions\BindException ;
 use oihana\files\enums\FileMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
+use oihana\middleware\enums\CacheDirective ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -59,7 +68,9 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaCatalogueFields ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
+use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
@@ -67,8 +78,11 @@ use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
+use function oihana\arango\db\functions\length ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\now ;
+use function oihana\core\strings\key ;
+use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
 
@@ -113,7 +127,9 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * - {@see patch()} changes the properties of a record — the capability {@see mediaManageCapability()} of its
  *   catalogue, and `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
- *   of it, {@see purge()} removes it for good ({@see MediaPurger}).
+ *   of it, {@see purge()} removes it for good ({@see MediaPurger}) ;
+ * - {@see listCatalogues()} lists the catalogues the caller reads, their rules, what he may do in them and how many
+ *   media they hold.
  *
  * A media lies in one folder of its catalogue, or at its root : `isPartOf` holds the key of the folder, null at the
  * root. {@see post()} and {@see patch()} take it, when it names a folder of the same catalogue ({@see MediaFolders}).
@@ -129,6 +145,7 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *         MediasController::FOLDERS     => MediaFolders::class ,
  *         MediasController::PURGER      => MediaPurger::class ,
  *         MediasController::RECORDER    => MediaRecorder::class ,
+ *         MediasController::RESOURCES   => MediaResources::class ,
  *         MediasController::STORAGES    => Storages::class ,
  *         ControllerParam::CAPABILITIES => [ Capability::OBJECT => '/medias' ] ,
  *     ]
@@ -163,15 +180,17 @@ class MediasController extends DocumentsController
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
-        $attacher = resolveDependency( $init[ self::ATTACHER ] ?? null , $container ) ;
-        $copier   = resolveDependency( $init[ self::COPIER   ] ?? null , $container ) ;
-        $purger   = resolveDependency( $init[ self::PURGER   ] ?? null , $container ) ;
-        $storages = resolveDependency( $init[ self::STORAGES ] ?? null , $container ) ;
+        $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
+        $copier    = resolveDependency( $init[ self::COPIER    ] ?? null , $container ) ;
+        $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
+        $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
+        $storages  = resolveDependency( $init[ self::STORAGES  ] ?? null , $container ) ;
 
-        $this->attacher = $attacher instanceof MediaAttacher ? $attacher : null ;
-        $this->copier   = $copier   instanceof MediaCopier   ? $copier   : null ;
-        $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
-        $this->storages = $storages instanceof Storages      ? $storages : null ;
+        $this->attacher  = $attacher  instanceof MediaAttacher  ? $attacher  : null ;
+        $this->copier    = $copier    instanceof MediaCopier    ? $copier    : null ;
+        $this->purger    = $purger    instanceof MediaPurger    ? $purger    : null ;
+        $this->resources = $resources instanceof MediaResources ? $resources : null ;
+        $this->storages  = $storages  instanceof Storages       ? $storages  : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -199,6 +218,12 @@ class MediasController extends DocumentsController
      * The option of the copies : a {@see MediaCopier} instance, or its service in the container.
      */
     public const string COPIER = 'copier' ;
+
+    /**
+     * How long a reader keeps a copy whose address carries its version, in seconds : a year — the copy never changes
+     * under its version.
+     */
+    public const int COPY_MAX_AGE = 31536000 ;
 
     /**
      * The method that returns the file of a media, {@see content()} : the method of its route.
@@ -232,6 +257,20 @@ class MediasController extends DocumentsController
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
      */
     public const string FOLDERS = 'folders' ;
+
+    /**
+     * The method that lists the catalogues the caller reads, {@see listCatalogues()} : the method of its route.
+     *
+     * ```php
+     * new GetRoute( $container ,
+     * [
+     *     Route::CONTROLLER_ID => 'medias' ,
+     *     Route::METHOD        => MediasController::LIST_CATALOGUES ,
+     *     Route::ROUTE         => '/medias/catalogues' ,
+     * ]) ;
+     * ```
+     */
+    public const string LIST_CATALOGUES = 'listCatalogues' ;
 
     /**
      * The fields of a record read before it is managed : those of the purge, and its folder.
@@ -273,6 +312,12 @@ class MediasController extends DocumentsController
         MediaRejection::UNKNOWN_SIZE      => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_IMAGE  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
     ] ;
+
+    /**
+     * The option of the types of resource that hold media : a {@see MediaResources} instance, or its service in the
+     * container — {@see usages()} reads with it the name of a resource.
+     */
+    public const string RESOURCES = 'resources' ;
 
     /**
      * The method that takes a media out of the trash, {@see restore()} : the method of its route.
@@ -319,6 +364,11 @@ class MediasController extends DocumentsController
      * The way out, needed by {@see purge()}.
      */
     protected ?MediaPurger $purger = null ;
+
+    /**
+     * The types of resource that hold media.
+     */
+    protected ?MediaResources $resources = null ;
 
     /**
      * The storages, needed by {@see content()}.
@@ -480,6 +530,79 @@ class MediasController extends DocumentsController
         ]) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $trashed ;
+    }
+
+    /**
+     * Lists the catalogues the caller reads : `GET /medias/catalogues` — each with the rules a screen needs, what the
+     * caller may do in it, and how many media it holds out of the trash ({@see mediaCatalogueFields()}), in the order of
+     * the configuration.
+     *
+     * ```json
+     * [ { "key" : "posters" , "name" : "Posters" , "mimeTypes" : [ "image/*" ] , … , "can" : { "upload" : true , "manage" : false } , "total" : 128 } ]
+     * ```
+     *
+     * A catalogue the caller cannot read is left out, as in every reading ; a caller who reads none gets an empty list.
+     * The numbers are counted in one query, under the rule of reading.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogues without a response.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function listCatalogues( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $readable = $this->readableCatalogues( $request ) ;
+
+        if ( $readable === [] )
+        {
+            return $this->success( $request , $response , [] ) ;
+        }
+
+        $query = [ Arango::COLLECT =>
+        [
+            AQL::ASSIGN    => [ MediaProp::CATALOGUE => key( MediaProp::CATALOGUE , AQL::DOC ) ] ,
+            AQL::AGGREGATE => [ MediaCatalogueField::TOTAL => length( 1 ) ] ,
+        ]] ;
+
+        $this->addMediaRule( $request , $query , self::BIND ) ;
+
+        $totals = [] ;
+
+        foreach ( $this->model->list( $query ) as $row )
+        {
+            $catalogue = is_object( $row ) ? ( $row->{ MediaProp::CATALOGUE } ?? null ) : null ;
+            $total     = is_object( $row ) ? ( $row->{ MediaCatalogueField::TOTAL } ?? null ) : null ;
+
+            if ( is_string( $catalogue ) && is_numeric( $total ) )
+            {
+                $totals[ $catalogue ] = (int) $total ;
+            }
+        }
+
+        $catalogues = [] ;
+
+        foreach ( $this->catalogues->values() as $catalogue )
+        {
+            if ( !in_array( $catalogue->key , $readable , true ) )
+            {
+                continue ;
+            }
+
+            $can =
+            [
+                MediaCapability::UPLOAD => $this->granted( $request , mediaUploadCapability( $catalogue->key ) ) ,
+                MediaCapability::MANAGE => $this->granted( $request , mediaManageCapability( $catalogue->key ) ) ,
+            ] ;
+
+            $catalogues[] = mediaCatalogueFields( $catalogue , $can , $totals[ $catalogue->key ] ?? 0 ) ;
+        }
+
+        return $this->success( $request , $response , $catalogues ) ;
     }
 
     /**
@@ -737,8 +860,13 @@ class MediasController extends DocumentsController
      * resource, property and position.
      *
      * ```json
-     * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" } ]
+     * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" ,
+     *     "resource" : { "type" : "shops" , "id" : "12" , "name" : "Harbour shop" } } ]
      * ```
+     *
+     * Each link names its resource ({@see MediaUsageField}) ; its name is read only for a caller who may read the
+     * resource — the route `GET {path}/:id` of its type —, null for any other, for a type the controller does not know,
+     * and for a resource gone.
      *
      * A media of a catalogue the caller cannot read answers `404`. A media of the trash keeps its links : they are read
      * by whoever manages its catalogue — the others get `404`, or `403` when they read the catalogue.
@@ -766,7 +894,7 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        return $this->success( $request , $response , $attacher->usages( $key ) ) ;
+        return $this->success( $request , $response , $this->usedBy( $request , $attacher->usages( $key ) ) ) ;
     }
 
     /**
@@ -889,12 +1017,13 @@ class MediasController extends DocumentsController
             ) ;
         }
 
-        $etag     = '"' . $copy->key . '"' ;
-        $response = $response->withHeader( HttpHeader::VARY , HttpHeader::ACCEPT ) ;
+        $etag         = '"' . $copy->key . '"' ;
+        $cacheControl = $this->copyCacheControl( $request , $rules , $sha256 , $size ) ;
+        $response     = $response->withHeader( HttpHeader::VARY , HttpHeader::ACCEPT ) ;
 
         if ( $request !== null && isNotModified( $request , $etag ) )
         {
-            return respondNotModified( $response , $etag )->withHeader( HttpHeader::CACHE_CONTROL , ConditionalRequest::CACHE_CONTROL_READ ) ;
+            return respondNotModified( $response , $etag )->withHeader( HttpHeader::CACHE_CONTROL , $cacheControl ) ;
         }
 
         if ( $copy->path === null )
@@ -912,7 +1041,7 @@ class MediasController extends DocumentsController
         (
             $request ,
             $response->withHeader( HttpHeader::ETAG          , $etag )
-                     ->withHeader( HttpHeader::CACHE_CONTROL , ConditionalRequest::CACHE_CONTROL_READ ) ,
+                     ->withHeader( HttpHeader::CACHE_CONTROL , $cacheControl ) ,
             $copy->path ,
             [
                 FileResponseOption::CONTENT_TYPE            => $copy->mimeType ,
@@ -920,6 +1049,31 @@ class MediasController extends DocumentsController
                 FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $copy->mimeType , $this->copyName( $name , $mimeType ) , $key ) ,
             ]
         ) ;
+    }
+
+    /**
+     * The `Cache-Control` of a copy : kept for good by the reader — privately — when its address carries its version
+     * ({@see MediaQuery::VERSION}, {@see mediaCopyVersion()}), checked again by the reader on every reading otherwise.
+     *
+     * A wrong or missing version never refuses the copy : a page kept from before a change of the configuration still
+     * shows its images.
+     */
+    private function copyCacheControl( ?Request $request , Catalogue $rules , string $sha256 , string $size ) :string
+    {
+        $version = $request?->getQueryParams()[ MediaQuery::VERSION ] ?? null ;
+        $named   = $rules->size( $size ) ;
+
+        if ( !is_string( $version ) || $named === null || $sha256 === Char::EMPTY || !hash_equals( mediaCopyVersion( $sha256 , $rules , $named ) , $version ) )
+        {
+            return ConditionalRequest::CACHE_CONTROL_READ ;
+        }
+
+        return buildCacheControl
+        ([
+            CacheDirective::PRIVATE   => true ,
+            CacheDirective::MAX_AGE   => self::COPY_MAX_AGE ,
+            CacheDirective::IMMUTABLE => true ,
+        ]) ;
     }
 
     /**
@@ -996,5 +1150,79 @@ class MediasController extends DocumentsController
         $this->present( $request , $media ) ;
 
         return $media ;
+    }
+
+    /**
+     * The name of a resource, read by the model of its type with the field its type names ; null when the model cannot
+     * read one, or the resource is gone.
+     *
+     * @return string|array<mixed>|object|null A text, or the texts of its languages.
+     */
+    private function resourceName( MediaResource $resource , string $id ) :string|array|object|null
+    {
+        if ( $id === Char::EMPTY || !$this->container->has( $resource->model ) )
+        {
+            return null ;
+        }
+
+        $model = $this->container->get( $resource->model ) ;
+
+        if ( !$model instanceof GetModel )
+        {
+            return null ;
+        }
+
+        $document = $model->get( [ Arango::VALUE => $id , Arango::QUERY_FIELDS => [ $resource->name => Filter::DEFAULT ] ] ) ;
+        $name     = is_object( $document ) ? ( $document->{ $resource->name } ?? null ) : null ;
+
+        return is_string( $name ) || is_array( $name ) || is_object( $name ) ? $name : null ;
+    }
+
+    /**
+     * Adds to each link its resource — its type, its key, and its name when the caller may read it
+     * ({@see MediaUsageField}). The right to read a type is asked once.
+     *
+     * @param list<object> $links The links of a media.
+     *
+     * @return list<object>
+     *
+     * @throws CasbinException When a right cannot be checked.
+     */
+    private function usedBy( ?Request $request , array $links ) :array
+    {
+        $userId   = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+        $readable = [] ;
+        $named    = [] ;
+
+        foreach ( $links as $link )
+        {
+            $type     = $link->{ Schema::ADDITIONAL_TYPE } ?? null ;
+            $from     = $link->{ Schema::_FROM } ?? null ;
+            $type     = is_string( $type ) ? $type : Char::EMPTY ;
+            $id       = is_string( $from ) && str_contains( $from , Char::SLASH ) ? substr( $from , strpos( $from , Char::SLASH ) + 1 ) : Char::EMPTY ;
+            $resource = $this->resources?->get( $type ) ;
+            $name     = null ;
+
+            if ( $resource !== null )
+            {
+                $readable[ $type ] ??= is_string( $userId ) && $userId !== Char::EMPTY
+                    && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $resource->path . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::GET ) ?? false ) ;
+
+                $name = $readable[ $type ] ? $this->resourceName( $resource , $id ) : null ;
+            }
+
+            $usage = (object) get_object_vars( $link ) ;
+
+            $usage->{ MediaUsageField::RESOURCE } =
+            [
+                MediaUsageField::TYPE => $type ,
+                MediaUsageField::ID   => $id ,
+                MediaUsageField::NAME => $name ,
+            ] ;
+
+            $named[] = $usage ;
+        }
+
+        return $named ;
     }
 }

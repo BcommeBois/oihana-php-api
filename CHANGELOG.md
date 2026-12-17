@@ -165,6 +165,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses that its `max` makes it the other — from 1 to more, or from more to 1 — in `change()` (`PATCH
   /medias/properties/{id}` : `422`) and in `import()`, read whole before one property is written. To change of shape,
   make another property.
+- **The catalogues a caller reads** : `MediasController::listCatalogues()` (`MediasController::LIST_CATALOGUES`, for a
+  route `GET /medias/catalogues`) lists them in the order of the configuration, each with the rules a screen needs —
+  `key`, `name`, `mimeTypes`, `maxBytes`, `maxPixels`, `duplicates`, `trashDays`, `photoData` (a catalogue of images,
+  every data with its rule), `sizes`, `public` —, what the caller may do in it (`can` : `upload`, `manage`) and how many
+  media it holds out of the trash (`total`), counted in one query under the rule of reading. What belongs to the
+  installation stays out : `storage`, `maxTotalBytes`, `copies`, `formats`, `quality`. A caller who reads no catalogue
+  gets an empty list, without a query. `mediaCatalogueFields()`, `MediaCatalogueField`, `Catalogues::values()`.
+- **A copy is kept by its reader for good, while it does not change.** The address of a copy carries its version,
+  `v` (`MediaQuery::VERSION`) : `mediaCopyVersion()`, a short fingerprint (`MediaSize::VERSION_LENGTH`, 16 hexadecimal
+  characters) of the original, the size, the quality and the formats of the catalogue — the format the reader gets is
+  chosen by its `Accept`, already named in `Vary`. With the right version, the copy is sent with `Cache-Control:
+  private, max-age=31536000, immutable` (`MediasController::COPY_MAX_AGE`) ; without it, or with another, the copy is
+  sent as before, `private, no-cache` — never refused. `mediaThumbnail()` takes the hash of the original to add the
+  version ; `mediaThumbnails()` reads it in the record, and `mediaRelationFields()` reads it too, for the media of a
+  relation. The original stays `no-cache`.
+- **Where a media is used names its resource** : each link of `GET /medias/{id}/usages` carries `resource` —
+  `type`, `id`, `name` (`MediaUsageField`). The name is read by the model of the type, with the field the type names
+  (`MediaResource::$name`, `name` unless told), and only for a caller who may read the resource — the route `GET
+  {path}/:id` of its type, asked once a type ; null for any other, for a type the controller does not know, and for
+  a resource gone. `MediasController::RESOURCES` gives the controller the types of resource.
 
 ### Changed
 

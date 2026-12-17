@@ -48,6 +48,14 @@ final class CataloguesTest extends TestCase
         $this->assertNull( $catalogues->get( 'avatars' ) ) ;
     }
 
+    public function testValuesGivesTheCataloguesInTheOrderOfTheConfiguration() :void
+    {
+        $catalogues = Catalogues::fromConfig( [ MediaConfig::CATALOGUES => [ self::block( 'posters' ) , self::block( 'datasheets' ) ] ] ) ;
+
+        $this->assertSame( [ 'posters' , 'datasheets' ] , array_map( static fn( Catalogue $catalogue ) :string => $catalogue->key , $catalogues->values() ) ) ;
+        $this->assertSame( [] , Catalogues::fromConfig( null )->values() ) ;
+    }
+
     /**
      * @return array<string, array{0: mixed}>
      */

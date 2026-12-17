@@ -18,4 +18,10 @@ class MediaQuery
      * The named size of the copy to read, on the file of a media : `GET /medias/{id}/content?size=thumb`.
      */
     public const string SIZE = 'size' ;
+
+    /**
+     * The version of a copy, on the file of a media : `GET /medias/{id}/content?size=thumb&v=3f9a1c2e5b7d4a60` — what
+     * makes the copy, so that its address changes with it ({@see \oihana\api\medias\helpers\mediaCopyVersion()}).
+     */
+    public const string VERSION = 'v' ;
 }

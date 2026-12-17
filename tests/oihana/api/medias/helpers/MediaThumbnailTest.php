@@ -10,6 +10,7 @@ use oihana\files\enums\ImageFit ;
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
 
+use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 
 /**
@@ -50,6 +51,31 @@ final class MediaThumbnailTest extends TestCase
         $thumbnail = mediaThumbnail( self::products() , 'https://api.example.org/medias/42/content' , 120 , 90 ) ;
 
         $this->assertSame( [ [ 90 , 90 ] , [ 120 , 90 ] , [ 120 , 90 ] ] , array_map( static fn( array $copy ) :array => [ $copy[ 'width' ] , $copy[ 'height' ] ] , $thumbnail ) ) ;
+    }
+
+    public function testTheHashOfTheOriginalAddsTheVersionOfEachCopy() :void
+    {
+        $sha256    = str_repeat( 'b2' , 32 ) ;
+        $products  = self::products() ;
+        $thumbnail = mediaThumbnail( $products , 'https://api.example.org/medias/42/content' , 4032 , 3024 , $sha256 ) ;
+
+        foreach ( $thumbnail as $index => $copy )
+        {
+            $size = $products->sizes[ $index ] ;
+
+            $this->assertSame( 'https://api.example.org/medias/42/content?size=' . $size->name . '&v=' . mediaCopyVersion( $sha256 , $products , $size ) , $copy[ 'contentUrl' ] ) ;
+        }
+
+        $this->assertCount( 3 , $thumbnail ) ;
+    }
+
+    public function testAnEmptyHashAddsNoVersion() :void
+    {
+        $this->assertSame
+        (
+            mediaThumbnail( self::products() , 'https://api.example.org/medias/42/content' , 4032 , 3024 ) ,
+            mediaThumbnail( self::products() , 'https://api.example.org/medias/42/content' , 4032 , 3024 , '' )
+        ) ;
     }
 
     public function testACatalogueWithoutCopiesListsNone() :void

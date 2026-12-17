@@ -43,6 +43,12 @@ final class MediaResourcesTest extends TestCase
         $this->assertCount( 2 , $resources->values() ) ;
     }
 
+    public function testTheNameOfAResourceIsInNameUnlessTheTypeSaysAnother() :void
+    {
+        $this->assertSame( 'name'  , MediaResource::fromArray( 'posters' , self::posters() )->name ) ;
+        $this->assertSame( 'title' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::NAME => 'title' ] )->name ) ;
+    }
+
     public function testNoTypeIsAValidRegister() :void
     {
         $this->assertSame( [] , MediaResources::fromArray( [] )->keys() ) ;
@@ -73,6 +79,9 @@ final class MediaResourcesTest extends TestCase
             'a collection with a slash' => [ 'posters' , [ ...self::posters() , MediaResource::COLLECTION => 'posters/1' ] ] ,
             'a path without a slash'   => [ 'posters' , [ ...self::posters() , MediaResource::PATH => 'posters' ] ] ,
             'a path ending in a slash' => [ 'posters' , [ ...self::posters() , MediaResource::PATH => '/posters/' ] ] ,
+            'a name not a text'        => [ 'posters' , [ ...self::posters() , MediaResource::NAME => 42 ] ] ,
+            'a name that is no field'  => [ 'posters' , [ ...self::posters() , MediaResource::NAME => 'name.fr' ] ] ,
+            'an empty name'            => [ 'posters' , [ ...self::posters() , MediaResource::NAME => '' ] ] ,
         ] ;
     }
 

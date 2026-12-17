@@ -11,6 +11,7 @@ use oihana\api\medias\MediaSize ;
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
 
+use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 
 /**
@@ -52,6 +53,20 @@ final class MediaThumbnailsTest extends TestCase
         mediaThumbnails( self::catalogues() , $media ) ;
 
         $this->assertSame( [ [ 'name' => 'thumb' , 'width' => 160 , 'height' => 120 , 'contentUrl' => 'https://api.example.org/medias/42/content?size=thumb' ] ] , $media->thumbnail ?? null ) ;
+    }
+
+    public function testTheHashOfTheOriginalGivesEachCopyItsVersion() :void
+    {
+        $sha256 = str_repeat( 'a1' , 32 ) ;
+        $media  = self::image() ;
+
+        $media->sha256 = $sha256 ;
+
+        mediaThumbnails( self::catalogues() , $media ) ;
+
+        $version = mediaCopyVersion( $sha256 , self::catalogues()->get( 'photos' ) , new MediaSize( 'thumb' , 160 , 160 ) ) ;
+
+        $this->assertSame( 'https://api.example.org/medias/42/content?size=thumb&v=' . $version , $media->thumbnail[ 0 ][ 'contentUrl' ] ?? null ) ;
     }
 
     public function testEveryRecordOfAListGetsItsCopies() :void

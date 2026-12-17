@@ -25,7 +25,7 @@ final class MediaRelationFieldsTest extends TestCase
     {
         $this->assertSame
         (
-            [ '_key' , 'name' , 'caption' , 'catalogue' , 'nature' , 'encodingFormat' , 'width' , 'height' , 'contentUrl' , 'position' ] ,
+            [ '_key' , 'name' , 'caption' , 'catalogue' , 'nature' , 'encodingFormat' , 'sha256' , 'width' , 'height' , 'contentUrl' , 'position' ] ,
             array_keys( mediaRelationFields( '/medias' ) )
         ) ;
     }

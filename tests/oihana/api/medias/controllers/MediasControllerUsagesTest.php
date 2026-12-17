@@ -4,6 +4,8 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
 
+use DI\Container ;
+
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaPurger ;
@@ -12,6 +14,8 @@ use oihana\api\medias\MediaResources ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
@@ -93,6 +97,49 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
     }
 
     /**
+     * The routes whose right was asked.
+     *
+     * @var list<string>
+     */
+    private array $checked = [] ;
+
+    /**
+     * Asks where the first media is used, as a reader of the posters who may read the shops or not, with the type of
+     * the shops known to the controller or not ; the shops name a resource with `title`.
+     */
+    private function usages( GetModel $shops , bool $readsShops , bool $knowsShops = true ) :Response
+    {
+        $controller = $this->controller( [ 'catalogue.posters' ] ) ;
+        $reflection = new ReflectionClass( MediasController::class ) ;
+        $enforcer   = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback( fn( string $userId , string $object , string $capability ) :bool => $capability === 'catalogue.posters' ) ;
+        $enforcer->method( 'enforceObjectAction' )->willReturnCallback
+        (
+            function ( string $userId , string $object , string $action ) use ( $readsShops ) :bool
+            {
+                $this->checked[] = $object ;
+
+                return $readsShops && $userId === 'u42' && $object === '/shops/:id' && $action === 'GET' ;
+            }
+        ) ;
+
+        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' ) ;
+
+        $reflection->getProperty( 'attacher'           )->setValue( $controller , $this->attacher ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'container'          )->setValue( $controller , new Container( [ 'models:shops' => $shops ] ) ) ;
+        $reflection->getProperty( 'resources'          )->setValue( $controller , $knowsShops ? new MediaResources( [ $named ] ) : new MediaResources() ) ;
+
+        $response = $controller->usages( $this->request( 'GET' , '/medias/1/usages' ) , $this->response() , [ 'id' => '1' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+
+        return $response ;
+    }
+
+    /**
      * Records an image of the posters, and returns the key of its record.
      */
     private function record( string $color = 'white' ) :string
@@ -120,6 +167,54 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $this->assertSame( [ 'places/12' , 'places/14' ] , array_column( $result , '_from' ) ) ;
         $this->assertSame( 404 , $this->ask( 'usages' , [] , $key )->getStatusCode() , 'a catalogue the caller does not read' ) ;
         $this->assertSame( 404 , $this->ask( 'usages' , [ 'catalogue.posters' ] , '999' )->getStatusCode() ) ;
+    }
+
+    public function testEachLinkNamesItsResourceAndItsNameToWhoMayReadIt() :void
+    {
+        $key = $this->record() ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , $key ) ;
+        $this->attacher->attach( $this->shops , '13' , 'photos' , $key ) ;
+
+        $shops = $this->createStub( GetModel::class ) ;
+
+        $shops->method( 'get' )->willReturnCallback
+        (
+            fn( array $init = [] ) :?object => ( $init[ Arango::VALUE ] ?? null ) === '12'
+                && ( $init[ Arango::QUERY_FIELDS ] ?? null ) === [ 'title' => Filter::DEFAULT ]
+                ? (object) [ 'title' => 'Harbour shop' ]
+                : null
+        ) ;
+
+        $resource = static fn( array $result ) :array => array_column( $result , 'resource' ) ;
+
+        $named = $resource( self::json( $this->usages( $shops , true ) )[ 'result' ] ?? [] ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'type' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ,
+                [ 'type' => 'shops' , 'id' => '13' , 'name' => null ] ,
+            ] ,
+            $named ,
+            'a resource gone has no name'
+        ) ;
+
+        $this->assertSame
+        (
+            [ null , null ] ,
+            array_column( $resource( self::json( $this->usages( $shops , false ) )[ 'result' ] ?? [] ) , 'name' ) ,
+            'who may not read the shops does not get their names'
+        ) ;
+
+        $this->assertSame
+        (
+            [ null , null ] ,
+            array_column( $resource( self::json( $this->usages( $shops , true , false ) )[ 'result' ] ?? [] ) , 'name' ) ,
+            'a type the controller does not know has no name'
+        ) ;
+
+        $this->assertSame( [ '/shops/:id' ] , array_unique( $this->checked ) , 'the right asked is the reading of a resource' ) ;
     }
 
     public function testTheLinksOfAMediaInTheTrashAreReadByItsManager() :void

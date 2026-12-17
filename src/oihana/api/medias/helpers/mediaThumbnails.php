@@ -12,7 +12,8 @@ use org\schema\constants\Schema ;
 
 /**
  * Adds to media records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
- * makes copies, read with its address and its dimensions. Nothing is read on the disk ; anything else is left as it is.
+ * makes copies, read with its address, its dimensions and the hash of its original (the version of each copy). Nothing
+ * is read on the disk ; anything else is left as it is.
  *
  * A record is an object, or an array with keys — as a relation of a model gives its media ; a list is an array without
  * keys. The result is taken by reference, so that a record given as an array gets its copies too.
@@ -61,6 +62,7 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result ) :void
     $contentUrl = $media[ Schema::CONTENT_URL     ] ?? null ;
     $width      = $media[ Schema::WIDTH           ] ?? null ;
     $height     = $media[ Schema::HEIGHT          ] ?? null ;
+    $sha256     = $media[ Schema::SHA256          ] ?? null ;
     $rules      = is_string( $catalogue ) ? $catalogues->get( $catalogue ) : null ;
 
     if
@@ -74,7 +76,7 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result ) :void
         return ;
     }
 
-    $thumbnail = mediaThumbnail( $rules , $contentUrl , $width , $height ) ;
+    $thumbnail = mediaThumbnail( $rules , $contentUrl , $width , $height , is_string( $sha256 ) ? $sha256 : null ) ;
 
     if ( is_array( $result ) )
     {

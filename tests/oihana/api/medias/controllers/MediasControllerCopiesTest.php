@@ -30,6 +30,8 @@ use Psr\Http\Message\ResponseInterface as Response ;
 
 use tests\oihana\api\medias\MediaCopiesModel ;
 
+use function oihana\api\medias\helpers\mediaCopyVersion ;
+
 /**
  * Tests of the copies in {@see MediasController} : `?size=` on the content, the original kept behind its capability,
  * and `thumbnail` on the records.
@@ -166,6 +168,48 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
         $this->assertSame( $etag , $response->getHeaderLine( 'ETag' ) ) ;
         $this->assertSame( 'Accept' , $response->getHeaderLine( 'Vary' ) ) ;
         $this->assertSame( '' , (string) $response->getBody() ) ;
+    }
+
+    public function testACopyWhoseAddressCarriesItsVersionIsKeptForGood() :void
+    {
+        $sha256  = (string) hash_file( 'sha256' , $file = $this->png() ) ;
+        $key     = $this->record( 'photos' , $file ) ;
+        $photos  = $this->catalogues->get( 'photos' ) ?? throw new LogicException() ;
+        $version = mediaCopyVersion( $sha256 , $photos , $photos->size( 'thumb' ) ?? throw new LogicException() ) ;
+
+        $kept = $this->content( [ 'catalogue.photos' ] , $key , [ 'size' => 'thumb' , 'v' => $version ] ) ;
+
+        $this->assertSame( 200 , $kept->getStatusCode() ) ;
+        $this->assertSame( 'private, max-age=31536000, immutable' , $kept->getHeaderLine( 'Cache-Control' ) ) ;
+
+        $again = $this->content( [ 'catalogue.photos' ] , $key , [ 'size' => 'thumb' , 'v' => $version ] , [ 'If-None-Match' => $kept->getHeaderLine( 'ETag' ) ] ) ;
+
+        $this->assertSame( 304 , $again->getStatusCode() ) ;
+        $this->assertSame( 'private, max-age=31536000, immutable' , $again->getHeaderLine( 'Cache-Control' ) ) ;
+    }
+
+    public function testAWrongOrMissingVersionStillGivesTheCopyCheckedAgain() :void
+    {
+        $sha256  = (string) hash_file( 'sha256' , $file = $this->png() ) ;
+        $key     = $this->record( 'photos' , $file ) ;
+        $photos  = $this->catalogues->get( 'photos' ) ?? throw new LogicException() ;
+        $medium  = mediaCopyVersion( $sha256 , $photos , $photos->size( 'medium' ) ?? throw new LogicException() ) ;
+
+        $cases =
+        [
+            'no version'                  => [ 'size' => 'thumb' ] ,
+            'a version of another size'   => [ 'size' => 'thumb' , 'v' => $medium ] ,
+            'a version of nothing'        => [ 'size' => 'thumb' , 'v' => '0000000000000000' ] ,
+            'a version that is no string' => [ 'size' => 'thumb' , 'v' => [ $medium ] ] ,
+        ] ;
+
+        foreach ( $cases as $case => $query )
+        {
+            $response = $this->content( [ 'catalogue.photos' ] , $key , $query ) ;
+
+            $this->assertSame( 200 , $response->getStatusCode() , $case ) ;
+            $this->assertSame( 'private, no-cache' , $response->getHeaderLine( 'Cache-Control' ) , $case ) ;
+        }
     }
 
     public function testASizeTheCatalogueDoesNotDeclareIsUnknown() :void

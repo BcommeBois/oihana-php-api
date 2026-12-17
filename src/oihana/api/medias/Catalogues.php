@@ -133,4 +133,14 @@ final readonly class Catalogues
     {
         return array_keys( $this->catalogues ) ;
     }
+
+    /**
+     * Returns the catalogues, in the order of the configuration.
+     *
+     * @return list<Catalogue>
+     */
+    public function values() :array
+    {
+        return array_values( $this->catalogues ) ;
+    }
 }

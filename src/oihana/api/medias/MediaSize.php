@@ -62,6 +62,12 @@ final readonly class MediaSize
     }
 
     /**
+     * The length of the version of a copy, in hexadecimal characters
+     * ({@see \oihana\api\medias\helpers\mediaCopyVersion()}) : 64 bits, enough for a version, which is no secret.
+     */
+    public const int VERSION_LENGTH = 16 ;
+
+    /**
      * The keys a size of the configuration may hold.
      */
     private const array KEYS =
