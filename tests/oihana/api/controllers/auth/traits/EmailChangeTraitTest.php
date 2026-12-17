@@ -11,6 +11,7 @@ use DI\Container;
 use oihana\api\controllers\auth\traits\EmailChangeTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\Config;
+use oihana\api\enums\EmailChangeResult;
 use oihana\api\mail\MailerService;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
@@ -18,6 +19,7 @@ use oihana\arango\models\Documents;
 use oihana\controllers\enums\Skin;
 use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\schema\constants\Zitadel;
@@ -252,8 +254,8 @@ final class EmailChangeTraitTest extends TestCase
         $alice  = $this->alice() ;
         $result = $this->fixture( $this->users( $alice ) , $zitadel )->apply( self::KEY , '  Alice@Example.COM ' ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
-        $this->assertSame( $alice , $result[ 'user' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertSame( $alice , $result[ EmailChangeResult::USER ] ) ;
         $this->assertSame( [] , $this->written ) ;
     }
 
@@ -269,7 +271,7 @@ final class EmailChangeTraitTest extends TestCase
 
         $result = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel )->apply( self::KEY , self::OLD_EMAIL ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
         $this->assertCount( 1 , $this->written ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL                 ] ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_SINCE           ] ) ;
@@ -313,7 +315,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $users )->apply( self::KEY , self::NEW_EMAIL ) ;
 
         $this->assertRefused( $result , HttpStatusCode::CONFLICT , null ) ;
-        $this->assertStringContainsString( 'no Zitadel identifier' , $result[ 'details' ] ) ;
+        $this->assertStringContainsString( 'no Zitadel identifier' , $result[ Output::DETAILS ] ) ;
     }
 
     /**
@@ -326,7 +328,7 @@ final class EmailChangeTraitTest extends TestCase
 
         $result = $this->fixture( $users , $this->zitadelIssuing( (object) [ Zitadel::VERIFICATION_CODE => self::CODE ] ) )->apply( self::KEY , self::NEW_EMAIL ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
     }
 
     public function testTheUniquenessLookupIsSkippedWithoutAUsersModel() :void
@@ -342,7 +344,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->alice() ) , $zitadel )->apply( self::KEY , self::NEW_EMAIL ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_SYNC_FAILED ) ;
-        $this->assertStringEndsWith( '(status 409 — ' . ZitadelError::HTTP_ERROR . ')' , $result[ 'details' ] ) ;
+        $this->assertStringEndsWith( '(status 409 — ' . ZitadelError::HTTP_ERROR . ')' , $result[ Output::DETAILS ] ) ;
         $this->assertSame( [] , $this->written ) ;
     }
 
@@ -351,7 +353,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->alice() ) )->apply( self::KEY , self::NEW_EMAIL ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_SYNC_FAILED ) ;
-        $this->assertSame( 'Identity provider refused the email update' , $result[ 'details' ] ) ;
+        $this->assertSame( 'Identity provider refused the email update' , $result[ Output::DETAILS ] ) ;
     }
 
     public function testAnAnswerWithoutAVerificationCodeIsABadGateway() :void
@@ -359,7 +361,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->alice() ) , $this->zitadelIssuing( null ) )->apply( self::KEY , self::NEW_EMAIL ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_SYNC_FAILED ) ;
-        $this->assertSame( 'Identity provider did not return a verification code' , $result[ 'details' ] ) ;
+        $this->assertSame( 'Identity provider did not return a verification code' , $result[ Output::DETAILS ] ) ;
     }
 
     public function testAnEmptyVerificationCodeIsABadGateway() :void
@@ -407,8 +409,8 @@ final class EmailChangeTraitTest extends TestCase
         $before = time() ;
         $result = $fixture->apply( self::KEY , self::NEW_EMAIL ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
-        $this->assertSame( $refetched , $result[ 'user' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertSame( $refetched , $result[ EmailChangeResult::USER ] ) ;
 
         $this->assertCount( 1 , $this->written ) ;
         $doc = $this->written[ 0 ] ;
@@ -456,8 +458,8 @@ final class EmailChangeTraitTest extends TestCase
         $alice  = $this->alice() ;
         $result = $this->fixture( $this->users( $alice ) , $this->zitadelIssuing( [ Zitadel::VERIFICATION_CODE => self::CODE ] ) )->apply( self::KEY , self::NEW_EMAIL ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
-        $this->assertSame( $alice , $result[ 'user' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertSame( $alice , $result[ EmailChangeResult::USER ] ) ;
         $this->assertCount( 1 , $this->written ) ;
     }
 
@@ -487,7 +489,7 @@ final class EmailChangeTraitTest extends TestCase
         ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ EmailChangeResult::OK ] ) ;
 
         $this->assertSame
         (
@@ -510,7 +512,7 @@ final class EmailChangeTraitTest extends TestCase
         ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ EmailChangeResult::OK ] ) ;
 
         $this->assertSame
         (
@@ -534,7 +536,7 @@ final class EmailChangeTraitTest extends TestCase
 
         $result = $this->fixture( $this->users( $this->alice( [ User::ACTIVATED => false ] ) ) , $zitadel , $this->mailer() )->apply( self::KEY , self::NEW_EMAIL ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
         $this->assertSame( self::NEW_EMAIL , $this->written[ 0 ][ Schema::EMAIL ] ?? null ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_CODE_HASH ] ) ;
         $this->assertSame( [] , $this->sent ) ;
@@ -566,7 +568,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->alice( [ User::ACTIVATED => false ] ) ) , $zitadel ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ EmailChangeResult::OK ] ) ;
         $this->assertStringStartsWith( 'EmailChange/direct: username alignment failed for user 42 (status 409' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
     }
 
@@ -580,7 +582,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->alice( [ User::ACTIVATED => false ] ) ) , $zitadel ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ EmailChangeResult::OK ] ) ;
         $this->assertSame( 'EmailChange/direct: username alignment failed for user 42: timeout' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
         $this->assertSame( self::NEW_EMAIL , $this->written[ 0 ][ Schema::EMAIL ] ?? null ) ;
     }
@@ -628,7 +630,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $users , $zitadel , invitations : $invitations ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->apply( self::KEY , self::NEW_EMAIL )[ EmailChangeResult::OK ] ) ;
         $this->assertSame
         (
             'EmailChange/direct: failed to mark the invitation status of user 42 as cancelled: write conflict' ,
@@ -666,8 +668,8 @@ final class EmailChangeTraitTest extends TestCase
         $alice  = $this->alice() ;
         $result = $this->fixture( $this->users( $alice ) , $zitadel )->cancel( self::KEY ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
-        $this->assertSame( $alice , $result[ 'user' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertSame( $alice , $result[ EmailChangeResult::USER ] ) ;
         $this->assertSame( [] , $this->written ) ;
     }
 
@@ -691,7 +693,7 @@ final class EmailChangeTraitTest extends TestCase
         $user   = $this->alice( [ Schema::EMAIL => 'Alice@Example.com' , User::PENDING_EMAIL => self::NEW_EMAIL ] ) ;
         $result = $this->fixture( $this->users( $user ) , $zitadel )->cancel( self::KEY ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
         $this->assertCount( 1 , $this->written ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL ] ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL_CODE_HASH ] ) ;
@@ -706,7 +708,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->alice( [ User::PENDING_EMAIL => self::NEW_EMAIL ] ) ) , $zitadel )->cancel( self::KEY ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_ROLLBACK_FAILED ) ;
-        $this->assertStringStartsWith( 'Identity provider refused the rollback (status 404' , $result[ 'details' ] ) ;
+        $this->assertStringStartsWith( 'Identity provider refused the rollback (status 404' , $result[ Output::DETAILS ] ) ;
         $this->assertSame( [] , $this->written ) ;
     }
 
@@ -718,7 +720,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->alice( [ User::PENDING_EMAIL => self::NEW_EMAIL ] ) ) , $zitadel )->cancel( self::KEY ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_ROLLBACK_FAILED ) ;
-        $this->assertSame( 'connection refused' , $result[ 'details' ] ) ;
+        $this->assertSame( 'connection refused' , $result[ Output::DETAILS ] ) ;
         $this->assertSame( [] , $this->written ) ;
     }
 
@@ -765,7 +767,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $fixture->confirm( 'zitadel-sub-99' , self::CODE ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE ) ;
-        $this->assertSame( 'Invalid or expired code' , $result[ 'details' ] ) ;
+        $this->assertSame( 'Invalid or expired code' , $result[ Output::DETAILS ] ) ;
         $this->assertSame( 'EmailChange/confirm rejected: no user resolved for identifier=zitadel-sub-99' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
 
@@ -823,7 +825,7 @@ final class EmailChangeTraitTest extends TestCase
         $result = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel )->confirm( self::IDENTIFIER , self::CODE ) ;
 
         $this->assertRefused( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_VERIFY_FAILED ) ;
-        $this->assertStringStartsWith( 'Identity provider could not verify the email (status 503' , $result[ 'details' ] ) ;
+        $this->assertStringStartsWith( 'Identity provider could not verify the email (status 503' , $result[ Output::DETAILS ] ) ;
     }
 
     /**
@@ -839,8 +841,8 @@ final class EmailChangeTraitTest extends TestCase
         $refetched = $this->alice( [ Schema::EMAIL => self::NEW_EMAIL ] ) ;
         $result    = $this->fixture( $this->users( $this->pendingAlice() , [] , $refetched ) , $zitadel , $this->mailer() )->confirm( self::IDENTIFIER , self::CODE ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ) ;
-        $this->assertSame( $refetched , $result[ 'user' ] ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertSame( $refetched , $result[ EmailChangeResult::USER ] ) ;
 
         $this->assertSame( self::NEW_EMAIL , $this->written[ 0 ][ Schema::EMAIL ] ?? null ) ;
         $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL ] ) ;
@@ -864,7 +866,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ EmailChangeResult::OK ] ) ;
         $this->assertStringStartsWith( 'Username alignment failed after email confirm for user 42 (status 409' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
     }
 
@@ -878,7 +880,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->pendingAlice() ) , $zitadel ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ EmailChangeResult::OK ] ) ;
         $this->assertSame( 'Username alignment failed after email confirm for user 42: timeout' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
 
@@ -895,7 +897,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->pendingAlice() ) , $this->zitadelVerifying() , $this->mailer( new TransportException( 'smtp down' ) ) ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ EmailChangeResult::OK ] ) ;
         $this->assertSame( 'Email-change confirmed mail dispatch failed: smtp down' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
 
@@ -905,7 +907,7 @@ final class EmailChangeTraitTest extends TestCase
         $fixture = $this->fixture( $this->users( $this->pendingAlice() ) , $this->zitadelVerifying() , $this->mailer( new RuntimeException( 'template missing' ) ) ) ;
         $fixture->logger = $logger ;
 
-        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ 'ok' ] ) ;
+        $this->assertTrue( $fixture->confirm( self::IDENTIFIER , self::CODE )[ EmailChangeResult::OK ] ) ;
         $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
         $this->assertSame( 'Email-change confirmed mail unexpected failure: template missing' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
     }
@@ -917,12 +919,12 @@ final class EmailChangeTraitTest extends TestCase
     public function testAnErrorShapeIsForwardedToFailWithItsReason() :void
     {
         $fixture  = $this->fixture() ;
-        $response = $fixture->failWith( [ 'status' => HttpStatusCode::CONFLICT , 'reason' => ApiReason::EMAIL_ALREADY_USED , 'details' => 'Taken.' ] ) ;
+        $response = $fixture->failWith( [ Output::STATUS => HttpStatusCode::CONFLICT , Output::REASON => ApiReason::EMAIL_ALREADY_USED , Output::DETAILS => 'Taken.' ] ) ;
 
         $this->assertSame( HttpStatusCode::CONFLICT , $response?->getStatusCode() ) ;
         $this->assertSame
         (
-            [ [ 'code' => HttpStatusCode::CONFLICT , 'details' => 'Taken.' , 'options' => [ 'reason' => ApiReason::EMAIL_ALREADY_USED ] ] ] ,
+            [ [ 'code' => HttpStatusCode::CONFLICT , 'details' => 'Taken.' , 'options' => [ Output::REASON => ApiReason::EMAIL_ALREADY_USED ] ] ] ,
             $fixture->failures
         ) ;
     }
@@ -1051,9 +1053,9 @@ final class EmailChangeTraitTest extends TestCase
      */
     private function assertRefused( array $result , int $status , ?string $reason ) :void
     {
-        $this->assertFalse( $result[ 'ok' ] ?? null ) ;
-        $this->assertSame( $status , $result[ 'status' ] ?? null ) ;
-        $this->assertSame( $reason , $result[ 'reason' ] ?? null ) ;
+        $this->assertFalse( $result[ EmailChangeResult::OK ] ?? null ) ;
+        $this->assertSame( $status , $result[ Output::STATUS ] ?? null ) ;
+        $this->assertSame( $reason , $result[ Output::REASON ] ?? null ) ;
     }
 
     /**

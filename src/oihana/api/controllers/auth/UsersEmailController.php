@@ -11,6 +11,7 @@ use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\EmailChangeTrait;
+use oihana\api\enums\EmailChangeResult;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -116,12 +117,12 @@ class UsersEmailController extends Controller
 
             $result = $this->cancelEmailChange( $userKey ) ;
 
-            if( !( $result[ 'ok' ] ?? false ) )
+            if( !( $result[ EmailChangeResult::OK ] ?? false ) )
             {
                 return $this->emailChangeFail( $request , $response , $result ) ;
             }
 
-            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ 'user' ] ?? null ) ) ;
+            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ EmailChangeResult::USER ] ?? null ) ) ;
         }
         catch( Throwable $e )
         {
@@ -181,12 +182,12 @@ class UsersEmailController extends Controller
 
             $result = $this->applyEmailChange( $userKey , $email ) ;
 
-            if( !( $result[ 'ok' ] ?? false ) )
+            if( !( $result[ EmailChangeResult::OK ] ?? false ) )
             {
                 return $this->emailChangeFail( $request , $response , $result ) ;
             }
 
-            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ 'user' ] ?? null ) ) ;
+            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ EmailChangeResult::USER ] ?? null ) ) ;
         }
         catch( Throwable $e )
         {

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The change of e-mail names its keys by constants. A new class `oihana\api\enums\EmailChangeResult` holds the
+  two keys of a step's result (`OK`, `USER`), read by `MeEmailController` and `UsersEmailController` ; the three keys
+  of a refusal are those of `Output` (`STATUS`, `REASON`, `DETAILS`). `EmailChangeTrait` reads its configuration
+  through `Config::VERIFY_URL` and `Config::EXPIRATION`, and the fields of a user through `Schema` and `User`. Its
+  calls to `update()` name the document `Arango::DOC`, as every other parameter of a model — `AQL::DOC` stays for the
+  variable of an AQL query. No behaviour changes.
 - The users, the invitations and the change of e-mail are covered : `UsersController`, `UserStatusController`,
   `UsersInviteController`, the `Invitation*` controllers, `MeEmailController`, `UsersEmailController`, and the traits
   `EmailChangeTrait`, `UsersProfileCreationTrait`, `LevelHierarchyGuardTrait`, `UsersZitadelSyncTrait`,

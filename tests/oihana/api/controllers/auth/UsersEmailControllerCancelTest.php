@@ -4,8 +4,10 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\UsersEmailController;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\EmailChangeResult;
 use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -37,9 +39,9 @@ final class UsersEmailControllerCancelTest extends TestCase
 
         $result = $this->cancel( $users ) ;
 
-        $this->assertFalse( $result[ 'ok' ] ?? null ) ;
-        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $result[ 'status' ] ?? null ) ;
-        $this->assertSame( ApiReason::ZITADEL_NOT_CONFIGURED , $result[ 'reason' ] ?? null ) ;
+        $this->assertFalse( $result[ EmailChangeResult::OK ] ?? null ) ;
+        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $result[ Output::STATUS ] ?? null ) ;
+        $this->assertSame( ApiReason::ZITADEL_NOT_CONFIGURED , $result[ Output::REASON ] ?? null ) ;
     }
 
     public function testCancellingForAnUnlinkedUserClearsArangoAlone() :void
@@ -49,7 +51,7 @@ final class UsersEmailControllerCancelTest extends TestCase
 
         $result = $this->cancel( $users ) ;
 
-        $this->assertTrue( $result[ 'ok' ] ?? null ) ;
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ?? null ) ;
     }
 
     /**

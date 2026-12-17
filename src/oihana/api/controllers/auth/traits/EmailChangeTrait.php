@@ -5,8 +5,6 @@ namespace oihana\api\controllers\auth\traits;
 use DateInvalidTimeZoneException;
 use DateMalformedStringException;
 use IntlDateFormatter;
-use oihana\arango\db\enums\AQL;
-use oihana\exceptions\ValidationException;
 use ReflectionException;
 use Throwable;
 
@@ -16,8 +14,10 @@ use DI\NotFoundException;
 
 use oihana\api\enums\Config;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\EmailChangeResult;
 use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use oihana\api\mail\traits\MailerTrait;
 
@@ -30,6 +30,7 @@ use oihana\controllers\enums\Skin;
 use oihana\exceptions\BindException;
 use oihana\exceptions\http\Error409;
 use oihana\exceptions\UnsupportedOperationException;
+use oihana\exceptions\ValidationException;
 
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\schema\constants\Zitadel;
@@ -81,9 +82,9 @@ use xyz\oihana\schema\constants\InvitationStatus;
  * calling controller converts into an HTTP response via the two
  * helpers exposed by this trait:
  *
- * - `[ 'ok' => true , 'user' => $hydratedUser ]` on success
+ * - `[ EmailChangeResult::OK => true , EmailChangeResult::USER => $hydratedUser ]` on success
  *   → controller calls {@see success()} with {@see summariseUserForResponse()}.
- * - `[ 'ok' => false , 'status' => int , 'reason' => ?string , 'details' => string ]`
+ * - `[ EmailChangeResult::OK => false , Output::STATUS => int , Output::REASON => ?string , Output::DETAILS => string ]`
  *   on failure → controller calls {@see emailChangeFail()} which
  *   forwards to {@see Controller::fail()}.
  *
@@ -157,10 +158,10 @@ trait EmailChangeTrait
      * Phase 1 — request a change of email for the resolved user.
      *
      * Returns a uniform result shape:
-     * - `[ 'ok' => true , 'user' => object ]` on success — the user
+     * - `[ EmailChangeResult::OK => true , EmailChangeResult::USER => object ]` on success — the user
      *    document has been re-fetched and is ready to be serialised
      *    to the response body (carries the new pending* columns).
-     * - `[ 'ok' => false , 'status' => int , 'reason' => ?string , 'details' => string ]`
+     * - `[ EmailChangeResult::OK => false , Output::STATUS => int , Output::REASON => ?string , Output::DETAILS => string ]`
      *    on failure (validation, conflict, Zitadel error). The
      *    controller forwards these directly to {@see fail()}.
      *
@@ -208,22 +209,22 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
         }
 
-        if( strtolower( (string) ( $user->email ?? '' ) ) === $newEmail )
+        if( strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) === $newEmail )
         {
             return empty( $user->{ User::PENDING_EMAIL } ?? null )
-                 ? [ 'ok' => true , 'user' => $user ]
+                 ? [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ]
                  : $this->cancelEmailChange( $userKey ) ;
         }
 
         // Uniqueness check across the whole user collection (active or
         // pending). Reuses the same constraint enforced at creation by
         // the unique sparse index on users.email.
-        if( $this->isEmailAlreadyUsed( $newEmail , (string) ( $user->_key ?? '' ) ) )
+        if( $this->isEmailAlreadyUsed( $newEmail , (string) ( $user->{ Schema::_KEY } ?? '' ) ) )
         {
             return $this->emailChangeError( HttpStatusCode::CONFLICT , ApiReason::EMAIL_ALREADY_USED , 'This email address is already used by another account.' ) ;
         }
 
-        $identifier = (string) ( $user->identifier ?? '' ) ;
+        $identifier = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
 
         if( $identifier === '' )
         {
@@ -240,7 +241,7 @@ trait EmailChangeTrait
         // potentially a typo in the first place. Admins go through a
         // direct change instead, with the new address marked verified
         // immediately on Zitadel.
-        if( ( $user->activated ?? false ) !== true )
+        if( ( $user->{ User::ACTIVATED } ?? false ) !== true )
         {
             return $this->applyDirectEmailChange( $user , $userKey , $identifier , $newEmail ) ;
         }
@@ -271,7 +272,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            AQL::DOC   =>
+            Arango::DOC   =>
             [
                 User::PENDING_EMAIL                 => $newEmail ,
                 User::PENDING_EMAIL_SINCE           => $now ,
@@ -293,7 +294,7 @@ trait EmailChangeTrait
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 
-        return [ 'ok' => true , 'user' => $refetched ] ;
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
     }
 
     /**
@@ -333,14 +334,14 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
         }
 
-        if( empty( $user->pendingEmail ?? null ) )
+        if( empty( $user->{ User::PENDING_EMAIL } ?? null ) )
         {
             // Nothing to cancel — return success with the current state.
-            return [ 'ok' => true , 'user' => $user ] ;
+            return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ] ;
         }
 
-        $identifier  = (string) ( $user->identifier ?? '' ) ;
-        $currentEmail = strtolower( (string) ( $user->email ?? '' ) ) ;
+        $identifier  = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
+        $currentEmail = strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) ;
 
         if( $identifier !== '' && $currentEmail !== '' && $this->zitadelClient === null )
         {
@@ -385,7 +386,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            AQL::DOC      =>
+            Arango::DOC   =>
             [
                 User::PENDING_EMAIL                 => null ,
                 User::PENDING_EMAIL_SINCE           => null ,
@@ -397,7 +398,7 @@ trait EmailChangeTrait
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 
-        return [ 'ok' => true , 'user' => $refetched ] ;
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
     }
 
     /**
@@ -446,11 +447,11 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
         }
 
-        $storedHash = (string) ( $user->pendingEmailCodeHash       ?? '' ) ;
-        $expiresAt  = (string) ( $user->pendingEmailCodeExpiresAt  ?? '' ) ;
-        $newEmail   = (string) ( $user->pendingEmail               ?? '' ) ;
-        $oldEmail   = (string) ( $user->email                      ?? '' ) ;
-        $userKey    = (string) ( $user->_key                       ?? '' ) ;
+        $storedHash = (string) ( $user->{ User::PENDING_EMAIL_CODE_HASH       } ?? '' ) ;
+        $expiresAt  = (string) ( $user->{ User::PENDING_EMAIL_CODE_EXPIRES_AT } ?? '' ) ;
+        $newEmail   = (string) ( $user->{ User::PENDING_EMAIL                 } ?? '' ) ;
+        $oldEmail   = (string) ( $user->{ Schema::EMAIL                       } ?? '' ) ;
+        $userKey    = (string) ( $user->{ Schema::_KEY                        } ?? '' ) ;
 
         if( $storedHash === '' || $expiresAt === '' || $newEmail === '' || $userKey === '' )
         {
@@ -526,7 +527,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            AQL::DOC      =>
+            Arango::DOC   =>
             [
                 Schema::EMAIL                         => $newEmail ,
                 User::PENDING_EMAIL                 => null ,
@@ -541,7 +542,7 @@ trait EmailChangeTrait
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 
-        return [ 'ok' => true , 'user' => $refetched ] ;
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
     }
 
     /**
@@ -564,19 +565,19 @@ trait EmailChangeTrait
     protected function emailChangeFail( ?Request $request , ?Response $response , array $error ) :?Response
     {
         $options = [] ;
-        $reason  = $error[ 'reason' ] ?? null ;
+        $reason  = $error[ Output::REASON ] ?? null ;
 
         if( $reason !== null )
         {
-            $options[ 'reason' ] = $reason ;
+            $options[ Output::REASON ] = $reason ;
         }
 
         return $this->fail
         (
             $request ,
             $response ,
-            (int) ( $error[ 'status' ] ?? HttpStatusCode::INTERNAL_SERVER_ERROR ) ,
-            (string) ( $error[ 'details' ] ?? 'Email flow failed' ) ,
+            (int) ( $error[ Output::STATUS ] ?? HttpStatusCode::INTERNAL_SERVER_ERROR ) ,
+            (string) ( $error[ Output::DETAILS ] ?? 'Email flow failed' ) ,
             $options
         ) ;
     }
@@ -609,8 +610,8 @@ trait EmailChangeTrait
 
         $changeConfig = $init[ self::EMAIL_CHANGE_CONFIG ] ?? [] ;
 
-        $this->changeEmailVerifyUrl       = (string) ( $changeConfig[ 'verifyUrl' ] ?? '' ) ;
-        $this->changeEmailExpirationHours = (int)    ( $changeConfig[ 'expiration' ] ?? self::DEFAULT_EXPIRATION_HOURS ) ;
+        $this->changeEmailVerifyUrl       = (string) ( $changeConfig[ Config::VERIFY_URL ] ?? '' ) ;
+        $this->changeEmailExpirationHours = (int)    ( $changeConfig[ Config::EXPIRATION ] ?? self::DEFAULT_EXPIRATION_HOURS ) ;
 
         if( $this->changeEmailExpirationHours < 1 )
         {
@@ -643,10 +644,10 @@ trait EmailChangeTrait
 
         return
         [
-            Schema::EMAIL                       => $user->email                     ?? null ,
-            User::PENDING_EMAIL                 => $user->pendingEmail              ?? null ,
-            User::PENDING_EMAIL_SINCE           => $user->pendingEmailSince         ?? null ,
-            User::PENDING_EMAIL_CODE_EXPIRES_AT => $user->pendingEmailCodeExpiresAt ?? null ,
+            Schema::EMAIL                       => $user->{ Schema::EMAIL                       } ?? null ,
+            User::PENDING_EMAIL                 => $user->{ User::PENDING_EMAIL                 } ?? null ,
+            User::PENDING_EMAIL_SINCE           => $user->{ User::PENDING_EMAIL_SINCE           } ?? null ,
+            User::PENDING_EMAIL_CODE_EXPIRES_AT => $user->{ User::PENDING_EMAIL_CODE_EXPIRES_AT } ?? null ,
         ] ;
     }
 
@@ -761,7 +762,7 @@ trait EmailChangeTrait
         ([
             Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $userKey ,
-            AQL::DOC      =>
+            Arango::DOC   =>
             [
                 Schema::EMAIL                       => $newEmail ,
                 User::PENDING_EMAIL                 => null ,
@@ -774,7 +775,7 @@ trait EmailChangeTrait
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 
-        return [ 'ok' => true , 'user' => $refetched ] ;
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
     }
 
     /**
@@ -839,7 +840,7 @@ trait EmailChangeTrait
             ([
                 Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $userKey ,
-                AQL::DOC      =>
+                Arango::DOC   =>
                 [
                     User::INVITATION_STATUS => InvitationStatus::CANCELLED ,
                     Schema::MODIFIED        => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
@@ -865,10 +866,10 @@ trait EmailChangeTrait
     {
         return
         [
-            'ok'      => false ,
-            'status'  => $status ,
-            'reason'  => $reason ,
-            'details' => $details ,
+            EmailChangeResult::OK => false ,
+            Output::STATUS        => $status ,
+            Output::REASON        => $reason ,
+            Output::DETAILS       => $details ,
         ] ;
     }
 
@@ -997,7 +998,7 @@ trait EmailChangeTrait
                 Arango::VALUE => $email ,
             ]) ;
 
-            if( $byActive && (string) ( $byActive->_key ?? '' ) !== $exceptUserKey )
+            if( $byActive && (string) ( $byActive->{ Schema::_KEY } ?? '' ) !== $exceptUserKey )
             {
                 return true ;
             }
@@ -1008,7 +1009,7 @@ trait EmailChangeTrait
                 Arango::VALUE => $email ,
             ]) ;
 
-            if( $byPending && (string) ( $byPending->_key ?? '' ) !== $exceptUserKey )
+            if( $byPending && (string) ( $byPending->{ Schema::_KEY } ?? '' ) !== $exceptUserKey )
             {
                 return true ;
             }
@@ -1102,7 +1103,7 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_CONFIRMED_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->givenName ?? '' ) ) ,
+                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
                     'oldEmail'     => $oldEmail ,
                     'newEmail'     => $newEmail ,
                     'changedAt'    => $this->formatDateForMail( gmdate( Iso8601Format::DATE_TIME_ZULU ) ) ,
@@ -1110,7 +1111,7 @@ trait EmailChangeTrait
                     'logoUrl'      => $this->changeEmailLogoUrl ,
                     'supportEmail' => $this->changeEmailSupportEmail ,
                 ] ,
-                toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
+                toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;
 
             return true ;
@@ -1141,7 +1142,7 @@ trait EmailChangeTrait
             return false ;
         }
 
-        $userId = (string) ( $user->identifier ?? '' ) ;
+        $userId = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
         $link   = $this->buildVerifyLink( $userId , $code , $newEmail ) ;
 
         try
@@ -1153,7 +1154,7 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_REQUEST_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->givenName ?? '' ) ) ,
+                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
                     'newEmail'     => $newEmail ,
                     'verifyLink'   => $link ,
                     'expiresAt'    => $this->formatDateForMail( $expiresAt ) ,
@@ -1161,7 +1162,7 @@ trait EmailChangeTrait
                     'logoUrl'      => $this->changeEmailLogoUrl ,
                     'supportEmail' => $this->changeEmailSupportEmail ,
                 ] ,
-                toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
+                toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;
 
             return true ;
@@ -1204,7 +1205,7 @@ trait EmailChangeTrait
             return false ;
         }
 
-        $oldEmail = (string) ( $user->email ?? '' ) ;
+        $oldEmail = (string) ( $user->{ Schema::EMAIL } ?? '' ) ;
 
         if( $oldEmail === '' )
         {
@@ -1223,7 +1224,7 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_REQUESTED_NOTICE_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->givenName ?? '' ) ) ,
+                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
                     'oldEmail'     => $oldEmail ,
                     'newEmail'     => $newEmail ,
                     'requestedAt'  => $this->formatDateForMail( $requestedAt ) ,
@@ -1232,7 +1233,7 @@ trait EmailChangeTrait
                     'logoUrl'      => $this->changeEmailLogoUrl ,
                     'supportEmail' => $this->changeEmailSupportEmail ,
                 ] ,
-                toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
+                toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;
 
             return true ;

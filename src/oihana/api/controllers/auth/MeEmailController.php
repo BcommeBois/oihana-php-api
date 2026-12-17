@@ -11,6 +11,7 @@ use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\EmailChangeTrait;
+use oihana\api\enums\EmailChangeResult;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
 
@@ -102,12 +103,12 @@ class MeEmailController extends Controller
 
             $result = $this->cancelEmailChange( $userKey ) ;
 
-            if( !( $result[ 'ok' ] ?? false ) )
+            if( !( $result[ EmailChangeResult::OK ] ?? false ) )
             {
                 return $this->emailChangeFail( $request , $response , $result ) ;
             }
 
-            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ 'user' ] ?? null ) ) ;
+            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ EmailChangeResult::USER ] ?? null ) ) ;
         }
         catch( Throwable $e )
         {
@@ -154,12 +155,12 @@ class MeEmailController extends Controller
 
             $result = $this->applyEmailChange( $userKey , $email ) ;
 
-            if( !( $result[ 'ok' ] ?? false ) )
+            if( !( $result[ EmailChangeResult::OK ] ?? false ) )
             {
                 return $this->emailChangeFail( $request , $response , $result ) ;
             }
 
-            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ 'user' ] ?? null ) ) ;
+            return $this->success( $request , $response , $this->summariseUserForResponse( $result[ EmailChangeResult::USER ] ?? null ) ) ;
         }
         catch( Throwable $e )
         {
@@ -181,12 +182,12 @@ class MeEmailController extends Controller
 
             $result = $this->confirmEmailChange( $userId , $code ) ;
 
-            if( !( $result[ 'ok' ] ?? false ) )
+            if( !( $result[ EmailChangeResult::OK ] ?? false ) )
             {
                 return $this->emailChangeFail( $request , $response , $result ) ;
             }
 
-            $user = $result[ 'user' ] ?? null ;
+            $user = $result[ EmailChangeResult::USER ] ?? null ;
 
             // Minimal body — the route is public, do not leak profile.
             return $this->success
