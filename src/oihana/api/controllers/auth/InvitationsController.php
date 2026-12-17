@@ -6,12 +6,14 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use xyz\oihana\schema\auth\Invitation;
 use xyz\oihana\schema\constants\InvitationStatus;
@@ -131,7 +133,7 @@ class InvitationsController extends DocumentsController
                 $this->setUserInvitationStatus( $userKey , InvitationStatus::CANCELLED ) ;
             }
 
-            return $this->success( $request , $response , [ 'cancelled' => $invitation->_key ] ) ;
+            return $this->success( $request , $response , [ AuthResponse::CANCELLED => $invitation->_key ] ) ;
         }
         catch( Throwable $e )
         {
@@ -194,7 +196,7 @@ class InvitationsController extends DocumentsController
             (
                 $request ,
                 $response ,
-                [ 'message' => 'All pending invitations cancelled' , 'cancelled' => $cancelled ]
+                [ Output::MESSAGE => 'All pending invitations cancelled' , AuthResponse::CANCELLED => $cancelled ]
             ) ;
         }
         catch( Throwable $e )
@@ -221,7 +223,7 @@ class InvitationsController extends DocumentsController
 
         $this->model?->update
         ([
-            Arango::KEY   => '_key' ,
+            Arango::KEY   => Schema::_KEY ,
             Arango::VALUE => $key ,
             Arango::DOC   =>
             [

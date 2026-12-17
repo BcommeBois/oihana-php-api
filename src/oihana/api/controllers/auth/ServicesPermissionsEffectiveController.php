@@ -10,6 +10,7 @@ use DI\NotFoundException;
 
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\auth\casbin\traits\EnforcerTrait;
+use oihana\auth\enums\PermissionEffect;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -26,6 +27,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\auth\helpers\casbinSafeSubject;
 
@@ -148,11 +150,11 @@ class ServicesPermissionsEffectiveController extends Controller
         // Format matches /me/permissions : array of [sub, dom, obj, act, eft]
         $result = array_map( fn( array $p ) =>
         [
-            'subject' => $p[0] ?? '' ,
-            'domain'  => $p[1] ?? '' ,
-            'object'  => $p[2] ?? '' ,
-            'action'  => $p[3] ?? '' ,
-            'effect'  => $p[4] ?? 'allow' ,
+            Oihana::SUBJECT => $p[0] ?? '' ,
+            Oihana::DOMAIN  => $p[1] ?? '' ,
+            Oihana::OBJECT  => $p[2] ?? '' ,
+            Oihana::ACTION  => $p[3] ?? '' ,
+            Oihana::EFFECT  => $p[4] ?? PermissionEffect::ALLOW ,
         ]
         , $permissions ) ;
 

@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\InvitationAcceptPasswordOutcome;
+use oihana\api\controllers\auth\enums\ZitadelPasswordBranch;
 use oihana\api\controllers\auth\traits\FailWithReasonTrait;
 use oihana\api\controllers\auth\traits\PasswordOutcomeAuditTrait;
 use oihana\api\controllers\traits\BodyExtractorTrait;
@@ -217,12 +218,12 @@ class InvitationAcceptPasswordController extends Controller
     {
         return
         [
-            'success'         => InvitationAcceptPasswordOutcome::SUCCESS ,
-            'unreachable'     => InvitationAcceptPasswordOutcome::ZITADEL_UNREACHABLE ,
-            'serverError'     => InvitationAcceptPasswordOutcome::ZITADEL_5XX ,
-            'unauthenticated' => InvitationAcceptPasswordOutcome::ZITADEL_UNAUTHENTICATED ,
-            'passwordPolicy'  => InvitationAcceptPasswordOutcome::PASSWORD_POLICY ,
-            'other'           => InvitationAcceptPasswordOutcome::ZITADEL_OTHER ,
+            ZitadelPasswordBranch::SUCCESS         => InvitationAcceptPasswordOutcome::SUCCESS ,
+            ZitadelPasswordBranch::UNREACHABLE     => InvitationAcceptPasswordOutcome::ZITADEL_UNREACHABLE ,
+            ZitadelPasswordBranch::SERVER_ERROR    => InvitationAcceptPasswordOutcome::ZITADEL_5XX ,
+            ZitadelPasswordBranch::UNAUTHENTICATED => InvitationAcceptPasswordOutcome::ZITADEL_UNAUTHENTICATED ,
+            ZitadelPasswordBranch::PASSWORD_POLICY => InvitationAcceptPasswordOutcome::PASSWORD_POLICY ,
+            ZitadelPasswordBranch::OTHER           => InvitationAcceptPasswordOutcome::ZITADEL_OTHER ,
         ] ;
     }
 

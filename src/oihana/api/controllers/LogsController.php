@@ -136,6 +136,16 @@ class LogsController extends Controller
     public const string ID = 'id' ;
 
     /**
+     * The variables the views of the logs read (`logs/get.twig`, `logs/list.twig`) — the
+     * application provides the views, so these names are the contract with them.
+     */
+    public const string VIEW_BASE_PATH    = 'basePath'    ;
+    public const string VIEW_COUNT        = 'count'       ;
+    public const string VIEW_CURRENT_PATH = 'currentPath' ;
+    public const string VIEW_FILES        = 'files'       ;
+    public const string VIEW_LINES        = 'lines'       ;
+
+    /**
      * The list of the templates.
      * @var array|string[]
      */
@@ -208,10 +218,10 @@ class LogsController extends Controller
                 $this->denyCache( $response ) ,
                 $this->templates[ HttpMethod::get ] ,
                 [
-                    'basePath'    => $logPath ,
-                    'count'       => count( $lines ) ,
-                    'currentPath' => $currentPath ,
-                    'lines'       => $lines ,
+                    self::VIEW_BASE_PATH    => $logPath ,
+                    self::VIEW_COUNT        => count( $lines ) ,
+                    self::VIEW_CURRENT_PATH => $currentPath ,
+                    self::VIEW_LINES        => $lines ,
                 ]
             );
         }
@@ -264,9 +274,9 @@ class LogsController extends Controller
             $this->denyCache( $response ) ,
             $this->templates[ HttpMethod::list ] ,
             [
-                'count'       => count( $files ) ,
-                'files'       => $files ,
-                'currentPath' => $this->getCurrentPath( $request )
+                self::VIEW_COUNT        => count( $files ) ,
+                self::VIEW_FILES        => $files ,
+                self::VIEW_CURRENT_PATH => $this->getCurrentPath( $request )
             ]
         ) ;
     }

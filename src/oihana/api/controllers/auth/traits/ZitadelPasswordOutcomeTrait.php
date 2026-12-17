@@ -2,6 +2,7 @@
 
 namespace oihana\api\controllers\auth\traits;
 
+use oihana\api\controllers\auth\enums\ZitadelPasswordBranch;
 use oihana\enums\http\HttpStatusCode;
 
 use Psr\Http\Message\ResponseInterface as Response;
@@ -64,6 +65,12 @@ trait ZitadelPasswordOutcomeTrait
      * The details of a refusal when Zitadel sends no message of its own.
      */
     public const string PASSWORD_REJECTED = 'Password rejected by identity provider.' ;
+
+    /**
+     * The part of a refusal of Zitadel that says the service account of the API is no longer
+     * accepted (gRPC code 16, `Unauthenticated`), read in lower case.
+     */
+    private const string UNAUTHENTICATED_MARK = 'unauthenticat' ;
 
     /**
      * The outcome codes this surface answers with, for the six branches it shares.
@@ -179,7 +186,7 @@ trait ZitadelPasswordOutcomeTrait
             return ZitadelOutcome::create
             (
                 HttpStatusCode::NO_CONTENT ,
-                $outcomes[ 'success' ] ,
+                $outcomes[ ZitadelPasswordBranch::SUCCESS ] ,
             ) ;
         }
 
@@ -195,7 +202,7 @@ trait ZitadelPasswordOutcomeTrait
             return ZitadelOutcome::create
             (
                 HttpStatusCode::BAD_GATEWAY ,
-                $outcomes[ 'unreachable' ] ,
+                $outcomes[ ZitadelPasswordBranch::UNREACHABLE ] ,
                 'Identity provider unreachable.' ,
             ) ;
         }
@@ -206,7 +213,7 @@ trait ZitadelPasswordOutcomeTrait
             return ZitadelOutcome::create
             (
                 HttpStatusCode::BAD_GATEWAY ,
-                $outcomes[ 'serverError' ] ,
+                $outcomes[ ZitadelPasswordBranch::SERVER_ERROR ] ,
                 'Identity provider error.' ,
             ) ;
         }
@@ -217,7 +224,7 @@ trait ZitadelPasswordOutcomeTrait
         {
             // gRPC code 16 — the API's service account is no longer accepted. Surface as
             // 502 so it is not confused with a user-correctable problem.
-            if( !str_contains( $bodyText , 'unauthenticat' ) )
+            if( !str_contains( $bodyText , self::UNAUTHENTICATED_MARK ) )
             {
                 $own = $this->zitadelRefusalOutcome( $rawBody , $bodyText ) ;
 
@@ -230,7 +237,7 @@ trait ZitadelPasswordOutcomeTrait
             return ZitadelOutcome::create
             (
                 HttpStatusCode::BAD_GATEWAY ,
-                $outcomes[ 'unauthenticated' ] ,
+                $outcomes[ ZitadelPasswordBranch::UNAUTHENTICATED ] ,
                 'Identity provider authentication failed.' ,
             ) ;
         }
@@ -249,7 +256,7 @@ trait ZitadelPasswordOutcomeTrait
             return ZitadelOutcome::create
             (
                 HttpStatusCode::BAD_REQUEST ,
-                $outcomes[ 'passwordPolicy' ] ,
+                $outcomes[ ZitadelPasswordBranch::PASSWORD_POLICY ] ,
                 $this->extractZitadelMessage( $result ) ?? self::PASSWORD_REJECTED ,
             ) ;
         }
@@ -259,7 +266,7 @@ trait ZitadelPasswordOutcomeTrait
         return ZitadelOutcome::create
         (
             HttpStatusCode::BAD_GATEWAY ,
-            $outcomes[ 'other' ] ,
+            $outcomes[ ZitadelPasswordBranch::OTHER ] ,
             'Unexpected identity provider response.' ,
         ) ;
     }

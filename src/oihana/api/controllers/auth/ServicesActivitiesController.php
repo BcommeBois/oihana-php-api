@@ -2,6 +2,8 @@
 
 namespace oihana\api\controllers\auth;
 
+use oihana\api\enums\AuditResource;
+use oihana\api\enums\RouteArgument;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\enums\Arango;
@@ -12,6 +14,7 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Displays audit activities for any Service Account (admin-only).
@@ -66,7 +69,7 @@ class ServicesActivitiesController extends DocumentsController
     public function get( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $serviceKey = $args[ Param::ID    ] ?? null ;
-        $activityId = $args[ 'activityId' ] ?? null ;
+        $activityId = $args[ RouteArgument::ACTIVITY_ID ] ?? null ;
 
         if( !$serviceKey )
         {
@@ -111,8 +114,8 @@ class ServicesActivitiesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'Missing service ID' ) ;
         }
 
-        $this->injectFilter( $init , 'resource'   , 'services'  ) ;
-        $this->injectFilter( $init , 'resourceId' , $serviceKey ) ;
+        $this->injectFilter( $init , Oihana::RESOURCE    , AuditResource::SERVICES ) ;
+        $this->injectFilter( $init , Oihana::RESOURCE_ID , $serviceKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }
@@ -123,7 +126,7 @@ class ServicesActivitiesController extends DocumentsController
      */
     private function matchesService( object $activity , string $serviceKey ) :bool
     {
-        return ( $activity->resource ?? null ) === 'services'
+        return ( $activity->resource ?? null ) === AuditResource::SERVICES
             && ( $activity->resourceId ?? null ) === $serviceKey ;
     }
 }

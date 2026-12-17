@@ -16,6 +16,7 @@ use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -164,7 +165,7 @@ class UsersEmailController extends Controller
                     $response ,
                     HttpStatusCode::UNPROCESSABLE_ENTITY ,
                     'The email field is required.' ,
-                    [ 'errors' => [ Schema::EMAIL => [ 'The email field is required.' ] ] ]
+                    [ Output::ERRORS => [ Schema::EMAIL => [ 'The email field is required.' ] ] ]
                 ) ;
             }
 

@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\PasswordResetSummary;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\PasswordResetTrait;
 use oihana\arango\enums\Arango;
@@ -111,7 +112,7 @@ class UsersPasswordResetController extends Controller
 
             $summary = $this->performPasswordReset( $user , revokeSessions: false ) ;
 
-            if( !$summary[ 'zitadel' ] )
+            if( !$summary[ PasswordResetSummary::ZITADEL ] )
             {
                 return $this->fail
                 (

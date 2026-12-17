@@ -15,6 +15,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use org\schema\constants\Schema;
 
 /**
  * Read-only admin view of the M2M Service Accounts owned by a given user.
@@ -92,7 +93,7 @@ class UserServicesController extends DocumentsController
             ) ;
         }
 
-        $this->injectFilter( $init , 'owner' , $userKey ) ;
+        $this->injectFilter( $init , Schema::OWNER , $userKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }

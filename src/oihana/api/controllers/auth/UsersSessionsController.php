@@ -6,12 +6,15 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\controllers\auth\traits\UserTokensRevokerTrait;
+use oihana\api\enums\RouteArgument;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\enums\Param;
 use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\SessionRevocationReason;
@@ -81,7 +84,7 @@ class UsersSessionsController extends DocumentsController
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $userKey   = $args[ Param::ID   ] ?? null ;
-        $sessionId = $args[ 'sessionId' ] ?? null ;
+        $sessionId = $args[ RouteArgument::SESSION_ID ] ?? null ;
 
         if( !is_string( $userKey ) || $userKey === '' )
         {
@@ -116,7 +119,7 @@ class UsersSessionsController extends DocumentsController
                 zitadelSessionId : $zitadelSessionId ,
             ) ;
 
-            return $this->success( $request , $response , [ 'revoked' => $sessionId ] ) ;
+            return $this->success( $request , $response , [ AuthResponse::REVOKED => $sessionId ] ) ;
         }
         catch( Throwable $e )
         {
@@ -170,7 +173,7 @@ class UsersSessionsController extends DocumentsController
                 ) ;
             }
 
-            return $this->success( $request , $response , [ 'message' => 'All sessions revoked' , 'revoked' => $revoked ] ) ;
+            return $this->success( $request , $response , [ Output::MESSAGE => 'All sessions revoked' , AuthResponse::REVOKED => $revoked ] ) ;
         }
         catch( Throwable $e )
         {

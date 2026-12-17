@@ -6,6 +6,7 @@ use Throwable;
 
 use DI\Container;
 
+use oihana\api\controllers\auth\enums\PasswordResetSummary;
 use oihana\api\enums\Config;
 use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
@@ -168,9 +169,9 @@ trait PasswordResetTrait
     {
         $summary =
         [
-            'zitadel'         => false ,
-            'sessionsRevoked' => 0 ,
-            'emailSent'       => false ,
+            PasswordResetSummary::ZITADEL          => false ,
+            PasswordResetSummary::SESSIONS_REVOKED => 0 ,
+            PasswordResetSummary::EMAIL_SENT       => false ,
         ] ;
 
         $identifier = $user->identifier ?? null ;
@@ -197,9 +198,9 @@ trait PasswordResetTrait
             }
         }
 
-        $summary[ 'zitadel' ] = ( $clearCode !== null && $clearCode !== '' ) ;
+        $summary[ PasswordResetSummary::ZITADEL ] = ( $clearCode !== null && $clearCode !== '' ) ;
 
-        if( !$summary[ 'zitadel' ] )
+        if( !$summary[ PasswordResetSummary::ZITADEL ] )
         {
             // Zitadel KO: bail out before persisting anything or sending mail.
             return $summary ;
@@ -214,11 +215,11 @@ trait PasswordResetTrait
         // Step 4 — Optional inline revocation (opt-in; all current callers opt out).
         if( $revokeSessions )
         {
-            $summary[ 'sessionsRevoked' ] = $this->revokeActiveSessions( (string) $userKey ) ;
+            $summary[ PasswordResetSummary::SESSIONS_REVOKED ] = $this->revokeActiveSessions( (string) $userKey ) ;
         }
 
         // Step 5 — Custom MJML email carrying the reset link.
-        $summary[ 'emailSent' ] = $this->sendPasswordResetEmail( $user , $resetUrl ) ;
+        $summary[ PasswordResetSummary::EMAIL_SENT ] = $this->sendPasswordResetEmail( $user , $resetUrl ) ;
 
         return $summary ;
     }
@@ -278,7 +279,7 @@ trait PasswordResetTrait
      */
     protected function buildResetUrl( string $clearCode ) :string
     {
-        $template = (string) ( $this->passwordResetConfig[ 'confirmUrl' ] ?? '' ) ;
+        $template = (string) ( $this->passwordResetConfig[ Config::CONFIRM_URL ] ?? '' ) ;
 
         if( $template === '' )
         {
@@ -361,7 +362,7 @@ trait PasswordResetTrait
      */
     private function resolveTtlSeconds() :int
     {
-        $ttl = $this->passwordResetConfig[ 'ttlSeconds' ] ?? null ;
+        $ttl = $this->passwordResetConfig[ Config::TTL_SECONDS ] ?? null ;
 
         if( is_int( $ttl ) && $ttl > 0 )
         {

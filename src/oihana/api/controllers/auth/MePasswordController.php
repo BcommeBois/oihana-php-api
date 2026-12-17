@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\MePasswordChangeOutcome;
+use oihana\api\controllers\auth\enums\ZitadelPasswordBranch;
 use oihana\api\controllers\auth\traits\FailWithReasonTrait;
 use oihana\api\controllers\auth\traits\PasswordOutcomeAuditTrait;
 use oihana\api\controllers\traits\BodyExtractorTrait;
@@ -361,12 +362,12 @@ class MePasswordController extends Controller
     {
         return
         [
-            'success'         => MePasswordChangeOutcome::SUCCESS ,
-            'unreachable'     => MePasswordChangeOutcome::ZITADEL_UNREACHABLE ,
-            'serverError'     => MePasswordChangeOutcome::ZITADEL_5XX ,
-            'unauthenticated' => MePasswordChangeOutcome::ZITADEL_UNAUTHENTICATED ,
-            'passwordPolicy'  => MePasswordChangeOutcome::PASSWORD_POLICY ,
-            'other'           => MePasswordChangeOutcome::ZITADEL_OTHER ,
+            ZitadelPasswordBranch::SUCCESS         => MePasswordChangeOutcome::SUCCESS ,
+            ZitadelPasswordBranch::UNREACHABLE     => MePasswordChangeOutcome::ZITADEL_UNREACHABLE ,
+            ZitadelPasswordBranch::SERVER_ERROR    => MePasswordChangeOutcome::ZITADEL_5XX ,
+            ZitadelPasswordBranch::UNAUTHENTICATED => MePasswordChangeOutcome::ZITADEL_UNAUTHENTICATED ,
+            ZitadelPasswordBranch::PASSWORD_POLICY => MePasswordChangeOutcome::PASSWORD_POLICY ,
+            ZitadelPasswordBranch::OTHER           => MePasswordChangeOutcome::ZITADEL_OTHER ,
         ] ;
     }
 

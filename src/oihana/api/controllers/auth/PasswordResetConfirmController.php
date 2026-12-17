@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\PasswordResetConfirmOutcome;
+use oihana\api\controllers\auth\enums\ZitadelPasswordBranch;
 use oihana\api\controllers\auth\traits\FailWithReasonTrait;
 use oihana\api\controllers\auth\traits\PasswordOutcomeAuditTrait;
 use oihana\arango\auth\traits\models\PasswordResetsModelTrait;
@@ -313,12 +314,12 @@ class PasswordResetConfirmController extends Controller
     {
         return
         [
-            'success'         => PasswordResetConfirmOutcome::SUCCESS ,
-            'unreachable'     => PasswordResetConfirmOutcome::ZITADEL_UNREACHABLE ,
-            'serverError'     => PasswordResetConfirmOutcome::ZITADEL_5XX ,
-            'unauthenticated' => PasswordResetConfirmOutcome::ZITADEL_UNAUTHENTICATED ,
-            'passwordPolicy'  => PasswordResetConfirmOutcome::PASSWORD_POLICY ,
-            'other'           => PasswordResetConfirmOutcome::ZITADEL_OTHER ,
+            ZitadelPasswordBranch::SUCCESS         => PasswordResetConfirmOutcome::SUCCESS ,
+            ZitadelPasswordBranch::UNREACHABLE     => PasswordResetConfirmOutcome::ZITADEL_UNREACHABLE ,
+            ZitadelPasswordBranch::SERVER_ERROR    => PasswordResetConfirmOutcome::ZITADEL_5XX ,
+            ZitadelPasswordBranch::UNAUTHENTICATED => PasswordResetConfirmOutcome::ZITADEL_UNAUTHENTICATED ,
+            ZitadelPasswordBranch::PASSWORD_POLICY => PasswordResetConfirmOutcome::PASSWORD_POLICY ,
+            ZitadelPasswordBranch::OTHER           => PasswordResetConfirmOutcome::ZITADEL_OTHER ,
         ] ;
     }
 
@@ -393,7 +394,7 @@ class PasswordResetConfirmController extends Controller
         {
             $this->passwordResetsModel?->update
             ([
-                Arango::KEY   => '_key' ,
+                Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $reset->_key ,
                 Arango::DOC   =>
                 [

@@ -6,6 +6,9 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\PasswordLogField;
+use oihana\api\controllers\auth\enums\PasswordLogOutcome;
+use oihana\api\controllers\auth\enums\PasswordResetSummary;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\PasswordResetTrait;
 use oihana\api\middlewares\ClientIp;
@@ -58,6 +61,11 @@ class PublicPasswordResetController extends Controller
 {
     use CurrentUserTrait ,
         PasswordResetTrait ;
+
+    /**
+     * The event of the line logged for each public request of a reset.
+     */
+    public const string AUDIT_EVENT = 'password_reset.public' ;
 
     /**
      * Minimum simulated delay (milliseconds) when the email is not found.
@@ -113,7 +121,7 @@ class PublicPasswordResetController extends Controller
         if( $email === '' )
         {
             // No email in body — still audit + 204 (don't leak the shape).
-            $this->auditAttempt( $request , '' , false , microtime( true ) - $start , 'missing_email' ) ;
+            $this->auditAttempt( $request , '' , false , microtime( true ) - $start , PasswordLogOutcome::MISSING_EMAIL ) ;
             return $this->noContent( $response ) ;
         }
 
@@ -128,7 +136,7 @@ class PublicPasswordResetController extends Controller
             if( !$user )
             {
                 $this->simulateDelay() ;
-                $this->auditAttempt( $request , $email , false , microtime( true ) - $start , 'not_found' ) ;
+                $this->auditAttempt( $request , $email , false , microtime( true ) - $start , PasswordLogOutcome::NOT_FOUND ) ;
                 return $this->noContent( $response ) ;
             }
 
@@ -138,7 +146,7 @@ class PublicPasswordResetController extends Controller
                 // stay silent externally, log internally so ops can detect
                 // suspicious patterns (someone probing invited accounts).
                 $this->simulateDelay() ;
-                $this->auditAttempt( $request , $email , true , microtime( true ) - $start , 'user_not_activated' ) ;
+                $this->auditAttempt( $request , $email , true , microtime( true ) - $start , PasswordLogOutcome::USER_NOT_ACTIVATED ) ;
                 return $this->noContent( $response ) ;
             }
 
@@ -152,7 +160,7 @@ class PublicPasswordResetController extends Controller
                 $email ,
                 true ,
                 microtime( true ) - $start ,
-                $summary[ 'zitadel' ] ? 'ok' : 'zitadel_refused' ,
+                $summary[ PasswordResetSummary::ZITADEL ] ? PasswordLogOutcome::OK : PasswordLogOutcome::ZITADEL_REFUSED ,
                 $summary
             ) ;
 
@@ -162,7 +170,7 @@ class PublicPasswordResetController extends Controller
         {
             // Never leak the exception — still respond 204 to the caller.
             $this->logger?->error( 'Public password-reset flow failed: ' . $e->getMessage() ) ;
-            $this->auditAttempt( $request , $email , false , microtime( true ) - $start , 'error' ) ;
+            $this->auditAttempt( $request , $email , false , microtime( true ) - $start , PasswordLogOutcome::ERROR ) ;
 
             return $this->noContent( $response ) ;
         }
@@ -224,19 +232,19 @@ class PublicPasswordResetController extends Controller
     {
         $payload =
         [
-            'event'      => 'password_reset.public' ,
-            'ip'         => ClientIp::from( $request ) ,
-            'emailHash'  => $email !== '' ? $this->hashEmailForAudit( $email ) : null ,
-            'found'      => $found ,
-            'outcome'    => $outcome ,
-            'durationMs' => (int) round( $durationSec * 1000 ) ,
+            PasswordLogField::EVENT       => self::AUDIT_EVENT ,
+            PasswordLogField::IP          => ClientIp::from( $request ) ,
+            PasswordLogField::EMAIL_HASH  => $email !== '' ? $this->hashEmailForAudit( $email ) : null ,
+            PasswordLogField::FOUND       => $found ,
+            PasswordLogField::OUTCOME     => $outcome ,
+            PasswordLogField::DURATION_MS => (int) round( $durationSec * 1000 ) ,
         ] ;
 
         if( !empty( $extra ) )
         {
-            $payload[ 'summary' ] = $extra ;
+            $payload[ PasswordLogField::SUMMARY ] = $extra ;
         }
 
-        $this->logger?->info( 'password_reset.public' , $payload ) ;
+        $this->logger?->info( self::AUDIT_EVENT , $payload ) ;
     }
 }

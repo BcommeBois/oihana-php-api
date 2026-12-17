@@ -6,15 +6,19 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\enums\InvitationValidateReason;
 use oihana\api\controllers\auth\traits\FailWithReasonTrait;
 use oihana\api\controllers\auth\traits\InvitationValidationTrait;
+use oihana\api\enums\SensitiveBodyField;
+use oihana\api\enums\SensitiveQueryParameter;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 
 use xyz\oihana\schema\auth\Invitation;
+use xyz\oihana\schema\constants\Oihana;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -23,6 +27,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 use Throwable;
+use org\schema\constants\Schema;
 
 /**
  * Public JSON validator consumed by the Next.js UI when the user lands on
@@ -144,7 +149,7 @@ class InvitationValidateController extends DocumentsController
         }
 
         $params    = $request?->getQueryParams() ?? [] ;
-        $clearCode = isset( $params[ 'token' ] ) ? trim( (string) $params[ 'token' ] ) : '' ;
+        $clearCode = isset( $params[ SensitiveQueryParameter::TOKEN ] ) ? trim( (string) $params[ SensitiveQueryParameter::TOKEN ] ) : '' ;
 
         if( $clearCode === '' )
         {
@@ -240,15 +245,15 @@ class InvitationValidateController extends DocumentsController
                 $request ,
                 $response ,
                 [
-                    'userId'           => (string) $identifier ,
-                    'email'            => (string) ( $invitation->email ?? $user->email ?? '' ) ,
-                    'givenName'        => (string) ( $user->givenName  ?? '' ) ,
-                    'familyName'       => (string) ( $user->familyName ?? '' ) ,
-                    'inviterName'      => $this->resolveInviterName( $invitation ) ,
-                    'redirectUrl'      => $this->resolveRedirectUrl( $invitation ) ,
-                    'expiresAt'        => (string) ( $invitation->endTime ?? '' ) ,
-                    'expiresInSec'     => $this->computeExpiresInSec( $invitation ) ,
-                    'verificationCode' => $clearCode ,
+                    Oihana::USER_ID                       => (string) $identifier ,
+                    Schema::EMAIL                         => (string) ( $invitation->email ?? $user->email ?? '' ) ,
+                    Schema::GIVEN_NAME                    => (string) ( $user->givenName  ?? '' ) ,
+                    Schema::FAMILY_NAME                   => (string) ( $user->familyName ?? '' ) ,
+                    AuthResponse::INVITER_NAME            => $this->resolveInviterName( $invitation ) ,
+                    Invitation::REDIRECT_URL              => $this->resolveRedirectUrl( $invitation ) ,
+                    Oihana::EXPIRES_AT                    => (string) ( $invitation->endTime ?? '' ) ,
+                    AuthResponse::EXPIRES_IN_SEC          => $this->computeExpiresInSec( $invitation ) ,
+                    SensitiveBodyField::VERIFICATION_CODE => $clearCode ,
                 ]
             ) ;
         }

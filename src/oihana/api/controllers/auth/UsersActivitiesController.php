@@ -2,6 +2,7 @@
 
 namespace oihana\api\controllers\auth;
 
+use oihana\api\enums\RouteArgument;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\enums\Arango;
@@ -12,6 +13,7 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use org\schema\constants\Schema;
 
 /**
  * Displays audit activities for any user (admin-only).
@@ -44,7 +46,7 @@ class UsersActivitiesController extends DocumentsController
     public function get( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $userKey    = $args[ Param::ID    ] ?? null ;
-        $activityId = $args[ 'activityId' ] ?? null ;
+        $activityId = $args[ RouteArgument::ACTIVITY_ID ] ?? null ;
 
         if( !$userKey )
         {
@@ -89,7 +91,7 @@ class UsersActivitiesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'Missing user ID' ) ;
         }
 
-        $this->injectFilter( $init , 'agent' , $userKey ) ;
+        $this->injectFilter( $init , Schema::AGENT , $userKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }

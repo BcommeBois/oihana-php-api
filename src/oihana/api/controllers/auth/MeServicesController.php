@@ -18,6 +18,7 @@ use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
+use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
 
 use oihana\exceptions\ValidationException;
@@ -34,6 +35,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use xyz\oihana\schema\auth\Service;
 
 use function oihana\auth\helpers\casbinSafeSubject;
 
@@ -140,7 +142,7 @@ class MeServicesController extends DocumentsController
             return $this->fail( request: $request , response: $response , code: HttpStatusCode::UNAUTHORIZED , details: 'User not found' ) ;
         }
 
-        $this->injectFilter( $init , 'owner' , $userKey ) ;
+        $this->injectFilter( $init , Schema::OWNER , $userKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }
@@ -235,14 +237,14 @@ class MeServicesController extends DocumentsController
             }
 
             $body     = $request?->getParsedBody() ?? [] ;
-            $policies = $body[ 'policies' ] ?? null ;
+            $policies = $body[ Service::POLICIES ] ?? null ;
 
             if( empty( $policies ) || !is_array( $policies ) )
             {
                 return $this->fail( request: $request , response: $response , code: HttpStatusCode::BAD_REQUEST , details: 'Request must contain a non-empty "policies" array' ) ;
             }
 
-            if( $this->enforcer && !$this->enforcer->enforce( casbinSafeSubject( (string) $userId ) , $this->domain , '/me/services' , 'POST' ) )
+            if( $this->enforcer && !$this->enforcer->enforce( casbinSafeSubject( (string) $userId ) , $this->domain , '/me/services' , HttpMethod::POST ) )
             {
                 return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'Permission denied for service creation' ) ;
             }
@@ -278,15 +280,13 @@ class MeServicesController extends DocumentsController
             // Force owner, active and the createdBy audit field. The Zitadel
             // sub of the current user is used as createdBy so the audit trail
             // is consistent with the admin path (which also writes the
-            // caller's sub) — see ServicesController::post(). Field names
-            // mirror vendor ServiceTrait constants ; kept as literals
-            // (PHP 8.4+ forbids direct trait::CONST access).
-            $body[ 'owner'     ] = $userKey ;
-            $body[ 'active'    ] = true ;
-            $body[ 'createdBy' ] = (string) $userId ;
+            // caller's sub) — see ServicesController::post().
+            $body[ Schema::OWNER       ] = $userKey ;
+            $body[ Schema::ACTIVE      ] = true ;
+            $body[ Service::CREATED_BY ] = (string) $userId ;
 
             // Remove policies from body (not stored as document fields — attached via edges)
-            unset( $body[ 'policies' ] ) ;
+            unset( $body[ Service::POLICIES ] ) ;
 
             $request = $request->withParsedBody( $body ) ;
 
@@ -304,7 +304,7 @@ class MeServicesController extends DocumentsController
                 (
                     $request ,
                     $result ,
-                    is_string( $body[ Schema::NAME ] ?? null ) ? $body[ Schema::NAME ] : 'unnamed' ,
+                    is_string( $body[ Schema::NAME ] ?? null ) ? $body[ Schema::NAME ] : self::UNNAMED_SERVICE ,
                     $policyKeys
                 ) ;
             }

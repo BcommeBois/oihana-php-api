@@ -8,6 +8,8 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\PasswordLogField;
+use oihana\api\controllers\auth\enums\PasswordLogOutcome;
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
@@ -208,7 +210,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
 
         if( $verification !== SignatureVerificationResult::VALID )
         {
-            $this->auditOutcome( $request , null , null , 0 , 'signature_' . $verification , $start ) ;
+            $this->auditOutcome( $request , null , null , 0 , PasswordLogOutcome::SIGNATURE_PREFIX . $verification , $start ) ;
             return $response->withStatus( HttpStatusCode::UNAUTHORIZED ) ;
         }
 
@@ -220,7 +222,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
 
         if( $payload === null || !$aggregateId )
         {
-            $this->auditOutcome( $request , $eventId , $aggregateId , 0 , 'malformed_payload' , $start ) ;
+            $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::MALFORMED_PAYLOAD , $start ) ;
             return $response->withStatus( HttpStatusCode::BAD_REQUEST ) ;
         }
 
@@ -229,7 +231,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
             // ----- 4. Idempotency reservation (skip if no eventId — log it).
             if( $eventId !== null && $this->idempotency && !$this->idempotency->reserve( (string) $eventId ) )
             {
-                $this->auditOutcome( $request , $eventId , $aggregateId , 0 , 'duplicate' , $start , $eventType ) ;
+                $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::DUPLICATE , $start , $eventType ) ;
                 return $response->withStatus( HttpStatusCode::OK ) ;
             }
 
@@ -239,7 +241,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
 
             if( !is_string( $userKey ) || $userKey === '' )
             {
-                $this->auditOutcome( $request , $eventId , $aggregateId , 0 , 'user_not_found' , $start , $eventType ) ;
+                $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::USER_NOT_FOUND , $start , $eventType ) ;
                 return $response->withStatus( HttpStatusCode::OK ) ;
             }
 
@@ -260,14 +262,14 @@ class ZitadelPasswordChangedWebhookController extends Controller
             $mailSent  = $this->dispatchPasswordChangedMail( $user , $eventTime ) ;
 
             // ----- 8. Audit & answer.
-            $this->auditOutcome( $request , $eventId , $aggregateId , $revoked , 'ok' , $start , $eventType , $mailSent ) ;
+            $this->auditOutcome( $request , $eventId , $aggregateId , $revoked , PasswordLogOutcome::OK , $start , $eventType , $mailSent ) ;
 
             return $response->withStatus( HttpStatusCode::OK ) ;
         }
         catch( Throwable $e )
         {
             $this->logger?->error( 'Zitadel password-changed webhook failed: ' . $e->getMessage() ) ;
-            $this->auditOutcome( $request , $eventId , $aggregateId , 0 , 'error' , $start , $eventType ) ;
+            $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::ERROR , $start , $eventType ) ;
 
             // Surface as 500 so Zitadel retries — idempotency will dedupe.
             return $response->withStatus( HttpStatusCode::INTERNAL_SERVER_ERROR ) ;
@@ -517,15 +519,15 @@ class ZitadelPasswordChangedWebhookController extends Controller
     {
         $payload =
         [
-            'event'           => self::AUDIT_EVENT ,
-            'ip'              => ClientIp::from( $request ) ,
-            'eventId'         => $eventId ,
-            'eventType'       => $eventType ,
-            'aggregateId'     => $aggregateId ,
-            'sessionsRevoked' => $sessionsRevoked ,
-            'mailSent'        => $mailSent ,
-            'outcome'         => $outcome ,
-            'durationMs'      => (int) round( ( microtime( true ) - $start ) * 1000 ) ,
+            PasswordLogField::EVENT            => self::AUDIT_EVENT ,
+            PasswordLogField::IP               => ClientIp::from( $request ) ,
+            PasswordLogField::EVENT_ID         => $eventId ,
+            PasswordLogField::EVENT_TYPE       => $eventType ,
+            PasswordLogField::AGGREGATE_ID     => $aggregateId ,
+            PasswordLogField::SESSIONS_REVOKED => $sessionsRevoked ,
+            PasswordLogField::MAIL_SENT        => $mailSent ,
+            PasswordLogField::OUTCOME          => $outcome ,
+            PasswordLogField::DURATION_MS      => (int) round( ( microtime( true ) - $start ) * 1000 ) ,
         ] ;
 
         $this->logger?->info( self::AUDIT_EVENT , $payload ) ;

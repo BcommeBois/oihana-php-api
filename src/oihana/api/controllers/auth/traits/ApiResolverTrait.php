@@ -15,6 +15,7 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 
 use ReflectionException;
+use org\schema\constants\Schema;
 
 /**
  * Resolves a free-form reference to an `apis` document into a canonical ArangoDB `_key`.
@@ -106,14 +107,14 @@ trait ApiResolverTrait
             return null ;
         }
 
-        $byKey = $this->apisModel->get([ Arango::KEY => '_key' , Arango::VALUE => $candidate ]) ;
+        $byKey = $this->apisModel->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $candidate ]) ;
 
         if( $byKey )
         {
             return (string) ( $byKey->_key ?? $candidate ) ;
         }
 
-        $byIdentifier = $this->apisModel->get([ Arango::KEY => 'identifier' , Arango::VALUE => $candidate ]) ;
+        $byIdentifier = $this->apisModel->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $candidate ]) ;
 
         if( $byIdentifier )
         {

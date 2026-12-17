@@ -82,6 +82,11 @@ trait ZitadelServiceTrait
     public const string ZITADEL_SERVICE_PREFIX = 'service-' ;
 
     /**
+     * The name a service takes in the audit and on Zitadel when its body gives none.
+     */
+    public const string UNNAMED_SERVICE = 'unnamed' ;
+
+    /**
      * How much of a Zitadel error body a log line keeps.
      */
     protected const int ZITADEL_ERROR_EXCERPT = 600 ;

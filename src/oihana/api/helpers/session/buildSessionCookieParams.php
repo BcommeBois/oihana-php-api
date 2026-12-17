@@ -2,7 +2,9 @@
 
 namespace oihana\api\helpers\session ;
 
+use oihana\enums\http\UriScheme ;
 use oihana\http\enums\SameSite ;
+use oihana\http\enums\SessionCookieParam ;
 
 /**
  * Builds the hardened parameters for PHP's native session cookie
@@ -60,10 +62,10 @@ function buildSessionCookieParams( string $baseUrl , bool $enabled = true ) :arr
 
     return
     [
-        'lifetime' => 0 ,
-        'path'     => '/' ,
-        'secure'   => str_starts_with( $baseUrl , 'https' ) ,
-        'httponly' => true ,
-        'samesite' => SameSite::LAX ,
+        SessionCookieParam::LIFETIME  => 0 ,
+        SessionCookieParam::PATH      => '/' ,
+        SessionCookieParam::SECURE    => str_starts_with( $baseUrl , UriScheme::HTTPS ) ,
+        SessionCookieParam::HTTP_ONLY => true ,
+        SessionCookieParam::SAME_SITE => SameSite::LAX ,
     ] ;
 }

@@ -6,6 +6,8 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\enums\AuditResource;
+use oihana\api\enums\RouteArgument;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
@@ -19,6 +21,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Admin audit shortcut on a user's profile : list / get the
@@ -76,8 +79,8 @@ class UsersServicesActivitiesController extends DocumentsController
     public function get( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $userKey    = $args[ Param::ID ] ?? null ;
-        $serviceKey = $args[ 'serviceId' ] ?? null ;
-        $activityId = $args[ 'activityId' ] ?? null ;
+        $serviceKey = $args[ RouteArgument::SERVICE_ID ] ?? null ;
+        $activityId = $args[ RouteArgument::ACTIVITY_ID ] ?? null ;
 
         $deny = $this->checkOwnership( $request , $response , $userKey , $serviceKey ) ;
 
@@ -115,7 +118,7 @@ class UsersServicesActivitiesController extends DocumentsController
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $userKey    = $args[ Param::ID ] ?? null ;
-        $serviceKey = $args[ 'serviceId' ] ?? null ;
+        $serviceKey = $args[ RouteArgument::SERVICE_ID ] ?? null ;
 
         $deny = $this->checkOwnership( $request , $response , $userKey , $serviceKey ) ;
 
@@ -124,8 +127,8 @@ class UsersServicesActivitiesController extends DocumentsController
             return $deny ;
         }
 
-        $this->injectFilter( $init , 'resource'   , 'services'  ) ;
-        $this->injectFilter( $init , 'resourceId' , $serviceKey ) ;
+        $this->injectFilter( $init , Oihana::RESOURCE    , AuditResource::SERVICES ) ;
+        $this->injectFilter( $init , Oihana::RESOURCE_ID , $serviceKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }
@@ -169,7 +172,7 @@ class UsersServicesActivitiesController extends DocumentsController
      */
     private function matchesService( object $activity , string $serviceKey ) :bool
     {
-        return ( $activity->resource ?? null ) === 'services'
+        return ( $activity->resource ?? null ) === AuditResource::SERVICES
             && ( $activity->resourceId ?? null ) === $serviceKey ;
     }
 }

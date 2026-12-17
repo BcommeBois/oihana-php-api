@@ -15,10 +15,12 @@ use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
 use oihana\api\controllers\auth\traits\AddressedTokenTrait;
+use oihana\api\enums\SensitiveQueryParameter;
 
 use Throwable;
 
 use xyz\oihana\schema\auth\PasswordReset;
+use xyz\oihana\schema\constants\Oihana;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -26,6 +28,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use org\schema\constants\Schema;
 
 /**
  * Public JSON validator consumed by the NextJS UI when the user lands on
@@ -117,7 +120,7 @@ class PasswordResetValidateController extends DocumentsController
         }
 
         $params    = $request?->getQueryParams() ?? [] ;
-        $clearCode = isset( $params[ 'token' ] ) ? trim( (string) $params[ 'token' ] ) : '' ;
+        $clearCode = isset( $params[ SensitiveQueryParameter::TOKEN ] ) ? trim( (string) $params[ SensitiveQueryParameter::TOKEN ] ) : '' ;
 
         if( $clearCode === '' )
         {
@@ -213,8 +216,8 @@ class PasswordResetValidateController extends DocumentsController
                 $request ,
                 $response ,
                 [
-                    'userId' => (string) $identifier ,
-                    'email'  => (string) ( $reset->email ?? $user->email ?? '' ) ,
+                    Oihana::USER_ID => (string) $identifier ,
+                    Schema::EMAIL   => (string) ( $reset->email ?? $user->email ?? '' ) ,
                 ]
             ) ;
         }

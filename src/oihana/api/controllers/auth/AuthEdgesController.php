@@ -34,6 +34,7 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\auth\helpers\casbinSafeSubject;
 use function oihana\core\container\resolveDependency;
@@ -506,8 +507,8 @@ class AuthEdgesController extends EdgesController
 
         foreach( $permissions as $permission )
         {
-            $object = $this->readField( $permission , 'object' ) ;
-            $action = $this->readField( $permission , 'action' ) ;
+            $object = $this->readField( $permission , Oihana::OBJECT ) ;
+            $action = $this->readField( $permission , Oihana::ACTION ) ;
 
             if( $object === '' || $action === '' )
             {
@@ -516,7 +517,7 @@ class AuthEdgesController extends EdgesController
 
             if( !$this->userHasPermission( $userPermissions , $object , $action ) )
             {
-                return $this->readField( $permission , '_key' ) ?: "$object:$action" ;
+                return $this->readField( $permission , Schema::_KEY ) ?: "$object:$action" ;
             }
         }
 

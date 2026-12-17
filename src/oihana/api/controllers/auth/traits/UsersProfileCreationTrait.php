@@ -23,6 +23,7 @@ use oihana\exceptions\http\Error409;
 
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use org\schema\constants\Schema;
 
 use function oihana\core\container\resolveDependency;
 
@@ -281,7 +282,7 @@ trait UsersProfileCreationTrait
 
         if( is_array( $role ) )
         {
-            $key = $role[ '_key' ] ?? null ;
+            $key = $role[ Schema::_KEY ] ?? null ;
             return is_string( $key ) && $key !== '' ? $key : null ;
         }
 

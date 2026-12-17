@@ -12,8 +12,10 @@ use DI\NotFoundException;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\EmailChangeTrait;
 use oihana\api\enums\EmailChangeResult;
+use oihana\api\enums\SensitiveBodyField;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -21,6 +23,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Self-service email-change endpoints for the currently authenticated
@@ -142,7 +145,7 @@ class MeEmailController extends Controller
                     $response ,
                     HttpStatusCode::UNPROCESSABLE_ENTITY ,
                     'The email field is required.' ,
-                    [ 'errors' => [ Schema::EMAIL => [ 'The email field is required.' ] ] ]
+                    [ Output::ERRORS => [ Schema::EMAIL => [ 'The email field is required.' ] ] ]
                 ) ;
             }
 
@@ -177,8 +180,8 @@ class MeEmailController extends Controller
         try
         {
             $body   = $request?->getParsedBody() ;
-            $userId = is_array( $body ) ? (string) ( $body[ 'userId' ] ?? '' ) : '' ;
-            $code   = is_array( $body ) ? (string) ( $body[ 'code'   ] ?? '' ) : '' ;
+            $userId = is_array( $body ) ? (string) ( $body[ Oihana::USER_ID ] ?? '' ) : '' ;
+            $code   = is_array( $body ) ? (string) ( $body[ SensitiveBodyField::CODE ] ?? '' ) : '' ;
 
             $result = $this->confirmEmailChange( $userId , $code ) ;
 

@@ -2,6 +2,7 @@
 
 namespace oihana\api\helpers\cookies ;
 
+use oihana\enums\http\UriScheme ;
 use oihana\http\enums\CookieOption ;
 use oihana\http\enums\CookiePriority ;
 use oihana\http\enums\SameSite ;
@@ -92,7 +93,7 @@ use oihana\http\enums\SameSite ;
 function buildAuthCookieOptions( string $baseUrl , array $overrides = [] , bool $enabled = true ) :array
 {
     $domain = parse_url( $baseUrl , PHP_URL_HOST ) ?: '' ;
-    $secure = str_starts_with( $baseUrl , 'https' )     ;
+    $secure = str_starts_with( $baseUrl , UriScheme::HTTPS ) ;
 
     if( !$enabled )
     {

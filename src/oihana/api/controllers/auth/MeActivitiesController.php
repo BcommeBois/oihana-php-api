@@ -12,6 +12,7 @@ use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Param;
 
 use oihana\exceptions\BindException;
 use oihana\exceptions\ValidationException;
@@ -21,6 +22,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
+use org\schema\constants\Schema;
 
 /**
  * Displays audit activities for the currently authenticated user.
@@ -92,7 +94,7 @@ class MeActivitiesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
         }
 
-        $activityId = $args[ 'id' ] ?? null ;
+        $activityId = $args[ Param::ID ] ?? null ;
 
         if( $activityId )
         {
@@ -142,7 +144,7 @@ class MeActivitiesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
         }
 
-        $this->injectFilter( $init , 'agent' , $userKey ) ;
+        $this->injectFilter( $init , Schema::AGENT , $userKey ) ;
 
         return parent::list( $request , $response , $args , $init ) ;
     }

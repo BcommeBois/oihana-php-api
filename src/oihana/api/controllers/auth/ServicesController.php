@@ -79,6 +79,11 @@ class ServicesController extends DocumentsController
     public const string DEFAULT_EXPIRATION = 'defaultExpiration' ;
 
     /**
+     * The reason written on a service an administrator disables without giving one.
+     */
+    public const string DISABLED_REASON_ADMIN_REVOKED = 'admin_revoked' ;
+
+    /**
      * Name of the body field that carries the parent API reference.
      */
     protected const string FIELD_IS_PART_OF = 'isPartOf' ;
@@ -199,12 +204,7 @@ class ServicesController extends DocumentsController
 
                 if( is_string( $callerSub ) && $callerSub !== '' )
                 {
-                    // Field name mirrors the vendor `ServiceTrait::CREATED_BY`.
-                    // Kept as a literal because trait constants cannot be
-                    // referenced directly under PHP 8.4+ (`Cannot access trait
-                    // constant ::CONST directly`) and no vendor consumer class
-                    // exposes the auth trait constants outside the application's own `Prop` enum.
-                    $payload[ 'createdBy' ] = $callerSub ;
+                    $payload[ Service::CREATED_BY ] = $callerSub ;
                 }
 
                 // Dual-format expiration : the body may carry either an ISO
@@ -238,7 +238,7 @@ class ServicesController extends DocumentsController
                 // (REQUIRED + USERS_HAS_USER) still surface a 422 if the
                 // owner is missing or unknown — the guard short-circuits
                 // only when the owner exists AND outranks the caller.
-                $ownerKey = $payload[ 'owner' ] ?? null ;
+                $ownerKey = $payload[ Schema::OWNER ] ?? null ;
 
                 if( is_string( $ownerKey ) && $ownerKey !== '' )
                 {
@@ -317,7 +317,7 @@ class ServicesController extends DocumentsController
                 (
                     $request ,
                     $result ,
-                    is_string( $body[ Schema::NAME ] ?? null ) ? $body[ Schema::NAME ] : 'unnamed' ,
+                    is_string( $body[ Schema::NAME ] ?? null ) ? $body[ Schema::NAME ] : self::UNNAMED_SERVICE ,
                     is_array( $body[ Service::POLICIES ] ?? null ) ? $body[ Service::POLICIES ] : []
                 ) ;
             }
@@ -482,12 +482,9 @@ class ServicesController extends DocumentsController
                 if( is_string( $serviceKey ) && $serviceKey !== '' )
                 {
                     $callerSub = $request->getAttribute( RequestAttribute::USER_ID ) ;
-                    // Field names mirror vendor ServiceTrait constants ;
-                    // kept as literals (PHP 8.4+ forbids direct trait::CONST
-                    // access and no vendor consumer is available here).
-                    $reason    = is_string( $body[ 'disabledReason' ] ?? null )
-                        ? $body[ 'disabledReason' ]
-                        : 'admin_revoked' ;
+                    $reason    = is_string( $body[ Service::DISABLED_REASON ] ?? null )
+                        ? $body[ Service::DISABLED_REASON ]
+                        : self::DISABLED_REASON_ADMIN_REVOKED ;
 
                     try
                     {
@@ -497,9 +494,9 @@ class ServicesController extends DocumentsController
                             Arango::VALUE => $serviceKey ,
                             Arango::DOC   =>
                             [
-                                'disabledAt'     => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
-                                'disabledBy'     => is_string( $callerSub ) ? $callerSub : null ,
-                                'disabledReason' => $reason ,
+                                Service::DISABLED_AT     => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
+                                Service::DISABLED_BY     => is_string( $callerSub ) ? $callerSub : null ,
+                                Service::DISABLED_REASON => $reason ,
                             ] ,
                         ]) ;
                     }

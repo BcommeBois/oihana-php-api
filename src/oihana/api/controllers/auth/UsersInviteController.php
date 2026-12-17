@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\AddressedTokenTrait;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait;
@@ -27,6 +28,7 @@ use org\iso\Iso8601Format;
 
 use xyz\oihana\schema\auth\Invitation;
 use xyz\oihana\schema\constants\InvitationStatus;
+use xyz\oihana\schema\constants\Oihana;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -105,10 +107,10 @@ class UsersInviteController extends DocumentsController
         $this->initializeZitadelClient( $init , $container ) ;
 
         $invitationConfig     = $init[ self::INVITATION_CONFIG ] ?? [] ;
-        $this->expirationHours = (int)    ( $invitationConfig[ 'expiration'  ] ?? 72 ) ;
-        $this->maxResend       = (int)    ( $invitationConfig[ 'maxResend'   ] ?? 5  ) ;
-        $this->redirectUrl     = (string) ( $invitationConfig[ 'redirectUrl' ] ?? '' ) ;
-        $this->confirmUrl      = (string) ( $invitationConfig[ 'confirmUrl'  ] ?? '' ) ;
+        $this->expirationHours = (int)    ( $invitationConfig[ Config::EXPIRATION   ] ?? 72 ) ;
+        $this->maxResend       = (int)    ( $invitationConfig[ Config::MAX_RESEND   ] ?? 5  ) ;
+        $this->redirectUrl     = (string) ( $invitationConfig[ Config::REDIRECT_URL ] ?? '' ) ;
+        $this->confirmUrl      = (string) ( $invitationConfig[ Config::CONFIRM_URL  ] ?? '' ) ;
 
         $emailConfig        = $init[ self::EMAIL_CONFIG ] ?? [] ;
         $this->logoUrl      = (string) ( $emailConfig[ Config::LOGO_URL      ] ?? '' ) ;
@@ -128,6 +130,12 @@ class UsersInviteController extends DocumentsController
      */
     public const string EMAIL_SUBJECT   = 'Votre invitation' ;
     public const string EMAIL_TEMPLATE  = 'invitation' ;
+
+    /**
+     * The status `GET /users/{id}/invite` answers once the user has activated the account : no
+     * invitation is left to read.
+     */
+    public const string STATUS_ACTIVATED = 'activated' ;
 
     // ------- Config
 
@@ -190,8 +198,8 @@ class UsersInviteController extends DocumentsController
                     $request ,
                     $response ,
                     [
-                        'status'      => 'activated' ,
-                        'firstLoginAt' => $user->firstLoginAt ?? null ,
+                        Schema::STATUS         => self::STATUS_ACTIVATED ,
+                        Oihana::FIRST_LOGIN_AT => $user->firstLoginAt ?? null ,
                     ]
                 ) ;
             }
@@ -200,7 +208,7 @@ class UsersInviteController extends DocumentsController
 
             if( !$invitation )
             {
-                return $this->success( $request , $response , [ 'status' => 'none' ] ) ;
+                return $this->success( $request , $response , [ Schema::STATUS => InvitationStatus::NONE ] ) ;
             }
 
             $expired  = $this->isExpired( $invitation ) ;
@@ -220,14 +228,14 @@ class UsersInviteController extends DocumentsController
                 $request ,
                 $response ,
                 [
-                    'status'    => $expired ? Invitation::ACTION_STATUS_EXPIRED : Invitation::ACTION_STATUS_PENDING ,
-                    'canRetry'  => $canRetry ,
-                    'sentAt'    => $invitation->sentAt    ?? null ,
-                    'sentCount' => (int) ( $invitation->sentCount ?? 0 ) ,
-                    'startTime' => $invitation->startTime ?? null ,
-                    'endTime'   => $invitation->endTime   ?? null ,
-                    'email'     => $invitation->email     ?? null ,
-                    '_key'      => $invitation->_key      ?? null ,
+                    Schema::STATUS          => $expired ? Invitation::ACTION_STATUS_EXPIRED : Invitation::ACTION_STATUS_PENDING ,
+                    AuthResponse::CAN_RETRY => $canRetry ,
+                    Invitation::SENT_AT     => $invitation->sentAt    ?? null ,
+                    Invitation::SENT_COUNT  => (int) ( $invitation->sentCount ?? 0 ) ,
+                    Schema::START_TIME      => $invitation->startTime ?? null ,
+                    Schema::END_TIME        => $invitation->endTime   ?? null ,
+                    Schema::EMAIL           => $invitation->email     ?? null ,
+                    Schema::_KEY            => $invitation->_key      ?? null ,
                 ]
             ) ;
         }
@@ -420,13 +428,13 @@ class UsersInviteController extends DocumentsController
                 $request ,
                 $response ,
                 [
-                    '_key'      => $invitation->_key ?? null ,
-                    'status'    => Invitation::ACTION_STATUS_PENDING ,
-                    'sentAt'    => $invitation->sentAt    ?? null ,
-                    'sentCount' => (int) ( $invitation->sentCount ?? 0 ) ,
-                    'startTime' => $invitation->startTime ?? null ,
-                    'endTime'   => $invitation->endTime   ?? null ,
-                    'email'     => $email ,
+                    Schema::_KEY           => $invitation->_key ?? null ,
+                    Schema::STATUS         => Invitation::ACTION_STATUS_PENDING ,
+                    Invitation::SENT_AT    => $invitation->sentAt    ?? null ,
+                    Invitation::SENT_COUNT => (int) ( $invitation->sentCount ?? 0 ) ,
+                    Schema::START_TIME     => $invitation->startTime ?? null ,
+                    Schema::END_TIME       => $invitation->endTime   ?? null ,
+                    Schema::EMAIL          => $email ,
                 ] ,
                 init : [ Output::STATUS => $invitationIsNew ? HttpStatusCode::CREATED : HttpStatusCode::OK ]
             ) ;
@@ -476,7 +484,7 @@ class UsersInviteController extends DocumentsController
             $this->cancelInvitation( $invitation->_key ) ;
             $this->setUserInvitationStatus( $userKey , InvitationStatus::CANCELLED ) ;
 
-            return $this->success( $request , $response , [ 'cancelled' => $invitation->_key ] ) ;
+            return $this->success( $request , $response , [ AuthResponse::CANCELLED => $invitation->_key ] ) ;
         }
         catch( Throwable $e )
         {

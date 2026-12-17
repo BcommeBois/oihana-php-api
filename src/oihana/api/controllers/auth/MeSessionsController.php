@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\controllers\auth\traits\UserTokensRevokerTrait;
@@ -19,6 +20,7 @@ use oihana\arango\models\enums\filters\FilterParam;
 use oihana\controllers\enums\ControllerParam;
 use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\enums\Param;
 use oihana\exceptions\BindException;
 use oihana\zitadel\enums\ZitadelCookie;
@@ -148,7 +150,7 @@ class MeSessionsController extends DocumentsController
                 zitadelSessionId : $zitadelSessionId ,
             ) ;
 
-            return $this->success( $request , $response , [ 'revoked' => $sessionId ] ) ;
+            return $this->success( $request , $response , [ AuthResponse::REVOKED => $sessionId ] ) ;
         }
         catch( Throwable $e )
         {
@@ -234,7 +236,7 @@ class MeSessionsController extends DocumentsController
                 ) ;
             }
 
-            return $this->success( $request , $response , [ 'message' => 'All other sessions revoked' , 'revoked' => $revoked ] ) ;
+            return $this->success( $request , $response , [ Output::MESSAGE => 'All other sessions revoked' , AuthResponse::REVOKED => $revoked ] ) ;
         }
         catch( Throwable $e )
         {
@@ -329,7 +331,7 @@ class MeSessionsController extends DocumentsController
                 zitadelSessionId : $zitadelSessionId ,
             ) ;
 
-            return $this->success( $request , $response , [ 'revoked' => $sessionKey ] ) ;
+            return $this->success( $request , $response , [ AuthResponse::REVOKED => $sessionKey ] ) ;
         }
         catch( Throwable $e )
         {
