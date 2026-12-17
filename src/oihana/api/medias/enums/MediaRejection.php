@@ -46,6 +46,11 @@ class MediaRejection
     public const string MANAGED_BY_SOURCE = 'managedBySource' ;
 
     /**
+     * A media of a catalogue that is not public cannot be published.
+     */
+    public const string NOT_PUBLIC = 'notPublic' ;
+
+    /**
      * The property does not take the media : its catalogue, its type, its weight or its dimensions.
      */
     public const string NOT_ADMITTED = 'notAdmitted' ;
@@ -69,6 +74,11 @@ class MediaRejection
      * The image has more pixels than the catalogue takes.
      */
     public const string TOO_MANY_PIXELS = 'tooManyPixels' ;
+
+    /**
+     * A link asked for longer than the longest a link lives.
+     */
+    public const string TOO_LONG = 'tooLong' ;
 
     /**
      * The type read in the content of the file is not one the catalogue takes.

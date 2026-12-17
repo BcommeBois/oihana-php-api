@@ -37,6 +37,11 @@ class MediaCapability
     public const string MANAGE = 'manage' ;
 
     /**
+     * Publishes the media of a catalogue : a published media of a public catalogue is read without a token.
+     */
+    public const string PUBLISH = 'publish' ;
+
+    /**
      * Writes the rights of use of a media (`license`, `creditText`, `copyrightHolder`, `expires`) — a whole capability,
      * not a prefix : it is checked as `FIELDS:rights.update`, for every catalogue.
      */

@@ -17,7 +17,8 @@ use function oihana\api\medias\helpers\mediaThumbnails ;
 
 /**
  * How the controllers of the media library present the records a caller reads : the position of a photo out of them
- * without the capability to read it ({@see hideLocation()}), the copies of an image in them ({@see thumbnails()}).
+ * without the capability to read it ({@see hideLocation()}), the copies of an image and the public addresses of a
+ * published media in them ({@see thumbnails()}).
  *
  * The class that uses it uses {@see CatalogueRuleTrait} too : the register of the catalogues, and `granted()`.
  *
@@ -26,6 +27,12 @@ use function oihana\api\medias\helpers\mediaThumbnails ;
  */
 trait MediaPresentationTrait
 {
+    /**
+     * The absolute address of the route that reads a file without a token — `https://api.example.org/files` — ; null
+     * keeps every address with a token ({@see mediaThumbnails()}).
+     */
+    protected ?string $publicUrl = null ;
+
     /**
      * Takes the position of a photo, `contentLocation`, out of the records a caller reads — unless the caller holds
      * `FIELDS:` {@see MediaCapability::LOCATION_READ}. The capability is checked only when a record holds a position.
@@ -74,7 +81,8 @@ trait MediaPresentationTrait
     }
 
     /**
-     * Adds to the records their copies, `thumbnail` ({@see mediaThumbnails()}).
+     * Adds to the records their copies, `thumbnail`, and to a published media its public addresses
+     * ({@see mediaThumbnails()}).
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -82,6 +90,6 @@ trait MediaPresentationTrait
      */
     protected function thumbnails( mixed $result ) :void
     {
-        mediaThumbnails( $this->catalogues , $result ) ;
+        mediaThumbnails( $this->catalogues , $result , $this->publicUrl ) ;
     }
 }

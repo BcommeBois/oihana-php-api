@@ -119,8 +119,8 @@ final class MediasControllerCataloguesTest extends MediasControllerTestCase
         $catalogues = $this->catalogues( [ 'catalogue.invoices' , 'catalogue.posters' , 'upload.posters' , 'manage.invoices' ] ) ;
 
         $this->assertSame( [ 'posters' , 'invoices' ] , array_column( $catalogues , 'key' ) ) ;
-        $this->assertSame( [ 'upload' => true  , 'manage' => false ] , $catalogues[ 0 ][ 'can' ] ) ;
-        $this->assertSame( [ 'upload' => false , 'manage' => true  ] , $catalogues[ 1 ][ 'can' ] ) ;
+        $this->assertSame( [ 'upload' => true  , 'manage' => false , 'publish' => false ] , $catalogues[ 0 ][ 'can' ] ) ;
+        $this->assertSame( [ 'upload' => false , 'manage' => true  , 'publish' => false ] , $catalogues[ 1 ][ 'can' ] ) ;
         $this->assertSame( 'Posters' , $catalogues[ 0 ][ 'name' ] ) ;
         $this->assertSame( [ 'image/*' ] , $catalogues[ 0 ][ 'mimeTypes' ] ) ;
     }

@@ -25,6 +25,17 @@ class MediaProp
     public const string NATURE = 'nature' ;
 
     /**
+     * Whether a media is published — the field of a change (`PATCH /medias/{id}`), `true` or `false`, never stored :
+     * publishing writes `datePublished` and {@see self::PUBLISHED_BY}, unpublishing removes them.
+     */
+    public const string PUBLISHED = 'published' ;
+
+    /**
+     * Who published the media : the identifier of the account (the `sub` of its token).
+     */
+    public const string PUBLISHED_BY = 'publishedBy' ;
+
+    /**
      * How the file entered the media library, one of {@see MediaProvenance}.
      */
     public const string PROVENANCE = 'provenance' ;

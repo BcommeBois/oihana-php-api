@@ -185,6 +185,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`MediaResource::$name`, `name` unless told), and only for a caller who may read the resource — the route `GET
   {path}/:id` of its type, asked once a type ; null for any other, for a type the controller does not know, and for
   a resource gone. `MediasController::RESOURCES` gives the controller the types of resource.
+- **A media is published** : `PATCH /medias/{id}` takes `published`, `true` or `false`, with the capability
+  `publish.<catalogue>` (`MediaCapability::PUBLISH`, `mediaPublishCapability()`) — without it `403` —, and to publish,
+  a public catalogue — else `422`, `reason` `notPublic` (`MediaRejection::NOT_PUBLIC`). Publishing writes
+  `datePublished` and `publishedBy` (`MediaProp::PUBLISHED_BY`) — a media already published keeps them —, unpublishing
+  removes them ; neither is written by hand, and the trash does not unpublish. `mediaFields()` reads both,
+  `mediaRelationFields()` reads `datePublished`. `GET /medias/catalogues` tells whether the caller may publish in a
+  catalogue (`can.publish`, false in a catalogue that is not public).
+- **A file read without a token** : `MediasController::file()` (`MediasController::FILE`, for a route `GET
+  /files/{id}`, `?size=` for a copy) opens with one of two keys, and answers `404` without a reason to anything else.
+  The public key : a media read without a token by its publication (`mediaIsPublic()` — a public catalogue, a
+  published media, a file the API keeps, out of the trash), its copies, and its original only when its catalogue makes
+  no copies of it ; kept by a browser or a proxy, `public, max-age=` (`MediasController::PUBLIC_MAX_AGE`, an hour by
+  default), never `immutable`, so that a media unpublished stops being seen. The signed key : the address carries
+  `exp` and `sig`, the signature of its path and its query, any media out of the trash, kept privately until the link
+  expires. The answer is that of the content — the same `ETag`, `304`, `Range`, name and format of a copy : the
+  sending of an original moves to a private method both share. A record gives the public addresses for every reader
+  (`MediasController::PUBLIC_URL`, `MediaRelation::PUBLIC_URL`, the third parameter of `mediaThumbnails()`) : its
+  copies, and its file when it has no copies ; the original of an image with copies keeps its address with a token.
+- **The signed links** : `MediasController::link()` (`MediasController::LINK`, for a route `POST /medias/{id}/links`)
+  makes an address that opens a file without a token until it expires — `201`, `{ url , expires }`. Its body, optional :
+  `size` (else the original, with `FIELDS:content.original` when the media has copies — `403` without) and `expires`
+  (a date to come, `422` else ; later than the longest a link lives, `422` `reason` `tooLong` —
+  `MediaRejection::TOO_LONG`). `404` for a media the caller cannot read, `422` `unknownSize`, `503` without a secret.
+  `MediaLinks` signs and checks them (`sign()`, `verify()`, `expiry()`, `fromConfig()` — the table
+  `[medias.links]` : `secret`, `ttl`, an hour by default, `maxTtl`, a week by default) : nothing is stored, changing
+  the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
 

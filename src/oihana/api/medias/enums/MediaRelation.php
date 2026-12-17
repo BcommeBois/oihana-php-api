@@ -45,4 +45,11 @@ class MediaRelation
      * `/medias` —, whatever the object of the controller of the resource.
      */
     public const string OBJECT = 'mediaRelationObject' ;
+
+    /**
+     * The absolute address of the route that reads a file without a token — `https://api.example.org/files` — : a
+     * published media of a public catalogue is shown with its public addresses. Optional : without it, every address
+     * keeps its token.
+     */
+    public const string PUBLIC_URL = 'mediaRelationPublicUrl' ;
 }

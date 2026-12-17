@@ -31,6 +31,7 @@ use org\schema\constants\Schema ;
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
  * | Trash        | `trashed`, `trashedBy` — null out of the trash                                                  |
+ * | Publication  | `datePublished`, `publishedBy` — null while the media is not published                         |
  *
  * `width` and `height` are those of the original turned upright — as it is seen —, read once when the file comes in.
  * `contentLocation` and `exifData` are what a photo tells of itself, kept as its catalogue says ; the controller reads
@@ -102,5 +103,8 @@ function mediaFields( string $path ) :array
 
         MediaProp::TRASHED       => Filter::DATETIME ,
         MediaProp::TRASHED_BY    => Filter::DEFAULT  ,
+
+        Schema::DATE_PUBLISHED   => Filter::DATETIME ,
+        MediaProp::PUBLISHED_BY  => Filter::DEFAULT  ,
     ] ;
 }

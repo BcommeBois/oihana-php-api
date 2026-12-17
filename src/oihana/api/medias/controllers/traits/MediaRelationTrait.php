@@ -12,6 +12,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\enums\Arango ;
+use oihana\enums\Char ;
 use oihana\enums\http\RequestAttribute ;
 
 use Psr\Http\Message\ServerRequestInterface as Request ;
@@ -80,6 +81,11 @@ trait MediaRelationTrait
     protected string $mediaRelationObject = '' ;
 
     /**
+     * The absolute address of the route that reads a file without a token ; null keeps every address with a token.
+     */
+    protected ?string $mediaRelationPublicUrl = null ;
+
+    /**
      * Returns the keys of the catalogues the caller of a request reads, on the object of the media library.
      *
      * @param Request|null $request The current request.
@@ -128,8 +134,8 @@ trait MediaRelationTrait
     }
 
     /**
-     * Sets the options of the media of the records : {@see MediaRelation::CATALOGUES}, {@see MediaRelation::FIELDS} and
-     * {@see MediaRelation::OBJECT}.
+     * Sets the options of the media of the records : {@see MediaRelation::CATALOGUES}, {@see MediaRelation::FIELDS},
+     * {@see MediaRelation::OBJECT} and, optional, {@see MediaRelation::PUBLIC_URL}.
      *
      * @param Container               $container The DI container.
      * @param array<array-key, mixed> $init      The options of the controller.
@@ -137,8 +143,8 @@ trait MediaRelationTrait
      * @return static
      *
      * @throws DependencyException
-     * @throws InvalidArgumentException If the register of the catalogues or the object is missing, or a field is not a
-     *                                  name.
+     * @throws InvalidArgumentException If the register of the catalogues or the object is missing, a field is not a
+     *                                  name, or the public address is not a text.
      * @throws NotFoundException
      */
     protected function initializeMediaRelations( Container $container , array $init ) :static
@@ -146,6 +152,7 @@ trait MediaRelationTrait
         $catalogues = resolveDependency( $init[ MediaRelation::CATALOGUES ] ?? null , $container ) ;
         $fields     = $init[ MediaRelation::FIELDS ] ?? [] ;
         $object     = $init[ MediaRelation::OBJECT ] ?? null ;
+        $publicUrl  = $init[ MediaRelation::PUBLIC_URL ] ?? null ;
 
         if ( !$catalogues instanceof Catalogues )
         {
@@ -164,16 +171,22 @@ trait MediaRelationTrait
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the fields that hold them must be a list of names.' , static::class ) ) ;
         }
 
+        if ( $publicUrl !== null && ( !is_string( $publicUrl ) || $publicUrl === Char::EMPTY ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the address of their public route must be a text.' , static::class ) ) ;
+        }
+
         $this->mediaCatalogues         = $catalogues ;
         $this->mediaRelationFields     = $names ;
         $this->mediaRelationObject     = $object ;
+        $this->mediaRelationPublicUrl  = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
 
         return $this ;
     }
 
     /**
-     * Gives the media of the records their copies ({@see mediaThumbnails()}) : in each field of
-     * {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
+     * Gives the media of the records their copies, and a published media its public addresses ({@see mediaThumbnails()}) :
+     * in each field of {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -192,7 +205,7 @@ trait MediaRelationTrait
             {
                 if ( property_exists( $record , $field ) )
                 {
-                    mediaThumbnails( $this->mediaCatalogues , $record->{ $field } ) ;
+                    mediaThumbnails( $this->mediaCatalogues , $record->{ $field } , $this->mediaRelationPublicUrl ) ;
                 }
             }
         }

@@ -17,7 +17,7 @@ use oihana\api\medias\enums\MediaConfig ;
  * mediaCatalogueFields( $posters , [ 'upload' => true , 'manage' => false ] , 128 ) ;
  * // [ 'key' => 'posters' , 'name' => 'Posters' , 'mimeTypes' => [ 'image/*' ] , 'maxBytes' => 1048576 , … ,
  * //   'sizes' => [ [ 'name' => 'thumb' , 'width' => 160 , 'height' => 160 , 'fit' => 'cover' ] ] , 'public' => false ,
- * //   'can' => [ 'upload' => true , 'manage' => false ] , 'total' => 128 ]
+ * //   'can' => [ 'upload' => true , 'manage' => false , 'publish' => false ] , 'total' => 128 ]
  * ```
  *
  * @param Catalogue           $catalogue The catalogue.

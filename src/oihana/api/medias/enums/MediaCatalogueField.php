@@ -8,7 +8,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * The fields a catalogue shows to its reader, besides its rules ({@see MediaConfig}) : `GET /medias/catalogues`.
  *
  * ```json
- * { "key" : "posters" , "name" : "Posters" , … , "can" : { "upload" : true , "manage" : false } , "total" : 128 }
+ * { "key" : "posters" , "name" : "Posters" , … , "can" : { "upload" : true , "manage" : false , "publish" : false } , "total" : 128 }
  * ```
  *
  * @author  Marc Alcaraz
@@ -19,8 +19,8 @@ class MediaCatalogueField
     use ConstantsTrait ;
 
     /**
-     * What the reader may do in the catalogue : {@see MediaCapability::UPLOAD}, {@see MediaCapability::MANAGE}, each true
-     * or false.
+     * What the reader may do in the catalogue : {@see MediaCapability::UPLOAD}, {@see MediaCapability::MANAGE},
+     * {@see MediaCapability::PUBLISH} — false in a catalogue that is not public —, each true or false.
      */
     public const string CAN = 'can' ;
 

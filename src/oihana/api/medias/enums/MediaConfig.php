@@ -5,14 +5,23 @@ namespace oihana\api\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * The keys of the configuration of the media library : the `[medias]` section, each of its
- * `[[medias.storages]]` blocks, each of its `[[medias.catalogues]]` blocks and each size of a catalogue.
+ * The keys of the configuration of the media library : the `[medias]` section, its `[medias.links]` and
+ * `[medias.public]` sections, each of its `[[medias.storages]]` blocks, each of its `[[medias.catalogues]]` blocks and
+ * each size of a catalogue.
  *
  * ```toml
  * [medias]
  * alertFreeBytes = 26843545600 # 25 GiB : the diagnosis alerts below
  * minFreeBytes   = 10737418240 # 10 GiB : no file enters below
  * pruneAfterDays = 7
+ *
+ * [medias.links]
+ * secret = "…"    # signs the links ; empty, no link is made and none opens
+ * ttl    = 3600   # a link lives an hour unless told
+ * maxTtl = 604800 # and a week at most
+ *
+ * [medias.public]
+ * maxAge = 3600   # a published file is kept an hour by a browser or a proxy
  *
  * [[medias.storages]]
  * key    = "disk"
@@ -75,6 +84,7 @@ class MediaConfig
      */
     public const string DUPLICATES = 'duplicates' ;
 
+
     /**
      * How an image is fitted into a size of a catalogue, one of {@see \oihana\files\enums\ImageFit} ; `contain` when
      * absent.
@@ -97,6 +107,17 @@ class MediaConfig
     public const string KEY = 'key' ;
 
     /**
+     * The section of the signed links, `[medias.links]` : {@see self::SECRET}, {@see self::TTL}, {@see self::MAX_TTL}.
+     */
+    public const string LINKS = 'links' ;
+
+    /**
+     * How long a browser or a proxy keeps a file read without a token by its publication, in seconds — the time a
+     * media unpublished may still be seen.
+     */
+    public const string MAX_AGE = 'maxAge' ;
+
+    /**
      * The largest file a catalogue takes, in bytes.
      */
     public const string MAX_BYTES = 'maxBytes' ;
@@ -110,6 +131,11 @@ class MediaConfig
      * The room all the files of a catalogue may take, in bytes, its trash included ; no limit when absent.
      */
     public const string MAX_TOTAL_BYTES = 'maxTotalBytes' ;
+
+    /**
+     * The longest a signed link lives, in seconds.
+     */
+    public const string MAX_TTL = 'maxTtl' ;
 
     /**
      * The types of file a catalogue takes (`image/webp`, or `image/*` for every image).
@@ -140,7 +166,8 @@ class MediaConfig
     public const string PRUNE_AFTER_DAYS = 'pruneAfterDays' ;
 
     /**
-     * Whether the media of a catalogue may be read without a token — one of the three conditions of a public read.
+     * Whether the media of a catalogue may be read without a token — one of the three conditions of a public read ;
+     * and the section `[medias.public]`, that holds {@see self::MAX_AGE}.
      */
     public const string PUBLIC = 'public' ;
 
@@ -153,6 +180,11 @@ class MediaConfig
      * The root directory of a storage on a disk.
      */
     public const string ROOT = 'root' ;
+
+    /**
+     * The secret that signs the links : empty, no link is made, and none opens.
+     */
+    public const string SECRET = 'secret' ;
 
     /**
      * The named sizes of the copies of a catalogue : a list of `{ name, width, height?, fit? }`.
@@ -173,6 +205,11 @@ class MediaConfig
      * How many days a media of the catalogue stays in the trash before it is purged.
      */
     public const string TRASH_DAYS = 'trashDays' ;
+
+    /**
+     * How long a signed link lives when its maker does not say, in seconds.
+     */
+    public const string TTL = 'ttl' ;
 
     /**
      * The width of a size of a catalogue, in pixels.

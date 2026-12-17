@@ -24,12 +24,16 @@ use function oihana\api\medias\helpers\mediaThumbnails ;
 #[CoversFunction( 'oihana\api\medias\helpers\mediaThumbnails' )]
 final class MediaThumbnailsTest extends TestCase
 {
+    private const string PUBLIC_URL = 'https://api.example.org/files' ;
+
     private static function catalogues() :Catalogues
     {
         return new Catalogues
         ([
             new Catalogue( 'photos'  , 'Photos'  , [ 'image/*' ] , 1024 , maxPixels : 1000 , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
             new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1024 , maxPixels : 1000 ) ,
+            new Catalogue( 'gallery' , 'Gallery' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000 , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
+            new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 1024 , public : true ) ,
         ]) ;
     }
 
@@ -136,5 +140,48 @@ final class MediaThumbnailsTest extends TestCase
         mediaThumbnails( self::catalogues() , $list ) ;
 
         $this->assertSame( [] , $list ) ;
+    }
+
+    public function testAPublishedImageOfAPublicCatalogueGetsPublicCopiesAndKeepsItsOriginal() :void
+    {
+        $media = self::image( 'gallery' ) ;
+
+        $media->_key          = '42' ;
+        $media->datePublished = '2026-01-02T10:00:00+00:00' ;
+
+        mediaThumbnails( self::catalogues() , $media , self::PUBLIC_URL ) ;
+
+        $this->assertSame( 'https://api.example.org/medias/42/content' , $media->contentUrl ) ;
+        $this->assertSame( self::PUBLIC_URL . '/42?size=thumb' , $media->thumbnail[ 0 ][ 'contentUrl' ] ?? null ) ;
+    }
+
+    public function testAPublishedDocumentOfAPublicCatalogueGetsItsPublicAddress() :void
+    {
+        $media = [ '_key' => '7' , 'catalogue' => 'sheets' , 'nature' => 'hosted' , 'encodingFormat' => 'application/pdf' , 'contentUrl' => 'https://api.example.org/medias/7/content' , 'datePublished' => '2026-01-02T10:00:00+00:00' ] ;
+
+        mediaThumbnails( self::catalogues() , $media , self::PUBLIC_URL ) ;
+
+        $this->assertSame( self::PUBLIC_URL . '/7' , $media[ 'contentUrl' ] ) ;
+        $this->assertArrayNotHasKey( 'thumbnail' , $media ) ;
+    }
+
+    public function testAMediaThatIsNotPublicKeepsItsAddressesWithAToken() :void
+    {
+        $unpublished = self::image( 'gallery' ) ;
+        $private     = self::image() ;
+        $withoutUrl  = self::image( 'gallery' ) ;
+
+        $unpublished->_key = $private->_key = $withoutUrl->_key = '42' ;
+
+        $private->datePublished = $withoutUrl->datePublished = '2026-01-02T10:00:00+00:00' ;
+
+        mediaThumbnails( self::catalogues() , $unpublished , self::PUBLIC_URL ) ;
+        mediaThumbnails( self::catalogues() , $private     , self::PUBLIC_URL ) ;
+        mediaThumbnails( self::catalogues() , $withoutUrl ) ;
+
+        foreach ( [ $unpublished , $private , $withoutUrl ] as $media )
+        {
+            $this->assertSame( 'https://api.example.org/medias/42/content?size=thumb' , $media->thumbnail[ 0 ][ 'contentUrl' ] ?? null ) ;
+        }
     }
 }

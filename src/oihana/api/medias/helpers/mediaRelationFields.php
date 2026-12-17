@@ -13,7 +13,8 @@ use org\schema\constants\Schema ;
 /**
  * Returns the fields of a media shown in the record of a resource ({@see mediaPropertyRelation()}) : what a reader
  * needs to show it — its key, its name, its address, its format, its dimensions, its caption —, its catalogue and its
- * nature and the hash of its original — to give it its copies and their versions —, and its place, read on the link.
+ * nature and the hash of its original — to give it its copies and their versions —, the date it was published — to give
+ * a published media its public addresses —, and its place, read on the link.
  *
  * The rest of a media — its photo data, its position, its rights… — is read at `/medias/{key}`, under its own rights.
  *
@@ -45,6 +46,7 @@ function mediaRelationFields( string $path ) :array
         Schema::WIDTH           => $fields[ Schema::WIDTH           ] ,
         Schema::HEIGHT          => $fields[ Schema::HEIGHT          ] ,
         Schema::CONTENT_URL     => $fields[ Schema::CONTENT_URL     ] ,
+        Schema::DATE_PUBLISHED  => $fields[ Schema::DATE_PUBLISHED  ] ,
         MediaLinkField::POSITION =>
         [
             Field::FILTER => Filter::NUMBER ,

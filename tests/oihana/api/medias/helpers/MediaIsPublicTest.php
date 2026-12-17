@@ -1,0 +1,60 @@
+<?php
+
+namespace tests\oihana\api\medias\helpers ;
+
+use oihana\api\medias\Catalogue ;
+
+use PHPUnit\Framework\Attributes\CoversFunction ;
+use PHPUnit\Framework\TestCase ;
+
+use function oihana\api\medias\helpers\mediaIsPublic ;
+
+/**
+ * The rule of a public read : a public catalogue, a published media, a file kept by the API, out of the trash.
+ *
+ * @package tests\oihana\api\medias\helpers
+ * @author  Marc Alcaraz
+ */
+#[CoversFunction( 'oihana\api\medias\helpers\mediaIsPublic' )]
+final class MediaIsPublicTest extends TestCase
+{
+    /**
+     * @param array<string,mixed> $changes
+     *
+     * @return array<string,mixed>
+     */
+    private static function media( array $changes = [] ) :array
+    {
+        return
+        [
+            'catalogue'     => 'posters' ,
+            'nature'        => 'hosted' ,
+            'datePublished' => '2026-01-02T10:00:00+00:00' ,
+            ...$changes ,
+        ] ;
+    }
+
+    private static function posters( bool $public = true ) :Catalogue
+    {
+        return new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1024 , public : $public , maxPixels : 1000 ) ;
+    }
+
+    public function testAPublishedMediaOfAPublicCatalogueIsPublic() :void
+    {
+        $this->assertTrue( mediaIsPublic( self::posters() , self::media() ) ) ;
+        $this->assertTrue( mediaIsPublic( self::posters() , (object) self::media() ) ) ;
+        $this->assertTrue( mediaIsPublic( self::posters() , self::media( [ 'trashed' => null ] ) ) ) ;
+    }
+
+    public function testEachConditionMissingKeepsItPrivate() :void
+    {
+        $this->assertFalse( mediaIsPublic( self::posters( false ) , self::media() ) , 'a catalogue that is not public' ) ;
+        $this->assertFalse( mediaIsPublic( null , self::media() ) , 'a catalogue no longer declared' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'datePublished' => null ] ) ) , 'not published' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'datePublished' => '' ] ) ) , 'an empty date' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'nature' => 'linked' ] ) ) , 'a file the API does not keep' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'trashed' => '2026-01-03T10:00:00+00:00' ] ) ) , 'in the trash' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'catalogue' => 'drafts' ] ) ) , 'of another catalogue' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , null ) ) ;
+    }
+}
