@@ -15,6 +15,7 @@ use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\casbin\ArangoCasbinAdapter;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\auth\enums\CasbinSubject;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 
@@ -124,9 +125,6 @@ class AuthRbacPurgeOrphansCommand extends Kernel
      */
     private const string ROW_CONTEXT = 'context' ;
     private const string ROW_KEY     = 'key'     ;
-
-    private const string SERVICE_SUBJECT_PREFIX = 'service:' ;
-    private const string USER_SUBJECT_PREFIX    = 'n_' ;
 
     protected ?Documents $rbacModel = null ;
 
@@ -451,9 +449,9 @@ class AuthRbacPurgeOrphansCommand extends Kernel
             return null ;
         }
 
-        if( str_starts_with( $subject , self::SERVICE_SUBJECT_PREFIX ) )
+        if( str_starts_with( $subject , CasbinSubject::SERVICE_PREFIX ) )
         {
-            return isset( $serviceKeys[ substr( $subject , strlen( self::SERVICE_SUBJECT_PREFIX ) ) ] ) ? null : self::BUCKET_P_SERVICE_MISSING ;
+            return isset( $serviceKeys[ substr( $subject , strlen( CasbinSubject::SERVICE_PREFIX ) ) ] ) ? null : self::BUCKET_P_SERVICE_MISSING ;
         }
 
         if( str_starts_with( $subject , RolesController::IDENTIFIER_PREFIX ) )
@@ -461,7 +459,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
             return self::BUCKET_P_ROLE_MISSING ;
         }
 
-        if( str_starts_with( $subject , self::USER_SUBJECT_PREFIX ) )
+        if( str_starts_with( $subject , CasbinSubject::NUMERIC_PREFIX ) )
         {
             return self::BUCKET_P_USER_MISSING ;
         }

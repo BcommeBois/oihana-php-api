@@ -25,6 +25,7 @@ use oihana\arango\db\enums\AQL;
 use oihana\arango\db\enums\Operator;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\auth\enums\CasbinSubject;
 use oihana\auth\enums\PermissionEffect;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
@@ -482,7 +483,7 @@ class AuthSyncPoliciesCommand extends Kernel
                 continue ;
             }
 
-            $subject = casbinSafeSubject( 'service:' . $serviceKey ) ;
+            $subject = casbinSafeSubject( CasbinSubject::SERVICE_PREFIX . $serviceKey ) ;
             $seen    = [] ;
             $count   = $this->appendPermissionPolicies( $policies , $seen , $subject , $permissions , $domain ) ;
 
@@ -555,7 +556,7 @@ class AuthSyncPoliciesCommand extends Kernel
                 continue ;
             }
 
-            $subject = casbinSafeSubject( 'service:' . $serviceKey ) ;
+            $subject = casbinSafeSubject( CasbinSubject::SERVICE_PREFIX . $serviceKey ) ;
             $seen    = [] ;
             $count   = 0 ;
 

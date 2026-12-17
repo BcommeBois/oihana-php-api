@@ -261,6 +261,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   production, and a test gives it a Guzzle mock handler. The successful exchange is now covered — the code and its
   PKCE proof sent, the two cookies, the id_token kept, the login state consumed, the redirection — and the
   controllers at the root of `controllers` are fully covered.
+- The prefixes of a Casbin subject come from `oihana\auth\enums\CasbinSubject` (`oihana/php-auth`) : `n_` and
+  `service:` are no longer written in the package. `AuthTestUsersCommand` calls `casbinSafeSubject()` where it copied
+  its rule twice — the day the rule changes, the copy would have looked for a subject that is not there.
+  `AuthRbacPurgeOrphansCommand` drops its private `SERVICE_SUBJECT_PREFIX` and `USER_SUBJECT_PREFIX` ;
+  `CheckJwtAuthentication`, `AuthSyncPoliciesCommand` and `ServicesPermissionsEffectiveController` build the subject
+  of a service from `CasbinSubject::SERVICE_PREFIX`. No subject changes.
 
 ### Removed
 

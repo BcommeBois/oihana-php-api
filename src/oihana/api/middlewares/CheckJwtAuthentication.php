@@ -40,6 +40,7 @@ use oihana\api\enums\ApiReason;
 use oihana\api\exceptions\AuthenticationUnavailableException;
 use oihana\api\middlewares\traits\AuthPassthroughTrait;
 use oihana\arango\enums\Arango;
+use oihana\auth\enums\CasbinSubject;
 use oihana\auth\exceptions\IdTokenUnverifiableException;
 use oihana\auth\exceptions\IdTokenValidationException;
 use oihana\controllers\Controller;
@@ -629,7 +630,7 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
 
                 if( is_string( $serviceKey ) && $serviceKey !== '' )
                 {
-                    $sub = 'service:' . $serviceKey ;
+                    $sub = CasbinSubject::SERVICE_PREFIX . $serviceKey ;
                 }
             }
         }

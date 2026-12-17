@@ -1225,9 +1225,7 @@ class AuthTestUsersCommand extends Kernel
                                 // fail with no clear root cause.
                                 $myIdentifier  = $me[ Schema::IDENTIFIER ] ?? null ;
                                 $callerSubject = is_string( $myIdentifier ) && $myIdentifier !== ''
-                                    ? ( str_starts_with( $myIdentifier , 'n_' ) || !ctype_digit( $myIdentifier )
-                                        ? $myIdentifier
-                                        : 'n_' . $myIdentifier )
+                                    ? casbinSafeSubject( $myIdentifier )
                                     : null ;
 
                                 if( $callerSubject !== null )
@@ -1290,9 +1288,7 @@ class AuthTestUsersCommand extends Kernel
 
                                 if( is_string( $myIdentifier ) && $myIdentifier !== '' )
                                 {
-                                    $callerSubject = str_starts_with( $myIdentifier , 'n_' ) || !ctype_digit( $myIdentifier )
-                                        ? $myIdentifier
-                                        : 'n_' . $myIdentifier ;
+                                    $callerSubject = casbinSafeSubject( $myIdentifier ) ;
 
                                     $bypassPolicyQuery = 'FOR r IN @@collection FILTER r.v0 == @v0 AND r.v3 == @v3 COLLECT WITH COUNT INTO total RETURN total' ;
                                     $bypassPolicyRows  = $this->getDocuments

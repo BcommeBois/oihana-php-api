@@ -10,6 +10,7 @@ use DI\NotFoundException;
 
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\auth\casbin\traits\EnforcerTrait;
+use oihana\auth\enums\CasbinSubject;
 use oihana\auth\enums\PermissionEffect;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\enums\Arango;
@@ -145,7 +146,7 @@ class ServicesPermissionsEffectiveController extends Controller
             return $this->success( $request , $response , [] , [ Output::TOTAL => 0 ] ) ;
         }
 
-        $permissions = $this->enforcer->getImplicitPermissionsForUser( casbinSafeSubject( 'service:' . $serviceKey ) , $this->domain ) ;
+        $permissions = $this->enforcer->getImplicitPermissionsForUser( casbinSafeSubject( CasbinSubject::SERVICE_PREFIX . $serviceKey ) , $this->domain ) ;
 
         // Format matches /me/permissions : array of [sub, dom, obj, act, eft]
         $result = array_map( fn( array $p ) =>
