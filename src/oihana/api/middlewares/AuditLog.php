@@ -117,6 +117,12 @@ class AuditLog extends Controller implements MiddlewareInterface
     public const string PURGE_AFTER = 'purgeAfter' ;
 
     /**
+     * The field of an activity holding the day ArangoDB purges it, read by the TTL index of the
+     * audit collection.
+     */
+    public const string PURGE_AT = 'purgeAt' ;
+
+    /**
      * Initialization key for the body fields removed before storage (defaults to {@see self::DEFAULT_SENSITIVE_FIELDS}).
      */
     public const string SENSITIVE_FIELDS = 'sensitiveFields' ;
@@ -225,7 +231,7 @@ class AuditLog extends Controller implements MiddlewareInterface
             // Set purgeAt for TTL auto-deletion (if configured)
             if( $this->purgeAfter > 0 )
             {
-                $doc[ 'purgeAt' ] = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->purgeAfter * 86400 ) ) ;
+                $doc[ self::PURGE_AT ] = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->purgeAfter * 86400 ) ) ;
             }
 
             // Add request body snapshot for write operations (not for GET/403)

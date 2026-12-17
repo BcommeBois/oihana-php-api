@@ -15,9 +15,11 @@ use oihana\commands\Kernel;
 use oihana\exceptions\BindException;
 use oihana\exceptions\UnsupportedOperationException;
 use oihana\reflect\exceptions\ConstantException;
+use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use org\iso\Iso8601Format;
+use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -31,6 +33,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
+use xyz\oihana\schema\constants\Oihana;
 use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
@@ -120,6 +123,26 @@ class AuthSessionsReconcileCommand extends Kernel
     public const string ZITADEL_TIMEOUT_SECONDS = 'zitadelTimeoutSeconds' ;
 
     /**
+     * The keys of the audit of the sessions against Zitadel : the orphaned keys, and the number of
+     * sessions still alive or that could not be checked.
+     */
+    private const string AUDIT_ALIVE   = 'alive'   ;
+    private const string AUDIT_ERRORS  = 'errors'  ;
+    private const string AUDIT_ORPHANS = 'orphans' ;
+
+    /**
+     * The two kinds of sessions without a Zitadel id : machine-to-machine ones, and those of a user.
+     */
+    private const string CATEGORY_M2M  = 'm2m'  ;
+    private const string CATEGORY_USER = 'user' ;
+
+    /**
+     * The keys of a session row the command reads : its Arango key and its Zitadel id.
+     */
+    private const string ROW_SESSION_KEY = 'sessionKey' ;
+    private const string ROW_SID         = 'sid'        ;
+
+    /**
      * Default per-call Zitadel timeout (seconds). Hydrated from
      * `$init[ self::ZITADEL_TIMEOUT_SECONDS ]`.
      */
@@ -206,7 +229,7 @@ class AuthSessionsReconcileCommand extends Kernel
             $withoutSid   = $this->listSessionsWithoutSid() ;
             $auditTargets = $limit > 0 ? array_slice( $withSid , 0 , $limit ) : $withSid ;
 
-            $audit = [ 'orphans' => [] , 'alive' => 0 , 'errors' => 0 ] ;
+            $audit = [ self::AUDIT_ORPHANS => [] , self::AUDIT_ALIVE => 0 , self::AUDIT_ERRORS => 0 ] ;
 
             if( $scope === self::SCOPE_FULL && !empty( $auditTargets ) && $this->zitadelClient )
             {
@@ -239,16 +262,16 @@ class AuthSessionsReconcileCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
             }
 
-            $orphaned = $this->bulkFlipOrphans( $audit[ 'orphans' ] ) ;
+            $orphaned = $this->bulkFlipOrphans( $audit[ self::AUDIT_ORPHANS ] ) ;
 
             $this->displayReport
             (
                 $io ,
                 count( $auditTargets ) ,
-                $audit[ 'alive' ] ,
+                $audit[ self::AUDIT_ALIVE ] ,
                 $orphaned ,
                 count( $withoutSid ) ,
-                $audit[ 'errors' ] > 0 ,
+                $audit[ self::AUDIT_ERRORS ] > 0 ,
                 false
             ) ;
         }
@@ -288,8 +311,8 @@ class AuthSessionsReconcileCommand extends Kernel
         {
             try
             {
-                $result = $this->zitadelClient->getSessionRaw( $row[ 'sid' ] , $timeout ) ;
-                $status = (int) ( $result[ 'status' ] ?? 0 ) ;
+                $result = $this->zitadelClient->getSessionRaw( $row[ self::ROW_SID ] , $timeout ) ;
+                $status = (int) ( $result[ ZitadelOutput::STATUS ] ?? 0 ) ;
 
                 if( $status === 200 )
                 {
@@ -297,7 +320,7 @@ class AuthSessionsReconcileCommand extends Kernel
                 }
                 else if( $status === 404 )
                 {
-                    $orphans[] = $row[ 'sessionKey' ] ;
+                    $orphans[] = $row[ self::ROW_SESSION_KEY ] ;
                 }
                 else
                 {
@@ -316,7 +339,7 @@ class AuthSessionsReconcileCommand extends Kernel
         $progressBar->finish() ;
         $output->writeln( '' ) ;
 
-        return [ 'orphans' => $orphans , 'alive' => $alive , 'errors' => $errors ] ;
+        return [ self::AUDIT_ORPHANS => $orphans , self::AUDIT_ALIVE => $alive , self::AUDIT_ERRORS => $errors ] ;
     }
 
     /**
@@ -403,10 +426,10 @@ class AuthSessionsReconcileCommand extends Kernel
                 $limit > 0 ? sprintf( ' (capped at %d)' , $limit ) : ''                    ,
                 $auditedCount
             ) ) ;
-            $io->writeln( sprintf( '      ↳ still alive on Zitadel              : <info>%d</info>' , $audit[ 'alive'   ] ) ) ;
-            $io->writeln( sprintf( '      ↳ orphaned (404 from Zitadel)         : <info>%d</info>' , count( $audit[ 'orphans' ] ) ) ) ;
+            $io->writeln( sprintf( '      ↳ still alive on Zitadel              : <info>%d</info>' , $audit[ self::AUDIT_ALIVE ] ) ) ;
+            $io->writeln( sprintf( '      ↳ orphaned (404 from Zitadel)         : <info>%d</info>' , count( $audit[ self::AUDIT_ORPHANS ] ) ) ) ;
             $io->writeln( sprintf( '      ↳ transient (skipped, no flip)        : %s' ,
-                $audit[ 'errors' ] === 0 ? '<info>0</info>' : sprintf( '<comment>%d</comment>' , $audit[ 'errors' ] )
+                $audit[ self::AUDIT_ERRORS ] === 0 ? '<info>0</info>' : sprintf( '<comment>%d</comment>' , $audit[ self::AUDIT_ERRORS ] )
             ) ) ;
         }
         else
@@ -415,25 +438,25 @@ class AuthSessionsReconcileCommand extends Kernel
         }
 
         $io->writeln( sprintf( '    Active sessions without sid             : <info>%d</info>' , count( $withoutSid ) ) ) ;
-        $io->writeln( sprintf( '      ↳ M2M-like (no userId)                : <info>%d</info>' , $withoutSidByCategory[ 'm2m'    ] ) ) ;
+        $io->writeln( sprintf( '      ↳ M2M-like (no userId)                : <info>%d</info>' , $withoutSidByCategory[ self::CATEGORY_M2M ] ) ) ;
         $io->writeln( sprintf( '      ↳ user-bound (userId populated)       : %s' ,
-            $withoutSidByCategory[ 'user' ] === 0 ? '<info>0</info>' : sprintf( '<comment>%d</comment>' , $withoutSidByCategory[ 'user' ] )
+            $withoutSidByCategory[ self::CATEGORY_USER ] === 0 ? '<info>0</info>' : sprintf( '<comment>%d</comment>' , $withoutSidByCategory[ self::CATEGORY_USER ] )
         ) ) ;
         $io->writeln( sprintf( '    Zitadel timeout per call                : <info>%ds</info>' , $timeout ) ) ;
         $io->newLine() ;
 
-        if( $withoutSidByCategory[ 'user' ] > 0 )
+        if( $withoutSidByCategory[ self::CATEGORY_USER ] > 0 )
         {
             $io->warning(
-                $withoutSidByCategory[ 'user' ]
+                $withoutSidByCategory[ self::CATEGORY_USER ]
                 . ' active user-bound session(s) lack a captured sid. Likely causes : legacy pre-session-sync rows (auto-repair on next hit), a PKCE wrapper bug forgetting `X-Id-Token`, or a transient Zitadel outage on the token response. These rows are NOT flipped — only logged.'
             ) ;
         }
 
-        if( $scope === self::SCOPE_FULL && $audit[ 'errors' ] > 0 )
+        if( $scope === self::SCOPE_FULL && $audit[ self::AUDIT_ERRORS ] > 0 )
         {
             $io->warning(
-                $audit[ 'errors' ]
+                $audit[ self::AUDIT_ERRORS ]
                 . ' Zitadel call(s) returned a non-200/404 status. These sids are not flipped — re-run later when Zitadel is healthy.'
             ) ;
         }
@@ -495,7 +518,7 @@ class AuthSessionsReconcileCommand extends Kernel
 
         foreach( $rows as $row )
         {
-            $userId = $row[ 'userId' ] ?? null ;
+            $userId = $row[ Oihana::USER_ID ] ?? null ;
             if( is_string( $userId ) && $userId !== '' )
             {
                 $user++ ;
@@ -506,7 +529,7 @@ class AuthSessionsReconcileCommand extends Kernel
             }
         }
 
-        return [ 'm2m' => $m2m , 'user' => $user ] ;
+        return [ self::CATEGORY_M2M => $m2m , self::CATEGORY_USER => $user ] ;
     }
 
     /**
@@ -556,12 +579,12 @@ class AuthSessionsReconcileCommand extends Kernel
 
         foreach( $rows as $row )
         {
-            $sessionKey = is_object( $row ) ? ( $row->_key ?? null ) : ( $row[ '_key' ] ?? null ) ;
-            $sid        = is_object( $row ) ? ( $row->id    ?? null ) : ( $row[ 'id'    ] ?? null ) ;
+            $sessionKey = is_object( $row ) ? ( $row->_key ?? null ) : ( $row[ Schema::_KEY ] ?? null ) ;
+            $sid        = is_object( $row ) ? ( $row->id    ?? null ) : ( $row[ Schema::ID   ] ?? null ) ;
 
             if( is_string( $sessionKey ) && $sessionKey !== '' && is_string( $sid ) && $sid !== '' )
             {
-                $result[] = [ 'sessionKey' => $sessionKey , 'sid' => $sid ] ;
+                $result[] = [ self::ROW_SESSION_KEY => $sessionKey , self::ROW_SID => $sid ] ;
             }
         }
 
@@ -607,8 +630,8 @@ class AuthSessionsReconcileCommand extends Kernel
 
         foreach( $rows as $row )
         {
-            $userId   = is_object( $row ) ? ( $row->userId ?? null ) : ( $row[ 'userId' ] ?? null ) ;
-            $result[] = [ 'userId' => is_string( $userId ) ? $userId : null ] ;
+            $userId   = is_object( $row ) ? ( $row->userId ?? null ) : ( $row[ Oihana::USER_ID ] ?? null ) ;
+            $result[] = [ Oihana::USER_ID => is_string( $userId ) ? $userId : null ] ;
         }
 
         return $result ;

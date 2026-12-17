@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
@@ -19,6 +20,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Drops every Arango residue of the legacy `applications/*` surface
@@ -67,6 +70,16 @@ class AuthDropApplicationsCommand extends Kernel
     use ArangoTrait ;
 
     public const string OPTION_FORCE = 'force' ;
+
+    /**
+     * The collections of the former applications the command drops — the edges first, the
+     * documents last —, and the collection of the Casbin rules it sweeps.
+     */
+    private const string COLLECTION_API_HAS_APPLICATIONS        = 'api_has_applications'        ;
+    private const string COLLECTION_APPLICATION_HAS_PERMISSIONS = 'application_has_permissions' ;
+    private const string COLLECTION_APPLICATION_HAS_POLICIES    = 'application_has_policies'    ;
+    private const string COLLECTION_APPLICATIONS                = 'applications'                ;
+    private const string COLLECTION_RBAC                        = 'rbac'                        ;
 
     /**
      * Creates a new AuthDropApplicationsCommand instance.
@@ -166,10 +179,10 @@ class AuthDropApplicationsCommand extends Kernel
         // reference to keep ArangoDB consistent at every intermediate state.
         $collections =
         [
-            'application_has_permissions' => 'edge'     ,
-            'application_has_policies'    => 'edge'     ,
-            'api_has_applications'        => 'edge'     ,
-            'applications'                => 'document' ,
+            self::COLLECTION_APPLICATION_HAS_PERMISSIONS => Arango::EDGE     ,
+            self::COLLECTION_APPLICATION_HAS_POLICIES    => Arango::EDGE     ,
+            self::COLLECTION_API_HAS_APPLICATIONS        => Arango::EDGE     ,
+            self::COLLECTION_APPLICATIONS                => Arango::DOCUMENT ,
         ] ;
 
         $errors = 0 ;
@@ -186,13 +199,13 @@ class AuthDropApplicationsCommand extends Kernel
 
                 if( !$force )
                 {
-                    $io->writeln( "  <comment>•</comment> Would drop <comment>$name</comment>" . ( $kind === 'edge' ? ' (edge)' : '' ) ) ;
+                    $io->writeln( "  <comment>•</comment> Would drop <comment>$name</comment>" . ( $kind === Arango::EDGE ? ' (edge)' : '' ) ) ;
                     continue ;
                 }
 
                 if( $this->collectionDrop( $name ) )
                 {
-                    $io->writeln( "  <info>✓</info> Dropped <comment>$name</comment>" . ( $kind === 'edge' ? ' (edge)' : '' ) ) ;
+                    $io->writeln( "  <info>✓</info> Dropped <comment>$name</comment>" . ( $kind === Arango::EDGE ? ' (edge)' : '' ) ) ;
                 }
                 else
                 {
@@ -220,7 +233,7 @@ class AuthDropApplicationsCommand extends Kernel
     {
         $io->section( 'Step 1 — rbac sweep on objects' ) ;
 
-        if( !$this->collectionExists( 'rbac' ) )
+        if( !$this->collectionExists( self::COLLECTION_RBAC ) )
         {
             $io->writeln( '  <comment>·</comment> rbac collection missing — skipping.' ) ;
             return 0 ;
@@ -261,13 +274,13 @@ AQL;
     {
         $io->section( 'Step 2 — rbac sweep on subjects' ) ;
 
-        if( !$this->collectionExists( 'applications' ) )
+        if( !$this->collectionExists( self::COLLECTION_APPLICATIONS ) )
         {
             $io->writeln( '  <comment>·</comment> applications collection missing — skipping subject sweep.' ) ;
             return 0 ;
         }
 
-        if( !$this->collectionExists( 'rbac' ) )
+        if( !$this->collectionExists( self::COLLECTION_RBAC ) )
         {
             $io->writeln( '  <comment>·</comment> rbac collection missing — skipping.' ) ;
             return 0 ;
@@ -312,9 +325,9 @@ AQL;
 
         foreach( $rows as $row )
         {
-            $key     = is_array( $row ) ? ( $row[ '_key'    ] ?? null ) : ( $row->_key    ?? null ) ;
-            $subject = is_array( $row ) ? ( $row[ 'subject' ] ?? null ) : ( $row->subject ?? null ) ;
-            $object  = is_array( $row ) ? ( $row[ 'object'  ] ?? null ) : ( $row->object  ?? null ) ;
+            $key     = is_array( $row ) ? ( $row[ Schema::_KEY    ] ?? null ) : ( $row->_key    ?? null ) ;
+            $subject = is_array( $row ) ? ( $row[ Oihana::SUBJECT ] ?? null ) : ( $row->subject ?? null ) ;
+            $object  = is_array( $row ) ? ( $row[ Oihana::OBJECT  ] ?? null ) : ( $row->object  ?? null ) ;
 
             if( !is_string( $key ) )
             {

@@ -18,6 +18,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\schema\constants\Schema;
 
 /**
  * Backfills the `identifier` field on legacy roles.
@@ -151,8 +152,8 @@ class AuthRolesBackfillIdentifiersCommand extends Kernel
 
             foreach( $rows as $row )
             {
-                $key  = is_array( $row ) ? ( $row[ '_key' ] ?? '?' ) : ( $row->_key ?? '?' ) ;
-                $name = is_array( $row ) ? ( $row[ 'name'  ] ?? '?' ) : ( $row->name  ?? '?' ) ;
+                $key  = is_array( $row ) ? ( $row[ Schema::_KEY ] ?? '?' ) : ( $row->_key ?? '?' ) ;
+                $name = is_array( $row ) ? ( $row[ Schema::NAME ] ?? '?' ) : ( $row->name  ?? '?' ) ;
                 $io->writeln( "    · <info>$name</info> (_key=$key) → identifier will be set to \"$name\"" ) ;
             }
 

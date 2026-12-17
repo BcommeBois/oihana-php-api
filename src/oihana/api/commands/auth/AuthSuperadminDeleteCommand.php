@@ -12,6 +12,7 @@ use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
+use oihana\api\enums\AuditResource;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
@@ -136,6 +137,16 @@ class AuthSuperadminDeleteCommand extends Kernel
     private const string AUDIT_FIELD_REASON  = 'reason' ;
     private const string AUDIT_FIELD_ACTOR   = 'actor' ;
     private const string AUDIT_FIELD_TARGET  = 'target' ;
+
+    /**
+     * The field the failure of a deletion is written in, on its audit row.
+     */
+    private const string AUDIT_FIELD_ERROR_MESSAGE = 'errorMessage' ;
+
+    /**
+     * The `method` of the audit row : the deletion goes through the console, not through HTTP.
+     */
+    private const string AUDIT_METHOD = 'CLI' ;
 
     private const string OUTCOME_SUCCESS = 'success' ;
     private const string OUTCOME_FAILURE = 'failure' ;
@@ -286,7 +297,7 @@ class AuthSuperadminDeleteCommand extends Kernel
 
             // ---- Resolve target -----------------------------------------
 
-            $target = $this->usersModel->get([ Arango::KEY => '_key' , Arango::VALUE => $userKey ]) ;
+            $target = $this->usersModel->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $userKey ]) ;
 
             if( !$target )
             {
@@ -407,7 +418,7 @@ class AuthSuperadminDeleteCommand extends Kernel
                 // Arango deletion. The afterDelete signal cascades to
                 // user_has_roles / user_has_permissions edges and to
                 // the Casbin `rbac` rows keyed on the user.
-                $this->usersModel->delete([ Arango::KEY => '_key' , Arango::VALUE => $userKey ]) ;
+                $this->usersModel->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $userKey ]) ;
                 $io->writeln( "  <info>✓</info> Arango user row <comment>$userKey</comment> deleted (edges + Casbin policies cascaded)." ) ;
             }
             catch( Throwable $e )
@@ -504,20 +515,20 @@ class AuthSuperadminDeleteCommand extends Kernel
                 self::AUDIT_FIELD_REASON  => $reason ,
                 self::AUDIT_FIELD_ACTOR   =>
                 [
-                    '_key'       => $actor->_key       ?? null ,
-                    'identifier' => $actor->identifier ?? null ,
-                    'email'      => $actor->email      ?? null ,
+                    Schema::_KEY       => $actor->_key       ?? null ,
+                    Schema::IDENTIFIER => $actor->identifier ?? null ,
+                    Schema::EMAIL      => $actor->email      ?? null ,
                 ] ,
                 self::AUDIT_FIELD_TARGET  =>
                 [
-                    '_key'       => $target->_key       ?? null ,
-                    'identifier' => $target->identifier ?? null ,
-                    'email'      => $target->email      ?? null ,
-                    'roles'      => [ $this->superadminRoleName ] ,
+                    Schema::_KEY       => $target->_key       ?? null ,
+                    Schema::IDENTIFIER => $target->identifier ?? null ,
+                    Schema::EMAIL      => $target->email      ?? null ,
+                    Oihana::ROLES      => [ $this->superadminRoleName ] ,
                 ] ,
-                Oihana::METHOD            => 'CLI' ,
+                Oihana::METHOD            => self::AUDIT_METHOD ,
                 Oihana::PATH              => 'command:auth:superadmin:delete' ,
-                Oihana::RESOURCE          => 'users' ,
+                Oihana::RESOURCE          => AuditResource::USERS ,
                 Oihana::RESOURCE_ID       => $target->_key ?? null ,
             ] ;
 
@@ -551,12 +562,12 @@ class AuthSuperadminDeleteCommand extends Kernel
 
             if( $errorMessage !== null && $errorMessage !== '' )
             {
-                $patch[ 'errorMessage' ] = $errorMessage ;
+                $patch[ self::AUDIT_FIELD_ERROR_MESSAGE ] = $errorMessage ;
             }
 
             $this->auditLogsModel->update
             ([
-                Arango::KEY   => '_key' ,
+                Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $key ,
                 Arango::DOC   => $patch ,
             ]) ;

@@ -14,6 +14,7 @@ use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 
 use oihana\api\enums\Definition;
+use oihana\controllers\enums\Skin;
 
 use oihana\exceptions\BindException;
 use oihana\exceptions\UnsupportedOperationException;
@@ -25,6 +26,8 @@ use ReflectionException;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Exports permissions and roles from ArangoDB to a TOML seed file.
@@ -43,6 +46,11 @@ class AuthExportCommand extends Kernel
         RolesModelTrait       ;
 
     public const string OPTION_FILE = 'file' ;
+
+    /**
+     * The key an exported role carries when it holds the wildcard permission.
+     */
+    private const string ENTRY_WILDCARD = 'wildcard' ;
 
     /**
      * Creates a new AuthExportCommand instance.
@@ -115,7 +123,7 @@ class AuthExportCommand extends Kernel
 
         $io->section( 'Exporting roles' ) ;
 
-        $roles = $this->rolesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $roles = $this->rolesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         $tomlRoles      = [] ;
         $tomlRolesPerms = [] ;
@@ -124,36 +132,36 @@ class AuthExportCommand extends Kernel
         {
             $entry =
             [
-                'name'      => $role->name      ?? '' ,
-                'color'     => $role->color     ?? '' ,
-                'level'     => $role->level     ?? 0 ,
-                'system'    => $role->system    ?? false ,
-                'protected' => $role->protected ?? false ,
+                Schema::NAME      => $role->name      ?? '' ,
+                Oihana::COLOR     => $role->color     ?? '' ,
+                Oihana::LEVEL     => $role->level     ?? 0 ,
+                Oihana::SYSTEM    => $role->system    ?? false ,
+                Oihana::PROTECTED => $role->protected ?? false ,
             ] ;
 
             if( $role->protected ?? false )
             {
-                $entry[ 'wildcard' ] = true ;
+                $entry[ self::ENTRY_WILDCARD ] = true ;
             }
 
             $alternateName = $role->alternateName ?? null ;
             if( is_object( $alternateName ) )
             {
-                $entry[ 'alternateName' ] = (array) $alternateName ;
+                $entry[ Schema::ALTERNATE_NAME ] = (array) $alternateName ;
             }
             elseif( is_array( $alternateName ) )
             {
-                $entry[ 'alternateName' ] = $alternateName ;
+                $entry[ Schema::ALTERNATE_NAME ] = $alternateName ;
             }
 
             $description = $role->description ?? null ;
             if( is_object( $description ) )
             {
-                $entry[ 'description' ] = (array) $description ;
+                $entry[ Schema::DESCRIPTION ] = (array) $description ;
             }
             elseif( is_array( $description ) )
             {
-                $entry[ 'description' ] = $description ;
+                $entry[ Schema::DESCRIPTION ] = $description ;
             }
 
             $tomlRoles[] = $entry ;
@@ -186,19 +194,19 @@ class AuthExportCommand extends Kernel
         {
             $entry =
             [
-                'subject' => $perm->subject ?? '' ,
-                'object'  => $perm->object  ?? '' ,
-                'action'  => $perm->action  ?? '' ,
+                Oihana::SUBJECT => $perm->subject ?? '' ,
+                Oihana::OBJECT  => $perm->object  ?? '' ,
+                Oihana::ACTION  => $perm->action  ?? '' ,
             ] ;
 
             $description = $perm->description ?? null ;
             if( is_object( $description ) )
             {
-                $entry[ 'description' ] = (array) $description ;
+                $entry[ Schema::DESCRIPTION ] = (array) $description ;
             }
             elseif( is_array( $description ) )
             {
-                $entry[ 'description' ] = $description ;
+                $entry[ Schema::DESCRIPTION ] = $description ;
             }
 
             $tomlPermissions[] = $entry ;
@@ -245,13 +253,13 @@ class AuthExportCommand extends Kernel
         foreach( $roles as $role )
         {
             $lines[] = '[[roles]]' ;
-            $lines[] = 'name        = ' . $this->tomlString( $role[ 'name' ] ) ;
-            $lines[] = 'color       = ' . $this->tomlString( $role[ 'color' ] ) ;
-            $lines[] = 'level       = ' . $role[ 'level' ] ;
-            $lines[] = 'system      = ' . ( $role[ 'system' ] ? 'true' : 'false' ) ;
-            $lines[] = 'protected   = ' . ( $role[ 'protected' ] ? 'true' : 'false' ) ;
+            $lines[] = 'name        = ' . $this->tomlString( $role[ Schema::NAME ] ) ;
+            $lines[] = 'color       = ' . $this->tomlString( $role[ Oihana::COLOR ] ) ;
+            $lines[] = 'level       = ' . $role[ Oihana::LEVEL ] ;
+            $lines[] = 'system      = ' . ( $role[ Oihana::SYSTEM ] ? 'true' : 'false' ) ;
+            $lines[] = 'protected   = ' . ( $role[ Oihana::PROTECTED ] ? 'true' : 'false' ) ;
 
-            if( $role[ 'wildcard' ] ?? false )
+            if( $role[ self::ENTRY_WILDCARD ] ?? false )
             {
                 $lines[] = 'wildcard    = true' ;
             }
@@ -262,20 +270,20 @@ class AuthExportCommand extends Kernel
             // entry : in TOML, a key written after a `[roles.x]` header would bind
             // to that sub-table instead of the role itself.
 
-            if( isset( $role[ 'alternateName' ] ) )
+            if( isset( $role[ Schema::ALTERNATE_NAME ] ) )
             {
                 $lines[] = '[roles.alternateName]' ;
-                foreach( $role[ 'alternateName' ] as $lang => $text )
+                foreach( $role[ Schema::ALTERNATE_NAME ] as $lang => $text )
                 {
                     $lines[] = "$lang = " . $this->tomlString( $text ) ;
                 }
                 $lines[] = '' ;
             }
 
-            if( isset( $role[ 'description' ] ) )
+            if( isset( $role[ Schema::DESCRIPTION ] ) )
             {
                 $lines[] = '[roles.description]' ;
-                foreach( $role[ 'description' ] as $lang => $text )
+                foreach( $role[ Schema::DESCRIPTION ] as $lang => $text )
                 {
                     $lines[] = "$lang = " . $this->tomlString( $text ) ;
                 }
@@ -291,15 +299,15 @@ class AuthExportCommand extends Kernel
         foreach( $permissions as $perm )
         {
             $lines[] = '[[permissions]]' ;
-            $lines[] = 'subject = ' . $this->tomlString( $perm[ 'subject' ] ) ;
-            $lines[] = 'object  = ' . $this->tomlString( $perm[ 'object' ] ) ;
-            $lines[] = 'action  = ' . $this->tomlString( $perm[ 'action' ] ) ;
+            $lines[] = 'subject = ' . $this->tomlString( $perm[ Oihana::SUBJECT ] ) ;
+            $lines[] = 'object  = ' . $this->tomlString( $perm[ Oihana::OBJECT ] ) ;
+            $lines[] = 'action  = ' . $this->tomlString( $perm[ Oihana::ACTION ] ) ;
             $lines[] = '' ;
 
-            if( isset( $perm[ 'description' ] ) )
+            if( isset( $perm[ Schema::DESCRIPTION ] ) )
             {
                 $lines[] = '[permissions.description]' ;
-                foreach( $perm[ 'description' ] as $lang => $text )
+                foreach( $perm[ Schema::DESCRIPTION ] as $lang => $text )
                 {
                     $lines[] = "$lang = " . $this->tomlString( $text ) ;
                 }

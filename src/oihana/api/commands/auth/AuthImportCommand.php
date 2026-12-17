@@ -24,6 +24,7 @@ use Psr\Container\NotFoundExceptionInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\core\arrays\toArray;
 
@@ -135,6 +136,12 @@ class AuthImportCommand extends Kernel
 
     public const string OPTION_FILE        = 'file' ;
     public const string OPTION_FORCE_FLAGS = 'force-flags' ;
+
+    /**
+     * The section of a seed that attaches the permissions to the roles, beside its `permissions`
+     * and its `roles`.
+     */
+    private const string SEED_ROLES_PERMISSIONS = 'roles_permissions' ;
 
     public string $apiIdentifier = 'default-api' ;
     public string $apiName       = 'Default API' ;
@@ -250,13 +257,13 @@ class AuthImportCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $permissionsMap = $this->importPermissions( $io , $seed[ 'permissions' ] ?? [] , $apiKey ) ;
+            $permissionsMap = $this->importPermissions( $io , $seed[ Oihana::PERMISSIONS ] ?? [] , $apiKey ) ;
 
             $this->importRoles
             (
                 $io ,
-                $seed[ 'roles' ] ?? [] ,
-                $seed[ 'roles_permissions' ] ?? [] ,
+                $seed[ Oihana::ROLES ] ?? [] ,
+                $seed[ self::SEED_ROLES_PERMISSIONS ] ?? [] ,
                 $permissionsMap ,
                 $forceFlags
             ) ;

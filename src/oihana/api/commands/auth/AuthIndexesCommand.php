@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\middlewares\AuditLog;
 use oihana\arango\db\options\indexes\PersistentIndexOptions;
 use oihana\arango\db\options\indexes\TTLIndexOptions;
 use oihana\arango\models\traits\ArangoTrait;
@@ -25,6 +26,7 @@ use xyz\oihana\schema\auth\Invitation;
 use xyz\oihana\schema\auth\OAuthClient;
 use xyz\oihana\schema\auth\PasswordReset;
 use xyz\oihana\schema\auth\Service;
+use xyz\oihana\schema\auth\Session;
 
 /**
  * Creates or updates indexes on authentication ArangoDB collections.
@@ -180,7 +182,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->ttlIndex( 'purgeAt' ) ,
+            $this->ttlIndex( AuditLog::PURGE_AT ) ,
             "TTL index on <comment>$collection.purgeAt</comment>"
         ) ;
 
@@ -189,7 +191,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->persistentIndex( [ 'agent' , 'created' ] ) ,
+            $this->persistentIndex( [ Schema::AGENT , Schema::CREATED ] ) ,
             "Persistent index on <comment>$collection.[agent, created]</comment>"
         ) ;
     }
@@ -431,7 +433,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->ttlIndex( 'expiresAt' ) ,
+            $this->ttlIndex( Session::EXPIRES_AT ) ,
             "TTL index on <comment>$collection.expiresAt</comment>"
         ) ;
 
@@ -439,7 +441,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->persistentIndex( [ 'tokenHash' ] , unique: true , sparse: true ) ,
+            $this->persistentIndex( [ Session::TOKEN_HASH ] , unique: true , sparse: true ) ,
             "Persistent index on <comment>$collection.tokenHash</comment>"
         ) ;
 
@@ -447,7 +449,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->persistentIndex( [ 'userId' , 'clientId' , 'active' ] ) ,
+            $this->persistentIndex( [ Session::USER_ID , Session::CLIENT_ID , Schema::ACTIVE ] ) ,
             "Persistent index on <comment>$collection.[userId, clientId, active]</comment>"
         ) ;
 
@@ -455,7 +457,7 @@ class AuthIndexesCommand extends Kernel
         (
             $io ,
             $collection ,
-            $this->persistentIndex( [ 'id' ] , sparse: true ) ,
+            $this->persistentIndex( [ Schema::ID ] , sparse: true ) ,
             "Persistent sparse index on <comment>$collection.id</comment> (Zitadel sid revocation lookup)"
         ) ;
     }

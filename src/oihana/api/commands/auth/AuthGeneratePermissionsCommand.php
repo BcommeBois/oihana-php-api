@@ -31,6 +31,9 @@ use oihana\enums\http\HttpMethod;
 use oihana\exceptions\BindException;
 use oihana\exceptions\http\Error409;
 use oihana\exceptions\UnsupportedOperationException;
+use org\iso\ISO639_1;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\init\initRoutes;
 
@@ -197,7 +200,7 @@ class AuthGeneratePermissionsCommand extends Kernel
         {
             $io->section( 'Assigning permissions to roles' ) ;
 
-            $api    = $this->apisModel?->get([ Arango::KEY => 'identifier' , Arango::VALUE => $this->apiIdentifier ]) ;
+            $api    = $this->apisModel?->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $this->apiIdentifier ]) ;
             $apiKey = $api->_key ?? null ;
 
             $permKeys  = $this->importPermissions( $io , $permissions , $apiKey ) ;
@@ -240,7 +243,7 @@ class AuthGeneratePermissionsCommand extends Kernel
     {
         foreach( $roleNames as $roleName )
         {
-            $role = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $roleName ]) ;
+            $role = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $roleName ]) ;
 
             if( !$role )
             {
@@ -293,13 +296,13 @@ class AuthGeneratePermissionsCommand extends Kernel
         foreach( $permissions as $perm )
         {
             $lines[] = '[[permissions]]' ;
-            $lines[] = 'subject = "' . addcslashes( $perm[ 'subject' ] , '"' ) . '"' ;
-            $lines[] = 'object  = "' . addcslashes( $perm[ 'object' ] , '"' ) . '"' ;
-            $lines[] = 'action  = "' . $perm[ 'action' ] . '"' ;
+            $lines[] = 'subject = "' . addcslashes( $perm[ Oihana::SUBJECT ] , '"' ) . '"' ;
+            $lines[] = 'object  = "' . addcslashes( $perm[ Oihana::OBJECT ] , '"' ) . '"' ;
+            $lines[] = 'action  = "' . $perm[ Oihana::ACTION ] . '"' ;
             $lines[] = '' ;
             $lines[] = '[permissions.description]' ;
-            $lines[] = 'fr = "' . addcslashes( $perm[ 'description' ][ 'fr' ] , '"' ) . '"' ;
-            $lines[] = 'en = "' . addcslashes( $perm[ 'description' ][ 'en' ] , '"' ) . '"' ;
+            $lines[] = 'fr = "' . addcslashes( $perm[ Schema::DESCRIPTION ][ ISO639_1::FR ] , '"' ) . '"' ;
+            $lines[] = 'en = "' . addcslashes( $perm[ Schema::DESCRIPTION ][ ISO639_1::EN ] , '"' ) . '"' ;
             $lines[] = '' ;
         }
 
@@ -323,7 +326,7 @@ class AuthGeneratePermissionsCommand extends Kernel
 
         $hasParam = str_contains( $path , ':' ) ;
 
-        if( $lang === 'fr' )
+        if( $lang === ISO639_1::FR )
         {
             return match( strtoupper( $method ) )
             {
@@ -453,13 +456,13 @@ class AuthGeneratePermissionsCommand extends Kernel
 
                 $permissions[] =
                 [
-                    'subject'     => $subject ,
-                    'object'      => $object ,
-                    'action'      => $method ,
-                    'description' =>
+                    Oihana::SUBJECT     => $subject ,
+                    Oihana::OBJECT      => $object ,
+                    Oihana::ACTION      => $method ,
+                    Schema::DESCRIPTION =>
                     [
-                        'fr' => $this->generateDescription( $object , $method , 'fr' ) ,
-                        'en' => $this->generateDescription( $object , $method , 'en' ) ,
+                        ISO639_1::FR => $this->generateDescription( $object , $method , ISO639_1::FR ) ,
+                        ISO639_1::EN => $this->generateDescription( $object , $method , ISO639_1::EN ) ,
                     ] ,
                 ] ;
 

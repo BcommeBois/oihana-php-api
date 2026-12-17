@@ -9,6 +9,8 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\enums\CasbinPolicyType;
+use oihana\api\enums\CasbinRuleField;
 use oihana\arango\auth\traits\models\PermissionsModelTrait;
 use oihana\arango\auth\traits\models\PoliciesModelTrait;
 use oihana\arango\auth\traits\edges\PolicyHasPermissionsTrait;
@@ -23,9 +25,11 @@ use oihana\arango\db\enums\AQL;
 use oihana\arango\db\enums\Operator;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\auth\enums\PermissionEffect;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\commands\traits\LockCommandTrait;
+use oihana\controllers\enums\Skin;
 
 use oihana\exceptions\BindException;
 use oihana\exceptions\http\Error409;
@@ -239,12 +243,12 @@ class AuthSyncPoliciesCommand extends Kernel
         {
             $policy =
             [
-                'ptype' => 'p' ,
-                'v0'    => $subject ,
-                'v1'    => $permission->domain ?? $defaultDomain ,
-                'v2'    => $permission->object ?? '' ,
-                'v3'    => $permission->action ?? '' ,
-                'v4'    => $permission->effect ?? 'allow' ,
+                CasbinRuleField::PTYPE => CasbinPolicyType::POLICY ,
+                CasbinRuleField::V0    => $subject ,
+                CasbinRuleField::V1    => $permission->domain ?? $defaultDomain ,
+                CasbinRuleField::V2    => $permission->object ?? '' ,
+                CasbinRuleField::V3    => $permission->action ?? '' ,
+                CasbinRuleField::V4    => $permission->effect ?? PermissionEffect::ALLOW ,
             ] ;
 
             $key = serialize( $policy ) ;
@@ -356,7 +360,7 @@ class AuthSyncPoliciesCommand extends Kernel
     {
         $policies = [] ;
 
-        $roles = $this->rolesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $roles = $this->rolesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         foreach( $roles as $role )
         {
@@ -466,7 +470,7 @@ class AuthSyncPoliciesCommand extends Kernel
             return $policies ;
         }
 
-        $services = $this->servicesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $services = $this->servicesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         foreach( $services as $service )
         {
@@ -533,7 +537,7 @@ class AuthSyncPoliciesCommand extends Kernel
             return $policies ;
         }
 
-        $services = $this->servicesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $services = $this->servicesModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         foreach( $services as $service )
         {
@@ -599,7 +603,7 @@ class AuthSyncPoliciesCommand extends Kernel
     {
         $policies = [] ;
 
-        $users = $this->usersModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $users = $this->usersModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         foreach( $users as $user )
         {
@@ -647,7 +651,7 @@ class AuthSyncPoliciesCommand extends Kernel
     {
         $policies = [] ;
 
-        $users = $this->usersModel->list([ Arango::LIMIT => 0 , Arango::SKIN => 'full' ]) ;
+        $users = $this->usersModel->list([ Arango::LIMIT => 0 , Arango::SKIN => Skin::FULL ]) ;
 
         foreach( $users as $user )
         {
@@ -674,10 +678,10 @@ class AuthSyncPoliciesCommand extends Kernel
                 {
                     $policies[] =
                     [
-                        'ptype' => 'g' ,
-                        'v0'    => $userId ,
-                        'v1'    => $roleSubject ,
-                        'v2'    => $domain ,
+                        CasbinRuleField::PTYPE => CasbinPolicyType::GROUPING ,
+                        CasbinRuleField::V0    => $userId ,
+                        CasbinRuleField::V1    => $roleSubject ,
+                        CasbinRuleField::V2    => $domain ,
                     ] ;
                 }
             }

@@ -22,6 +22,7 @@ use oihana\arango\auth\traits\edges\RoleHasPermissionsTrait;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
+use oihana\auth\enums\PermissionEffect;
 use oihana\exceptions\BindException;
 use oihana\exceptions\http\Error409;
 
@@ -134,7 +135,7 @@ trait AuthSeedTrait
      */
     protected function resolveApi( SymfonyStyle $io , string $identifier , string $name ) :?string
     {
-        $existingApi = $this->apisModel->get([ Arango::KEY => 'identifier' , Arango::VALUE => $identifier ]) ;
+        $existingApi = $this->apisModel->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $identifier ]) ;
 
         if( !$existingApi )
         {
@@ -142,13 +143,13 @@ trait AuthSeedTrait
             ([
                 Arango::DOC =>
                 [
-                    'name'       => $name ,
-                    'identifier' => $identifier ,
-                    'rbac'       => true ,
+                    Schema::NAME       => $name ,
+                    Schema::IDENTIFIER => $identifier ,
+                    Oihana::RBAC       => true ,
                 ]
             ]) ;
 
-            $existingApi = $this->apisModel->get([ Arango::KEY => 'identifier' , Arango::VALUE => $identifier ]) ;
+            $existingApi = $this->apisModel->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $identifier ]) ;
 
             $io->writeln( "  <info>✓</info> API <comment>$identifier</comment> created" ) ;
         }
@@ -211,7 +212,7 @@ trait AuthSeedTrait
                         Oihana::SUBJECT     => $subject ,
                         Oihana::OBJECT      => $perm[ Oihana::OBJECT      ] ?? null ,
                         Oihana::ACTION      => $perm[ Oihana::ACTION      ] ?? null ,
-                        Oihana::EFFECT      => $perm[ Oihana::EFFECT      ] ?? 'allow' ,
+                        Oihana::EFFECT      => $perm[ Oihana::EFFECT      ] ?? PermissionEffect::ALLOW ,
                         Oihana::DESCRIPTION => $perm[ Oihana::DESCRIPTION ] ?? null ,
                     ]
                 ]) ;
@@ -296,14 +297,14 @@ trait AuthSeedTrait
 
         foreach( $roles as $role )
         {
-            $roleName = $role[ 'name' ] ?? null ;
+            $roleName = $role[ Schema::NAME ] ?? null ;
 
             if( !$roleName )
             {
                 continue ;
             }
 
-            $existing = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $roleName ]) ;
+            $existing = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $roleName ]) ;
 
             if( !$existing )
             {
@@ -320,19 +321,19 @@ trait AuthSeedTrait
                 ([
                     Arango::DOC =>
                     [
-                        'name'          => $roleName ,
-                        'alternateName' => $role[ 'alternateName' ] ?? null ,
-                        'description'   => $role[ 'description' ]   ?? null ,
-                        'color'         => $role[ 'color' ]         ?? null ,
-                        'level'         => $role[ 'level' ]         ?? 0 ,
-                        'system'        => $role[ 'system' ]        ?? false ,
-                        'protected'     => $role[ 'protected' ]     ?? false ,
-                        'default'       => $role[ 'default' ]       ?? false ,
-                        'identifier'    => $roleName ,
+                        Schema::NAME           => $roleName ,
+                        Schema::ALTERNATE_NAME => $role[ Schema::ALTERNATE_NAME ] ?? null ,
+                        Schema::DESCRIPTION    => $role[ Schema::DESCRIPTION ]    ?? null ,
+                        Oihana::COLOR          => $role[ Oihana::COLOR ]          ?? null ,
+                        Oihana::LEVEL          => $role[ Oihana::LEVEL ]          ?? 0 ,
+                        Oihana::SYSTEM         => $role[ Oihana::SYSTEM ]         ?? false ,
+                        Oihana::PROTECTED      => $role[ Oihana::PROTECTED ]      ?? false ,
+                        Oihana::DEFAULT        => $role[ Oihana::DEFAULT ]        ?? false ,
+                        Schema::IDENTIFIER     => $roleName ,
                     ]
                 ]) ;
 
-                $existing = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $roleName ]) ;
+                $existing = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $roleName ]) ;
 
                 $created++ ;
             }
@@ -360,7 +361,7 @@ trait AuthSeedTrait
 
                     // Refresh so the rest of the loop (permission edges)
                     // sees the just-written values.
-                    $existing = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $roleName ]) ;
+                    $existing = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $roleName ]) ;
 
                     $reason  = $forceFlags ? 'forced' : 'filled missing' ;
                     $changed = implode( ', ' , array_keys( $patch ) ) ;
@@ -391,7 +392,7 @@ trait AuthSeedTrait
         // would never be created and the parent role would silently miss
         // the permissions the seed intended to grant.
 
-        $declaredNames = array_filter( array_map( fn( array $r ) => $r[ 'name' ] ?? null , $roles ) ) ;
+        $declaredNames = array_filter( array_map( fn( array $r ) => $r[ Schema::NAME ] ?? null , $roles ) ) ;
         $additiveNames = array_diff( array_keys( $rolesPerms ) , $declaredNames ) ;
 
         foreach( $additiveNames as $roleName )
@@ -403,7 +404,7 @@ trait AuthSeedTrait
                 continue ;
             }
 
-            $existing = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $roleName ]) ;
+            $existing = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $roleName ]) ;
 
             if( !$existing )
             {
@@ -508,7 +509,7 @@ trait AuthSeedTrait
      */
     private function resolveRoleAlternateNamePatch( array $seedRole , object $existing ) :array
     {
-        $seeded = $seedRole[ 'alternateName' ] ?? null ;
+        $seeded = $seedRole[ Schema::ALTERNATE_NAME ] ?? null ;
 
         if( empty( $seeded ) )
         {
@@ -517,7 +518,7 @@ trait AuthSeedTrait
 
         $current = $existing->alternateName ?? null ;
 
-        return empty( (array) $current ) ? [ 'alternateName' => $seeded ] : [] ;
+        return empty( (array) $current ) ? [ Schema::ALTERNATE_NAME => $seeded ] : [] ;
     }
 
     /**
@@ -545,7 +546,7 @@ trait AuthSeedTrait
     {
         $patch = [] ;
 
-        foreach( [ 'system' , 'protected' , 'default' ] as $flag )
+        foreach( [ Oihana::SYSTEM , Oihana::PROTECTED , Oihana::DEFAULT ] as $flag )
         {
             $seedValue    = (bool) ( $seedRole[ $flag ] ?? false ) ;
             $currentValue = $existing->{ $flag } ?? null ;
@@ -587,7 +588,7 @@ trait AuthSeedTrait
 
         if( $current === null || $current === '' )
         {
-            return [ 'identifier' => $roleName ] ;
+            return [ Schema::IDENTIFIER => $roleName ] ;
         }
 
         return [] ;

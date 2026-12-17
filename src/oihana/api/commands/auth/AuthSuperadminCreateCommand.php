@@ -38,6 +38,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 use Throwable;
 
 use org\schema\constants\Prop;
+use org\schema\constants\Schema;
 
 use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
@@ -227,7 +228,7 @@ class AuthSuperadminCreateCommand extends Kernel
 
         // ---- Skip if a superadmin already exists
 
-        $superadminRole = $this->rolesModel->get([ Arango::KEY => 'name' , Arango::VALUE => $this->superadminRoleName ]) ;
+        $superadminRole = $this->rolesModel->get([ Arango::KEY => Schema::NAME , Arango::VALUE => $this->superadminRoleName ]) ;
 
         if( $superadminRole && $this->userHasRoles?->existEdgeTo( $superadminRole->_key ) )
         {
@@ -538,7 +539,7 @@ class AuthSuperadminCreateCommand extends Kernel
             {
                 $this->usersModel->update
                 ([
-                    Arango::KEY   => '_key' ,
+                    Arango::KEY   => Schema::_KEY ,
                     Arango::VALUE => $existing->_key ,
                     Arango::DOC   => $patch ,
                 ]) ;

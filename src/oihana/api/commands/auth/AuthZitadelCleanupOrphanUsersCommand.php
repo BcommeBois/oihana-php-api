@@ -10,6 +10,7 @@ use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\zitadel\schema\constants\Zitadel;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -20,6 +21,8 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Scans the Zitadel project, identifies users that no longer exist in
@@ -129,6 +132,20 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
     public const int DEFAULT_PAGE_SIZE  = 100 ;
     public const int REPORT_PREVIEW_CAP = 20 ;
+
+    /**
+     * The keys of a row the command builds for an orphan or a drifted user : its Arango key, the
+     * fields that drift, and the number of Zitadel administrator roles it holds.
+     */
+    private const string ROW_ARANGO_KEY = 'arangoKey' ;
+    private const string ROW_DIFF       = 'diff'      ;
+    private const string ROW_ROLES      = 'roles'     ;
+
+    /**
+     * The two sides of a drifted field : the value stored in ArangoDB and the one Zitadel holds.
+     */
+    private const string SIDE_ARANGO  = 'arango'  ;
+    private const string SIDE_ZITADEL = 'zitadel' ;
 
     protected function configure() :void
     {
@@ -288,10 +305,10 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
                         $row =
                         [
-                            'userId'      => $userId ,
-                            'username'    => $username ,
-                            'displayName' => $zUser->human->profile->displayName ?? '' ,
-                            'email'       => $email ,
+                            Oihana::USER_ID       => $userId ,
+                            Zitadel::USERNAME     => $username ,
+                            Zitadel::DISPLAY_NAME => $zUser->human->profile->displayName ?? '' ,
+                            Schema::EMAIL         => $email ,
                         ] ;
 
                         if( $createdByApi )
@@ -330,26 +347,26 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
 
                     if( $aGiven !== $zGiven )
                     {
-                        $diff[ 'givenName' ] = [ 'arango' => $aGiven , 'zitadel' => $zGiven ] ;
+                        $diff[ Schema::GIVEN_NAME ] = [ self::SIDE_ARANGO => $aGiven , self::SIDE_ZITADEL => $zGiven ] ;
                     }
 
                     if( $aFamily !== $zFamily )
                     {
-                        $diff[ 'familyName' ] = [ 'arango' => $aFamily , 'zitadel' => $zFamily ] ;
+                        $diff[ Schema::FAMILY_NAME ] = [ self::SIDE_ARANGO => $aFamily , self::SIDE_ZITADEL => $zFamily ] ;
                     }
 
                     if( strcasecmp( $aEmail , $zEmail ) !== 0 )
                     {
-                        $diff[ 'email' ] = [ 'arango' => $aEmail , 'zitadel' => $zEmail ] ;
+                        $diff[ Schema::EMAIL ] = [ self::SIDE_ARANGO => $aEmail , self::SIDE_ZITADEL => $zEmail ] ;
                     }
 
                     if( !empty( $diff ) )
                     {
                         $drifts[] =
                         [
-                            'userId'    => $userId ,
-                            'arangoKey' => $arangoRow->_key ?? '?' ,
-                            'diff'      => $diff ,
+                            Oihana::USER_ID      => $userId ,
+                            self::ROW_ARANGO_KEY => $arangoRow->_key ?? '?' ,
+                            self::ROW_DIFF       => $diff ,
                         ] ;
                     }
                 }
@@ -375,17 +392,17 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
             {
                 try
                 {
-                    $roles = $this->zitadelClient->countAdministratorRoles( $row[ 'userId' ] ) ;
+                    $roles = $this->zitadelClient->countAdministratorRoles( $row[ Oihana::USER_ID ] ) ;
                 }
                 catch( Throwable $e )
                 {
-                    $io->error( sprintf( 'Zitadel could not tell whether userId=%s administers something — nothing deleted : %s' , $row[ 'userId' ] , $e->getMessage() ) ) ;
+                    $io->error( sprintf( 'Zitadel could not tell whether userId=%s administers something — nothing deleted : %s' , $row[ Oihana::USER_ID ] , $e->getMessage() ) ) ;
                     return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
                 }
 
                 if( $roles > 0 )
                 {
-                    $administrators[] = [ ...$row , 'roles' => $roles ] ;
+                    $administrators[] = [ ...$row , self::ROW_ROLES => $roles ] ;
                     continue ;
                 }
 
@@ -424,18 +441,18 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
                     $io->writeln( sprintf
                     (
                         '  <comment>·</comment> userId=<info>%s</info>  arango _key=<info>%s</info>' ,
-                        $row[ 'userId' ] ,
-                        $row[ 'arangoKey' ]
+                        $row[ Oihana::USER_ID ] ,
+                        $row[ self::ROW_ARANGO_KEY ]
                     )) ;
 
-                    foreach( $row[ 'diff' ] as $field => $values )
+                    foreach( $row[ self::ROW_DIFF ] as $field => $values )
                     {
                         $io->writeln( sprintf
                         (
                             '      %s : arango=<comment>%s</comment>  zitadel=<comment>%s</comment>' ,
                             $field ,
-                            $values[ 'arango' ]  !== '' ? $values[ 'arango' ]  : '(empty)' ,
-                            $values[ 'zitadel' ] !== '' ? $values[ 'zitadel' ] : '(empty)'
+                            $values[ self::SIDE_ARANGO ]  !== '' ? $values[ self::SIDE_ARANGO ]  : '(empty)' ,
+                            $values[ self::SIDE_ZITADEL ] !== '' ? $values[ self::SIDE_ZITADEL ] : '(empty)'
                         )) ;
                     }
                 }
@@ -463,10 +480,10 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
                     $io->writeln( sprintf
                     (
                         '  <comment>·</comment> userId=<info>%s</info>  username=<comment>%s</comment>  email=<comment>%s</comment>  name=<comment>%s</comment>' ,
-                        $row[ 'userId' ] ,
-                        $row[ 'username' ] !== '' ? $row[ 'username' ] : '?' ,
-                        $row[ 'email' ]    !== '' ? $row[ 'email' ]    : '?' ,
-                        $row[ 'displayName' ] !== '' ? $row[ 'displayName' ] : '?'
+                        $row[ Oihana::USER_ID ] ,
+                        $row[ Zitadel::USERNAME ]     !== '' ? $row[ Zitadel::USERNAME ]     : '?' ,
+                        $row[ Schema::EMAIL ]         !== '' ? $row[ Schema::EMAIL ]         : '?' ,
+                        $row[ Zitadel::DISPLAY_NAME ] !== '' ? $row[ Zitadel::DISPLAY_NAME ] : '?'
                     )) ;
                 }
 
@@ -491,11 +508,11 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
                     $io->writeln( sprintf
                     (
                         '  <comment>·</comment> userId=<info>%s</info>  username=<comment>%s</comment>  email=<comment>%s</comment>  name=<comment>%s</comment>  administrator roles=<comment>%d</comment>' ,
-                        $row[ 'userId' ] ,
-                        $row[ 'username' ] ,
-                        $row[ 'email' ] ,
-                        $row[ 'displayName' ] !== '' ? $row[ 'displayName' ] : '?' ,
-                        $row[ 'roles' ]
+                        $row[ Oihana::USER_ID ] ,
+                        $row[ Zitadel::USERNAME ] ,
+                        $row[ Schema::EMAIL ] ,
+                        $row[ Zitadel::DISPLAY_NAME ] !== '' ? $row[ Zitadel::DISPLAY_NAME ] : '?' ,
+                        $row[ self::ROW_ROLES ]
                     )) ;
                 }
 
@@ -517,10 +534,10 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
                 $io->writeln( sprintf
                 (
                     '  <comment>•</comment> userId=<info>%s</info>  username=<comment>%s</comment>  email=<comment>%s</comment>  name=<comment>%s</comment>' ,
-                    $row[ 'userId' ] ,
-                    $row[ 'username' ] !== '' ? $row[ 'username' ] : '?' ,
-                    $row[ 'email' ]    !== '' ? $row[ 'email' ]    : '?' ,
-                    $row[ 'displayName' ] !== '' ? $row[ 'displayName' ] : '?'
+                    $row[ Oihana::USER_ID ] ,
+                    $row[ Zitadel::USERNAME ]     !== '' ? $row[ Zitadel::USERNAME ]     : '?' ,
+                    $row[ Schema::EMAIL ]         !== '' ? $row[ Schema::EMAIL ]         : '?' ,
+                    $row[ Zitadel::DISPLAY_NAME ] !== '' ? $row[ Zitadel::DISPLAY_NAME ] : '?'
                 )) ;
             }
 
@@ -549,19 +566,19 @@ class AuthZitadelCleanupOrphanUsersCommand extends Kernel
             {
                 try
                 {
-                    if( $this->zitadelClient->deleteUser( $row[ 'userId' ] ) === null )
+                    if( $this->zitadelClient->deleteUser( $row[ Oihana::USER_ID ] ) === null )
                     {
-                        $io->writeln( sprintf( '  <error>✗</error> userId=%s — refused by Zitadel (see the log)' , $row[ 'userId' ] ) ) ;
+                        $io->writeln( sprintf( '  <error>✗</error> userId=%s — refused by Zitadel (see the log)' , $row[ Oihana::USER_ID ] ) ) ;
                         $failed++ ;
                         continue ;
                     }
 
-                    $io->writeln( sprintf( '  <info>✓</info> deleted userId=%s (%s)' , $row[ 'userId' ] , $row[ 'email' ] ?: $row[ 'username' ] ) ) ;
+                    $io->writeln( sprintf( '  <info>✓</info> deleted userId=%s (%s)' , $row[ Oihana::USER_ID ] , $row[ Schema::EMAIL ] ?: $row[ Zitadel::USERNAME ] ) ) ;
                     $deleted++ ;
                 }
                 catch( Throwable $e )
                 {
-                    $io->writeln( sprintf( '  <error>✗</error> userId=%s — %s' , $row[ 'userId' ] , $e->getMessage() ) ) ;
+                    $io->writeln( sprintf( '  <error>✗</error> userId=%s — %s' , $row[ Oihana::USER_ID ] , $e->getMessage() ) ) ;
                     $failed++ ;
                 }
             }

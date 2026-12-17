@@ -6,6 +6,8 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\arango\clients\collection\enums\CollectionField;
+use oihana\arango\clients\collection\enums\CollectionType;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
@@ -118,7 +120,7 @@ class AuthCollectionsCommand extends Kernel
                 }
 
                 $isEdge  = $type === Arango::EDGE ;
-                $options = [ 'type' => $isEdge ? 3 : 2 ] ;
+                $options = [ CollectionField::TYPE => $isEdge ? CollectionType::EDGE : CollectionType::DOCUMENT ] ;
 
                 if( $this->collectionCreate( $name , $options ) )
                 {

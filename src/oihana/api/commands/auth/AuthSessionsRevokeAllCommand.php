@@ -18,6 +18,7 @@ use oihana\commands\Kernel;
 use oihana\exceptions\BindException;
 use oihana\exceptions\UnsupportedOperationException;
 use oihana\reflect\exceptions\ConstantException;
+use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -130,6 +131,12 @@ class AuthSessionsRevokeAllCommand extends Kernel
      * defence between a slip of the finger and a flotte-wide logout.
      */
     public const string CONFIRMATION_PHRASE = 'REVOKE-ALL' ;
+
+    /**
+     * The keys of a session row the command reads : its Arango key and its Zitadel id.
+     */
+    private const string ROW_SESSION_KEY = 'sessionKey' ;
+    private const string ROW_SID         = 'sid'        ;
 
     /**
      * Canonical superadmin role name. Hydrated from
@@ -449,7 +456,7 @@ class AuthSessionsRevokeAllCommand extends Kernel
 
         $role = $this->rolesModel->get
         ([
-            Arango::KEY   => 'name' ,
+            Arango::KEY   => Schema::NAME ,
             Arango::VALUE => $this->superadminRoleName ,
         ]) ;
 
@@ -540,12 +547,12 @@ class AuthSessionsRevokeAllCommand extends Kernel
 
         foreach( $rows as $row )
         {
-            $sessionKey = is_object( $row ) ? ( $row->_key ?? null ) : ( $row[ '_key' ] ?? null ) ;
-            $sid        = is_object( $row ) ? ( $row->id    ?? null ) : ( $row[ 'id'    ] ?? null ) ;
+            $sessionKey = is_object( $row ) ? ( $row->_key ?? null ) : ( $row[ Schema::_KEY ] ?? null ) ;
+            $sid        = is_object( $row ) ? ( $row->id    ?? null ) : ( $row[ Schema::ID   ] ?? null ) ;
 
             if( is_string( $sessionKey ) && $sessionKey !== '' && is_string( $sid ) && $sid !== '' )
             {
-                $result[] = [ 'sessionKey' => $sessionKey , 'sid' => $sid ] ;
+                $result[] = [ self::ROW_SESSION_KEY => $sessionKey , self::ROW_SID => $sid ] ;
             }
         }
 
@@ -691,8 +698,8 @@ class AuthSessionsRevokeAllCommand extends Kernel
         {
             try
             {
-                $result = $this->zitadelClient->revokeSession( $row[ 'sid' ] , $this->zitadelPropagationTimeoutSeconds ) ;
-                ( $result[ 'success' ] ?? false ) ? $ok++ : $ko++ ;
+                $result = $this->zitadelClient->revokeSession( $row[ self::ROW_SID ] , $this->zitadelPropagationTimeoutSeconds ) ;
+                ( $result[ ZitadelOutput::SUCCESS ] ?? false ) ? $ok++ : $ko++ ;
             }
             catch( Throwable )
             {

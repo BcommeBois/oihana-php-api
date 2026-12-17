@@ -24,6 +24,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\helpers\routing\expandOptionalSegments;
 use function oihana\api\init\initRoutes;
@@ -102,6 +104,12 @@ class AuthRoutesDumpCommand extends Kernel
     public const string FORMAT_TABLE = 'table' ;
     public const string FORMAT_JSON  = 'json'  ;
     public const string FORMAT_CSV   = 'csv'   ;
+
+    /**
+     * The column of a row that holds the Casbin permission subject of the route, beside its
+     * `method`, `path` and `name` — with `--with-permissions` only.
+     */
+    public const string FIELD_PERMISSION = 'permission' ;
 
     /**
      * `--filter` — PCRE pattern matched against the normalized path
@@ -283,17 +291,17 @@ class AuthRoutesDumpCommand extends Kernel
 
                     $rows[] =
                     [
-                        'method'     => $method ,
-                        'path'       => (string) $object ,
-                        'name'       => is_string( $name ) && $name !== '' ? $name : null ,
-                        'permission' => $permission ,
+                        Oihana::METHOD         => $method ,
+                        Oihana::PATH           => (string) $object ,
+                        Schema::NAME           => is_string( $name ) && $name !== '' ? $name : null ,
+                        self::FIELD_PERMISSION => $permission ,
                     ] ;
                 }
             }
         }
 
         // Stable ordering : path then method.
-        usort( $rows , fn( $a , $b ) => [ $a[ 'path' ] , $a[ 'method' ] ] <=> [ $b[ 'path' ] , $b[ 'method' ] ] ) ;
+        usort( $rows , fn( $a , $b ) => [ $a[ Oihana::PATH ] , $a[ Oihana::METHOD ] ] <=> [ $b[ Oihana::PATH ] , $b[ Oihana::METHOD ] ] ) ;
 
         return $rows ;
     }
@@ -403,8 +411,8 @@ class AuthRoutesDumpCommand extends Kernel
     protected function emitCsv( OutputInterface $output , array $rows , bool $withPermissions ) :void
     {
         $headers = $withPermissions
-            ? [ 'method' , 'path' , 'name' , 'permission' ]
-            : [ 'method' , 'path' , 'name' ] ;
+            ? [ Oihana::METHOD , Oihana::PATH , Schema::NAME , self::FIELD_PERMISSION ]
+            : [ Oihana::METHOD , Oihana::PATH , Schema::NAME ] ;
 
         $output->writeln( implode( ',' , $headers ) ) ;
 
@@ -440,8 +448,8 @@ class AuthRoutesDumpCommand extends Kernel
         $tableRows = array_map
         (
             fn( $row ) => $withPermissions
-                ? [ $row[ 'method' ] , $row[ 'path' ] , $row[ 'name' ] ?? '' , $row[ 'permission' ] ?? '' ]
-                : [ $row[ 'method' ] , $row[ 'path' ] , $row[ 'name' ] ?? '' ] ,
+                ? [ $row[ Oihana::METHOD ] , $row[ Oihana::PATH ] , $row[ Schema::NAME ] ?? '' , $row[ self::FIELD_PERMISSION ] ?? '' ]
+                : [ $row[ Oihana::METHOD ] , $row[ Oihana::PATH ] , $row[ Schema::NAME ] ?? '' ] ,
             $rows
         ) ;
 

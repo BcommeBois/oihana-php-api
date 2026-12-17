@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ServicesController::DISABLED_REASON_ADMIN_REVOKED`, `ZitadelServiceTrait::UNNAMED_SERVICE`,
   `UsersInviteController::STATUS_ACTIVATED`, `PublicPasswordResetController::AUDIT_EVENT`, and the `VIEW_*` variables of
   `LogsController`. Every value is unchanged : the responses, the logs and the views are the same.
+- **The keys the auth commands build and read are constants.** The fields of the documents go through `Schema`,
+  `Oihana`, `Session` and `Zitadel` (`username`, `displayName`), the language of a description through `ISO639_1`, the skin
+  through `Skin::FULL`, the effect through `PermissionEffect::ALLOW`, the results of Zitadel through `ZitadelOutput`, the
+  type of a new collection through `CollectionField` and `CollectionType`, and the columns of a Casbin rule through
+  `ArangoCasbinAdapter::KEYS` where the commands list them. New classes `CasbinRuleField` (`ptype`, `v0` … `v5`) and
+  `CasbinPolicyType` (`p`, `g`) write the rules `AuthSyncPoliciesCommand` builds, and `AuthRbacPurgeOrphansCommand`
+  sorts its rows with `CasbinPolicyType` instead of its own private copies ; `AuditResource::USERS` joins `SERVICES`.
+  `AuditLog::PURGE_AT` names the field the TTL index of the audit reads, and `AuthRoutesDumpCommand::FIELD_PERMISSION`
+  the permission column of the dump. The rows, buckets and counters that never leave a command are its private
+  constants. Every value is unchanged : the documents, the rules, the indexes and the output are the same.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

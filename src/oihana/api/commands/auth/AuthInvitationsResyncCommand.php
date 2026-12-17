@@ -12,6 +12,7 @@ use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -20,6 +21,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Recomputes `user.invitationStatus` from the latest invitation row
@@ -60,6 +62,21 @@ class AuthInvitationsResyncCommand extends Kernel
         UsersModelTrait          ;
 
     public const string OPTION_FORCE = 'force' ;
+
+    /**
+     * The buckets the command sorts the users into : the diffs to write, the users already in step,
+     * those skipped, and the writes that failed.
+     */
+    private const string BUCKET_ERRORS    = 'errors'    ;
+    private const string BUCKET_SKIPPED   = 'skipped'   ;
+    private const string BUCKET_SYNCED    = 'synced'    ;
+    private const string BUCKET_UNCHANGED = 'unchanged' ;
+
+    /**
+     * The status a diff reads on the user, and the one it writes.
+     */
+    private const string ROW_CURRENT = 'current' ;
+    private const string ROW_TARGET  = 'target'  ;
 
     /**
      * @throws DependencyException
@@ -113,22 +130,22 @@ class AuthInvitationsResyncCommand extends Kernel
             // Report.
             // ----------------------------------------------------------
 
-            $io->section( sprintf( 'Diffs — %d user(s) need a write' , count( $buckets[ 'synced' ] ) ) ) ;
+            $io->section( sprintf( 'Diffs — %d user(s) need a write' , count( $buckets[ self::BUCKET_SYNCED ] ) ) ) ;
 
-            foreach( $buckets[ 'synced' ] as $row )
+            foreach( $buckets[ self::BUCKET_SYNCED ] as $row )
             {
                 $io->writeln( sprintf
                 (
                     '  <comment>•</comment> users/<info>%s</info>  invitationStatus: <fg=red>%s</> → <fg=green>%s</>' ,
-                    $row[ 'userKey' ] , $row[ 'current' ] , $row[ 'target' ]
+                    $row[ Oihana::USER_KEY ] , $row[ self::ROW_CURRENT ] , $row[ self::ROW_TARGET ]
                 )) ;
             }
 
             $io->writeln( '' ) ;
-            $io->writeln( sprintf( '  Unchanged : <info>%d</info>' , $buckets[ 'unchanged' ] ) ) ;
-            $io->writeln( sprintf( '  Skipped   : <info>%d</info> (loginsCount > 0 — mirror irrelevant)' , $buckets[ 'skipped' ] ) ) ;
+            $io->writeln( sprintf( '  Unchanged : <info>%d</info>' , $buckets[ self::BUCKET_UNCHANGED ] ) ) ;
+            $io->writeln( sprintf( '  Skipped   : <info>%d</info> (loginsCount > 0 — mirror irrelevant)' , $buckets[ self::BUCKET_SKIPPED ] ) ) ;
 
-            if( count( $buckets[ 'synced' ] ) === 0 )
+            if( count( $buckets[ self::BUCKET_SYNCED ] ) === 0 )
             {
                 $io->success( 'All users are in sync — nothing to do.' ) ;
                 return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
@@ -137,7 +154,7 @@ class AuthInvitationsResyncCommand extends Kernel
             if( !$force )
             {
                 $io->writeln( '' ) ;
-                $io->note( sprintf( 'Dry-run. Re-run with --force to apply the %d diff(s).' , count( $buckets[ 'synced' ] ) ) ) ;
+                $io->note( sprintf( 'Dry-run. Re-run with --force to apply the %d diff(s).' , count( $buckets[ self::BUCKET_SYNCED ] ) ) ) ;
                 return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
             }
 
@@ -149,33 +166,33 @@ class AuthInvitationsResyncCommand extends Kernel
 
             $applied = 0 ;
 
-            foreach( $buckets[ 'synced' ] as $row )
+            foreach( $buckets[ self::BUCKET_SYNCED ] as $row )
             {
                 try
                 {
-                    $this->writeUserInvitationStatus( $row[ 'userKey' ] , $row[ 'target' ] ) ;
+                    $this->writeUserInvitationStatus( $row[ Oihana::USER_KEY ] , $row[ self::ROW_TARGET ] ) ;
                     $applied++ ;
                 }
                 catch( Throwable $e )
                 {
-                    $buckets[ 'errors' ][] =
+                    $buckets[ self::BUCKET_ERRORS ][] =
                     [
-                        'userKey' => $row[ 'userKey' ] ,
-                        'message' => $e->getMessage() ,
+                        Oihana::USER_KEY => $row[ Oihana::USER_KEY ] ,
+                        Output::MESSAGE  => $e->getMessage() ,
                     ] ;
                 }
             }
 
-            if( count( $buckets[ 'errors' ] ) > 0 )
+            if( count( $buckets[ self::BUCKET_ERRORS ] ) > 0 )
             {
-                $io->section( sprintf( 'Errors — %d', count( $buckets[ 'errors' ] ) ) ) ;
+                $io->section( sprintf( 'Errors — %d', count( $buckets[ self::BUCKET_ERRORS ] ) ) ) ;
 
-                foreach( $buckets[ 'errors' ] as $err )
+                foreach( $buckets[ self::BUCKET_ERRORS ] as $err )
                 {
-                    $io->writeln( sprintf( '  <comment>•</comment> users/<info>%s</info>  %s' , $err[ 'userKey' ] , $err[ 'message' ] ) ) ;
+                    $io->writeln( sprintf( '  <comment>•</comment> users/<info>%s</info>  %s' , $err[ Oihana::USER_KEY ] , $err[ Output::MESSAGE ] ) ) ;
                 }
 
-                $io->error( sprintf( 'Applied %d diff(s), failed %d.' , $applied , count( $buckets[ 'errors' ] ) ) ) ;
+                $io->error( sprintf( 'Applied %d diff(s), failed %d.' , $applied , count( $buckets[ self::BUCKET_ERRORS ] ) ) ) ;
             }
             else
             {
@@ -192,7 +209,7 @@ class AuthInvitationsResyncCommand extends Kernel
         (
             $input ,
             $output ,
-            count( $buckets[ 'errors' ] ?? [] ) > 0 ? ExitCode::FAILURE : ExitCode::SUCCESS ,
+            count( $buckets[ self::BUCKET_ERRORS ] ?? [] ) > 0 ? ExitCode::FAILURE : ExitCode::SUCCESS ,
             $timestamp
         ) ;
     }
@@ -215,10 +232,10 @@ class AuthInvitationsResyncCommand extends Kernel
     {
         $buckets =
         [
-            'synced'    => [] ,
-            'unchanged' => 0  ,
-            'skipped'   => 0  ,
-            'errors'    => [] ,
+            self::BUCKET_SYNCED    => [] ,
+            self::BUCKET_UNCHANGED => 0  ,
+            self::BUCKET_SKIPPED   => 0  ,
+            self::BUCKET_ERRORS    => [] ,
         ] ;
 
         $totalUsers = 0 ;
@@ -244,21 +261,21 @@ class AuthInvitationsResyncCommand extends Kernel
 
             if( $target === null )
             {
-                $buckets[ 'skipped' ]++ ;
+                $buckets[ self::BUCKET_SKIPPED ]++ ;
                 continue ;
             }
 
             if( $current === $target )
             {
-                $buckets[ 'unchanged' ]++ ;
+                $buckets[ self::BUCKET_UNCHANGED ]++ ;
                 continue ;
             }
 
-            $buckets[ 'synced' ][] =
+            $buckets[ self::BUCKET_SYNCED ][] =
             [
-                'userKey' => $userKey ,
-                'current' => $current ?? '∅' ,
-                'target'  => $target ,
+                Oihana::USER_KEY  => $userKey ,
+                self::ROW_CURRENT => $current ?? '∅' ,
+                self::ROW_TARGET  => $target ,
             ] ;
         }
 

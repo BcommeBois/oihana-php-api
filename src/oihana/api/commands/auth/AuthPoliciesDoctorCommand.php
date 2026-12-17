@@ -8,6 +8,7 @@ use DI\NotFoundException;
 
 use oihana\api\enums\Config;
 
+use oihana\arango\casbin\ArangoCasbinAdapter;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 
@@ -141,7 +142,14 @@ class AuthPoliciesDoctorCommand extends AuthSyncPoliciesCommand
     /**
      * The fields of a Casbin row two rows are compared on.
      */
-    public const array RULE_FIELDS = [ 'ptype' , 'v0' , 'v1' , 'v2' , 'v3' , 'v4' , 'v5' ] ;
+    public const array RULE_FIELDS = ArangoCasbinAdapter::KEYS ;
+
+    /**
+     * The two sides of the comparison : the rules the graph asks for and `rbac` lacks, and the rules
+     * `rbac` holds and the graph does not ask for.
+     */
+    private const string DIFF_EXTRA   = 'extra'   ;
+    private const string DIFF_MISSING = 'missing' ;
 
     /**
      * The init key of the sender, `[smtp]`.
@@ -224,7 +232,7 @@ class AuthPoliciesDoctorCommand extends AuthSyncPoliciesCommand
             }
         }
 
-        return [ 'missing' => $missing , 'extra' => $extra ] ;
+        return [ self::DIFF_MISSING => $missing , self::DIFF_EXTRA => $extra ] ;
     }
 
     /**
@@ -349,7 +357,7 @@ class AuthPoliciesDoctorCommand extends AuthSyncPoliciesCommand
             return ExitCode::FAILURE ;
         }
 
-        [ 'missing' => $missing , 'extra' => $extra ] = $this->compare( $expected , $actual ) ;
+        [ self::DIFF_MISSING => $missing , self::DIFF_EXTRA => $extra ] = $this->compare( $expected , $actual ) ;
 
         if( $missing === [] && $extra === [] )
         {
@@ -368,7 +376,7 @@ class AuthPoliciesDoctorCommand extends AuthSyncPoliciesCommand
             return ExitCode::FAILURE ;
         }
 
-        if( $this->compare( $expected , $again ) !== [ 'missing' => [] , 'extra' => [] ] )
+        if( $this->compare( $expected , $again ) !== [ self::DIFF_MISSING => [] , self::DIFF_EXTRA => [] ] )
         {
             $io->note( 'The graph changed during the comparison : nothing is repaired, the next pass decides.' ) ;
             return ExitCode::SUCCESS ;

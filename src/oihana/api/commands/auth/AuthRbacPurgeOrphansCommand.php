@@ -7,10 +7,12 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\RolesController;
+use oihana\api\enums\CasbinPolicyType;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
+use oihana\arango\casbin\ArangoCasbinAdapter;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\commands\enums\ExitCode;
@@ -117,8 +119,11 @@ class AuthRbacPurgeOrphansCommand extends Kernel
     private const string BUCKET_P_USER_MISSING    = 'p_user_missing'    ;
     private const string BUCKET_UNRECOGNISED      = 'unrecognised'      ;
 
-    private const string PTYPE_GROUPING = 'g' ;
-    private const string PTYPE_POLICY   = 'p' ;
+    /**
+     * The keys of an orphan row of a bucket : the `_key` of the `rbac` row, and what it points to.
+     */
+    private const string ROW_CONTEXT = 'context' ;
+    private const string ROW_KEY     = 'key'     ;
 
     private const string SERVICE_SUBJECT_PREFIX = 'service:' ;
     private const string USER_SUBJECT_PREFIX    = 'n_' ;
@@ -249,7 +254,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
 
                 $context = $this->describeRow( $row ) ;
 
-                if( $ptype === self::PTYPE_GROUPING )
+                if( $ptype === CasbinPolicyType::GROUPING )
                 {
                     $userId      = (string) ( $row->v0 ?? '' ) ;
                     $roleSubject = (string) ( $row->v1 ?? '' ) ;
@@ -259,33 +264,33 @@ class AuthRbacPurgeOrphansCommand extends Kernel
 
                     if( $roleKey === null )
                     {
-                        $buckets[ self::BUCKET_G_ROLE_MISSING ][] = [ 'key' => (string) $rowKey , 'context' => $context ] ;
+                        $buckets[ self::BUCKET_G_ROLE_MISSING ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                         continue ;
                     }
 
                     if( $userKey === null )
                     {
-                        $buckets[ self::BUCKET_G_USER_MISSING ][] = [ 'key' => (string) $rowKey , 'context' => $context ] ;
+                        $buckets[ self::BUCKET_G_USER_MISSING ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                         continue ;
                     }
 
                     if( !isset( $userRoleEdges[ "users/$userKey:roles/$roleKey" ] ) )
                     {
-                        $buckets[ self::BUCKET_G_EDGE_MISSING ][] = [ 'key' => (string) $rowKey , 'context' => $context ] ;
+                        $buckets[ self::BUCKET_G_EDGE_MISSING ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                     }
                 }
-                elseif( $ptype === self::PTYPE_POLICY )
+                elseif( $ptype === CasbinPolicyType::POLICY )
                 {
                     $bucket = $this->policyBucket( (string) ( $row->v0 ?? '' ) , $roleSubjectToKey , $userIdToKey , $serviceKeys ) ;
 
                     if( $bucket !== null )
                     {
-                        $buckets[ $bucket ][] = [ 'key' => (string) $rowKey , 'context' => $context ] ;
+                        $buckets[ $bucket ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                     }
                 }
                 else
                 {
-                    $buckets[ self::BUCKET_UNRECOGNISED ][] = [ 'key' => (string) $rowKey , 'context' => $context ] ;
+                    $buckets[ self::BUCKET_UNRECOGNISED ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                 }
             }
 
@@ -326,7 +331,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
 
                 foreach( $rows as $row )
                 {
-                    $io->writeln( sprintf( '  <comment>•</comment> _key=<info>%s</info>  %s' , $row[ 'key' ] , $row[ 'context' ] ) ) ;
+                    $io->writeln( sprintf( '  <comment>•</comment> _key=<info>%s</info>  %s' , $row[ self::ROW_KEY ] , $row[ self::ROW_CONTEXT ] ) ) ;
                 }
             }
 
@@ -379,7 +384,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
 
                 foreach( $rows as $row )
                 {
-                    $keysToDelete[] = $row[ 'key' ] ;
+                    $keysToDelete[] = $row[ self::ROW_KEY ] ;
                 }
             }
 
@@ -410,7 +415,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
     {
         $parts = [] ;
 
-        foreach( [ 'ptype' , 'v0' , 'v1' , 'v2' , 'v3' , 'v4' , 'v5' ] as $field )
+        foreach( ArangoCasbinAdapter::KEYS as $field )
         {
             $value = $row->{ $field } ?? null ;
 

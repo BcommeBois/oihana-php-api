@@ -20,6 +20,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\schema\constants\Schema;
 
 /**
  * Force-deletes a user from ArangoDB and (optionally) from Zitadel,
@@ -126,7 +127,7 @@ class AuthUsersForceDeleteCommand extends Kernel
 
         try
         {
-            $user = $this->usersModel->get([ Arango::KEY => '_key' , Arango::VALUE => $key ]) ;
+            $user = $this->usersModel->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
 
             if( !$user )
             {
@@ -191,7 +192,7 @@ class AuthUsersForceDeleteCommand extends Kernel
             //               fires automatically through the model,
             //               purging user_has_roles / user_has_permissions
             //               edges and the rbac rows keyed on the user.
-            $this->usersModel->delete([ Arango::KEY => '_key' , Arango::VALUE => $key ]) ;
+            $this->usersModel->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
 
             $io->writeln( "  <info>✓</info> Arango user row <comment>$key</comment> deleted (edges + Casbin policies cascaded)." ) ;
 

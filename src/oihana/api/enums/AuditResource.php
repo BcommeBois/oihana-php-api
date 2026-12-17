@@ -22,4 +22,9 @@ class AuditResource
      * The service accounts — `/services/…`.
      */
     public const string SERVICES = 'services' ;
+
+    /**
+     * The user accounts — `/users/…`.
+     */
+    public const string USERS = 'users' ;
 }

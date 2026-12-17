@@ -155,7 +155,7 @@ class AuthProtectUserCommand extends Kernel
         try
         {
             $user = $userKey !== ''
-                ? $this->usersModel->get([ Arango::KEY => '_key'        , Arango::VALUE => $userKey ])
+                ? $this->usersModel->get([ Arango::KEY => Schema::_KEY  , Arango::VALUE => $userKey ])
                 : $this->usersModel->get([ Arango::KEY => Schema::EMAIL , Arango::VALUE => $email   ]) ;
 
             if( !$user )
@@ -201,7 +201,7 @@ class AuthProtectUserCommand extends Kernel
 
             $this->usersModel->update
             ([
-                Arango::KEY   => '_key' ,
+                Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $resolvedKey ,
                 Arango::DOC   =>
                 [
