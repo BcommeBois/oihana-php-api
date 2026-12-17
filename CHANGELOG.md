@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The variables of the e-mail templates are constants** : `oihana\api\mail\enums\MailVariable` names every
+  variable a template reads (`firstName`, `verifyLink`, `supportEmail`…) — the contract with the templates the application
+  provides. The change of e-mail, the invitation, the reset of a password and the notice of a changed password build
+  their variables with it ; `MailerService` logs its context and `EmailTemplateRenderer` sets the Twig options through
+  private constants. Every value is unchanged : the e-mails are the same.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

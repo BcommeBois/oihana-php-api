@@ -19,6 +19,7 @@ use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 
+use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
 
 use oihana\arango\auth\traits\models\InvitationsModelTrait;
@@ -1103,13 +1104,13 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_CONFIRMED_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
-                    'oldEmail'     => $oldEmail ,
-                    'newEmail'     => $newEmail ,
-                    'changedAt'    => $this->formatDateForMail( gmdate( Iso8601Format::DATE_TIME_ZULU ) ) ,
-                    'companyName'  => $this->changeEmailCompanyName ,
-                    'logoUrl'      => $this->changeEmailLogoUrl ,
-                    'supportEmail' => $this->changeEmailSupportEmail ,
+                    MailVariable::FIRST_NAME    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
+                    MailVariable::OLD_EMAIL     => $oldEmail ,
+                    MailVariable::NEW_EMAIL     => $newEmail ,
+                    MailVariable::CHANGED_AT    => $this->formatDateForMail( gmdate( Iso8601Format::DATE_TIME_ZULU ) ) ,
+                    MailVariable::COMPANY_NAME  => $this->changeEmailCompanyName ,
+                    MailVariable::LOGO_URL      => $this->changeEmailLogoUrl ,
+                    MailVariable::SUPPORT_EMAIL => $this->changeEmailSupportEmail ,
                 ] ,
                 toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;
@@ -1154,13 +1155,13 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_REQUEST_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
-                    'newEmail'     => $newEmail ,
-                    'verifyLink'   => $link ,
-                    'expiresAt'    => $this->formatDateForMail( $expiresAt ) ,
-                    'companyName'  => $this->changeEmailCompanyName ,
-                    'logoUrl'      => $this->changeEmailLogoUrl ,
-                    'supportEmail' => $this->changeEmailSupportEmail ,
+                    MailVariable::FIRST_NAME    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
+                    MailVariable::NEW_EMAIL     => $newEmail ,
+                    MailVariable::VERIFY_LINK   => $link ,
+                    MailVariable::EXPIRES_AT    => $this->formatDateForMail( $expiresAt ) ,
+                    MailVariable::COMPANY_NAME  => $this->changeEmailCompanyName ,
+                    MailVariable::LOGO_URL      => $this->changeEmailLogoUrl ,
+                    MailVariable::SUPPORT_EMAIL => $this->changeEmailSupportEmail ,
                 ] ,
                 toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;
@@ -1224,14 +1225,14 @@ trait EmailChangeTrait
                 template  : self::CHANGE_EMAIL_REQUESTED_NOTICE_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
-                    'oldEmail'     => $oldEmail ,
-                    'newEmail'     => $newEmail ,
-                    'requestedAt'  => $this->formatDateForMail( $requestedAt ) ,
-                    'expiresAt'    => $this->formatDateForMail( $expiresAt ) ,
-                    'companyName'  => $this->changeEmailCompanyName ,
-                    'logoUrl'      => $this->changeEmailLogoUrl ,
-                    'supportEmail' => $this->changeEmailSupportEmail ,
+                    MailVariable::FIRST_NAME    => trim( (string) ( $user->{ Schema::GIVEN_NAME } ?? '' ) ) ,
+                    MailVariable::OLD_EMAIL     => $oldEmail ,
+                    MailVariable::NEW_EMAIL     => $newEmail ,
+                    MailVariable::REQUESTED_AT  => $this->formatDateForMail( $requestedAt ) ,
+                    MailVariable::EXPIRES_AT    => $this->formatDateForMail( $expiresAt ) ,
+                    MailVariable::COMPANY_NAME  => $this->changeEmailCompanyName ,
+                    MailVariable::LOGO_URL      => $this->changeEmailLogoUrl ,
+                    MailVariable::SUPPORT_EMAIL => $this->changeEmailSupportEmail ,
                 ] ,
                 toName : trim( ( $user->{ Schema::GIVEN_NAME } ?? '' ) . ' ' . ( $user->{ Schema::FAMILY_NAME } ?? '' ) ) ?: null
             ) ;

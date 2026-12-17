@@ -36,6 +36,15 @@ class EmailTemplateRenderer
     public function __construct( protected Environment $twig ) {}
 
     /**
+     * The options of the Twig environment {@see self::fromPath()} builds — Twig names them, it has no constants.
+     */
+    private const string TWIG_AUTOESCAPE_HTML    = 'html'             ;
+    private const string TWIG_OPTION_AUTOESCAPE  = 'autoescape'       ;
+    private const string TWIG_OPTION_CACHE       = 'cache'            ;
+    private const string TWIG_OPTION_DEBUG       = 'debug'            ;
+    private const string TWIG_OPTION_STRICT_VARS = 'strict_variables' ;
+
+    /**
      * Creates a ready-to-use renderer from a templates directory path.
      *
      * @param string   $templatesPath Absolute path to the compiled templates folder.
@@ -51,10 +60,10 @@ class EmailTemplateRenderer
         (
             $loader ,
             [
-                'debug'       => $debug ,
-                'cache'       => $cache ,
-                'autoescape'  => 'html' ,
-                'strict_variables' => true ,
+                self::TWIG_OPTION_DEBUG       => $debug ,
+                self::TWIG_OPTION_CACHE       => $cache ,
+                self::TWIG_OPTION_AUTOESCAPE  => self::TWIG_AUTOESCAPE_HTML ,
+                self::TWIG_OPTION_STRICT_VARS => true ,
             ]
         ) ;
         return new self( $twig ) ;

@@ -56,6 +56,14 @@ class MailerService
     public const string SUBJECT_SEPARATOR = ' — ' ;
 
     /**
+     * The keys of the context logged with each e-mail sent or refused.
+     */
+    private const string LOG_FIELD_ERROR    = 'error'    ;
+    private const string LOG_FIELD_SUBJECT  = 'subject'  ;
+    private const string LOG_FIELD_TEMPLATE = 'template' ;
+    private const string LOG_FIELD_TO       = 'to'       ;
+
+    /**
      * Returns the subject as it is sent : `[STAGING] Acme — Réinitialisation de mot de passe`.
      *
      * A subject that does not say where it comes from reads like phishing, and the staging and the
@@ -152,7 +160,7 @@ class MailerService
             $this->logger?->info
             (
                 'MailerService: email sent' ,
-                [ 'to' => $to , 'template' => $template , 'subject' => $subject ]
+                [ self::LOG_FIELD_TO => $to , self::LOG_FIELD_TEMPLATE => $template , self::LOG_FIELD_SUBJECT => $subject ]
             ) ;
         }
         catch( TransportExceptionInterface $e )
@@ -161,9 +169,9 @@ class MailerService
             (
                 'MailerService: transport failure' ,
                 [
-                    'to'       => $to ,
-                    'template' => $template ,
-                    'error'    => $e->getMessage() ,
+                    self::LOG_FIELD_TO       => $to ,
+                    self::LOG_FIELD_TEMPLATE => $template ,
+                    self::LOG_FIELD_ERROR    => $e->getMessage() ,
                 ]
             ) ;
             throw $e ;

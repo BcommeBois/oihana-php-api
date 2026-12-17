@@ -7,6 +7,7 @@ use Throwable;
 use DI\Container;
 
 use oihana\api\enums\Config;
+use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
 use oihana\arango\auth\traits\models\PasswordResetsModelTrait;
 use oihana\arango\enums\Arango;
@@ -325,12 +326,12 @@ trait PasswordResetTrait
                 template  : self::RESET_EMAIL_TEMPLATE ,
                 variables :
                 [
-                    'firstName'       => $firstName ,
-                    'companyName'     => $this->resetCompanyName ,
-                    'logoUrl'         => $this->resetLogoUrl ,
-                    'resetUrl'        => $resetUrl ,
-                    'expirationHours' => $expirationHours ,
-                    'supportEmail'    => $this->resetSupportEmail ,
+                    MailVariable::FIRST_NAME       => $firstName ,
+                    MailVariable::COMPANY_NAME     => $this->resetCompanyName ,
+                    MailVariable::LOGO_URL         => $this->resetLogoUrl ,
+                    MailVariable::RESET_URL        => $resetUrl ,
+                    MailVariable::EXPIRATION_HOURS => $expirationHours ,
+                    MailVariable::SUPPORT_EMAIL    => $this->resetSupportEmail ,
                 ] ,
                 toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
             ) ;

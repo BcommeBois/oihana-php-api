@@ -12,6 +12,7 @@ use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\enums\Config;
+use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
 use oihana\api\middlewares\ClientIp;
 use oihana\api\webhooks\WebhookIdempotency;
@@ -363,12 +364,12 @@ class ZitadelPasswordChangedWebhookController extends Controller
                 template  : self::EMAIL_TEMPLATE ,
                 variables :
                 [
-                    'firstName'    => trim( (string) ( $user->givenName ?? '' ) ) ,
-                    'companyName'  => $this->companyName ,
-                    'logoUrl'      => $this->logoUrl ,
-                    'loginUrl'     => $this->loginUrl ,
-                    'eventTime'    => $this->formatEventTime( $eventTimeIso ) ,
-                    'supportEmail' => $this->supportEmail ,
+                    MailVariable::FIRST_NAME    => trim( (string) ( $user->givenName ?? '' ) ) ,
+                    MailVariable::COMPANY_NAME  => $this->companyName ,
+                    MailVariable::LOGO_URL      => $this->logoUrl ,
+                    MailVariable::LOGIN_URL     => $this->loginUrl ,
+                    MailVariable::EVENT_TIME    => $this->formatEventTime( $eventTimeIso ) ,
+                    MailVariable::SUPPORT_EMAIL => $this->supportEmail ,
                 ] ,
                 toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
             ) ;

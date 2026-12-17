@@ -10,6 +10,7 @@ use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\AddressedTokenTrait;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait;
 use oihana\api\enums\Config;
+use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\db\enums\AQL;
@@ -382,15 +383,15 @@ class UsersInviteController extends DocumentsController
                     template  : self::EMAIL_TEMPLATE ,
                     variables :
                     [
-                        'firstName'       => $user->givenName  ?? '' ,
-                        'lastName'        => $user->familyName ?? '' ,
-                        'email'           => $email ,
-                        'inviterName'     => $inviterName ,
-                        'confirmUrl'      => $confirmUrl ,
-                        'expirationHours' => $this->expirationHours ,
-                        'logoUrl'         => $this->logoUrl ,
-                        'companyName'     => $this->companyName ,
-                        'supportEmail'    => $this->supportEmail ,
+                        MailVariable::FIRST_NAME       => $user->givenName  ?? '' ,
+                        MailVariable::LAST_NAME        => $user->familyName ?? '' ,
+                        MailVariable::EMAIL            => $email ,
+                        MailVariable::INVITER_NAME     => $inviterName ,
+                        MailVariable::CONFIRM_URL      => $confirmUrl ,
+                        MailVariable::EXPIRATION_HOURS => $this->expirationHours ,
+                        MailVariable::LOGO_URL         => $this->logoUrl ,
+                        MailVariable::COMPANY_NAME     => $this->companyName ,
+                        MailVariable::SUPPORT_EMAIL    => $this->supportEmail ,
                     ] ,
                     toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
                 ) ;
