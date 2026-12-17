@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The commands of the accounts and of Zitadel are covered : `auth:superadmin:create`, `auth:superadmin:delete`,
+  `auth:protect:user`, `auth:users:force-delete`, the two Zitadel orphan cleanups, the OAuth clients sync, the drop
+  of the applications, the three backfills, `auth:invitations:resync` and `auth:setup`. Each runs its `execute()`
+  under `CommandTester`, built with an empty container and its stand-in models, Zitadel client or resolver given
+  in `$init` ; the commands writing raw AQL run through a subclass that answers their reads and records their
+  writes. Two lines stay uncovered, no input reaching them : the missing audit model in
+  `AuthSuperadminDeleteCommand::writeAuditLog()`, which `execute()` refuses earlier, and a role without key in the
+  deletion loop of `AuthZitadelCleanupOrphanRolesCommand`, filtered out before it.
 - Five comments no longer send the reader to working notes that are not part of the package : `CurrentUserTrait`,
   `LevelHierarchyGuardTrait`, `ServicesActivitiesController`, `AuthTestFieldGatingCommand` and the essay of
   `ExpirationResolverTrait`. Each keeps what it explains.
