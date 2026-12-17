@@ -211,6 +211,12 @@ final class MediasControllerTest extends TestCase
         $controller->post( $this->request() ) ;
     }
 
+    public function testTheMethodOfTheContentIsNamed() :void
+    {
+        $this->assertSame( 'content' , MediasController::CONTENT ) ;
+        $this->assertTrue( new ReflectionClass( MediasController::class )->getMethod( MediasController::CONTENT )->isPublic() ) ;
+    }
+
     public function testWithoutTheStoragesNoContentIsReturned() :void
     {
         $controller = new MediasController( ControllerContainer::create() , [ MediasController::CATALOGUES => new Catalogues() ] ) ;

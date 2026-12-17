@@ -159,6 +159,20 @@ class MediasController extends DocumentsController
     public const string CATALOGUES = 'catalogues' ;
 
     /**
+     * The method that returns the file of a media, {@see content()} : the method of its route.
+     *
+     * ```php
+     * new GetRoute( $container ,
+     * [
+     *     Route::CONTROLLER_ID => 'medias' ,
+     *     Route::METHOD        => MediasController::CONTENT ,
+     *     Route::ROUTE         => '/medias/{id:[0-9]+}/content' ,
+     * ]) ;
+     * ```
+     */
+    public const string CONTENT = 'content' ;
+
+    /**
      * The fields the content of a media reads — its storage among them, which no other reading returns.
      */
     public const array CONTENT_FIELDS =

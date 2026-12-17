@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MediasController::CONTENT`, the name of the method that returns the file of a media : a route names it instead of
+  writing `'content'`.
 - **The media library : sending a file, reading its content** (`MediasController`). `post()` receives a
   `multipart/form-data` form : the key of the catalogue under `catalogue`, the file under `file`, and only the
   properties of `MediaUploadField::RECORD_FIELDS` (`name`, `alternateName`, `description`, `caption`, `keywords`,
