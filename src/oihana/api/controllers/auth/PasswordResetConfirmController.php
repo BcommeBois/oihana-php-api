@@ -216,11 +216,24 @@ class PasswordResetConfirmController extends Controller
             {
                 // Side-effects only on success. 🔑 The row is read **once** : it used to be
                 // looked up by its token hash twice, once to stamp it consumed and once to
-                // find whose sessions to revoke.
-                $reset = $this->findResetByToken( $verificationCode ) ;
+                // find whose sessions to revoke. Zitadel has changed the password by now :
+                // none of these steps may turn the answer into a failure.
+                $reset   = $this->findResetByToken( $verificationCode ) ;
+                $userKey = $this->userKeyOf( $reset ) ;
 
                 $this->markConsumed( $reset ) ;
-                $this->revokeActiveSessions( $this->userKeyOf( $reset ) ?? '' ) ;
+
+                if( $userKey !== null )
+                {
+                    $this->revokeActiveSessions( $userKey ) ;
+                }
+                else
+                {
+                    $this->logger?->warning
+                    (
+                        'Password-reset confirm: no reset row names the user, their sessions are left to the password-changed webhook.'
+                    ) ;
+                }
             }
 
             $this->writeAudit
@@ -283,17 +296,27 @@ class PasswordResetConfirmController extends Controller
      * verification code. Used both to flip the document to `consumed` and
      * to resolve the target user's `_key` for the inline session revocation.
      *
+     * It runs once Zitadel has changed the password : a failed read is logged and
+     * answered as no row, so the change is still answered as a success.
+     *
      * Note: duplicated with {@see PasswordResetValidateController::findResetByToken()}.
      * Extract to a shared trait if a third consumer appears.
      *
-     * @param string $clearCode
-     * @return ?object
+     * @param string $clearCode The clear verification code.
      *
-     * @throws BindException
+     * @return ?object The reset row, or null when none matches or the read failed.
      */
     private function findResetByToken( string $clearCode ) :?object
     {
-        return $this->findByTokenHash( $this->passwordResetsModel , PasswordReset::TOKEN , $clearCode ) ;
+        try
+        {
+            return $this->findByTokenHash( $this->passwordResetsModel , PasswordReset::TOKEN , $clearCode ) ;
+        }
+        catch( Throwable $e )
+        {
+            $this->logger?->warning( 'Password-reset confirm: the reset row could not be read: ' . $e->getMessage() ) ;
+            return null ;
+        }
     }
 
     /**
@@ -414,7 +437,7 @@ class PasswordResetConfirmController extends Controller
      * Resolves the target user's ArangoDB `_key` from the verification
      * code, by looking the matching `password_resets` document up.
      * Returns null when nothing matches — the inline revocation step is
-     * then skipped (it would have been a no-op anyway).
+     * then skipped, and the password-changed webhook stays the safety net.
      *
      * @param object|null $reset The reset row, already read by the caller.
      *

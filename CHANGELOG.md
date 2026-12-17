@@ -63,6 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A password changed through a reset is answered as changed.** Once Zitadel has accepted the new password, a failed
+  read of the reset row made `PasswordResetConfirmController::post()` answer `502` « Identity provider unreachable. »
+  and audit `error` : the person was told the change failed. The read is logged as a warning, and the change answered
+  `204` and audited `success`. A row that names no user no longer runs the revocation of the sessions under an empty
+  key ; the webhook `user.human.password.changed` stays the safety net.
+
 - **The current address cancels a pending change of e-mail.** `EmailChangeTrait::applyEmailChange()` answered
   `200` without doing anything when the address asked for was the current one, even while a change was pending : the
   identity provider kept the other address, and the confirmation link sent to it — a public route — stayed valid. A

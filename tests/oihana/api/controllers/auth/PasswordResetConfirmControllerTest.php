@@ -578,6 +578,89 @@ class PasswordResetConfirmControllerTest extends TestCase
     }
 
     /**
+     * Zitadel has changed the password, then the reset row cannot be read : the change is
+     * still answered 204 and audited as a success, the failed read is logged, and no
+     * session is revoked under an empty user key.
+     */
+    public function testAFailedReadOfTheRowAfterTheChangeStillAnswers204() :void
+    {
+        $resets = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $resets->method( 'list' )->willThrowException( new RuntimeException( 'database unreachable' ) ) ;
+        $resets->expects( $this->never() )->method( 'update' ) ;
+
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $sessions->expects( $this->never() )->method( 'list' ) ;
+
+        $audited = null ;
+        $audit   = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'insert' ])->getMock() ;
+        $audit->expects( $this->once() )->method( 'insert' )->willReturnCallback
+        (
+            function( array $init ) use ( &$audited ) :object
+            {
+                $audited = $init[ Arango::DOC ] ;
+                return (object) $audited ;
+            }
+        ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                PasswordResetConfirmController::AUDIT_LOGS_MODEL      => $audit ,
+                PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $resets ,
+                PasswordResetConfirmController::SESSIONS_MODEL        => $sessions ,
+                PasswordResetConfirmController::ZITADEL_CLIENT        => $this->createZitadelClient( ZitadelOutput::success( HttpStatusCode::OK ) ) ,
+            ] ,
+            $logger
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response->getStatusCode() ) ;
+
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ) ;
+        $this->assertSame( 'Password-reset confirm: the reset row could not be read: database unreachable' , $logger->lines[ 0 ][ 'message' ] ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 1 ][ 'level' ] ) ;
+        $this->assertSame
+        (
+            'Password-reset confirm: no reset row names the user, their sessions are left to the password-changed webhook.' ,
+            $logger->lines[ 1 ][ 'message' ]
+        ) ;
+
+        $this->assertSame( PasswordResetConfirmOutcome::SUCCESS , $audited[ Oihana::OUTCOME     ] ?? null ) ;
+        $this->assertSame( HttpStatusCode::NO_CONTENT           , $audited[ Oihana::STATUS_CODE ] ?? null ) ;
+    }
+
+    /**
+     * A reset row that names no user leaves the sessions alone : no revocation is run under
+     * an empty user key.
+     */
+    public function testARowWithoutAUserRevokesNoSession() :void
+    {
+        $row         = $this->resetDoc() ;
+        $row->object = '' ;
+
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'update' ])->getMock() ;
+        $sessions->expects( $this->never() )->method( 'list' ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [
+                PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $this->createPasswordResetsMock( [ $row ] , true ) ,
+                PasswordResetConfirmController::SESSIONS_MODEL        => $sessions ,
+                PasswordResetConfirmController::ZITADEL_CLIENT        => $this->createZitadelClient( ZitadelOutput::success( HttpStatusCode::OK ) ) ,
+            ] ,
+            $logger
+        ) ;
+
+        $response = $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response->getStatusCode() ) ;
+        $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+    }
+
+    /**
      * A controller built through its real constructor, its logger handed over by the
      * container.
      *
