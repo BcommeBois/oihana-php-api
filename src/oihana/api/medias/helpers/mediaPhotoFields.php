@@ -9,6 +9,8 @@ use oihana\files\images\ImageData ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\core\date\formatDateTime ;
+
 /**
  * Returns the properties of a record a photo fills with what it tells of itself — only the data kept
  * ({@see mediaKeptPhotoData()}), only those the photo gives.
@@ -18,11 +20,15 @@ use org\schema\constants\Schema ;
  * | `author`      | `exifData` : `author`, `copyright`                                                     |
  * | `camera`      | `exifData` : `make`, `model`                                                           |
  * | `caption`     | `caption`                                                                              |
- * | `dateCreated` | `dateCreated` — ISO 8601, with the offset the camera wrote                             |
+ * | `dateCreated` | `dateCreated` — ISO 8601 with an offset : the one the camera wrote, else the one of `$timezone` on that day |
  * | `keywords`    | `keywords` — one text, as a sending writes it : the keywords joined by `, `            |
  * | `location`    | `contentLocation` : `{ "geo" : { "latitude" , "longitude" , "elevation" } }`, a `Place` — `elevation` only when the photo gives its altitude |
  *
  * `exifData` is a list of `{ "name" , "value" }` ({@see MediaExifData}), never the whole EXIF.
+ *
+ * A camera that writes no offset gives the hour of its clock only : the date is read in `$timezone`, with the offset of
+ * that day (summer or winter time) — `2026-07-14T16:45:12` in `Europe/Paris` gives `2026-07-14T16:45:12+02:00`. A date
+ * that carries its offset is kept as it is.
  *
  * ```php
  * mediaPhotoFields( readImageData( $image ) , [ 'camera' , 'location' ] ) ;
@@ -32,15 +38,16 @@ use org\schema\constants\Schema ;
  * // ]
  * ```
  *
- * @param ImageData    $data The data of the photo.
- * @param list<string> $kept The data kept, of {@see MediaPhotoData}.
+ * @param ImageData    $data     The data of the photo.
+ * @param list<string> $kept     The data kept, of {@see MediaPhotoData}.
+ * @param string       $timezone The timezone a date without offset is read in ; UTC by default.
  *
  * @return array<string, mixed>
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\helpers
  */
-function mediaPhotoFields( ImageData $data , array $kept ) :array
+function mediaPhotoFields( ImageData $data , array $kept , string $timezone = 'UTC' ) :array
 {
     $fields = [] ;
     $exif   = [] ;
@@ -66,7 +73,7 @@ function mediaPhotoFields( ImageData $data , array $kept ) :array
 
     if ( $keeps( MediaPhotoData::DATE_CREATED ) && $data->dateCreated !== null )
     {
-        $fields[ Schema::DATE_CREATED ] = $data->dateCreated ;
+        $fields[ Schema::DATE_CREATED ] = formatDateTime( $data->dateCreated , $timezone , DATE_ATOM ) ;
     }
 
     if ( $keeps( MediaPhotoData::KEYWORDS ) && $data->keywords !== [] )

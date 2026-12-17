@@ -32,6 +32,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\core\date\isValidTimezone ;
 use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
@@ -99,6 +100,11 @@ final class MediaRecorder
      * @param int|null               $minFreeBytes The room a storage keeps free, in bytes : no file enters when it would
      *                                             leave less ; null for no guard. Only a storage that measures itself
      *                                             ({@see StorageInventory}) is guarded.
+     * @param string|null            $timezone     The timezone a photo is taken in when its camera writes no offset
+     *                                             (`Europe/Paris`) : the date of the shot is read there ; the timezone
+     *                                             of PHP when null.
+     *
+     * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
     public function __construct
     (
@@ -106,10 +112,19 @@ final class MediaRecorder
         private readonly Storages              $storages   ,
         private readonly InsertModel&ListModel $model      ,
         ?callable                              $clock        = null ,
-        private readonly ?int                  $minFreeBytes = null
+        private readonly ?int                  $minFreeBytes = null ,
+        ?string                                $timezone     = null
     )
     {
-        $this->clock = $clock ;
+        $timezone ??= date_default_timezone_get() ;
+
+        if ( !isValidTimezone( $timezone ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The timezone "%s" is not one PHP knows.' , $timezone ) ) ;
+        }
+
+        $this->clock    = $clock ;
+        $this->timezone = $timezone ;
     }
 
     /**
@@ -168,6 +183,11 @@ final class MediaRecorder
      * @var callable():string|null
      */
     private $clock ;
+
+    /**
+     * The timezone a photo is taken in when its camera writes no offset.
+     */
+    private readonly string $timezone ;
 
     /**
      * Lets a file enter the media library, and returns its record.
@@ -473,7 +493,7 @@ final class MediaRecorder
         {
             $image->pingImage( $file ) ;
 
-            return array_diff_key( mediaPhotoFields( readImageData( $image ) , $kept ) , $fields ) ;
+            return array_diff_key( mediaPhotoFields( readImageData( $image ) , $kept , $this->timezone ) , $fields ) ;
         }
         catch ( ImagickException )
         {

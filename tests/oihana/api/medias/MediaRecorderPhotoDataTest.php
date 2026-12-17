@@ -56,11 +56,12 @@ final class MediaRecorderPhotoDataTest extends TestCase
      *
      * @param array<string, string> $rules   The `photoData` of the catalogue.
      * @param array<mixed, mixed>   $choices The choices of the sending.
-     * @param array<string, mixed>  $fields  The properties the caller gives.
+     * @param array<string, mixed>  $fields   The properties the caller gives.
+     * @param string|null           $timezone The timezone of the way in ; the one of PHP when null.
      *
      * @return array<string, mixed>
      */
-    private function record( string $file , array $rules = [] , array $choices = [] , array $fields = [] ) :array
+    private function record( string $file , array $rules = [] , array $choices = [] , array $fields = [] , ?string $timezone = null ) :array
     {
         $recorder = new MediaRecorder
         (
@@ -69,7 +70,8 @@ final class MediaRecorderPhotoDataTest extends TestCase
                 new Catalogue( 'sites' , 'Sites' , [ 'image/*' , 'image/svg+xml' ] , 1048576 , maxPixels : 1000000 , photoData : $rules ) ,
             ]) ,
             new Storages( [ 'disk' => new DiskStorage( $this->directory . '/storage' ) ] ) ,
-            $this->model
+            $this->model ,
+            timezone : $timezone
         ) ;
 
         $recorder->record( catalogue : 'sites' , file : $file , provenance : MediaProvenance::UPLOADED , fields : $fields , photoData : $choices ) ;
@@ -99,6 +101,45 @@ final class MediaRecorderPhotoDataTest extends TestCase
             $record[ Schema::EXIF_DATA ]
         ) ;
         $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $record ) ;
+    }
+
+    public function testADateWithoutOffsetIsReadInTheTimezoneOfTheWayIn() :void
+    {
+        $record = $this->record( self::phonePhoto( $this->directory , offset : null ) , timezone : 'Europe/Paris' ) ;
+
+        $this->assertSame( '2026-05-14T10:32:07+02:00' , $record[ Schema::DATE_CREATED ] ) ;
+    }
+
+    public function testADateWithItsOffsetKeepsIt() :void
+    {
+        $record = $this->record( self::phonePhoto( $this->directory , offset : '-05:00' ) , timezone : 'Europe/Paris' ) ;
+
+        $this->assertSame( '2026-05-14T10:32:07-05:00' , $record[ Schema::DATE_CREATED ] ) ;
+    }
+
+    public function testWithoutATimezoneTheOneOfPhpIsUsed() :void
+    {
+        $default = date_default_timezone_get() ;
+
+        date_default_timezone_set( 'Asia/Tokyo' ) ;
+
+        try
+        {
+            $record = $this->record( self::phonePhoto( $this->directory , offset : null ) ) ;
+        }
+        finally
+        {
+            date_default_timezone_set( $default ) ;
+        }
+
+        $this->assertSame( '2026-05-14T10:32:07+09:00' , $record[ Schema::DATE_CREATED ] ) ;
+    }
+
+    public function testATimezonePhpDoesNotKnowIsRefused() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        new MediaRecorder( new Catalogues( [] ) , new Storages( [] ) , $this->model , timezone : 'Mars/Olympus' ) ;
     }
 
     public function testTheSendingKeepsThePositionTheCatalogueAsksFor() :void

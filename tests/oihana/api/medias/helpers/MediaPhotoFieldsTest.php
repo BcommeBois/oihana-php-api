@@ -102,6 +102,29 @@ final class MediaPhotoFieldsTest extends TestCase
         $this->assertSame( [] , mediaPhotoFields( new ImageData() , self::EVERY_DATA ) ) ;
     }
 
+    public function testADateWithoutOffsetTakesTheOffsetOfItsTimezoneOnThatDay() :void
+    {
+        $summer = mediaPhotoFields( new ImageData( dateCreated : '2026-07-14T16:45:12' ) , [ MediaPhotoData::DATE_CREATED ] , 'Europe/Paris' ) ;
+        $winter = mediaPhotoFields( new ImageData( dateCreated : '2026-01-14T16:45:12' ) , [ MediaPhotoData::DATE_CREATED ] , 'Europe/Paris' ) ;
+
+        $this->assertSame( '2026-07-14T16:45:12+02:00' , $summer[ Schema::DATE_CREATED ] ) ;
+        $this->assertSame( '2026-01-14T16:45:12+01:00' , $winter[ Schema::DATE_CREATED ] ) ;
+    }
+
+    public function testADateWithItsOffsetIsKeptAsItIs() :void
+    {
+        $fields = mediaPhotoFields( new ImageData( dateCreated : '2026-07-14T16:45:12-05:00' ) , [ MediaPhotoData::DATE_CREATED ] , 'Europe/Paris' ) ;
+
+        $this->assertSame( '2026-07-14T16:45:12-05:00' , $fields[ Schema::DATE_CREATED ] ) ;
+    }
+
+    public function testADateWithoutOffsetIsReadInUtcByDefault() :void
+    {
+        $fields = mediaPhotoFields( new ImageData( dateCreated : '2026-07-14T16:45:12' ) , [ MediaPhotoData::DATE_CREATED ] ) ;
+
+        $this->assertSame( '2026-07-14T16:45:12+00:00' , $fields[ Schema::DATE_CREATED ] ) ;
+    }
+
     public function testAPositionWithoutAltitudeHasNoElevation() :void
     {
         $fields = mediaPhotoFields( new ImageData( latitude : -33.8688 , longitude : 151.2093 ) , [ MediaPhotoData::LOCATION ] ) ;

@@ -25,10 +25,11 @@ trait PhotoFixtureTrait
     /**
      * Writes the photo in a directory, and returns its path.
      *
-     * @param string $directory The directory.
-     * @param int    $orientation The orientation the camera writes : 6 for a photo taken sideways.
+     * @param string      $directory   The directory.
+     * @param int         $orientation The orientation the camera writes : 6 for a photo taken sideways.
+     * @param string|null $offset      The offset of the date of the shot ; null for a camera that writes none.
      */
-    private static function phonePhoto( string $directory , int $orientation = 1 ) :string
+    private static function phonePhoto( string $directory , int $orientation = 1 , ?string $offset = '+02:00' ) :string
     {
         $image = new Imagick() ;
         $image->newImage( 40 , 20 , new ImagickPixel( 'white' ) ) ;
@@ -43,7 +44,7 @@ trait PhotoFixtureTrait
             ] ,
             [
                 ExifEntry::text( ExifTag::DATE_TIME_ORIGINAL , '2026:05:14 10:32:07' ) ,
-                ExifEntry::text( ExifTag::OFFSET_TIME_ORIGINAL , '+02:00' ) ,
+                ...( $offset === null ? [] : [ ExifEntry::text( ExifTag::OFFSET_TIME_ORIGINAL , $offset ) ] ) ,
             ] ,
             [
                 ExifEntry::text( ExifTag::GPS_LATITUDE_REF , 'N' ) ,
