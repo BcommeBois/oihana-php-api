@@ -3,11 +3,14 @@
 namespace tests\oihana\api\medias\controllers ;
 
 use InvalidArgumentException ;
+use LogicException ;
 use ReflectionClass ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\Storages ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\enums\http\RequestAttribute ;
@@ -19,8 +22,10 @@ use PHPUnit\Framework\TestCase ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use Slim\Psr7\Factory\ServerRequestFactory ;
+use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\medias\MediaRecordsModel ;
 
 /**
  * Tests of {@see MediasController} : every query keeps only the media of the catalogues the caller may read.
@@ -173,5 +178,45 @@ final class MediasControllerTest extends TestCase
         $controller = new MediasController( ControllerContainer::create( [ Catalogues::class => $catalogues ] ) , [ MediasController::CATALOGUES => Catalogues::class ] ) ;
 
         $this->assertSame( $catalogues , new ReflectionClass( MediasController::class )->getProperty( 'catalogues' )->getValue( $controller ) ) ;
+    }
+
+    public function testTheWayInAndTheStoragesMayBeServicesOfTheContainer() :void
+    {
+        $catalogues = new Catalogues() ;
+        $storages   = new Storages() ;
+        $recorder   = new MediaRecorder( $catalogues , $storages , new MediaRecordsModel() ) ;
+
+        $controller = new MediasController
+        (
+            ControllerContainer::create( [ MediaRecorder::class => $recorder , Storages::class => $storages ] ) ,
+            [
+                MediasController::CATALOGUES => $catalogues ,
+                MediasController::RECORDER   => MediaRecorder::class ,
+                MediasController::STORAGES   => Storages::class ,
+            ]
+        ) ;
+
+        $reflection = new ReflectionClass( MediasController::class ) ;
+
+        $this->assertSame( $recorder , $reflection->getProperty( 'recorder' )->getValue( $controller ) ) ;
+        $this->assertSame( $storages , $reflection->getProperty( 'storages' )->getValue( $controller ) ) ;
+    }
+
+    public function testWithoutTheWayInNothingCanBeSent() :void
+    {
+        $controller = new MediasController( ControllerContainer::create() , [ MediasController::CATALOGUES => new Catalogues() ] ) ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $controller->post( $this->request() ) ;
+    }
+
+    public function testWithoutTheStoragesNoContentIsReturned() :void
+    {
+        $controller = new MediasController( ControllerContainer::create() , [ MediasController::CATALOGUES => new Catalogues() ] ) ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $controller->content( $this->request() , new Response() , [ 'id' => '1' ] ) ;
     }
 }

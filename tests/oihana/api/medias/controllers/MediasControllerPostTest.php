@@ -1,0 +1,196 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaRejection ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+
+use Slim\Psr7\UploadedFile ;
+
+/**
+ * Tests of {@see MediasController::post()} : the sending of a file into a catalogue.
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediasController::class )]
+final class MediasControllerPostTest extends MediasControllerTestCase
+{
+    /**
+     * Sends a form.
+     *
+     * @param list<string>         $granted The capabilities of the caller.
+     * @param array<string, mixed> $form    The fields of the form.
+     * @param string|null          $file    The file sent under `file`.
+     * @param int                  $error   The error PHP gives the file.
+     */
+    private function send( array $granted , array $form , ?string $file , int $error = UPLOAD_ERR_OK ) :Response
+    {
+        $request = $this->request( 'POST' , '/medias' )->withParsedBody( $form ) ;
+
+        if ( $file !== null )
+        {
+            $request = $request->withUploadedFiles
+            ([
+                'file' => new UploadedFile( $file , basename( $file ) , 'application/octet-stream' , (int) filesize( $file ) , $error ) ,
+            ]) ;
+        }
+
+        $response = $this->controller( $granted )->post( $request , $this->response() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * The temporary files the controller made, left in the temporary directory.
+     *
+     * @return list<string>
+     */
+    private static function temporaries() :array
+    {
+        return glob( sys_get_temp_dir() . '/uploaded*' ) ?: [] ;
+    }
+
+    public function testAFileEntersItsCatalogueAndItsRecordIsReturned() :void
+    {
+        $before = self::temporaries() ;
+
+        $response = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' , 'name' => ' Spring fair ' , 'caption' => '' ] , $this->png() ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( 'Spring fair'                    , $result[ 'name'           ] ) ;
+        $this->assertSame( 'posters'                        , $result[ 'catalogue'      ] ) ;
+        $this->assertSame( 'uploaded'                       , $result[ 'provenance'     ] ) ;
+        $this->assertSame( 'image/png'                      , $result[ 'encodingFormat' ] ) ;
+        $this->assertSame( 'https://schema.org/ImageObject' , $result[ 'additionalType' ] ) ;
+        $this->assertArrayNotHasKey( 'caption' , $result , 'an empty field is not written' ) ;
+        $this->assertSame( $before , self::temporaries() , 'the temporary file is removed' ) ;
+    }
+
+    public function testTheRuleReuseAnswersTheRecordThatAlreadyHeldTheFile() :void
+    {
+        $file = $this->png() ;
+        $copy = $this->work . '/copy.png' ;
+
+        copy( $file , $copy ) ;
+
+        $first  = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $file ) ;
+        $second = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $copy ) ;
+
+        $this->assertSame( 201 , $first->getStatusCode()  ) ;
+        $this->assertSame( 200 , $second->getStatusCode() ) ;
+        $this->assertSame( self::json( $first )[ 'result' ] , self::json( $second )[ 'result' ] ) ;
+        $this->assertCount( 1 , $this->records->records ) ;
+    }
+
+    public function testWithoutTheCapabilityOfTheCatalogueTheSendingIsForbidden() :void
+    {
+        $response = $this->send( [ 'upload.invoices' , 'catalogue.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() ) ;
+
+        $this->assertSame( 403 , $response->getStatusCode() , 'reading a catalogue is not sending into it' ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    public function testACatalogueThatDoesNotExistAnswersAsAForbiddenOne() :void
+    {
+        $this->assertSame( 403 , $this->send( [] , [ 'catalogue' => 'archives' ] , $this->png() )->getStatusCode() ) ;
+    }
+
+    public function testWithoutAnAuthenticatedUserTheSendingIsForbidden() :void
+    {
+        $request = $this->request( 'POST' , '/medias' , null )->withParsedBody( [ 'catalogue' => 'posters' ] ) ;
+
+        $response = $this->controller( [ 'upload.posters' ] )->post( $request , $this->response() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 403 , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function unreadableForms() :array
+    {
+        return
+        [
+            'no catalogue'                 => [ [ 'name' => 'Spring fair' ] ] ,
+            'a catalogue that is not text' => [ [ 'catalogue' => [ 'posters' ] ] ] ,
+            'a field a media does not take' => [ [ 'catalogue' => 'posters' , 'license' => 'CC-BY' ] ] ,
+            'a field the media writes'     => [ [ 'catalogue' => 'posters' , 'sha256' => 'abc' ] ] ,
+            'a field that is not text'     => [ [ 'catalogue' => 'posters' , 'keywords' => [ 'fair' ] ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $form
+     */
+    #[DataProvider( 'unreadableForms' )]
+    public function testAFormThatCannotBeReadIsRefused( array $form ) :void
+    {
+        $this->assertSame( 422 , $this->send( [ 'upload.posters' ] , $form , $this->png() )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    public function testAFormWithoutAFileIsRefused() :void
+    {
+        $this->assertSame( 422 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , null )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_NO_FILE )->getStatusCode() ) ;
+    }
+
+    public function testAFileLargerThanWhatPhpTakesIsTooLarge() :void
+    {
+        $this->assertSame( 413 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_INI_SIZE )->getStatusCode() ) ;
+        $this->assertSame( 413 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_FORM_SIZE )->getStatusCode() ) ;
+    }
+
+    public function testATypeTheCatalogueDoesNotTakeIsUnsupportedAndTheTemporaryFileIsRemoved() :void
+    {
+        $before   = self::temporaries() ;
+        $response = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->pdf() ) ;
+
+        $this->assertSame( 415 , $response->getStatusCode() ) ;
+        $this->assertSame( 'typeNotAllowed' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertSame( $before , self::temporaries() ) ;
+    }
+
+    public function testTheRuleRefuseAnswersAConflict() :void
+    {
+        $file = $this->pdf() ;
+        $copy = $this->work . '/copy.pdf' ;
+
+        copy( $file , $copy ) ;
+
+        $this->send( [ 'upload.datasheets' ] , [ 'catalogue' => 'datasheets' ] , $file ) ;
+
+        $response = $this->send( [ 'upload.datasheets' ] , [ 'catalogue' => 'datasheets' ] , $copy ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( 'duplicate' , self::json( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testAnEmptyFileIsUnprocessable() :void
+    {
+        $empty = $this->work . '/empty.pdf' ;
+
+        touch( $empty ) ;
+
+        $response = $this->send( [ 'upload.invoices' ] , [ 'catalogue' => 'invoices' ] , $empty ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() ) ;
+        $this->assertSame( 'empty' , self::json( $response )[ 'reason' ] ?? null ) ;
+    }
+
+    public function testEveryReasonOfRefusalHasItsStatus() :void
+    {
+        $this->assertEqualsCanonicalizing( array_values( MediaRejection::getAll() ) , array_keys( MediasController::REJECTION_STATUS ) ) ;
+    }
+}

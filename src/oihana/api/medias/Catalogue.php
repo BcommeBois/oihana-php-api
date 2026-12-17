@@ -110,6 +110,11 @@ final readonly class Catalogue
     }
 
     /**
+     * The family of the audio types.
+     */
+    public const string AUDIO_FAMILY = 'audio/' ;
+
+    /**
      * The family of the image types.
      */
     public const string IMAGE_FAMILY = 'image/' ;
@@ -138,6 +143,11 @@ final readonly class Catalogue
      * The pattern of a type of file : `type/subtype`, or `type/*`.
      */
     public const string MIME_TYPE_PATTERN = '/^[a-z]+\/(\*|[a-z0-9][a-z0-9.+-]*)$/' ;
+
+    /**
+     * The family of the video types.
+     */
+    public const string VIDEO_FAMILY = 'video/' ;
 
     /**
      * Creates a catalogue from one block of the configuration.

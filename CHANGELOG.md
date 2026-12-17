@@ -94,6 +94,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media library : sending a file, reading its content** (`MediasController`). `post()` receives a
+  `multipart/form-data` form : the key of the catalogue under `catalogue`, the file under `file`, and only the
+  properties of `MediaUploadField::RECORD_FIELDS` (`name`, `alternateName`, `description`, `caption`, `keywords`,
+  `inLanguage`), as text — anything else answers `422`. Sending needs the capability of the catalogue,
+  `PARAM:upload.<key>` (`mediaUploadCapability()`, `MediaCapability::UPLOAD`), beside the permission of the route :
+  reading a catalogue is not sending into it, and a catalogue that does not exist answers the same `403`. A file
+  larger than what PHP takes answers `413`, no file `422`. The file is moved to a temporary file, given to
+  `MediaRecorder` as `uploaded`, and the temporary file is removed whatever happens. A refusal answers with its status
+  (`REJECTION_STATUS` : `tooLarge` `413`, `typeNotAllowed` `415`, `duplicate` `409`, the others `422`) and its reason
+  under `reason`. The answer is the record, `201` — `200` with the rule `reuse`. `content()` returns the file of a
+  media under the rule of reading : a media that does not exist, of a catalogue the caller cannot read, or whose file
+  the API does not keep answers `404`. Its `ETag` is its SHA-256 hash (`304` on `If-None-Match`) ; the file is sent by
+  `RangeTrait::rangeFileResponse()` of `oihana/php-controllers` — `206` for a `Range`, streamed — with the recorded
+  type, `Cache-Control: private, no-cache` (so `ConditionalRequest` never reads the file to hash it) and a
+  `Content-Disposition` named after the record (`mediaContentDisposition()` : `inline` for an image, a sound, a video
+  or a PDF, `attachment` otherwise ; `filename` in ASCII and `filename*` in UTF-8, with the extension of the type). A
+  file missing in its storage answers `500`, logged without its path. The controller takes two options, `recorder`
+  and `storages` (an instance or a service of the container) ; without them, sending or reading a content throws a
+  `LogicException`. Needs `oihana/php-controllers` from `5d90d5e` (`FileResponseOption::CONTENT_TYPE`).
+- **The media library : `additionalType` told by the content.** `MediaRecorder` writes the schema.org type of a media
+  from the type read in its content (`mediaAdditionalType()` : `ImageObject`, `VideoObject`, `AudioObject`, or
+  `MediaObject`), never from its name nor from the client ; `additionalType` joins `COMPUTED`. `record()` takes a
+  by-reference `reused`, set to `true` when the rule `reuse` returns the record that already held the file.
+  `Catalogue` gains `AUDIO_FAMILY` and `VIDEO_FAMILY`, beside `IMAGE_FAMILY`.
 - **The media library : the only way in of a file, and its storage** (`oihana\api\medias`). `MediaRecorder::record()`
   is the one path by which a hosted media enters — sent, made by the API or fetched from another source, its
   `provenance` (`MediaProvenance` : `uploaded`, `generated`, `harvested`). It checks, in order, the catalogue, the

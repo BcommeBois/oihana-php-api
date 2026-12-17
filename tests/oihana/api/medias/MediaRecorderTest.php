@@ -159,9 +159,12 @@ final class MediaRecorderTest extends TestCase
         $file = $this->png() ;
         $hash = self::hash( $file ) ;
 
-        $media = $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED , [ Schema::NAME => 'Spring fair' ] ) ;
+        $reused = true ;
+
+        $media = $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED , [ Schema::NAME => 'Spring fair' ] , reused : $reused ) ;
 
         $this->assertIsObject( $media ) ;
+        $this->assertFalse( $reused , 'a record is written' ) ;
 
         $record = $this->model->records[ 0 ] ;
 
@@ -170,6 +173,7 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( MediaNature::HOSTED      , $record[ MediaProp::NATURE       ] ) ;
         $this->assertSame( MediaProvenance::UPLOADED , $record[ MediaProp::PROVENANCE  ] ) ;
         $this->assertSame( 'disk'                   , $record[ MediaProp::STORAGE      ] ) ;
+        $this->assertSame( 'https://schema.org/ImageObject' , $record[ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertSame( 'image/png'              , $record[ Schema::ENCODING_FORMAT ] ) ;
         $this->assertSame( filesize( $file )        , $record[ Schema::CONTENT_SIZE    ] ) ;
         $this->assertSame( $hash                    , $record[ Schema::SHA256          ] ) ;
@@ -208,6 +212,7 @@ final class MediaRecorderTest extends TestCase
         $record = $this->model->records[ 0 ] ;
 
         $this->assertSame( 'application/pdf' , $record[ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertSame( 'https://schema.org/MediaObject' , $record[ Schema::ADDITIONAL_TYPE ] , 'a pdf is never called an image' ) ;
         $this->assertSame( MediaProvenance::GENERATED , $record[ MediaProp::PROVENANCE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH  , $record ) ;
         $this->assertArrayNotHasKey( Schema::HEIGHT , $record ) ;
@@ -220,6 +225,7 @@ final class MediaRecorderTest extends TestCase
         $this->recorder()->record( 'datasheets' , $svg , MediaProvenance::UPLOADED ) ;
 
         $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertSame( 'https://schema.org/ImageObject' , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
     }
 
@@ -312,11 +318,16 @@ final class MediaRecorderTest extends TestCase
     {
         $file = $this->png() ;
 
-        $first  = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
-        $second = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+        $firstReused  = true ;
+        $secondReused = false ;
+
+        $first  = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $firstReused  ) ;
+        $second = $this->recorder( MediaDuplicates::REUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $secondReused ) ;
 
         $this->assertCount( 1 , $this->model->records ) ;
         $this->assertEquals( $first , $second ) ;
+        $this->assertFalse( $firstReused ) ;
+        $this->assertTrue( $secondReused ) ;
     }
 
     public function testTheRuleReuseStoresAgainAFileThatWentMissing() :void
@@ -397,6 +408,7 @@ final class MediaRecorderTest extends TestCase
             'the storage'   => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
             'the width'     => [ [ Schema::WIDTH => 1 ] ] ,
             'the key'       => [ [ Schema::_KEY => '42' ] ] ,
+            'the type'      => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.org/ImageObject' ] ] ,
         ] ;
     }
 

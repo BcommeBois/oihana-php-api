@@ -1,0 +1,225 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use Imagick ;
+use ImagickPixel ;
+use ReflectionClass ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\Storages ;
+use oihana\arango\enums\Arango ;
+use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\enums\http\RequestAttribute ;
+use oihana\files\storage\DiskStorage ;
+use oihana\models\interfaces\DocumentsModel ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\TestCase ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+use Psr\Http\Message\ServerRequestInterface as Request ;
+
+use Slim\Psr7\Factory\ServerRequestFactory ;
+use Slim\Psr7\Response as SlimResponse ;
+
+use tests\oihana\api\medias\MediaRecordsModel ;
+
+use function oihana\files\deleteDirectory ;
+
+/**
+ * The common ground of the tests of the sending and the content of {@see MediasController} : the catalogues
+ * `posters` (images, rule `reuse`), `datasheets` (PDF, rule `refuse`) and `invoices` (PDF), a disk storage in a
+ * temporary directory, the records kept in memory, and an enforcer that grants the capabilities given.
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+abstract class MediasControllerTestCase extends TestCase
+{
+    /**
+     * The catalogues.
+     */
+    protected Catalogues $catalogues ;
+
+    /**
+     * The records, in memory.
+     */
+    protected MediaRecordsModel $records ;
+
+    /**
+     * The root of the disk storage.
+     */
+    protected string $root ;
+
+    /**
+     * The storages.
+     */
+    protected Storages $storages ;
+
+    /**
+     * The directory of the files of a test.
+     */
+    protected string $work ;
+
+    protected function setUp() :void
+    {
+        $base = sys_get_temp_dir() . '/medias-controller-' . bin2hex( random_bytes( 6 ) ) ;
+
+        $this->root = $base . '/storage' ;
+        $this->work = $base . '/work' ;
+
+        mkdir( $this->root , 0700 , true ) ;
+        mkdir( $this->work , 0700 , true ) ;
+
+        $this->records = new MediaRecordsModel() ;
+
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters'    , 'Posters'    , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , duplicates : MediaDuplicates::REUSE  ) ,
+            new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' ] , 1048576 , duplicates : MediaDuplicates::REFUSE ) ,
+            new Catalogue( 'invoices'   , 'Invoices'   , [ 'application/pdf' ] , 1048576 ) ,
+        ]) ;
+
+        $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ;
+    }
+
+    protected function tearDown() :void
+    {
+        deleteDirectory( dirname( $this->root ) ) ;
+    }
+
+    /**
+     * Builds the controller, granting the given capabilities on `/medias` to the user `u42`.
+     *
+     * @param list<string> $granted
+     */
+    protected function controller( array $granted = [] ) :MediasController
+    {
+        $reflection = new ReflectionClass( MediasController::class ) ;
+        $controller = $reflection->newInstanceWithoutConstructor() ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            fn( string $userId , string $object , string $capability ) :bool => $userId === 'u42' && $object === '/medias' && in_array( $capability , $granted , true )
+        ) ;
+
+        $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
+        $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
+        $reflection->getProperty( 'storages'           )->setValue( $controller , $this->storages ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * Writes a small PNG image in the directory of the test.
+     */
+    protected function png( string $color = 'white' ) :string
+    {
+        $file  = $this->work . '/' . bin2hex( random_bytes( 4 ) ) . '.png' ;
+        $image = new Imagick() ;
+
+        $image->newImage( 20 , 10 , new ImagickPixel( $color ) ) ;
+        $image->setImageFormat( 'png' ) ;
+        $image->writeImage( $file ) ;
+        $image->clear() ;
+
+        return $file ;
+    }
+
+    /**
+     * Writes a small PDF in the directory of the test.
+     */
+    protected function pdf( string $text = 'datasheet' ) :string
+    {
+        $file = $this->work . '/' . bin2hex( random_bytes( 4 ) ) . '.pdf' ;
+
+        file_put_contents( $file , "%PDF-1.4\n% " . $text . "\n%%EOF\n" ) ;
+
+        return $file ;
+    }
+
+    /**
+     * The way in, over the catalogues, the storages and the records of the test.
+     */
+    protected function recorder() :MediaRecorder
+    {
+        return new MediaRecorder( $this->catalogues , $this->storages , $this->records ) ;
+    }
+
+    /**
+     * Returns a request of the user `u42`, or of nobody.
+     */
+    protected function request( string $method , string $path , ?string $userId = 'u42' ) :Request
+    {
+        $request = new ServerRequestFactory()->createServerRequest( $method , $path ) ;
+
+        return $userId === null ? $request : $request->withAttribute( RequestAttribute::USER_ID , $userId ) ;
+    }
+
+    protected function response() :Response
+    {
+        return new SlimResponse() ;
+    }
+
+    /**
+     * Decodes the body of a response.
+     *
+     * @return array<mixed>
+     */
+    protected static function json( Response $response ) :array
+    {
+        $json = json_decode( (string) $response->getBody() , true ) ;
+
+        return is_array( $json ) ? $json : [] ;
+    }
+
+    /**
+     * The model of the controller : it reads the records in memory, under the rule of the catalogues it is given,
+     * and returns only the fields asked, as a model would.
+     */
+    private function model() :DocumentsModel
+    {
+        $model = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'get' )->willReturnCallback
+        (
+            function ( array $init = [] ) :?object
+            {
+                $binds    = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+                $readable = array_key_exists( MediasController::BIND , $binds ) ? (array) $binds[ MediasController::BIND ] : null ;
+                $fields   = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+
+                foreach ( $this->records->records as $record )
+                {
+                    if ( $record[ Schema::_KEY ] !== ( $init[ Arango::VALUE ] ?? null ) )
+                    {
+                        continue ;
+                    }
+
+                    if ( $readable !== null && !in_array( $record[ 'catalogue' ] , $readable , true ) )
+                    {
+                        return null ;
+                    }
+
+                    return (object) ( $fields === [] ? $record : array_intersect_key( $record , $fields ) ) ;
+                }
+
+                return null ;
+            }
+        ) ;
+
+        return $model ;
+    }
+}

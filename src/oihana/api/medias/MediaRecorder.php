@@ -21,6 +21,7 @@ use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
@@ -44,7 +45,8 @@ use function oihana\files\normalizeMimeType ;
  * 4. an image gives its dimensions without being decoded, and has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
  * 6. the file is stored by its hash, in the storage of the catalogue ;
- * 7. the record is written, and returned.
+ * 7. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
+ *    `AudioObject`, or `MediaObject`) —, and returned.
  *
  * **The file first, the record after** : a stored file without a record is harmless — a diagnostic finds it —,
  * a record without a file would be a loss. The file given is neither moved nor removed : the caller created it,
@@ -102,6 +104,7 @@ final class MediaRecorder
     public const array COMPUTED =
     [
         Schema::_KEY            ,
+        Schema::ADDITIONAL_TYPE ,
         Schema::CONTENT_SIZE    ,
         Schema::CREATED         ,
         Schema::ENCODING_FORMAT ,
@@ -143,6 +146,7 @@ final class MediaRecorder
      * @param string                    $provenance How the file came, one of {@see MediaProvenance}.
      * @param array<string, mixed>      $fields     The properties the caller gives (`name`, `caption`…) ; none of {@see COMPUTED}.
      * @param array<string, mixed>|null $source     The identity of the file at the source it came from, with the keys of {@see MediaSource} ; `name` and `identifier` required.
+     * @param bool                      $reused     Set to `true` when the rule `reuse` returns the record that already held the file, to `false` when a record is written.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -157,10 +161,13 @@ final class MediaRecorder
         string $file ,
         string $provenance ,
         array  $fields = [] ,
-        ?array $source = null
+        ?array $source = null ,
+        bool   &$reused = false
     )
     :mixed
     {
+        $reused = false ;
+
         if ( !MediaProvenance::includes( $provenance , true ) )
         {
             throw new InvalidArgumentException( sprintf( 'The provenance "%s" is not one the media library knows.' , $provenance ) ) ;
@@ -240,6 +247,8 @@ final class MediaRecorder
 
                 $storage->put( $sha256 , $file ) ;
 
+                $reused = true ;
+
                 return $existing ;
             }
         }
@@ -255,6 +264,7 @@ final class MediaRecorder
             MediaProp::NATURE       => MediaNature::HOSTED ,
             MediaProp::PROVENANCE   => $provenance ,
             MediaProp::STORAGE      => $storageKey ,
+            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $mimeType ) ,
             Schema::ENCODING_FORMAT => $mimeType ,
             Schema::CONTENT_SIZE    => $size ,
             Schema::SHA256          => $sha256 ,
