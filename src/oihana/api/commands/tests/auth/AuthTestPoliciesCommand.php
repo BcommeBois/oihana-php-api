@@ -8,9 +8,11 @@ use DI\NotFoundException;
 
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
+use oihana\api\controllers\auth\UsersController;
 
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\http\HttpMethod;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -19,6 +21,9 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\iso\ISO639_1;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Full integration test for policies CRUD + mutability + protection + permission attachment.
@@ -112,7 +117,7 @@ class AuthTestPoliciesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'name' ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
 
             // ========================================================
             // Step 1 : POST /policies — create with full payload
@@ -124,17 +129,17 @@ class AuthTestPoliciesCommand extends Kernel
 
             $policyBody =
             [
-                'name'        => "__test_policies_$suffix" ,
-                'color'       => '#3B82F6' , // blue-500
-                'description' =>
+                Schema::NAME        => "__test_policies_$suffix" ,
+                Oihana::COLOR       => '#3B82F6' , // blue-500
+                Schema::DESCRIPTION =>
                 [
-                    'fr' => 'Policy de test créé par command:auth:test:policies' ,
-                    'en' => 'Integration test policy created by command:auth:test:policies' ,
+                    ISO639_1::FR => 'Policy de test créé par command:auth:test:policies' ,
+                    ISO639_1::EN => 'Integration test policy created by command:auth:test:policies' ,
                 ] ,
             ] ;
 
             [ $policy , $status , $raw ] = $this->apiPostVerbose( $client , '/policies' , $policyBody ) ;
-            $policyKey = $policy[ '_key' ] ?? null ;
+            $policyKey = $policy[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $policy , "POST /policies (status=$status)" , $passed , $errors ) ;
             [ $passed , $errors ] = $this->check( $io , $policyKey !== null , '_key returned in response' , $passed , $errors ) ;
@@ -147,13 +152,13 @@ class AuthTestPoliciesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $cleanup[] = [ 'DELETE' , "/policies/$policyKey" ] ;
+            $cleanup[] = [ HttpMethod::DELETE , "/policies/$policyKey" ] ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $policy[ 'name'  ] ?? null ) === $policyBody[ 'name'  ] , 'name persisted'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policy[ 'color' ] ?? null ) === $policyBody[ 'color' ] , 'color persisted' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policy[ 'description' ] ?? null , $policyBody[ 'description' ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policy[ 'system'    ] ?? null ) === false , 'system defaults to false'    , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policy[ 'protected' ] ?? null ) === false , 'protected defaults to false' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policy[ Schema::NAME ]  ?? null ) === $policyBody[ Schema::NAME ]  , 'name persisted'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policy[ Oihana::COLOR ] ?? null ) === $policyBody[ Oihana::COLOR ] , 'color persisted' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policy[ Schema::DESCRIPTION ] ?? null , $policyBody[ Schema::DESCRIPTION ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policy[ Oihana::SYSTEM ]    ?? null ) === false , 'system defaults to false'    , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policy[ Oihana::PROTECTED ] ?? null ) === false , 'protected defaults to false' , $passed , $errors ) ;
 
             // ========================================================
             // Step 2 : GET /policies/{id} — full skin read-back
@@ -164,12 +169,12 @@ class AuthTestPoliciesCommand extends Kernel
             $policyFull = $this->apiGet( $client , "/policies/$policyKey" ) ;
 
             [ $passed , $errors ] = $this->check( $io , $policyFull , "GET /policies/$policyKey" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policyFull[ 'name'  ] ?? null ) === $policyBody[ 'name'  ] , 'name matches create'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policyFull[ 'color' ] ?? null ) === $policyBody[ 'color' ] , 'color matches create' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policyFull[ 'description' ] ?? null , $policyBody[ 'description' ] ) , 'description matches create (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $policyFull[ 'created' ] ) , 'created timestamp set' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policyFull[ Schema::NAME ]  ?? null ) === $policyBody[ Schema::NAME ]  , 'name matches create'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policyFull[ Oihana::COLOR ] ?? null ) === $policyBody[ Oihana::COLOR ] , 'color matches create' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policyFull[ Schema::DESCRIPTION ] ?? null , $policyBody[ Schema::DESCRIPTION ] ) , 'description matches create (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $policyFull[ Schema::CREATED ] ) , 'created timestamp set' , $passed , $errors ) ;
 
-            $originalModified = $policyFull[ 'modified' ] ?? null ;
+            $originalModified = $policyFull[ Schema::MODIFIED ] ?? null ;
 
             // ========================================================
             // Step 3 : GET /policies (list)
@@ -188,7 +193,7 @@ class AuthTestPoliciesCommand extends Kernel
 
                 foreach( $policiesList as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $policyKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $policyKey )
                     {
                         $foundInList = true ;
                         break ;
@@ -211,12 +216,12 @@ class AuthTestPoliciesCommand extends Kernel
 
             $patchBody =
             [
-                'name'        => "__test_policies_{$suffix}_patched" ,
-                'color'       => '#F59E0B' , // amber-500
-                'description' =>
+                Schema::NAME        => "__test_policies_{$suffix}_patched" ,
+                Oihana::COLOR       => '#F59E0B' , // amber-500
+                Schema::DESCRIPTION =>
                 [
-                    'fr' => 'Policy patché' ,
-                    'en' => 'Patched scope' ,
+                    ISO639_1::FR => 'Policy patché' ,
+                    ISO639_1::EN => 'Patched scope' ,
                 ] ,
             ] ;
 
@@ -230,11 +235,11 @@ class AuthTestPoliciesCommand extends Kernel
 
             $policyAfter = $this->apiGet( $client , "/policies/$policyKey" ) ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $policyAfter[ 'name'  ] ?? null ) === $patchBody[ 'name'  ] , 'name updated in GET'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $policyAfter[ 'color' ] ?? null ) === $patchBody[ 'color' ] , 'color updated in GET' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policyAfter[ 'description' ] ?? null , $patchBody[ 'description' ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policyAfter[ Schema::NAME ]  ?? null ) === $patchBody[ Schema::NAME ]  , 'name updated in GET'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $policyAfter[ Oihana::COLOR ] ?? null ) === $patchBody[ Oihana::COLOR ] , 'color updated in GET' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $policyAfter[ Schema::DESCRIPTION ] ?? null , $patchBody[ Schema::DESCRIPTION ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
 
-            $newModified = $policyAfter[ 'modified' ] ?? null ;
+            $newModified = $policyAfter[ Schema::MODIFIED ] ?? null ;
             [ $passed , $errors ] = $this->check( $io , $newModified !== null && $newModified !== $originalModified , 'modified timestamp advanced on PATCH' , $passed , $errors ) ;
 
             // ========================================================
@@ -254,18 +259,18 @@ class AuthTestPoliciesCommand extends Kernel
 
                 if( $edge !== null )
                 {
-                    $cleanup[] = [ 'DELETE' , "/policies/$policyKey/permissions/$ownedPermKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/policies/$policyKey/permissions/$ownedPermKey" ] ;
 
                     [ $passed , $errors ] = $this->check( $io , true , "POST /policies/$policyKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
                     $policyWithPerm  = $this->apiGet( $client , "/policies/$policyKey" ) ;
-                    $permsHydrated  = $policyWithPerm[ 'permissions' ] ?? [] ;
+                    $permsHydrated  = $policyWithPerm[ Oihana::PERMISSIONS ] ?? [] ;
                     [ $passed , $errors ] = $this->check( $io , is_array( $permsHydrated ) && count( $permsHydrated ) >= 1 , 'policy now exposes attached permission in skin=FULL' , $passed , $errors ) ;
 
                     $detached = $this->apiDelete( $client , "/policies/$policyKey/permissions/$ownedPermKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $detached , "DELETE /policies/$policyKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/policies/$policyKey/permissions/$ownedPermKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/policies/$policyKey/permissions/$ownedPermKey" ) ;
                 }
                 else
                 {
@@ -295,29 +300,29 @@ class AuthTestPoliciesCommand extends Kernel
 
             $sneakBody =
             [
-                'name'      => "__test_policies_{$suffix}_sneak" ,
-                'color'     => '#EF4444' ,
-                'system'    => true ,
-                'protected' => true ,
+                Schema::NAME      => "__test_policies_{$suffix}_sneak" ,
+                Oihana::COLOR     => '#EF4444' ,
+                Oihana::SYSTEM    => true ,
+                Oihana::PROTECTED => true ,
             ] ;
 
             [ $sneakPolicy ] = $this->apiPostVerbose( $client , '/policies' , $sneakBody ) ;
-            $sneakKey      = $sneakPolicy[ '_key' ] ?? null ;
+            $sneakKey      = $sneakPolicy[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $sneakKey !== null , 'POST /policies with sneaky system+protected body' , $passed , $errors ) ;
 
             if( $sneakKey )
             {
-                $cleanup[] = [ 'DELETE' , "/policies/$sneakKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/policies/$sneakKey" ] ;
 
-                [ $passed , $errors ] = $this->check( $io , ( $sneakPolicy[ 'system'    ] ?? null ) === false , 'server forced system=false despite body'    , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $sneakPolicy[ 'protected' ] ?? null ) === false , 'server forced protected=false despite body' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sneakPolicy[ Oihana::SYSTEM ]    ?? null ) === false , 'server forced system=false despite body'    , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sneakPolicy[ Oihana::PROTECTED ] ?? null ) === false , 'server forced protected=false despite body' , $passed , $errors ) ;
 
                 // Since the policy is not actually protected, DELETE must succeed.
                 $cleanupDelete = $this->apiDelete( $client , "/policies/$sneakKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $cleanupDelete , 'DELETE succeeds (scope was neutralised, not protected)' , $passed , $errors ) ;
 
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/policies/$sneakKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/policies/$sneakKey" ) ;
             }
 
             // ========================================================
@@ -340,7 +345,7 @@ class AuthTestPoliciesCommand extends Kernel
             // accept an identifier string thanks to the ApiResolverTrait
             // pre-normalisation).
             $apisList = $this->apiGet( $client , '/apis?limit=1' ) ;
-            $apiKey   = is_array( $apisList ) && count( $apisList ) > 0 ? ( $apisList[ 0 ][ '_key' ] ?? null ) : null ;
+            $apiKey   = is_array( $apisList ) && count( $apisList ) > 0 ? ( $apisList[ 0 ][ Schema::_KEY ] ?? null ) : null ;
 
             // `owner` is required on POST /services (USERS_HAS_USER rule)
             // and the level-hierarchy guard refuses self-ownership when the
@@ -352,35 +357,35 @@ class AuthTestPoliciesCommand extends Kernel
             $userSuffix = bin2hex( random_bytes( 4 ) ) ;
             $userBody   =
             [
-                'givenName'      => 'Test'                                                ,
-                'familyName'     => "Policies$userSuffix"                                 ,
-                'email'          => "__test_policies_{$userSuffix}_owner@example.com"     ,
-                'sendInvitation' => false                                                 ,
+                Schema::GIVEN_NAME                   => 'Test'                                                ,
+                Schema::FAMILY_NAME                  => "Policies$userSuffix"                                 ,
+                Schema::EMAIL                        => "__test_policies_{$userSuffix}_owner@example.com"     ,
+                UsersController::SEND_INVITATION_KEY => false                                                 ,
             ] ;
 
             $createdUser = $this->apiPost( $client , '/users' , $userBody ) ;
-            $ownerKey    = is_array( $createdUser ) ? ( $createdUser[ '_key' ] ?? null ) : null ;
+            $ownerKey    = is_array( $createdUser ) ? ( $createdUser[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , is_string( $ownerKey ) , 'POST /users → ephemeral test user created (service owner)' , $passed , $errors ) ;
 
             if( is_string( $ownerKey ) )
             {
-                $cleanup[] = [ 'DELETE' , "/users/$ownerKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/users/$ownerKey" ] ;
             }
 
             $testServiceBody =
             [
-                'name'  => "__test_policies_{$suffix}_service" ,
-                'owner' => $ownerKey                           ,
+                Schema::NAME  => "__test_policies_{$suffix}_service" ,
+                Oihana::OWNER => $ownerKey                           ,
             ] ;
 
             if( $apiKey )
             {
-                $testServiceBody[ 'isPartOf' ] = $apiKey ;
+                $testServiceBody[ Schema::IS_PART_OF ] = $apiKey ;
             }
 
             [ $testService , $serviceStatus , $serviceRaw ] = $this->apiPostVerbose( $client , '/services' , $testServiceBody ) ;
-            $serviceKey = $testService[ '_key' ] ?? null ;
+            $serviceKey = $testService[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $serviceKey !== null , "POST /services (status=$serviceStatus)" , $passed , $errors ) ;
 
@@ -388,7 +393,7 @@ class AuthTestPoliciesCommand extends Kernel
 
             if( $serviceKey )
             {
-                $cleanup[] = [ 'DELETE' , "/services/$serviceKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/services/$serviceKey" ] ;
 
                 $attachStatus = $this->apiPostStatus( $client , "/services/$serviceKey/policies/$policyKey" , [] ) ;
                 $attached     = $attachStatus >= 200 && $attachStatus < 300 ;
@@ -397,7 +402,7 @@ class AuthTestPoliciesCommand extends Kernel
 
                 if( $attached )
                 {
-                    $cleanup[] = [ 'DELETE' , "/services/$serviceKey/policies/$policyKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/services/$serviceKey/policies/$policyKey" ] ;
 
                     // Small pause to let ArangoDB settle the edge + avoid the
                     // per-IP rate limiter that bites when the test fires many
@@ -405,7 +410,7 @@ class AuthTestPoliciesCommand extends Kernel
                     usleep( 500_000 ) ;
 
                     $serviceFull     = $this->apiGet( $client , "/services/$serviceKey?skin=full" ) ;
-                    $servicePolicies = $serviceFull[ 'policies' ] ?? null ;
+                    $servicePolicies = $serviceFull[ Oihana::POLICIES ] ?? null ;
                     $found           = is_array( $servicePolicies ) && $this->containsKey( $servicePolicies , $policyKey ) ;
 
                     [ $passed , $errors ] = $this->check( $io , $found , '/services/{id}?skin=full contains the attached test policy (sanity check pre-DELETE)' , $passed , $errors ) ;
@@ -438,7 +443,7 @@ class AuthTestPoliciesCommand extends Kernel
                     // on `full` (SKIN_METHODS), which carries no count at all.
 
                     $policyWithServices = $this->apiGet( $client , "/policies/$policyId?skin=full" ) ;
-                    $projectedServices  = is_array( $policyWithServices ) ? ( $policyWithServices[ 'services' ] ?? null ) : null ;
+                    $projectedServices  = is_array( $policyWithServices ) ? ( $policyWithServices[ Oihana::SERVICES ] ?? null ) : null ;
                     $projected          = is_array( $projectedServices ) && $this->containsKey( $projectedServices , $serviceId ) ;
 
                     [ $passed , $errors ] = $this->check( $io , $projected , '/policies/{id}?skin=full carries the test service in services[]' , $passed , $errors ) ;
@@ -449,7 +454,7 @@ class AuthTestPoliciesCommand extends Kernel
                     }
 
                     $policyCounted = $this->apiGet( $client , "/policies/$policyId?skin=default" ) ;
-                    $servicesCount = is_array( $policyCounted ) ? ( $policyCounted[ 'servicesCount' ] ?? null ) : null ;
+                    $servicesCount = is_array( $policyCounted ) ? ( $policyCounted[ Oihana::SERVICES_COUNT ] ?? null ) : null ;
 
                     [ $passed , $errors ] = $this->check
                     (
@@ -489,7 +494,7 @@ class AuthTestPoliciesCommand extends Kernel
 
             if( $deleted )
             {
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/policies/$policyKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/policies/$policyKey" ) ;
 
                 [ $afterDoc , $afterStatus ] = $this->apiGetVerbose( $client , "/policies/$policyKey" ) ;
                 $gone = $afterStatus === 404 || ( $afterStatus === 200 && $afterDoc === null ) ;
@@ -507,14 +512,14 @@ class AuthTestPoliciesCommand extends Kernel
                     usleep( 500_000 ) ; // same settle / rate-limit pad as Step 6b
 
                     $serviceAfter    = $this->apiGet( $client , "/services/$serviceKey?skin=full" ) ;
-                    $servicePolicies = $serviceAfter[ 'policies' ] ?? [] ;
+                    $servicePolicies = $serviceAfter[ Oihana::POLICIES ] ?? [] ;
                     $stillThere      = is_array( $servicePolicies ) && $this->containsKey( $servicePolicies , $policyKey ) ;
 
                     [ $passed , $errors ] = $this->check( $io , !$stillThere , '/services/{id}?skin=full no longer contains the deleted policy (service_has_policies edge purged)' , $passed , $errors ) ;
 
                     // Edge purged by cascade — drop the cleanup entry to keep
                     // the cleanup log readable.
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/services/$serviceKey/policies/$policyKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/services/$serviceKey/policies/$policyKey" ) ;
                 }
             }
         }
@@ -581,7 +586,7 @@ class AuthTestPoliciesCommand extends Kernel
         return array_any
         (
             $documents ,
-            fn( mixed $doc ) :bool => ( is_array( $doc ) ? ( $doc[ '_key' ] ?? null ) : ( $doc->_key ?? null ) ) === $targetKey
+            fn( mixed $doc ) :bool => ( is_array( $doc ) ? ( $doc[ Schema::_KEY ] ?? null ) : ( $doc->_key ?? null ) ) === $targetKey
         ) ;
     }
 

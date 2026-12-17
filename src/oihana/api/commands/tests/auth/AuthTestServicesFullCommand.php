@@ -10,12 +10,15 @@ use GuzzleHttp\Client;
 
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
+use oihana\api\controllers\auth\UsersController;
 use oihana\api\controllers\auth\UserStatusController;
 
 
 use oihana\api\enums\ApiReason;
 use oihana\commands\enums\ExitCode;
+use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\jwt\JwtClaim;
 use oihana\enums\Output;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
 use oihana\commands\Kernel;
@@ -35,7 +38,10 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
+use xyz\oihana\schema\auth\Keyfile;
+use xyz\oihana\schema\constants\Oihana;
 use xyz\oihana\schema\constants\UserStatus;
+use org\schema\constants\Schema;
 
 use function oihana\auth\jwt\helpers\decodeJwtClaims;
 
@@ -196,6 +202,26 @@ class AuthTestServicesFullCommand extends Kernel
     public const string ZITADEL_ISSUER = 'zitadelIssuer' ;
 
     /**
+     * The keys of the state the steps share : the API, the permissions and the policy the setup reuses or creates, the
+     * owner, the service step 1 creates with its identifiers and its keyfile, the M2M client built from it and the
+     * issuer.
+     */
+    private const string STATE_API_KEY          = 'apiKey'         ;
+    private const string STATE_CLIENT_ID        = 'clientId'       ;
+    private const string STATE_IDENTIFIER       = 'identifier'     ;
+    private const string STATE_ISSUER           = 'issuer'         ;
+    private const string STATE_KEYFILE          = 'keyfile'        ;
+    private const string STATE_KEY_ID           = 'keyId'          ;
+    private const string STATE_M2M_CLIENT       = 'm2mClient'      ;
+    private const string STATE_PERM_KEY         = 'permKey'        ;
+    private const string STATE_PERM_PATH        = 'permPath'       ;
+    private const string STATE_POLICY_KEY       = 'policyKey'      ;
+    private const string STATE_SECOND_PERM_KEY  = 'secondPermKey'  ;
+    private const string STATE_SECOND_PERM_PATH = 'secondPermPath' ;
+    private const string STATE_SERVICE_KEY      = 'serviceKey'     ;
+    private const string STATE_USER_KEY         = 'userKey'        ;
+
+    /**
      * The Zitadel issuer URL resolved at construction time. Overridden
      * by `--issuer` when provided.
      */
@@ -265,27 +291,27 @@ class AuthTestServicesFullCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'apiKey'         => null ,
-            'permKey'        => null ,
-            'permPath'       => null ,
-            'secondPermKey'  => null ,
-            'secondPermPath' => null ,
-            'policyKey'      => null ,
-            'userKey'        => null ,
-            'serviceKey'     => null ,
-            'clientId'       => null ,
-            'identifier'     => null ,
-            'keyId'          => null ,
-            'keyfile'        => null , // array<string, mixed> — RSA private key + metadata, one-time
-            'm2mClient'      => null , // M2MApiClient instance built from the keyfile
-            'issuer'         => $issuer ,
+            self::STATE_API_KEY          => null ,
+            self::STATE_PERM_KEY         => null ,
+            self::STATE_PERM_PATH        => null ,
+            self::STATE_SECOND_PERM_KEY  => null ,
+            self::STATE_SECOND_PERM_PATH => null ,
+            self::STATE_POLICY_KEY       => null ,
+            self::STATE_USER_KEY         => null ,
+            self::STATE_SERVICE_KEY      => null ,
+            self::STATE_CLIENT_ID        => null ,
+            self::STATE_IDENTIFIER       => null ,
+            self::STATE_KEY_ID           => null ,
+            self::STATE_KEYFILE          => null , // array<string, mixed> — RSA private key + metadata, one-time
+            self::STATE_M2M_CLIENT       => null , // M2MApiClient instance built from the keyfile
+            self::STATE_ISSUER           => $issuer ,
         ] ;
 
         try
         {
             [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-            if( !$state[ 'apiKey' ] || !$state[ 'permKey' ] || !$state[ 'policyKey' ] || !$state[ 'userKey' ] )
+            if( !$state[ self::STATE_API_KEY ] || !$state[ self::STATE_PERM_KEY ] || !$state[ self::STATE_POLICY_KEY ] || !$state[ self::STATE_USER_KEY ] )
             {
                 $io->error( 'Setup failed — cannot proceed.' ) ;
                 $errors++ ;
@@ -376,19 +402,19 @@ class AuthTestServicesFullCommand extends Kernel
 
         $deletes = [] ;
 
-        if( !empty( $state[ 'serviceKey' ] ) )
+        if( !empty( $state[ self::STATE_SERVICE_KEY ] ) )
         {
-            $deletes[] = [ 'service' , "/services/{$state[ 'serviceKey' ]}" ] ;
+            $deletes[] = [ 'service' , "/services/{$state[ self::STATE_SERVICE_KEY ]}" ] ;
         }
 
-        if( !empty( $state[ 'userKey' ] ) )
+        if( !empty( $state[ self::STATE_USER_KEY ] ) )
         {
-            $deletes[] = [ 'user' , "/users/{$state[ 'userKey' ]}" ] ;
+            $deletes[] = [ 'user' , "/users/{$state[ self::STATE_USER_KEY ]}" ] ;
         }
 
-        if( !empty( $state[ 'policyKey' ] ) )
+        if( !empty( $state[ self::STATE_POLICY_KEY ] ) )
         {
-            $deletes[] = [ 'policy' , "/policies/{$state[ 'policyKey' ]}" ] ;
+            $deletes[] = [ 'policy' , "/policies/{$state[ self::STATE_POLICY_KEY ]}" ] ;
         }
 
         foreach( $deletes as [ $kind , $path ] )
@@ -437,7 +463,7 @@ class AuthTestServicesFullCommand extends Kernel
 
         // 1. Resolve the API _key
         $apisList = $this->apiGet( $client , '/apis?limit=1' ) ;
-        $apiKey   = is_array( $apisList ) && !empty( $apisList ) ? ( $apisList[ 0 ][ '_key' ] ?? null ) : null ;
+        $apiKey   = is_array( $apisList ) && !empty( $apisList ) ? ( $apisList[ 0 ][ Schema::_KEY ] ?? null ) : null ;
         [ $passed , $errors ] = $this->check( $io , is_string( $apiKey ) , 'GET /apis?limit=1 → apiKey resolved' , $passed , $errors ) ;
 
         if( !is_string( $apiKey ) )
@@ -445,7 +471,7 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $state[ 'apiKey' ] = $apiKey ;
+        $state[ self::STATE_API_KEY ] = $apiKey ;
 
         // 2. Reuse an existing primary permission the caller already
         // holds. The DEFAULT skin of `/permissions` already projects
@@ -467,8 +493,8 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $state[ 'permKey'  ] = $primaryKey ;
-        $state[ 'permPath' ] = is_string( $primaryPath ) && $primaryPath !== '' ? $primaryPath : null ;
+        $state[ self::STATE_PERM_KEY ]  = $primaryKey ;
+        $state[ self::STATE_PERM_PATH ] = is_string( $primaryPath ) && $primaryPath !== '' ? $primaryPath : null ;
 
         if( is_string( $primaryPath ) )
         {
@@ -483,8 +509,8 @@ class AuthTestServicesFullCommand extends Kernel
         // smoke remains valid.
         [ $secondaryKey , $secondaryPath ] = $this->pickPermission( $perms , $primaryKey , $primaryPath ) ;
 
-        $state[ 'secondPermKey'  ] = is_string( $secondaryKey  ) ? $secondaryKey  : null ;
-        $state[ 'secondPermPath' ] = is_string( $secondaryPath ) ? $secondaryPath : null ;
+        $state[ self::STATE_SECOND_PERM_KEY ]  = is_string( $secondaryKey  ) ? $secondaryKey  : null ;
+        $state[ self::STATE_SECOND_PERM_PATH ] = is_string( $secondaryPath ) ? $secondaryPath : null ;
 
         if( is_string( $secondaryPath ) )
         {
@@ -499,11 +525,11 @@ class AuthTestServicesFullCommand extends Kernel
         $suffix = bin2hex( random_bytes( 4 ) ) ;
         $policy = $this->apiPost( $client , '/policies' ,
         [
-            'name'  => self::TEST_PREFIX . "policy_$suffix" ,
-            'color' => '#888888'                            ,
+            Schema::NAME  => self::TEST_PREFIX . "policy_$suffix" ,
+            Oihana::COLOR => '#888888'                            ,
         ]) ;
 
-        $policyKey = is_array( $policy ) ? ( $policy[ '_key' ] ?? null ) : null ;
+        $policyKey = is_array( $policy ) ? ( $policy[ Schema::_KEY ] ?? null ) : null ;
         [ $passed , $errors ] = $this->check( $io , is_string( $policyKey ) , 'POST /policies → test policy created' , $passed , $errors ) ;
 
         if( !is_string( $policyKey ) )
@@ -511,7 +537,7 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $state[ 'policyKey' ] = $policyKey ;
+        $state[ self::STATE_POLICY_KEY ] = $policyKey ;
 
         $attachStatus = $this->apiPostStatus( $client , "/policies/$policyKey/permissions/$primaryKey" , [] ) ;
         [ $passed , $errors ] = $this->check( $io , $attachStatus >= 200 && $attachStatus < 300 , "POST /policies/$policyKey/permissions/$primaryKey → $attachStatus" , $passed , $errors ) ;
@@ -520,19 +546,19 @@ class AuthTestServicesFullCommand extends Kernel
         $userSuffix = bin2hex( random_bytes( 4 ) ) ;
         $userBody   =
         [
-            'givenName'      => 'Test'                                                 ,
-            'familyName'     => "ServicesFull$userSuffix"                              ,
-            'email'          => self::TEST_PREFIX . "user_$userSuffix@example.com"     ,
-            'sendInvitation' => false                                                  ,
+            Schema::GIVEN_NAME                   => 'Test'                                                 ,
+            Schema::FAMILY_NAME                  => "ServicesFull$userSuffix"                              ,
+            Schema::EMAIL                        => self::TEST_PREFIX . "user_$userSuffix@example.com"     ,
+            UsersController::SEND_INVITATION_KEY => false                                                  ,
         ] ;
 
         $createdUser = $this->apiPost( $client , '/users' , $userBody ) ;
-        $userKey     = is_array( $createdUser ) ? ( $createdUser[ '_key' ] ?? null ) : null ;
+        $userKey     = is_array( $createdUser ) ? ( $createdUser[ Schema::_KEY ] ?? null ) : null ;
         [ $passed , $errors ] = $this->check( $io , is_string( $userKey ) , "POST /users → ephemeral test user created (_key=" . ( is_string( $userKey ) ? $userKey : 'null' ) . ')' , $passed , $errors ) ;
 
         if( is_string( $userKey ) )
         {
-            $state[ 'userKey' ] = $userKey ;
+            $state[ self::STATE_USER_KEY ] = $userKey ;
         }
 
         return [ $passed , $errors , $state ] ;
@@ -561,10 +587,10 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 1 — POST /services inline policies + keyfile' ) ;
 
-        $apiKey    = $state[ 'apiKey'    ] ?? null ;
-        $policyKey = $state[ 'policyKey' ] ?? null ;
-        $userKey   = $state[ 'userKey'   ] ?? null ;
-        $issuer    = $state[ 'issuer'    ] ?? null ;
+        $apiKey    = $state[ self::STATE_API_KEY ]    ?? null ;
+        $policyKey = $state[ self::STATE_POLICY_KEY ] ?? null ;
+        $userKey   = $state[ self::STATE_USER_KEY ]   ?? null ;
+        $issuer    = $state[ self::STATE_ISSUER ]     ?? null ;
 
         if( !is_string( $apiKey ) || !is_string( $policyKey ) || !is_string( $userKey ) )
         {
@@ -575,10 +601,10 @@ class AuthTestServicesFullCommand extends Kernel
         $suffix = bin2hex( random_bytes( 4 ) ) ;
         $body   =
         [
-            'name'     => self::TEST_PREFIX . "service_$suffix" ,
-            'isPartOf' => $apiKey                               ,
-            'owner'    => $userKey                              ,
-            'policies' => [ $policyKey ]                        ,
+            Schema::NAME       => self::TEST_PREFIX . "service_$suffix" ,
+            Schema::IS_PART_OF => $apiKey                               ,
+            Oihana::OWNER      => $userKey                              ,
+            Oihana::POLICIES   => [ $policyKey ]                        ,
         ] ;
 
         [ $service , $status , $raw ] = $this->apiPostVerbose( $client , '/services' , $body ) ;
@@ -587,9 +613,9 @@ class AuthTestServicesFullCommand extends Kernel
         // RSA key + metadata) AND the `keyId` AND the `clientId`. Server
         // never re-exposes the keyfile afterwards — it is the only chance
         // to grab the private key.
-        $serviceKey = is_array( $service ) ? ( $service[ '_key'    ] ?? null ) : null ;
-        $keyfile    = is_array( $service ) ? ( $service[ 'keyfile' ] ?? null ) : null ;
-        $keyId      = is_array( $service ) ? ( $service[ 'keyId'   ] ?? null ) : null ;
+        $serviceKey = is_array( $service ) ? ( $service[ Schema::_KEY ]    ?? null ) : null ;
+        $keyfile    = is_array( $service ) ? ( $service[ Oihana::KEYFILE ] ?? null ) : null ;
+        $keyId      = is_array( $service ) ? ( $service[ Oihana::KEY_ID ]  ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , is_string( $serviceKey ) , "POST /services inline policies → $status" , $passed , $errors ) ;
 
@@ -603,21 +629,21 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $state[ 'serviceKey' ] = $serviceKey ;
+        $state[ self::STATE_SERVICE_KEY ] = $serviceKey ;
 
         // Capture the one-time keyfile on the state — every subsequent
         // step depends on it (cannot be re-fetched).
         if( is_array( $keyfile ) )
         {
-            $state[ 'keyfile' ] = $keyfile ;
+            $state[ self::STATE_KEYFILE ] = $keyfile ;
         }
 
         if( is_string( $keyId ) )
         {
-            $state[ 'keyId' ] = $keyId ;
+            $state[ self::STATE_KEY_ID ] = $keyId ;
         }
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $keyfile ) && !empty( $keyfile[ 'key' ] ?? null ) , '  keyfile returned (one-time, PRIVATE_KEY_JWT private key)' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $keyfile ) && !empty( $keyfile[ Keyfile::KEY ] ?? null ) , '  keyfile returned (one-time, PRIVATE_KEY_JWT private key)' , $passed , $errors ) ;
         [ $passed , $errors ] = $this->check( $io , is_string( $keyId ) && $keyId !== '' , '  keyId returned' , $passed , $errors ) ;
 
         // Surface the keyfile metadata so the operator can compare
@@ -625,20 +651,20 @@ class AuthTestServicesFullCommand extends Kernel
         // (iss / sub of the JWT bearer assertion = keyfile.clientId).
         if( is_array( $keyfile ) )
         {
-            $io->writeln( '  <info>·</info> keyfile.type     : <comment>' . ( is_string( $keyfile[ 'type'     ] ?? null ) ? $keyfile[ 'type'     ] : 'null' ) . '</comment>' ) ;
-            $io->writeln( '  <info>·</info> keyfile.userId   : <comment>' . ( is_string( $keyfile[ 'userId'   ] ?? null ) ? $keyfile[ 'userId'   ] : 'null' ) . '</comment>' ) ;
-            $io->writeln( '  <info>·</info> keyfile.clientId : <comment>' . ( is_string( $keyfile[ 'clientId' ] ?? null ) ? $keyfile[ 'clientId' ] : 'null' ) . '</comment>' ) ;
-            $io->writeln( '  <info>·</info> keyfile.keyId    : <comment>' . ( is_string( $keyfile[ 'keyId'    ] ?? null ) ? $keyfile[ 'keyId'    ] : 'null' ) . '</comment>' ) ;
+            $io->writeln( '  <info>·</info> keyfile.type     : <comment>' . ( is_string( $keyfile[ Keyfile::TYPE     ] ?? null ) ? $keyfile[ Keyfile::TYPE     ] : 'null' ) . '</comment>' ) ;
+            $io->writeln( '  <info>·</info> keyfile.userId   : <comment>' . ( is_string( $keyfile[ Keyfile::USER_ID   ] ?? null ) ? $keyfile[ Keyfile::USER_ID   ] : 'null' ) . '</comment>' ) ;
+            $io->writeln( '  <info>·</info> keyfile.clientId : <comment>' . ( is_string( $keyfile[ Keyfile::CLIENT_ID ] ?? null ) ? $keyfile[ Keyfile::CLIENT_ID ] : 'null' ) . '</comment>' ) ;
+            $io->writeln( '  <info>·</info> keyfile.keyId    : <comment>' . ( is_string( $keyfile[ Keyfile::KEY_ID    ] ?? null ) ? $keyfile[ Keyfile::KEY_ID    ] : 'null' ) . '</comment>' ) ;
         }
 
         // Follow-up GET to read clientId + identifier (server-written
         // by the Zitadel sync, mirrored on the service row).
         $serviceFull = $this->apiGet( $client , "/services/$serviceKey" ) ;
-        $clientId    = is_array( $serviceFull ) ? ( $serviceFull[ 'clientId'   ] ?? null ) : null ;
-        $identifier  = is_array( $serviceFull ) ? ( $serviceFull[ 'identifier' ] ?? null ) : null ;
+        $clientId    = is_array( $serviceFull ) ? ( $serviceFull[ Oihana::CLIENT_ID ]  ?? null ) : null ;
+        $identifier  = is_array( $serviceFull ) ? ( $serviceFull[ Schema::IDENTIFIER ] ?? null ) : null ;
 
-        $state[ 'clientId'   ] = is_string( $clientId   ) ? $clientId   : null ;
-        $state[ 'identifier' ] = is_string( $identifier ) ? $identifier : null ;
+        $state[ self::STATE_CLIENT_ID ]  = is_string( $clientId   ) ? $clientId   : null ;
+        $state[ self::STATE_IDENTIFIER ] = is_string( $identifier ) ? $identifier : null ;
 
         [ $passed , $errors ] = $this->check( $io , is_string( $clientId )   && $clientId   !== '' , '  Zitadel clientId persisted'   , $passed , $errors ) ;
         [ $passed , $errors ] = $this->check( $io , is_string( $identifier ) && $identifier !== '' , '  Zitadel identifier persisted' , $passed , $errors ) ;
@@ -660,7 +686,7 @@ class AuthTestServicesFullCommand extends Kernel
             try
             {
                 /** @var array<string, mixed> $keyfile */
-                $state[ 'm2mClient' ] = new M2MApiClient
+                $state[ self::STATE_M2M_CLIENT ] = new M2MApiClient
                 (
                     keyfile    : $keyfile ,
                     issuer     : $issuer ,
@@ -698,7 +724,7 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 2 — JWT bearer assertion → M2M access token' ) ;
 
-        $m2mClient = $state[ 'm2mClient' ] ?? null ;
+        $m2mClient = $state[ self::STATE_M2M_CLIENT ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient )
         {
@@ -722,9 +748,9 @@ class AuthTestServicesFullCommand extends Kernel
 
             if( is_array( $claims ) )
             {
-                $iss = is_string( $claims[ 'iss' ] ?? null ) ? $claims[ 'iss' ] : '?' ;
-                $sub = is_string( $claims[ 'sub' ] ?? null ) ? $claims[ 'sub' ] : '?' ;
-                $aud = $claims[ 'aud' ] ?? null ;
+                $iss = is_string( $claims[ JwtClaim::ISS ] ?? null ) ? $claims[ JwtClaim::ISS ] : '?' ;
+                $sub = is_string( $claims[ JwtClaim::SUB ] ?? null ) ? $claims[ JwtClaim::SUB ] : '?' ;
+                $aud = $claims[ JwtClaim::AUD ] ?? null ;
 
                 $audStr = is_array( $aud )
                     ? implode( ',' , array_map( 'strval' , $aud ) )
@@ -734,7 +760,7 @@ class AuthTestServicesFullCommand extends Kernel
                 $io->writeln( "  <info>·</info> claims.aud : <comment>$audStr</comment>" ) ;
                 $io->writeln( "  <info>·</info> claims.sub : <comment>$sub</comment>" ) ;
 
-                $persistedIdentifier = $state[ 'identifier' ] ?? null ;
+                $persistedIdentifier = $state[ self::STATE_IDENTIFIER ] ?? null ;
 
                 if( is_string( $persistedIdentifier ) )
                 {
@@ -778,7 +804,7 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 3 — M2M GET <covered endpoint> → 200' ) ;
 
-        $m2mClient = $state[ 'm2mClient' ] ?? null ;
+        $m2mClient = $state[ self::STATE_M2M_CLIENT ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient )
         {
@@ -817,7 +843,7 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 4 — M2M GET <uncovered endpoint> → 403' ) ;
 
-        $m2mClient = $state[ 'm2mClient' ] ?? null ;
+        $m2mClient = $state[ self::STATE_M2M_CLIENT ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient )
         {
@@ -868,10 +894,10 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 5 — policy_has_permissions live propagation (Phase 4b)' ) ;
 
-        $m2mClient     = $state[ 'm2mClient'      ] ?? null ;
-        $policyKey     = $state[ 'policyKey'      ] ?? null ;
-        $secondPermKey = $state[ 'secondPermKey'  ] ?? null ;
-        $secondPath    = $state[ 'secondPermPath' ] ?? null ;
+        $m2mClient     = $state[ self::STATE_M2M_CLIENT ]       ?? null ;
+        $policyKey     = $state[ self::STATE_POLICY_KEY ]       ?? null ;
+        $secondPermKey = $state[ self::STATE_SECOND_PERM_KEY ]  ?? null ;
+        $secondPath    = $state[ self::STATE_SECOND_PERM_PATH ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $policyKey ) || !is_string( $secondPermKey ) || !is_string( $secondPath ) )
         {
@@ -925,9 +951,9 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 6 — DELETE policy attach → covered endpoint becomes 403 (live sync)' ) ;
 
-        $m2mClient  = $state[ 'm2mClient'  ] ?? null ;
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
-        $policyKey  = $state[ 'policyKey'  ] ?? null ;
+        $m2mClient  = $state[ self::STATE_M2M_CLIENT ]  ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
+        $policyKey  = $state[ self::STATE_POLICY_KEY ]  ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $serviceKey ) || !is_string( $policyKey ) )
         {
@@ -975,8 +1001,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 7 — PATCH active=false → M2M GET refused' ) ;
 
-        $m2mClient  = $state[ 'm2mClient'  ] ?? null ;
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
+        $m2mClient  = $state[ self::STATE_M2M_CLIENT ]  ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $serviceKey ) )
         {
@@ -992,7 +1018,7 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $patchStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ 'active' => false ] ) ;
+        $patchStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ Schema::ACTIVE => false ] ) ;
         [ $passed , $errors ] = $this->check( $io , $patchStatus >= 200 && $patchStatus < 300 , "PATCH /services/$serviceKey active=false → $patchStatus" , $passed , $errors ) ;
 
         $coveredPath = $this->resolveCoveredPath( $state ) ;
@@ -1003,7 +1029,7 @@ class AuthTestServicesFullCommand extends Kernel
         // Re-activate silently so step 8 starts from a clean baseline
         // (active=true) before testing the owner-account gate. The
         // explicit `active=true` assertion still happens at step 9.
-        $reactivateStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ 'active' => true ] ) ;
+        $reactivateStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ Schema::ACTIVE => true ] ) ;
 
         if( !( $reactivateStatus >= 200 && $reactivateStatus < 300 ) )
         {
@@ -1038,8 +1064,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 8 — Owner status=disabled → M2M GET refused (Phase 3 gate)' ) ;
 
-        $m2mClient = $state[ 'm2mClient' ] ?? null ;
-        $userKey   = $state[ 'userKey'   ] ?? null ;
+        $m2mClient = $state[ self::STATE_M2M_CLIENT ] ?? null ;
+        $userKey   = $state[ self::STATE_USER_KEY ]   ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $userKey ) )
         {
@@ -1096,8 +1122,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 9 — PATCH active=true → M2M GET accepted again' ) ;
 
-        $m2mClient  = $state[ 'm2mClient'  ] ?? null ;
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
+        $m2mClient  = $state[ self::STATE_M2M_CLIENT ]  ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $serviceKey ) )
         {
@@ -1105,7 +1131,7 @@ class AuthTestServicesFullCommand extends Kernel
             return [ $passed , $errors , $state ] ;
         }
 
-        $patchStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ 'active' => true ] ) ;
+        $patchStatus = $this->apiPatchStatus( $client , "/services/$serviceKey" , [ Schema::ACTIVE => true ] ) ;
         [ $passed , $errors ] = $this->check( $io , $patchStatus >= 200 && $patchStatus < 300 , "PATCH /services/$serviceKey active=true → $patchStatus" , $passed , $errors ) ;
 
         // Force a fresh exchange after re-activation so the cached
@@ -1156,9 +1182,9 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 10 — Rotate keyfile → old refused, new accepted at IdP exchange' ) ;
 
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
-        $issuer     = $state[ 'issuer'     ] ?? null ;
-        $oldKeyfile = $state[ 'keyfile'    ] ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
+        $issuer     = $state[ self::STATE_ISSUER ]      ?? null ;
+        $oldKeyfile = $state[ self::STATE_KEYFILE ]     ?? null ;
 
         if( !is_string( $serviceKey ) || !is_array( $oldKeyfile ) )
         {
@@ -1173,10 +1199,10 @@ class AuthTestServicesFullCommand extends Kernel
         }
 
         $rotate     = $this->apiPost( $client , "/services/$serviceKey/rotate-key" , [] ) ;
-        $newKeyfile = is_array( $rotate ) ? ( $rotate[ 'keyfile' ] ?? null ) : null ;
-        $newKeyId   = is_array( $rotate ) ? ( $rotate[ 'keyId'   ] ?? null ) : null ;
+        $newKeyfile = is_array( $rotate ) ? ( $rotate[ Oihana::KEYFILE ] ?? null ) : null ;
+        $newKeyId   = is_array( $rotate ) ? ( $rotate[ Oihana::KEY_ID ]  ?? null ) : null ;
 
-        [ $passed , $errors ] = $this->check( $io , is_array( $newKeyfile ) && !empty( $newKeyfile[ 'key' ] ?? null ) , "POST /services/$serviceKey/rotate-key → new keyfile returned" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , is_array( $newKeyfile ) && !empty( $newKeyfile[ Keyfile::KEY ] ?? null ) , "POST /services/$serviceKey/rotate-key → new keyfile returned" , $passed , $errors ) ;
         [ $passed , $errors ] = $this->check( $io , is_string( $newKeyId ) && $newKeyId !== '' , '  new keyId returned' , $passed , $errors ) ;
 
         if( !is_array( $newKeyfile ) )
@@ -1231,9 +1257,9 @@ class AuthTestServicesFullCommand extends Kernel
 
             // Replace the m2mClient on state so step 11 invalidates
             // the currently-active client.
-            $state[ 'm2mClient' ] = $newClient ;
-            $state[ 'keyfile'   ] = $newKeyfile ;
-            $state[ 'keyId'     ] = is_string( $newKeyId ) ? $newKeyId : $state[ 'keyId' ] ;
+            $state[ self::STATE_M2M_CLIENT ] = $newClient ;
+            $state[ self::STATE_KEYFILE ]    = $newKeyfile ;
+            $state[ self::STATE_KEY_ID ]     = is_string( $newKeyId ) ? $newKeyId : $state[ self::STATE_KEY_ID ] ;
         }
         catch( M2MException $e )
         {
@@ -1272,8 +1298,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 11 — User-scoped service listing + activities timeline check' ) ;
 
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
-        $userKey    = $state[ 'userKey'    ] ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
+        $userKey    = $state[ self::STATE_USER_KEY ]    ?? null ;
 
         if( !is_string( $serviceKey ) || !is_string( $userKey ) )
         {
@@ -1297,7 +1323,7 @@ class AuthTestServicesFullCommand extends Kernel
 
             foreach( $userServices as $row )
             {
-                if( is_array( $row ) && ( $row[ '_key' ] ?? null ) === $serviceKey )
+                if( is_array( $row ) && ( $row[ Schema::_KEY ] ?? null ) === $serviceKey )
                 {
                     $found = true ;
                     break ;
@@ -1354,8 +1380,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 12 — PATCH expiresAt : set, refused when unreadable, kept, removed by null' ) ;
 
-        $m2mClient  = $state[ 'm2mClient'  ] ?? null ;
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
+        $m2mClient  = $state[ self::STATE_M2M_CLIENT ]  ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $serviceKey ) )
         {
@@ -1390,7 +1416,7 @@ class AuthTestServicesFullCommand extends Kernel
 
         // ── The same value is refused at creation, before anything is created.
 
-        [ , $status , $raw ] = $this->apiPostVerbose( $client , '/services' , [ 'name' => self::TEST_PREFIX . 'unreadable_expiration' , self::EXPIRES_AT => 'P30' ] ) ;
+        [ , $status , $raw ] = $this->apiPostVerbose( $client , '/services' , [ Schema::NAME => self::TEST_PREFIX . 'unreadable_expiration' , self::EXPIRES_AT => 'P30' ] ) ;
 
         $reason = $this->extractReason( $raw ) ;
 
@@ -1399,7 +1425,7 @@ class AuthTestServicesFullCommand extends Kernel
 
         // ── A body that does not name the expiration leaves it alone.
 
-        $status = $this->apiPatchStatus( $client , $path , [ 'active' => true ] ) ;
+        $status = $this->apiPatchStatus( $client , $path , [ Schema::ACTIVE => true ] ) ;
         $stored = $this->readExpiresAt( $this->apiGet( $client , $path ) ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::OK , "PATCH $path active=true, no expiresAt → $status" , $passed , $errors ) ;
@@ -1452,8 +1478,8 @@ class AuthTestServicesFullCommand extends Kernel
     {
         $io->section( 'Step 13 — DELETE service → vertex 404 + M2M token 401 (cascade Phase 4c)' ) ;
 
-        $m2mClient  = $state[ 'm2mClient'  ] ?? null ;
-        $serviceKey = $state[ 'serviceKey' ] ?? null ;
+        $m2mClient  = $state[ self::STATE_M2M_CLIENT ]  ?? null ;
+        $serviceKey = $state[ self::STATE_SERVICE_KEY ] ?? null ;
 
         if( !$m2mClient instanceof M2MApiClient || !is_string( $serviceKey ) )
         {
@@ -1473,7 +1499,7 @@ class AuthTestServicesFullCommand extends Kernel
         {
             // Clear the serviceKey from state so the cleanup phase
             // doesn't log a redundant 404.
-            $state[ 'serviceKey' ] = null ;
+            $state[ self::STATE_SERVICE_KEY ] = null ;
         }
 
         // Vertex-level confirmation. The API convention here :
@@ -1571,8 +1597,8 @@ class AuthTestServicesFullCommand extends Kernel
                     continue ;
                 }
 
-                $name = $row[ 'name' ] ?? ( $row[ 'email' ] ?? null ) ;
-                $key  = $row[ '_key' ] ?? null ;
+                $name = $row[ Schema::NAME ] ?? ( $row[ Schema::EMAIL ] ?? null ) ;
+                $key  = $row[ Schema::_KEY ] ?? null ;
 
                 if( !is_string( $name ) || !is_string( $key ) )
                 {
@@ -1736,16 +1762,16 @@ class AuthTestServicesFullCommand extends Kernel
                 continue ;
             }
 
-            $key    = $row[ '_key'   ] ?? null ;
-            $action = $row[ 'action' ] ?? null ;
-            $object = $row[ 'object' ] ?? null ;
+            $key    = $row[ Schema::_KEY ]   ?? null ;
+            $action = $row[ Oihana::ACTION ] ?? null ;
+            $object = $row[ Oihana::OBJECT ] ?? null ;
 
             if( !is_string( $key ) || !is_string( $action ) || !is_string( $object ) )
             {
                 continue ;
             }
 
-            if( $action !== 'GET' )
+            if( $action !== HttpMethod::GET )
             {
                 continue ;
             }
@@ -1791,7 +1817,7 @@ class AuthTestServicesFullCommand extends Kernel
      */
     private function resolveCoveredPath( array $state ) :string
     {
-        $path = $state[ 'permPath' ] ?? null ;
+        $path = $state[ self::STATE_PERM_PATH ] ?? null ;
 
         return is_string( $path ) && $path !== '' ? $path : '/permissions' ;
     }

@@ -25,6 +25,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 
 /**
@@ -116,6 +118,16 @@ class AuthTestMeServicesCommand extends Kernel
     public const string TEST_NAME_PREFIX = '__test_me_services_' ;
 
     /**
+     * The keys of the state the steps share : the policy the setup picks among the caller's roles, the service step 1
+     * creates, and the identifier of its first and of its rotated key.
+     */
+    private const string STATE_INITIAL_KEY_ID = 'initialKeyId' ;
+    private const string STATE_POLICY_KEY     = 'policyKey'    ;
+    private const string STATE_POLICY_NAME    = 'policyName'   ;
+    private const string STATE_ROTATED_KEY_ID = 'rotatedKeyId' ;
+    private const string STATE_SERVICE_KEY    = 'serviceKey'   ;
+
+    /**
      * Configures the current command.
      */
     protected function configure() :void
@@ -152,18 +164,18 @@ class AuthTestMeServicesCommand extends Kernel
         $passed = 0 ;
         $state  =
         [
-            'policyKey'      => null ,
-            'policyName'     => null ,
-            'serviceKey'     => null ,
-            'initialKeyId'   => null ,
-            'rotatedKeyId'   => null ,
+            self::STATE_POLICY_KEY     => null ,
+            self::STATE_POLICY_NAME    => null ,
+            self::STATE_SERVICE_KEY    => null ,
+            self::STATE_INITIAL_KEY_ID => null ,
+            self::STATE_ROTATED_KEY_ID => null ,
         ] ;
 
         try
         {
             [ $passed , $errors , $state ] = $this->runSetup( $io , $client , $state , $passed , $errors ) ;
 
-            if( !$state[ 'policyKey' ] )
+            if( !$state[ self::STATE_POLICY_KEY ] )
             {
                 $io->error( 'Setup failed — caller has no role with a policy attached. Cannot exercise the regression.' ) ;
                 $errors++ ;
@@ -258,26 +270,26 @@ class AuthTestMeServicesCommand extends Kernel
         }
 
         $me         = $result ;
-        $roles      = $me[ 'roles' ] ?? [] ;
+        $roles      = $me[ Oihana::ROLES ] ?? [] ;
         $policyKey  = null ;
         $policyName = null ;
 
         foreach( $roles as $role )
         {
-            $policies = $role[ 'policies' ] ?? [] ;
+            $policies = $role[ Oihana::POLICIES ] ?? [] ;
 
             if( !empty( $policies ) )
             {
-                $policyKey  = $policies[ 0 ][ '_key' ] ?? null ;
-                $policyName = $policies[ 0 ][ 'name' ] ?? null ;
+                $policyKey  = $policies[ 0 ][ Schema::_KEY ] ?? null ;
+                $policyName = $policies[ 0 ][ Schema::NAME ] ?? null ;
                 break ;
             }
         }
 
         if( is_string( $policyKey ) )
         {
-            $state[ 'policyKey'  ] = $policyKey ;
-            $state[ 'policyName' ] = is_string( $policyName ) ? $policyName : '?' ;
+            $state[ self::STATE_POLICY_KEY ]  = $policyKey ;
+            $state[ self::STATE_POLICY_NAME ] = is_string( $policyName ) ? $policyName : '?' ;
             $io->writeln( "  <info>✓</info> first role policy resolved: <comment>$policyName</comment> (_key=$policyKey)" ) ;
         }
         else
@@ -314,7 +326,7 @@ class AuthTestMeServicesCommand extends Kernel
         $io->section( 'Cleanup' ) ;
 
         $deleted     = [] ;
-        $primaryKey  = $state[ 'serviceKey' ] ?? null ;
+        $primaryKey  = $state[ self::STATE_SERVICE_KEY ] ?? null ;
 
         // Pass 1 — targeted delete of the service from $state.
         if( is_string( $primaryKey ) )
@@ -337,8 +349,8 @@ class AuthTestMeServicesCommand extends Kernel
                     continue ;
                 }
 
-                $key  = $row[ '_key' ] ?? null ;
-                $name = $row[ 'name' ] ?? null ;
+                $key  = $row[ Schema::_KEY ] ?? null ;
+                $name = $row[ Schema::NAME ] ?? null ;
 
                 if( !is_string( $key ) || !is_string( $name ) )
                 {
@@ -407,8 +419,8 @@ class AuthTestMeServicesCommand extends Kernel
         $suffix = (string) ( time() ) ;
         $body   =
         [
-            'name'     => self::TEST_NAME_PREFIX . $suffix ,
-            'policies' => [ $state[ 'policyKey' ] ]        ,
+            Schema::NAME     => self::TEST_NAME_PREFIX . $suffix     ,
+            Oihana::POLICIES => [ $state[ self::STATE_POLICY_KEY ] ] ,
         ] ;
 
         // apiPostVerbose returns a positional tuple [ result, status, raw ]
@@ -427,17 +439,17 @@ class AuthTestMeServicesCommand extends Kernel
             $io->writeln( "    <comment>· raw response: $raw</comment>" ) ;
         }
 
-        $serviceKey = is_array( $result ) ? ( $result[ '_key' ] ?? null ) : null ;
+        $serviceKey = is_array( $result ) ? ( $result[ Schema::_KEY ] ?? null ) : null ;
         [ $passed , $errors ] = $this->check( $io , is_string( $serviceKey ) , 'response carries the service _key' , $passed , $errors ) ;
 
-        $keyfile = is_array( $result ) ? ( $result[ 'keyfile' ] ?? null ) : null ;
-        $keyId   = is_array( $keyfile ) ? ( $keyfile[ 'keyId' ] ?? null ) : null ;
+        $keyfile = is_array( $result ) ? ( $result[ Oihana::KEYFILE ] ?? null ) : null ;
+        $keyId   = is_array( $keyfile ) ? ( $keyfile[ Oihana::KEY_ID ] ?? null ) : null ;
         [ $passed , $errors ] = $this->check( $io , is_string( $keyId ) && $keyId !== '' , 'keyfile injected once with a keyId' , $passed , $errors ) ;
 
         if( is_string( $serviceKey ) )
         {
-            $state[ 'serviceKey'   ] = $serviceKey ;
-            $state[ 'initialKeyId' ] = is_string( $keyId ) ? $keyId : null ;
+            $state[ self::STATE_SERVICE_KEY ]    = $serviceKey ;
+            $state[ self::STATE_INITIAL_KEY_ID ] = is_string( $keyId ) ? $keyId : null ;
         }
 
         return [ $passed , $errors , $state ] ;
@@ -452,7 +464,7 @@ class AuthTestMeServicesCommand extends Kernel
     {
         $io->section( 'Step 2 — GET /me/services' ) ;
 
-        if( !is_string( $state[ 'serviceKey' ] ) )
+        if( !is_string( $state[ self::STATE_SERVICE_KEY ] ) )
         {
             $io->writeln( '  <error>✗</error> missing serviceKey from step 1' ) ;
             return [ $passed , $errors + 1 , $state ] ;
@@ -465,7 +477,7 @@ class AuthTestMeServicesCommand extends Kernel
         {
             foreach( $list as $row )
             {
-                if( is_array( $row ) && ( $row[ '_key' ] ?? null ) === $state[ 'serviceKey' ] )
+                if( is_array( $row ) && ( $row[ Schema::_KEY ] ?? null ) === $state[ self::STATE_SERVICE_KEY ] )
                 {
                     $found = true ;
                     break ;
@@ -473,7 +485,7 @@ class AuthTestMeServicesCommand extends Kernel
             }
         }
 
-        [ $passed , $errors ] = $this->check( $io , $found , "list contains test service _key={$state[ 'serviceKey' ]}" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $found , "list contains test service _key={$state[ self::STATE_SERVICE_KEY ]}" , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -487,16 +499,16 @@ class AuthTestMeServicesCommand extends Kernel
     {
         $io->section( 'Step 3 — GET /me/services/{key}' ) ;
 
-        if( !is_string( $state[ 'serviceKey' ] ) )
+        if( !is_string( $state[ self::STATE_SERVICE_KEY ] ) )
         {
             $io->writeln( '  <error>✗</error> missing serviceKey from step 1' ) ;
             return [ $passed , $errors + 1 , $state ] ;
         }
 
-        $service = $this->apiGet( $client , "/me/services/{$state[ 'serviceKey' ]}" ) ;
-        $key     = is_array( $service ) ? ( $service[ '_key' ] ?? null ) : null ;
+        $service = $this->apiGet( $client , "/me/services/{$state[ self::STATE_SERVICE_KEY ]}" ) ;
+        $key     = is_array( $service ) ? ( $service[ Schema::_KEY ] ?? null ) : null ;
 
-        [ $passed , $errors ] = $this->check( $io , $key === $state[ 'serviceKey' ] , 'GET single service returns the right _key' , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $key === $state[ self::STATE_SERVICE_KEY ] , 'GET single service returns the right _key' , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -510,16 +522,16 @@ class AuthTestMeServicesCommand extends Kernel
     {
         $io->section( 'Step 4 — PATCH /me/services/{key} (rename)' ) ;
 
-        if( !is_string( $state[ 'serviceKey' ] ) )
+        if( !is_string( $state[ self::STATE_SERVICE_KEY ] ) )
         {
             $io->writeln( '  <error>✗</error> missing serviceKey from step 1' ) ;
             return [ $passed , $errors + 1 , $state ] ;
         }
 
         $newName = self::TEST_NAME_PREFIX . 'renamed_' . ( time() ) ;
-        $status  = $this->apiPatchStatus( $client , "/me/services/{$state[ 'serviceKey' ]}" , [ 'name' => $newName ] ) ;
+        $status  = $this->apiPatchStatus( $client , "/me/services/{$state[ self::STATE_SERVICE_KEY ]}" , [ Schema::NAME => $newName ] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $status >= 200 && $status < 300 , "PATCH /me/services/{$state[ 'serviceKey' ]} → $status" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $status >= 200 && $status < 300 , "PATCH /me/services/{$state[ self::STATE_SERVICE_KEY ]} → $status" , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }
@@ -533,13 +545,13 @@ class AuthTestMeServicesCommand extends Kernel
     {
         $io->section( 'Step 5 — POST /me/services/{key}/rotate-key' ) ;
 
-        if( !is_string( $state[ 'serviceKey' ] ) )
+        if( !is_string( $state[ self::STATE_SERVICE_KEY ] ) )
         {
             $io->writeln( '  <error>✗</error> missing serviceKey from step 1' ) ;
             return [ $passed , $errors + 1 , $state ] ;
         }
 
-        [ $result , $status , $raw ] = $this->apiPostVerbose( $client , "/me/services/{$state[ 'serviceKey' ]}/rotate-key" , [] ) ;
+        [ $result , $status , $raw ] = $this->apiPostVerbose( $client , "/me/services/{$state[ self::STATE_SERVICE_KEY ]}/rotate-key" , [] ) ;
 
         [ $passed , $errors ] = $this->check( $io , $status >= 200 && $status < 300 , "rotate-key → $status" , $passed , $errors ) ;
 
@@ -548,15 +560,15 @@ class AuthTestMeServicesCommand extends Kernel
             $io->writeln( "    <comment>· transport error: $raw</comment>" ) ;
         }
 
-        $keyfile = is_array( $result ) ? ( $result[ 'keyfile' ] ?? null ) : null ;
-        $keyId   = is_array( $keyfile ) ? ( $keyfile[ 'keyId' ] ?? null ) : null ;
+        $keyfile = is_array( $result ) ? ( $result[ Oihana::KEYFILE ] ?? null ) : null ;
+        $keyId   = is_array( $keyfile ) ? ( $keyfile[ Oihana::KEY_ID ] ?? null ) : null ;
 
         [ $passed , $errors ] = $this->check( $io , is_string( $keyId ) && $keyId !== '' , 'rotated keyfile carries a keyId' , $passed , $errors ) ;
 
-        if( is_string( $keyId ) && is_string( $state[ 'initialKeyId' ] ?? null ) )
+        if( is_string( $keyId ) && is_string( $state[ self::STATE_INITIAL_KEY_ID ] ?? null ) )
         {
-            [ $passed , $errors ] = $this->check( $io , $keyId !== $state[ 'initialKeyId' ] , 'rotated keyId differs from the initial keyId' , $passed , $errors ) ;
-            $state[ 'rotatedKeyId' ] = $keyId ;
+            [ $passed , $errors ] = $this->check( $io , $keyId !== $state[ self::STATE_INITIAL_KEY_ID ] , 'rotated keyId differs from the initial keyId' , $passed , $errors ) ;
+            $state[ self::STATE_ROTATED_KEY_ID ] = $keyId ;
         }
 
         return [ $passed , $errors , $state ] ;
@@ -572,24 +584,24 @@ class AuthTestMeServicesCommand extends Kernel
     {
         $io->section( 'Step 6 — DELETE /me/services/{key}' ) ;
 
-        if( !is_string( $state[ 'serviceKey' ] ) )
+        if( !is_string( $state[ self::STATE_SERVICE_KEY ] ) )
         {
             $io->writeln( '  <error>✗</error> missing serviceKey from step 1' ) ;
             return [ $passed , $errors + 1 , $state ] ;
         }
 
-        $status = $this->apiDeleteStatus( $client , "/me/services/{$state[ 'serviceKey' ]}" ) ;
+        $status = $this->apiDeleteStatus( $client , "/me/services/{$state[ self::STATE_SERVICE_KEY ]}" ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $status >= 200 && $status < 300 , "DELETE /me/services/{$state[ 'serviceKey' ]} → $status" , $passed , $errors ) ;
+        [ $passed , $errors ] = $this->check( $io , $status >= 200 && $status < 300 , "DELETE /me/services/{$state[ self::STATE_SERVICE_KEY ]} → $status" , $passed , $errors ) ;
 
         // Follow-up GET returns 404 — the cleanup phase will skip
         // because the service is already gone.
-        [ , $code , ] = $this->apiGetVerbose( $client , "/me/services/{$state[ 'serviceKey' ]}" ) ;
+        [ , $code , ] = $this->apiGetVerbose( $client , "/me/services/{$state[ self::STATE_SERVICE_KEY ]}" ) ;
 
         [ $passed , $errors ] = $this->check( $io , $code === HttpStatusCode::NOT_FOUND , "follow-up GET returns 404 (got $code)" , $passed , $errors ) ;
 
         // Mark the service as already deleted so cleanup does not retry.
-        $state[ 'serviceKey' ] = null ;
+        $state[ self::STATE_SERVICE_KEY ] = null ;
 
         return [ $passed , $errors , $state ] ;
     }

@@ -129,6 +129,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UserStatus`, `InvitationStatus`, `Invitation`, `SessionRevocationReason`, `ApiReason`, `HttpMethod`, `HashAlgorithm`
   and `RoleName`. The state the steps of a command share is private constants. The names of the parameters of the AQL
   queries stay as they are. Every value is unchanged.
+- **The end-to-end test commands read and write their keys through constants — third part.** The commands of the
+  roles, the permissions, the policies, the services, `/me/services` and the probe of a service : the fields go
+  through `Schema` and `Oihana`, the fields of a keyfile through `Keyfile`, the claims of a token through `JwtClaim`,
+  the filter the probe sends through `FilterParam` and `FilterComparator`. The verbs go through `HttpMethod`, the names
+  of the default roles through `RoleName`, the identifier of a role through `RolesController::IDENTIFIER_PREFIX`. The
+  state the steps of a command share, the counters of the probe and the keys of its rows are private constants. The
+  names of the parameters of the AQL queries stay as they are. Every value is unchanged.
 - `purgeDate`, the day a media of the trash will be purged, is written to the second — `2027-02-11T09:30:00Z` —, the
   form of `trashed` beside it and of every date the model reads ; it carried the milliseconds of `now()`
   (`2027-02-11T09:30:00.000Z`). `mediaPurgeDate()` formats it with `DateFormat::ZULU` of `oihana/php-core` (`5fc5abd`

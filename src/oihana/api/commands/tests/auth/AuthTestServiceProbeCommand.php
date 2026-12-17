@@ -11,10 +11,13 @@ use GuzzleHttp\Client;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\enums\Definition;
+use oihana\arango\models\enums\filters\FilterComparator;
+use oihana\arango\models\enums\filters\FilterParam;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\jwt\JwtClaim;
 use oihana\files\exceptions\FileException;
 use oihana\m2m\exceptions\IdentityProviderUnavailableException;
 use oihana\m2m\exceptions\M2MException;
@@ -32,6 +35,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\helpers\routing\expandOptionalSegments;
 use function oihana\api\init\initRoutes;
@@ -201,6 +206,27 @@ class AuthTestServiceProbeCommand extends Kernel
     public const string ZITADEL_ISSUER = 'zitadelIssuer' ;
 
     /**
+     * The counters of the probe matrix, one per outcome of a route : the report prints them.
+     */
+    private const string STAT_EXPECTED_FORBIDDEN   = 'expected_forbidden'   ;
+    private const string STAT_EXPECTED_OK          = 'expected_ok'          ;
+    private const string STAT_MISMATCH             = 'mismatch'             ;
+    private const string STAT_SKIPPED_INCOMPATIBLE = 'skipped_incompatible' ;
+    private const string STAT_SKIPPED_PARAM        = 'skipped_param'        ;
+    private const string STAT_SKIPPED_RATE_LIMITED = 'skipped_rate_limited' ;
+
+    /**
+     * The keys of a row of the probe matrix (method, path, permission) and of a mismatch, which adds the expected and
+     * the actual status and the reason of the gap.
+     */
+    private const string ROW_ACTUAL     = 'actual'     ;
+    private const string ROW_EXPECTED   = 'expected'   ;
+    private const string ROW_METHOD     = 'method'     ;
+    private const string ROW_PATH       = 'path'       ;
+    private const string ROW_PERMISSION = 'permission' ;
+    private const string ROW_REASON     = 'reason'     ;
+
+    /**
      * Route prefixes that bypass the probe (config-driven passthrough +
      * the hard-coded M2M-incompatible list above).
      *
@@ -319,7 +345,7 @@ class AuthTestServiceProbeCommand extends Kernel
         $io->section( 'Step 2 — Resolve service _key from JWT sub' ) ;
 
         $claims = decodeJwtClaims( $m2mToken ) ;
-        $sub    = is_array( $claims ) && is_string( $claims[ 'sub' ] ?? null ) ? $claims[ 'sub' ] : null ;
+        $sub    = is_array( $claims ) && is_string( $claims[ JwtClaim::SUB ] ?? null ) ? $claims[ JwtClaim::SUB ] : null ;
 
         if( !is_string( $sub ) )
         {
@@ -366,12 +392,12 @@ class AuthTestServiceProbeCommand extends Kernel
 
         $stats =
         [
-            'expected_ok'          => 0 ,
-            'expected_forbidden'   => 0 ,
-            'mismatch'             => 0 ,
-            'skipped_param'        => 0 ,
-            'skipped_incompatible' => 0 ,
-            'skipped_rate_limited' => 0 ,
+            self::STAT_EXPECTED_OK          => 0 ,
+            self::STAT_EXPECTED_FORBIDDEN   => 0 ,
+            self::STAT_MISMATCH             => 0 ,
+            self::STAT_SKIPPED_PARAM        => 0 ,
+            self::STAT_SKIPPED_INCOMPATIBLE => 0 ,
+            self::STAT_SKIPPED_RATE_LIMITED => 0 ,
         ] ;
 
         $mismatches = [] ;
@@ -396,9 +422,9 @@ class AuthTestServiceProbeCommand extends Kernel
         {
             $current++ ;
 
-            $method     = $row[ 'method'     ] ;
-            $path       = $row[ 'path'       ] ;
-            $permission = $row[ 'permission' ] ;
+            $method     = $row[ self::ROW_METHOD ]     ;
+            $path       = $row[ self::ROW_PATH ]       ;
+            $permission = $row[ self::ROW_PERMISSION ] ;
 
             if( $indicator !== null )
             {
@@ -408,13 +434,13 @@ class AuthTestServiceProbeCommand extends Kernel
 
             if( $this->isM2MIncompatible( $path ) )
             {
-                $stats[ 'skipped_incompatible' ]++ ;
+                $stats[ self::STAT_SKIPPED_INCOMPATIBLE ]++ ;
                 continue ;
             }
 
             if( $this->hasPathPlaceholder( $path ) )
             {
-                $stats[ 'skipped_param' ]++ ;
+                $stats[ self::STAT_SKIPPED_PARAM ]++ ;
                 continue ;
             }
 
@@ -438,7 +464,7 @@ class AuthTestServiceProbeCommand extends Kernel
             // config or a previous run that left the bucket warm.
             if( $actualStatus === HttpStatusCode::TOO_MANY_REQUESTS )
             {
-                $stats[ 'skipped_rate_limited' ]++ ;
+                $stats[ self::STAT_SKIPPED_RATE_LIMITED ]++ ;
 
                 if( $showAll )
                 {
@@ -453,7 +479,7 @@ class AuthTestServiceProbeCommand extends Kernel
 
             if( $passed )
             {
-                $expectedAllowed ? $stats[ 'expected_ok' ]++ : $stats[ 'expected_forbidden' ]++ ;
+                $expectedAllowed ? $stats[ self::STAT_EXPECTED_OK ]++ : $stats[ self::STAT_EXPECTED_FORBIDDEN ]++ ;
 
                 if( $showAll )
                 {
@@ -463,15 +489,15 @@ class AuthTestServiceProbeCommand extends Kernel
                 continue ;
             }
 
-            $stats[ 'mismatch' ]++ ;
+            $stats[ self::STAT_MISMATCH ]++ ;
             $mismatches[] =
             [
-                'method'     => $method ,
-                'path'       => $path ,
-                'permission' => $permission ?? '∅' ,
-                'expected'   => $expectedStatus ,
-                'actual'     => $actualStatus ,
-                'reason'     => $this->classifyMismatch( $expectedAllowed , $actualStatus , $permission ) ,
+                self::ROW_METHOD     => $method ,
+                self::ROW_PATH       => $path ,
+                self::ROW_PERMISSION => $permission ?? '∅' ,
+                self::ROW_EXPECTED   => $expectedStatus ,
+                self::ROW_ACTUAL     => $actualStatus ,
+                self::ROW_REASON     => $this->classifyMismatch( $expectedAllowed , $actualStatus , $permission ) ,
             ] ;
 
             // In spinner mode, the MISMATCH row is deferred to the
@@ -490,15 +516,15 @@ class AuthTestServiceProbeCommand extends Kernel
         $io->newLine() ;
         $io->section( 'Report' ) ;
 
-        $io->writeln( '  <info>EXPECTED_OK          </info>: ' . $stats[ 'expected_ok' ] ) ;
-        $io->writeln( '  <info>EXPECTED_FORBIDDEN   </info>: ' . $stats[ 'expected_forbidden' ] ) ;
-        $io->writeln( '  <comment>SKIPPED_PARAM        </comment>: ' . $stats[ 'skipped_param' ] . ' (V1 limitation — parameterized routes need an id-resolver)' ) ;
-        $io->writeln( '  <comment>SKIPPED_INCOMPATIBLE </comment>: ' . $stats[ 'skipped_incompatible' ] . ' (M2M-incompatible by design — /me/*, /login, /webhooks/...)' ) ;
-        $io->writeln( '  <comment>SKIPPED_RATE_LIMITED </comment>: ' . $stats[ 'skipped_rate_limited' ] . ' (429 — should be rare with the dedicated m2m bucket; check config if non-zero)' ) ;
-        $io->writeln( '  <error>MISMATCH             </error>: ' . $stats[ 'mismatch' ] ) ;
+        $io->writeln( '  <info>EXPECTED_OK          </info>: ' . $stats[ self::STAT_EXPECTED_OK ] ) ;
+        $io->writeln( '  <info>EXPECTED_FORBIDDEN   </info>: ' . $stats[ self::STAT_EXPECTED_FORBIDDEN ] ) ;
+        $io->writeln( '  <comment>SKIPPED_PARAM        </comment>: ' . $stats[ self::STAT_SKIPPED_PARAM ] . ' (V1 limitation — parameterized routes need an id-resolver)' ) ;
+        $io->writeln( '  <comment>SKIPPED_INCOMPATIBLE </comment>: ' . $stats[ self::STAT_SKIPPED_INCOMPATIBLE ] . ' (M2M-incompatible by design — /me/*, /login, /webhooks/...)' ) ;
+        $io->writeln( '  <comment>SKIPPED_RATE_LIMITED </comment>: ' . $stats[ self::STAT_SKIPPED_RATE_LIMITED ] . ' (429 — should be rare with the dedicated m2m bucket; check config if non-zero)' ) ;
+        $io->writeln( '  <error>MISMATCH             </error>: ' . $stats[ self::STAT_MISMATCH ] ) ;
         $io->newLine() ;
 
-        if( $stats[ 'mismatch' ] === 0 )
+        if( $stats[ self::STAT_MISMATCH ] === 0 )
         {
             $io->success( 'Probe PASSED — service behaves consistently with its Casbin policies.' ) ;
             return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
@@ -507,10 +533,10 @@ class AuthTestServiceProbeCommand extends Kernel
         $io->table
         (
             [ 'Method' , 'Path' , 'Permission' , 'Expected' , 'Actual' , 'Reason' ] ,
-            array_map( fn( $m ) => [ $m[ 'method' ] , $m[ 'path' ] , $m[ 'permission' ] , $m[ 'expected' ] , $m[ 'actual' ] , $m[ 'reason' ] ] , $mismatches )
+            array_map( fn( $m ) => [ $m[ self::ROW_METHOD ] , $m[ self::ROW_PATH ] , $m[ self::ROW_PERMISSION ] , $m[ self::ROW_EXPECTED ] , $m[ self::ROW_ACTUAL ] , $m[ self::ROW_REASON ] ] , $mismatches )
         ) ;
 
-        $io->warning( $stats[ 'mismatch' ] . ' MISMATCH(es) — investigate the rows above.' ) ;
+        $io->warning( $stats[ self::STAT_MISMATCH ] . ' MISMATCH(es) — investigate the rows above.' ) ;
         return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
     }
 
@@ -575,8 +601,8 @@ class AuthTestServiceProbeCommand extends Kernel
 
         foreach( $result as $tuple )
         {
-            $object = is_array( $tuple ) ? ( $tuple[ 'object' ] ?? null ) : null ;
-            $action = is_array( $tuple ) ? ( $tuple[ 'action' ] ?? null ) : null ;
+            $object = is_array( $tuple ) ? ( $tuple[ Oihana::OBJECT ] ?? null ) : null ;
+            $action = is_array( $tuple ) ? ( $tuple[ Oihana::ACTION ] ?? null ) : null ;
 
             if( is_string( $object ) && $object !== '' && is_string( $action ) && $action !== '' )
             {
@@ -654,7 +680,7 @@ class AuthTestServiceProbeCommand extends Kernel
      */
     protected function resolveServiceKey( Client $client , string $sub , SymfonyStyle $io ) :?string
     {
-        $filter   = json_encode( [ 'key' => 'identifier' , 'op' => 'eq' , 'val' => $sub ] , JSON_UNESCAPED_SLASHES ) ;
+        $filter   = json_encode( [ FilterParam::KEY => Schema::IDENTIFIER , FilterParam::OP => FilterComparator::EQ , FilterParam::VAL => $sub ] , JSON_UNESCAPED_SLASHES ) ;
         $path     = '/services?filter=' . rawurlencode( (string) $filter ) ;
         $services = $this->apiGet( $client , $path ) ;
 
@@ -665,7 +691,7 @@ class AuthTestServiceProbeCommand extends Kernel
         }
 
         $first = $services[ 0 ] ;
-        $key   = is_array( $first ) ? ( $first[ '_key' ] ?? null ) : null ;
+        $key   = is_array( $first ) ? ( $first[ Schema::_KEY ] ?? null ) : null ;
 
         return is_string( $key ) ? $key : null ;
     }
@@ -748,15 +774,15 @@ class AuthTestServiceProbeCommand extends Kernel
 
                     $rows[] =
                     [
-                        'method'     => $method ,
-                        'path'       => (string) $object ,
-                        'permission' => $permissionIndex[ $method . ' ' . $object ] ?? null ,
+                        self::ROW_METHOD     => $method ,
+                        self::ROW_PATH       => (string) $object ,
+                        self::ROW_PERMISSION => $permissionIndex[ $method . ' ' . $object ] ?? null ,
                     ] ;
                 }
             }
         }
 
-        usort( $rows , fn( $a , $b ) => [ $a[ 'path' ] , $a[ 'method' ] ] <=> [ $b[ 'path' ] , $b[ 'method' ] ] ) ;
+        usort( $rows , fn( $a , $b ) => [ $a[ self::ROW_PATH ] , $a[ self::ROW_METHOD ] ] <=> [ $b[ self::ROW_PATH ] , $b[ self::ROW_METHOD ] ] ) ;
 
         return $rows ;
     }
@@ -788,9 +814,9 @@ class AuthTestServiceProbeCommand extends Kernel
 
             foreach( $page as $perm )
             {
-                $object  = is_array( $perm ) ? ( $perm[ 'object'  ] ?? null ) : null ;
-                $action  = is_array( $perm ) ? ( $perm[ 'action'  ] ?? null ) : null ;
-                $subject = is_array( $perm ) ? ( $perm[ 'subject' ] ?? null ) : null ;
+                $object  = is_array( $perm ) ? ( $perm[ Oihana::OBJECT ]  ?? null ) : null ;
+                $action  = is_array( $perm ) ? ( $perm[ Oihana::ACTION ]  ?? null ) : null ;
+                $subject = is_array( $perm ) ? ( $perm[ Oihana::SUBJECT ] ?? null ) : null ;
 
                 if( is_string( $object ) && is_string( $action ) && is_string( $subject ) )
                 {

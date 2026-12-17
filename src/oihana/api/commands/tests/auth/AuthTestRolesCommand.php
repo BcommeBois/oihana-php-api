@@ -10,11 +10,14 @@ use GuzzleHttp\Client;
 
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
+use oihana\api\controllers\auth\RolesController;
+use oihana\api\enums\RoleName;
 
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\auth\enums\RoleLevel;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -23,6 +26,9 @@ use Psr\Container\NotFoundExceptionInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
+use org\iso\ISO639_1;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Full integration test for roles CRUD + mutability + protection + level hierarchy
@@ -170,7 +176,7 @@ class AuthTestRolesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'name' ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
 
             // Derive the caller's max level by walking /me/roles — avoids hard-coding 1000.
             $callerMaxLevel = $this->resolveCallerMaxLevel( $client ) ;
@@ -186,26 +192,26 @@ class AuthTestRolesCommand extends Kernel
 
             $roleBody =
             [
-                'name'          => "__test_roles_$suffix" ,
-                'color'         => '#10B981' , // emerald-500
-                'level'         => 50 ,
+                Schema::NAME           => "__test_roles_$suffix" ,
+                Oihana::COLOR          => '#10B981' , // emerald-500
+                Oihana::LEVEL          => 50 ,
                 // Accents and preserved case on purpose : `alternateName` is the
                 // display label, so it must NOT go through the lowercase ASCII
                 // canonicalisation that `name` is subject to.
-                'alternateName' =>
+                Schema::ALTERNATE_NAME =>
                 [
-                    'fr' => 'Rôle de test' ,
-                    'en' => 'Integration Test Role' ,
+                    ISO639_1::FR => 'Rôle de test' ,
+                    ISO639_1::EN => 'Integration Test Role' ,
                 ] ,
-                'description'   =>
+                Schema::DESCRIPTION    =>
                 [
-                    'fr' => 'Rôle de test créé par command:auth:test:roles' ,
-                    'en' => 'Integration test role created by command:auth:test:roles' ,
+                    ISO639_1::FR => 'Rôle de test créé par command:auth:test:roles' ,
+                    ISO639_1::EN => 'Integration test role created by command:auth:test:roles' ,
                 ] ,
             ] ;
 
             [ $role , $status , $raw ] = $this->apiPostVerbose( $client , '/roles' , $roleBody ) ;
-            $roleKey = $role[ '_key' ] ?? null ;
+            $roleKey = $role[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $role , "POST /roles (status=$status)" , $passed , $errors ) ;
             [ $passed , $errors ] = $this->check( $io , $roleKey !== null , '_key returned in response' , $passed , $errors ) ;
@@ -218,16 +224,16 @@ class AuthTestRolesCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $cleanup[] = [ 'DELETE' , "/roles/$roleKey" ] ;
+            $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey" ] ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $role[ 'name'  ] ?? null ) === $roleBody[ 'name'  ] , 'name persisted'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $role[ 'color' ] ?? null ) === $roleBody[ 'color' ] , 'color persisted' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , (int) ( $role[ 'level' ] ?? 0 ) === $roleBody[ 'level' ] , 'level persisted' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $role[ 'alternateName' ] ?? null , $roleBody[ 'alternateName' ] ) , 'alternateName persisted (i18n fr/en, accents + case preserved)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $role[ 'description' ] ?? null , $roleBody[ 'description' ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $role[ 'system'    ] ?? null ) === false , 'system defaults to false'    , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $role[ 'protected' ] ?? null ) === false , 'protected defaults to false' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $role[ 'default'   ] ?? null ) === false , 'default defaults to false (got ' . var_export( $role[ 'default' ] ?? null , true ) . ')' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $role[ Schema::NAME ]  ?? null ) === $roleBody[ Schema::NAME ]  , 'name persisted'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $role[ Oihana::COLOR ] ?? null ) === $roleBody[ Oihana::COLOR ] , 'color persisted' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , (int) ( $role[ Oihana::LEVEL ] ?? 0 ) === $roleBody[ Oihana::LEVEL ] , 'level persisted' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $role[ Schema::ALTERNATE_NAME ] ?? null , $roleBody[ Schema::ALTERNATE_NAME ] ) , 'alternateName persisted (i18n fr/en, accents + case preserved)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $role[ Schema::DESCRIPTION ] ?? null , $roleBody[ Schema::DESCRIPTION ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $role[ Oihana::SYSTEM ]    ?? null ) === false , 'system defaults to false'    , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $role[ Oihana::PROTECTED ] ?? null ) === false , 'protected defaults to false' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $role[ Oihana::DEFAULT ]   ?? null ) === false , 'default defaults to false (got ' . var_export( $role[ Oihana::DEFAULT ] ?? null , true ) . ')' , $passed , $errors ) ;
 
             // ========================================================
             // Step 2 : GET /roles/{id} — skin=FULL, default permissions inherited
@@ -238,15 +244,15 @@ class AuthTestRolesCommand extends Kernel
             $roleFull = $this->apiGet( $client , "/roles/$roleKey" ) ;
 
             [ $passed , $errors ] = $this->check( $io , $roleFull , "GET /roles/$roleKey" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $roleFull[ 'name' ] ?? null ) === $roleBody[ 'name' ] , 'name matches create' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $roleFull[ 'created' ] ) , 'created timestamp set' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $roleFull[ Schema::NAME ] ?? null ) === $roleBody[ Schema::NAME ] , 'name matches create' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $roleFull[ Schema::CREATED ] ) , 'created timestamp set' , $passed , $errors ) ;
 
             // copyDefaultRolePermissions should have cloned guest's permissions.
             // GET /roles/{id} expects a _key — resolve `guest` by name via the list first.
-            $guestKey   = $this->resolveRoleKeyByName( $client , 'guest' ) ;
+            $guestKey   = $this->resolveRoleKeyByName( $client , RoleName::GUEST ) ;
             $guest      = $guestKey ? $this->apiGet( $client , "/roles/$guestKey" ) : null ;
-            $guestCount = is_array( $guest[ 'permissions' ] ?? null ) ? count( $guest[ 'permissions' ] ) : 0 ;
-            $roleCount  = is_array( $roleFull[ 'permissions' ] ?? null ) ? count( $roleFull[ 'permissions' ] ) : 0 ;
+            $guestCount = is_array( $guest[ Oihana::PERMISSIONS ] ?? null ) ? count( $guest[ Oihana::PERMISSIONS ] ) : 0 ;
+            $roleCount  = is_array( $roleFull[ Oihana::PERMISSIONS ] ?? null ) ? count( $roleFull[ Oihana::PERMISSIONS ] ) : 0 ;
 
             [ $passed , $errors ] = $this->check( $io , $guestCount > 0 && $roleCount === $guestCount , "default permissions copied from guest (guest=$guestCount, new=$roleCount)" , $passed , $errors ) ;
 
@@ -256,10 +262,10 @@ class AuthTestRolesCommand extends Kernel
             // `role_` prefix sidesteps PHP's numeric-string-as-array-key
             // coercion which otherwise breaks Casbin's role manager. See
             // RolesController::IDENTIFIER_PREFIX.
-            $identifierInitial = $roleFull[ 'identifier' ] ?? null ;
-            [ $passed , $errors ] = $this->check( $io , (string) $identifierInitial === 'role_' . $roleKey , "identifier stored as role_<_key> (Zitadel role key)" , $passed , $errors ) ;
+            $identifierInitial = $roleFull[ Schema::IDENTIFIER ] ?? null ;
+            [ $passed , $errors ] = $this->check( $io , (string) $identifierInitial === RolesController::IDENTIFIER_PREFIX . $roleKey , "identifier stored as role_<_key> (Zitadel role key)" , $passed , $errors ) ;
 
-            $originalModified = $roleFull[ 'modified' ] ?? null ;
+            $originalModified = $roleFull[ Schema::MODIFIED ] ?? null ;
 
             // ========================================================
             // Step 3 : GET /roles (list)
@@ -278,7 +284,7 @@ class AuthTestRolesCommand extends Kernel
 
                 foreach( $rolesList as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $roleKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $roleKey )
                     {
                         $foundInList = true ;
                         break ;
@@ -300,18 +306,18 @@ class AuthTestRolesCommand extends Kernel
 
             $patchBody =
             [
-                'name'          => "__test_roles_{$suffix}_patched" ,
-                'color'         => '#8B5CF6' , // violet-500
-                'level'         => 75 ,
-                'alternateName' =>
+                Schema::NAME           => "__test_roles_{$suffix}_patched" ,
+                Oihana::COLOR          => '#8B5CF6' , // violet-500
+                Oihana::LEVEL          => 75 ,
+                Schema::ALTERNATE_NAME =>
                 [
-                    'fr' => 'Rôle patché' ,
-                    'en' => 'Patched Role' ,
+                    ISO639_1::FR => 'Rôle patché' ,
+                    ISO639_1::EN => 'Patched Role' ,
                 ] ,
-                'description'   =>
+                Schema::DESCRIPTION    =>
                 [
-                    'fr' => 'Rôle patché' ,
-                    'en' => 'Patched role' ,
+                    ISO639_1::FR => 'Rôle patché' ,
+                    ISO639_1::EN => 'Patched role' ,
                 ] ,
             ] ;
 
@@ -325,17 +331,17 @@ class AuthTestRolesCommand extends Kernel
 
             $roleAfter = $this->apiGet( $client , "/roles/$roleKey" ) ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ 'name'  ] ?? null ) === $patchBody[ 'name'  ] , 'name updated in GET'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ 'color' ] ?? null ) === $patchBody[ 'color' ] , 'color updated in GET' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , (int) ( $roleAfter[ 'level' ] ?? 0 ) === $patchBody[ 'level' ] , 'level updated in GET' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $roleAfter[ 'alternateName' ] ?? null , $patchBody[ 'alternateName' ] ) , 'alternateName updated in GET (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $roleAfter[ 'description' ] ?? null , $patchBody[ 'description' ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ Schema::NAME ]  ?? null ) === $patchBody[ Schema::NAME ]  , 'name updated in GET'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ Oihana::COLOR ] ?? null ) === $patchBody[ Oihana::COLOR ] , 'color updated in GET' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , (int) ( $roleAfter[ Oihana::LEVEL ] ?? 0 ) === $patchBody[ Oihana::LEVEL ] , 'level updated in GET' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $roleAfter[ Schema::ALTERNATE_NAME ] ?? null , $patchBody[ Schema::ALTERNATE_NAME ] ) , 'alternateName updated in GET (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $roleAfter[ Schema::DESCRIPTION ] ?? null , $patchBody[ Schema::DESCRIPTION ] ) , 'description updated in GET (i18n fr/en)' , $passed , $errors ) ;
 
-            $newModified = $roleAfter[ 'modified' ] ?? null ;
+            $newModified = $roleAfter[ Schema::MODIFIED ] ?? null ;
             [ $passed , $errors ] = $this->check( $io , $newModified !== null && $newModified !== $originalModified , 'modified timestamp advanced on PATCH' , $passed , $errors ) ;
 
             // identifier must stay pinned to the POST-time name even after rename.
-            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ 'identifier' ] ?? null ) === $identifierInitial , 'identifier unchanged by PATCH rename (Zitadel keys are immutable)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $roleAfter[ Schema::IDENTIFIER ] ?? null ) === $identifierInitial , 'identifier unchanged by PATCH rename (Zitadel keys are immutable)' , $passed , $errors ) ;
 
             // ========================================================
             // Step 4b : PATCH partial — send only `name`, verify other fields
@@ -352,7 +358,7 @@ class AuthTestRolesCommand extends Kernel
 
             usleep( 1_100_000 ) ; // ensure `modified` can advance observably
 
-            $partialPatchBody = [ 'name' => "__test_roles_{$suffix}_partial" ] ;
+            $partialPatchBody = [ Schema::NAME => "__test_roles_{$suffix}_partial" ] ;
 
             [ , $partialStatus , $partialRaw ] = $this->apiPatchVerbose( $client , "/roles/$roleKey" , $partialPatchBody ) ;
             [ $passed , $errors ] = $this->check( $io , $partialStatus >= 200 && $partialStatus < 300 , "PATCH /roles/$roleKey name-only (status=$partialStatus)" , $passed , $errors ) ;
@@ -364,11 +370,11 @@ class AuthTestRolesCommand extends Kernel
 
             $rolePartial = $this->apiGet( $client , "/roles/$roleKey" ) ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $rolePartial[ 'name'  ] ?? null ) === $partialPatchBody[ 'name' ] , 'partial PATCH: name updated' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $rolePartial[ 'color' ] ?? null ) === $patchBody[ 'color' ] , 'partial PATCH: color preserved (not null-wiped)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , (int) ( $rolePartial[ 'level' ] ?? 0 ) === $patchBody[ 'level' ] , 'partial PATCH: level preserved (not null-wiped)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $rolePartial[ 'alternateName' ] ?? null , $patchBody[ 'alternateName' ] ) , 'partial PATCH: alternateName preserved (not null-wiped)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $rolePartial[ 'description' ] ?? null , $patchBody[ 'description' ] ) , 'partial PATCH: description preserved (not null-wiped)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $rolePartial[ Schema::NAME ]  ?? null ) === $partialPatchBody[ Schema::NAME ] , 'partial PATCH: name updated' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $rolePartial[ Oihana::COLOR ] ?? null ) === $patchBody[ Oihana::COLOR ] , 'partial PATCH: color preserved (not null-wiped)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , (int) ( $rolePartial[ Oihana::LEVEL ] ?? 0 ) === $patchBody[ Oihana::LEVEL ] , 'partial PATCH: level preserved (not null-wiped)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $rolePartial[ Schema::ALTERNATE_NAME ] ?? null , $patchBody[ Schema::ALTERNATE_NAME ] ) , 'partial PATCH: alternateName preserved (not null-wiped)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $rolePartial[ Schema::DESCRIPTION ] ?? null , $patchBody[ Schema::DESCRIPTION ] ) , 'partial PATCH: description preserved (not null-wiped)' , $passed , $errors ) ;
 
             // ========================================================
             // Step 4c : PATCH with identical `name` must not fail validation
@@ -382,9 +388,9 @@ class AuthTestRolesCommand extends Kernel
 
             $io->section( 'Step 4c — PATCH with identical name must not error' ) ;
 
-            $currentName = $rolePartial[ 'name' ] ?? null ;
+            $currentName = $rolePartial[ Schema::NAME ] ?? null ;
 
-            $sameNamePatch = [ 'name' => $currentName , 'color' => $patchBody[ 'color' ] ] ;
+            $sameNamePatch = [ Schema::NAME => $currentName , Oihana::COLOR => $patchBody[ Oihana::COLOR ] ] ;
 
             [ , $sameStatus , $sameRaw ] = $this->apiPatchVerbose( $client , "/roles/$roleKey" , $sameNamePatch ) ;
             [ $passed , $errors ] = $this->check( $io , $sameStatus >= 200 && $sameStatus < 300 , "PATCH /roles/$roleKey same-name (status=$sameStatus)" , $passed , $errors ) ;
@@ -402,30 +408,30 @@ class AuthTestRolesCommand extends Kernel
 
             $sneakBody =
             [
-                'name'      => "__test_roles_{$suffix}_sneak" ,
-                'color'     => '#EF4444' ,
-                'level'     => 10 ,
-                'system'    => true ,
-                'protected' => true ,
+                Schema::NAME      => "__test_roles_{$suffix}_sneak" ,
+                Oihana::COLOR     => '#EF4444' ,
+                Oihana::LEVEL     => 10 ,
+                Oihana::SYSTEM    => true ,
+                Oihana::PROTECTED => true ,
             ] ;
 
             [ $sneakRole ] = $this->apiPostVerbose( $client , '/roles' , $sneakBody ) ;
-            $sneakKey      = $sneakRole[ '_key' ] ?? null ;
+            $sneakKey      = $sneakRole[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $sneakKey !== null , 'POST /roles with sneaky system+protected body' , $passed , $errors ) ;
 
             if( $sneakKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$sneakKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$sneakKey" ] ;
 
-                [ $passed , $errors ] = $this->check( $io , ( $sneakRole[ 'system'    ] ?? null ) === false , 'server forced system=false despite body'    , $passed , $errors ) ;
-                [ $passed , $errors ] = $this->check( $io , ( $sneakRole[ 'protected' ] ?? null ) === false , 'server forced protected=false despite body' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sneakRole[ Oihana::SYSTEM ]    ?? null ) === false , 'server forced system=false despite body'    , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , ( $sneakRole[ Oihana::PROTECTED ] ?? null ) === false , 'server forced protected=false despite body' , $passed , $errors ) ;
 
                 // Cleanup immediately since the role is not actually protected.
                 $cleanupDelete = $this->apiDelete( $client , "/roles/$sneakKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $cleanupDelete , 'DELETE succeeds (role was neutralised, not protected)' , $passed , $errors ) ;
 
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$sneakKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$sneakKey" ) ;
             }
 
             // ========================================================
@@ -438,9 +444,9 @@ class AuthTestRolesCommand extends Kernel
 
             $tooHighStatus = $this->apiPostStatus( $client , '/roles' ,
             [
-                'name'  => "__test_roles_{$suffix}_too_high" ,
-                'color' => '#F43F5E' ,
-                'level' => $aboveMax ,
+                Schema::NAME  => "__test_roles_{$suffix}_too_high" ,
+                Oihana::COLOR => '#F43F5E' ,
+                Oihana::LEVEL => $aboveMax ,
             ]) ;
 
             [ $passed , $errors ] = $this->check( $io , $tooHighStatus === HttpStatusCode::FORBIDDEN , "POST /roles with level=$aboveMax (above max $callerMaxLevel) → 403 (got $tooHighStatus)" , $passed , $errors ) ;
@@ -451,7 +457,7 @@ class AuthTestRolesCommand extends Kernel
 
             $io->section( 'Step 7 — Level hierarchy enforcement (PATCH above caller max → 403)' ) ;
 
-            $patchTooHighStatus = $this->apiPatchStatus( $client , "/roles/$roleKey" , [ 'level' => $aboveMax ] ) ;
+            $patchTooHighStatus = $this->apiPatchStatus( $client , "/roles/$roleKey" , [ Oihana::LEVEL => $aboveMax ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchTooHighStatus === HttpStatusCode::FORBIDDEN , "PATCH /roles/$roleKey level=$aboveMax → 403 (got $patchTooHighStatus)" , $passed , $errors ) ;
 
             // ========================================================
@@ -460,7 +466,7 @@ class AuthTestRolesCommand extends Kernel
 
             $io->section( 'Step 8 — Protection enforcement (DELETE protected/system role → 403)' ) ;
 
-            $superadminKey = $this->resolveRoleKeyByName( $client , 'superadmin' ) ;
+            $superadminKey = $this->resolveRoleKeyByName( $client , RoleName::SUPERADMIN ) ;
 
             if( $superadminKey )
             {
@@ -480,7 +486,7 @@ class AuthTestRolesCommand extends Kernel
 
             if( $superadminKey )
             {
-                $renameStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ 'name' => '__hacked' ] ) ;
+                $renameStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ Schema::NAME => '__hacked' ] ) ;
                 [ $passed , $errors ] = $this->check( $io , $renameStatus === HttpStatusCode::FORBIDDEN , "PATCH /roles/$superadminKey {name:...} → 403 (got $renameStatus)" , $passed , $errors ) ;
 
                 // The counterpart of the rename guard : `name` is frozen on a
@@ -494,11 +500,11 @@ class AuthTestRolesCommand extends Kernel
                 // empty (seeded by `auth:import`), since an all-null body is
                 // compressed to a no-op and would prove nothing.
                 $superadmin    = $this->apiGet( $client , "/roles/$superadminKey" ) ;
-                $currentLabel  = $superadmin[ 'alternateName' ] ?? null ;
+                $currentLabel  = $superadmin[ Schema::ALTERNATE_NAME ] ?? null ;
 
                 if( !empty( (array) $currentLabel ) )
                 {
-                    $relabelStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ 'alternateName' => $currentLabel ] ) ;
+                    $relabelStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ Schema::ALTERNATE_NAME => $currentLabel ] ) ;
                     [ $passed , $errors ] = $this->check( $io , $relabelStatus >= 200 && $relabelStatus < 300 , "PATCH /roles/$superadminKey {alternateName:...} → allowed on a system role (got $relabelStatus)" , $passed , $errors ) ;
                 }
                 else
@@ -514,22 +520,22 @@ class AuthTestRolesCommand extends Kernel
             $io->section( 'Step 10 — MODE_PERMISSION guard on role attachment (expect 403 on unowned permission)' ) ;
 
             $apisList = $this->apiGet( $client , '/apis?limit=1' ) ;
-            $apiKey   = !empty( $apisList ) ? ( $apisList[0][ '_key' ] ?? null ) : null ;
+            $apiKey   = !empty( $apisList ) ? ( $apisList[0][ Schema::_KEY ] ?? null ) : null ;
 
             if( $apiKey )
             {
                 $unownedPerm = $this->apiPost( $client , '/permissions' ,
                 [
-                    'object'  => "/__test_roles_unowned_$suffix" ,
-                    'action'  => 'GET' ,
-                    'subject' => "__test_roles_unowned_$suffix:read" ,
+                    Oihana::OBJECT  => "/__test_roles_unowned_$suffix" ,
+                    Oihana::ACTION  => HttpMethod::GET ,
+                    Oihana::SUBJECT => "__test_roles_unowned_$suffix:read" ,
                 ]) ;
 
-                $unownedPermKey = $unownedPerm[ '_key' ] ?? null ;
+                $unownedPermKey = $unownedPerm[ Schema::_KEY ] ?? null ;
 
                 if( $unownedPermKey )
                 {
-                    $cleanup[] = [ 'DELETE' , "/permissions/$unownedPermKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/permissions/$unownedPermKey" ] ;
 
                     $guardStatus = $this->apiPostStatus( $client , "/roles/$roleKey/permissions/$unownedPermKey" , [] ) ;
                     [ $passed , $errors ] = $this->check( $io , $guardStatus === HttpStatusCode::FORBIDDEN , "POST /roles/$roleKey/permissions/$unownedPermKey → 403 (got $guardStatus)" , $passed , $errors ) ;
@@ -547,7 +553,7 @@ class AuthTestRolesCommand extends Kernel
             // Exclusion list must come from the FULL skin (which hydrates `permissions[]`
             // via the role_has_permissions edge), not from the POST response which only
             // carries the freshly-inserted vertex.
-            $attached     = $this->apiGet( $client , "/roles/$roleKey" )[ 'permissions' ] ?? [] ;
+            $attached     = $this->apiGet( $client , "/roles/$roleKey" )[ Oihana::PERMISSIONS ] ?? [] ;
             $ownedPermKey = $this->pickOwnedPermissionKey( $client , $myPerms , $attached ) ;
 
             [ $passed , $errors ] = $this->check( $io , $ownedPermKey !== null , 'resolve an owned permission not already attached to the role' , $passed , $errors ) ;
@@ -559,12 +565,12 @@ class AuthTestRolesCommand extends Kernel
 
                 if( $edgeStatus >= 200 && $edgeStatus < 300 )
                 {
-                    $cleanup[] = [ 'DELETE' , "/roles/$roleKey/permissions/$ownedPermKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey/permissions/$ownedPermKey" ] ;
 
                     $detached = $this->apiDelete( $client , "/roles/$roleKey/permissions/$ownedPermKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $detached , "DELETE /roles/$roleKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$roleKey/permissions/$ownedPermKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$roleKey/permissions/$ownedPermKey" ) ;
                 }
             }
 
@@ -584,7 +590,7 @@ class AuthTestRolesCommand extends Kernel
 
             if( is_array( $rolePermsList ) )
             {
-                $embeddedPerms    = $this->apiGet( $client , "/roles/$roleKey" )[ 'permissions' ] ?? [] ;
+                $embeddedPerms    = $this->apiGet( $client , "/roles/$roleKey" )[ Oihana::PERMISSIONS ] ?? [] ;
                 $embeddedCount    = is_array( $embeddedPerms ) ? count( $embeddedPerms ) : 0 ;
                 $listCount        = count( $rolePermsList ) ;
 
@@ -613,17 +619,17 @@ class AuthTestRolesCommand extends Kernel
 
             [ $testPolicy , $createPolicyStatus ] = $this->apiPostVerbose( $client , '/policies' ,
             [
-                'name'  => $testPolicyName ,
-                'color' => '#888888' ,
+                Schema::NAME  => $testPolicyName ,
+                Oihana::COLOR => '#888888' ,
             ] ) ;
 
-            $policyKey = is_array( $testPolicy ) ? ( $testPolicy[ '_key' ] ?? null ) : null ;
+            $policyKey = is_array( $testPolicy ) ? ( $testPolicy[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , is_string( $policyKey ) , "POST /policies (test policy, status=$createPolicyStatus)" , $passed , $errors ) ;
 
             if( $policyKey )
             {
-                $cleanup[] = [ 'DELETE' , "/policies/$policyKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/policies/$policyKey" ] ;
 
                 // Attach the policy to the test role
                 $attachPolicyStatus = $this->apiPostStatus( $client , "/roles/$roleKey/policies/$policyKey" , [] ) ;
@@ -631,11 +637,11 @@ class AuthTestRolesCommand extends Kernel
 
                 if( $attachPolicyStatus >= 200 && $attachPolicyStatus < 300 )
                 {
-                    $cleanup[] = [ 'DELETE' , "/roles/$roleKey/policies/$policyKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey/policies/$policyKey" ] ;
 
                     // Verify skin=FULL hydration on the role exposes policies[]
                     $roleFullAfterPolicy = $this->apiGet( $client , "/roles/$roleKey" ) ;
-                    $embeddedPolicies    = is_array( $roleFullAfterPolicy ) ? ( $roleFullAfterPolicy[ 'policies' ] ?? [] ) : [] ;
+                    $embeddedPolicies    = is_array( $roleFullAfterPolicy ) ? ( $roleFullAfterPolicy[ Oihana::POLICIES ] ?? [] ) : [] ;
                     $foundInSkin         = is_array( $embeddedPolicies ) && $this->containsRole( $embeddedPolicies , $policyKey ) ;
 
                     [ $passed , $errors ] = $this->check( $io , $foundInSkin , "/roles/$roleKey?skin=full exposes policies[] containing $policyKey" , $passed , $errors ) ;
@@ -646,11 +652,11 @@ class AuthTestRolesCommand extends Kernel
 
                     if( $detachPolicyStatus >= 200 && $detachPolicyStatus < 300 )
                     {
-                        $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$roleKey/policies/$policyKey" ) ;
+                        $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$roleKey/policies/$policyKey" ) ;
 
                         // Post-detach sanity check : the role no longer exposes the policy
                         $roleFullPostDetach   = $this->apiGet( $client , "/roles/$roleKey" ) ;
-                        $embeddedPostDetach   = is_array( $roleFullPostDetach ) ? ( $roleFullPostDetach[ 'policies' ] ?? [] ) : [] ;
+                        $embeddedPostDetach   = is_array( $roleFullPostDetach ) ? ( $roleFullPostDetach[ Oihana::POLICIES ] ?? [] ) : [] ;
                         $stillThere           = is_array( $embeddedPostDetach ) && $this->containsRole( $embeddedPostDetach , $policyKey ) ;
 
                         [ $passed , $errors ] = $this->check( $io , !$stillThere , "/roles/$roleKey no longer exposes policy $policyKey post-detach" , $passed , $errors ) ;
@@ -671,11 +677,11 @@ class AuthTestRolesCommand extends Kernel
 
                         if( $deletePolicyStatus >= 200 && $deletePolicyStatus < 300 )
                         {
-                            $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/policies/$policyKey" ) ;
+                            $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/policies/$policyKey" ) ;
 
                             // Verify the role no longer references the deleted policy
                             $roleFullCascade   = $this->apiGet( $client , "/roles/$roleKey" ) ;
-                            $embeddedCascade   = is_array( $roleFullCascade ) ? ( $roleFullCascade[ 'policies' ] ?? [] ) : [] ;
+                            $embeddedCascade   = is_array( $roleFullCascade ) ? ( $roleFullCascade[ Oihana::POLICIES ] ?? [] ) : [] ;
                             $cascadePurged     = !( is_array( $embeddedCascade ) && $this->containsRole( $embeddedCascade , $policyKey ) ) ;
 
                             [ $passed , $errors ] = $this->check( $io , $cascadePurged , "Cascade DELETE /policies/$policyKey purged role_has_policies edge from /roles/$roleKey" , $passed , $errors ) ;
@@ -697,7 +703,7 @@ class AuthTestRolesCommand extends Kernel
 
             $io->section( 'Step 12 — Cascade purge prep (attach test role to caller)' ) ;
 
-            $meKey = $me[ '_key' ] ?? null ;
+            $meKey = $me[ Schema::_KEY ] ?? null ;
 
             $cascadePrepOk = false ;
 
@@ -710,7 +716,7 @@ class AuthTestRolesCommand extends Kernel
 
                 if( $attached )
                 {
-                    $cleanup[] = [ 'DELETE' , "/users/$meKey/roles/$roleKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/users/$meKey/roles/$roleKey" ] ;
 
                     $meRoles = $this->apiGet( $client , '/me/roles' ) ;
                     $found   = is_array( $meRoles ) && $this->containsRole( $meRoles , $roleKey ) ;
@@ -753,7 +759,7 @@ class AuthTestRolesCommand extends Kernel
             if( $cascadePrepOk )
             {
                 $myPermsRI     = $this->apiGet( $client , '/me/permissions/effective' ) ;
-                $attachedRI    = $this->apiGet( $client , "/roles/$roleKey" )[ 'permissions' ] ?? [] ;
+                $attachedRI    = $this->apiGet( $client , "/roles/$roleKey" )[ Oihana::PERMISSIONS ] ?? [] ;
                 $renamePermKey = $this->pickOwnedPermissionKey( $client , $myPermsRI , $attachedRI ) ;
 
                 [ $passed , $errors ] = $this->check( $io , $renamePermKey !== null , 'resolve an owned permission for rename invariance' , $passed , $errors ) ;
@@ -767,7 +773,7 @@ class AuthTestRolesCommand extends Kernel
 
                     if( $attachRIStatus >= 200 && $attachRIStatus < 300 )
                     {
-                        $cleanup[] = [ 'DELETE' , "/roles/$roleKey/permissions/$renamePermKey" ] ;
+                        $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey/permissions/$renamePermKey" ] ;
 
                         // Pre-rename snapshot
                         $effectivePre = $this->apiGet( $client , '/me/permissions/effective' ) ;
@@ -777,7 +783,7 @@ class AuthTestRolesCommand extends Kernel
 
                         // Rename the role — new unique name
                         $renamedName = "__test_roles_{$suffix}_renamed_" . bin2hex( random_bytes( 3 ) ) ;
-                        [ , $renameStatus ] = $this->apiPatchVerbose( $client , "/roles/$roleKey" , [ 'name' => $renamedName ] ) ;
+                        [ , $renameStatus ] = $this->apiPatchVerbose( $client , "/roles/$roleKey" , [ Schema::NAME => $renamedName ] ) ;
 
                         [ $passed , $errors ] = $this->check( $io , $renameStatus >= 200 && $renameStatus < 300 , "PATCH /roles/$roleKey rename invariance (status=$renameStatus)" , $passed , $errors ) ;
 
@@ -791,7 +797,7 @@ class AuthTestRolesCommand extends Kernel
 
                             // Identifier must remain pinned through the rename
                             $roleAfterRename = $this->apiGet( $client , "/roles/$roleKey" ) ;
-                            $identifierStable = ( $roleAfterRename[ 'identifier' ] ?? null ) === 'role_' . $roleKey ;
+                            $identifierStable = ( $roleAfterRename[ Schema::IDENTIFIER ] ?? null ) === RolesController::IDENTIFIER_PREFIX . $roleKey ;
 
                             [ $passed , $errors ] = $this->check( $io , $identifierStable , 'identifier unchanged by rename (stable Zitadel pin)' , $passed , $errors ) ;
                         }
@@ -800,7 +806,7 @@ class AuthTestRolesCommand extends Kernel
                         $detachedRI = $this->apiDelete( $client , "/roles/$roleKey/permissions/$renamePermKey" ) ;
                         if( $detachedRI )
                         {
-                            $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$roleKey/permissions/$renamePermKey" ) ;
+                            $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$roleKey/permissions/$renamePermKey" ) ;
                         }
                     }
                 }
@@ -832,7 +838,7 @@ class AuthTestRolesCommand extends Kernel
             if( $cascadePrepOk )
             {
                 $detachRoleId         = 'roles/' . $roleKey ;
-                $detachRoleIdentifier = 'role_'  . $roleKey ;
+                $detachRoleIdentifier = RolesController::IDENTIFIER_PREFIX . $roleKey ;
 
                 $uhrEdgeQuery   = 'FOR e IN @@collection FILTER e._to == @roleId COLLECT WITH COUNT INTO total RETURN total' ;
                 $rbacGroupQuery = 'FOR r IN @@collection FILTER r.ptype == "g" AND r.v1 == @identifier COLLECT WITH COUNT INTO total RETURN total' ;
@@ -850,7 +856,7 @@ class AuthTestRolesCommand extends Kernel
 
                 if( $detached )
                 {
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$meKey/roles/$roleKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$meKey/roles/$roleKey" ) ;
 
                     $uhrAfter  = $this->getDocuments( $uhrEdgeQuery   , [ '@collection' => $this->userHasRolesCollection , 'roleId'     => $detachRoleId         ] , [] , true )[ 0 ] ?? -1 ;
                     $rbacAfter = $this->getDocuments( $rbacGroupQuery , [ '@collection' => $this->rbacCollection           , 'identifier' => $detachRoleIdentifier ] , [] , true )[ 0 ] ?? -1 ;
@@ -866,7 +872,7 @@ class AuthTestRolesCommand extends Kernel
 
                     if( $reattached )
                     {
-                        $cleanup[] = [ 'DELETE' , "/users/$meKey/roles/$roleKey" ] ;
+                        $cleanup[] = [ HttpMethod::DELETE , "/users/$meKey/roles/$roleKey" ] ;
                     }
                     else
                     {
@@ -900,7 +906,7 @@ class AuthTestRolesCommand extends Kernel
 
             if( $deleted )
             {
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$roleKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$roleKey" ) ;
 
                 [ $afterDoc , $afterStatus ] = $this->apiGetVerbose( $client , "/roles/$roleKey" ) ;
                 $gone = $afterStatus === HttpStatusCode::NOT_FOUND || ( $afterStatus === HttpStatusCode::OK && $afterDoc === null ) ;
@@ -922,7 +928,7 @@ class AuthTestRolesCommand extends Kernel
 
                     // The user_has_roles edge is gone — drop its cleanup entry
                     // to keep the cleanup log readable.
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/users/$meKey/roles/$roleKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/users/$meKey/roles/$roleKey" ) ;
                 }
 
                 // ========================================================
@@ -943,7 +949,7 @@ class AuthTestRolesCommand extends Kernel
                 $io->section( 'Step 13b — Deep cascade verify (Arango edges + rbac)' ) ;
 
                 $roleId         = 'roles/' . $roleKey ;
-                $roleIdentifier = 'role_' . $roleKey ;
+                $roleIdentifier = RolesController::IDENTIFIER_PREFIX . $roleKey ;
 
                 $edgeQuery = 'FOR e IN @@collection FILTER e._from == @roleId OR e._to == @roleId COLLECT WITH COUNT INTO total RETURN total' ;
 
@@ -980,52 +986,52 @@ class AuthTestRolesCommand extends Kernel
             $collisionName = "__test_roles_collision_$suffix" ;
             $collisionBody =
             [
-                'name'        => $collisionName ,
-                'level'       => 5 ,
-                'color'       => '#123456' ,
-                'description' => [ 'fr' => 'Collision' , 'en' => 'Collision' ] ,
+                Schema::NAME        => $collisionName ,
+                Oihana::LEVEL       => 5 ,
+                Oihana::COLOR       => '#123456' ,
+                Schema::DESCRIPTION => [ ISO639_1::FR => 'Collision' , ISO639_1::EN => 'Collision' ] ,
             ] ;
 
             [ $first , $firstStatus ] = $this->apiPostVerbose( $client , '/roles' , $collisionBody ) ;
-            $firstKey = is_array( $first ) ? ( $first[ '_key' ] ?? null ) : null ;
+            $firstKey = is_array( $first ) ? ( $first[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $firstStatus >= 200 && $firstStatus < 300 && $firstKey !== null , "first POST /roles name=$collisionName (status=$firstStatus)" , $passed , $errors ) ;
 
             if( $firstKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$firstKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$firstKey" ] ;
 
                 [ , $firstDeleteStatus ] = $this->apiDeleteVerbose( $client , "/roles/$firstKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $firstDeleteStatus >= 200 && $firstDeleteStatus < 300 , "DELETE /roles/$firstKey (status=$firstDeleteStatus)" , $passed , $errors ) ;
 
                 if( $firstDeleteStatus >= 200 && $firstDeleteStatus < 300 )
                 {
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$firstKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$firstKey" ) ;
 
                     // Recreate with the exact same name — the gain of Option B.
                     [ $second , $secondStatus ] = $this->apiPostVerbose( $client , '/roles' , $collisionBody ) ;
-                    $secondKey = is_array( $second ) ? ( $second[ '_key' ] ?? null ) : null ;
+                    $secondKey = is_array( $second ) ? ( $second[ Schema::_KEY ] ?? null ) : null ;
 
                     [ $passed , $errors ] = $this->check( $io , $secondStatus >= 200 && $secondStatus < 300 && $secondKey !== null , "recreate POST /roles name=$collisionName (status=$secondStatus — must NOT 409)" , $passed , $errors ) ;
 
                     if( $secondKey )
                     {
-                        $cleanup[] = [ 'DELETE' , "/roles/$secondKey" ] ;
+                        $cleanup[] = [ HttpMethod::DELETE , "/roles/$secondKey" ] ;
 
                         // The two vertices must be distinct (proves the
                         // identifier is tied to the vertex, not the name)
                         // and the second identifier must follow the
                         // role_<_key> convention.
                         $secondRole = $this->apiGet( $client , "/roles/$secondKey" ) ;
-                        $secondIdentifier = is_array( $secondRole ) ? ( $secondRole[ 'identifier' ] ?? null ) : null ;
+                        $secondIdentifier = is_array( $secondRole ) ? ( $secondRole[ Schema::IDENTIFIER ] ?? null ) : null ;
 
                         [ $passed , $errors ] = $this->check( $io , $secondKey !== $firstKey , "second role has a fresh _key (first=$firstKey, second=$secondKey)" , $passed , $errors ) ;
-                        [ $passed , $errors ] = $this->check( $io , $secondIdentifier === 'role_' . $secondKey , "second role identifier = role_$secondKey (distinct from the deleted role)" , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , $secondIdentifier === RolesController::IDENTIFIER_PREFIX . $secondKey , "second role identifier = role_$secondKey (distinct from the deleted role)" , $passed , $errors ) ;
 
                         [ , $cleanupDeleteStatus ] = $this->apiDeleteVerbose( $client , "/roles/$secondKey" ) ;
                         if( $cleanupDeleteStatus >= 200 && $cleanupDeleteStatus < 300 )
                         {
-                            $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$secondKey" ) ;
+                            $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$secondKey" ) ;
                         }
                     }
                 }
@@ -1061,9 +1067,9 @@ class AuthTestRolesCommand extends Kernel
             // in the controller.
             $belowMinStatus = $this->apiPostStatus( $client , '/roles' ,
             [
-                'name'  => "__test_roles_{$suffix}_below_min" ,
-                'color' => '#000000' ,
-                'level' => $minBound - 1 ,
+                Schema::NAME  => "__test_roles_{$suffix}_below_min" ,
+                Oihana::COLOR => '#000000' ,
+                Oihana::LEVEL => $minBound - 1 ,
             ]) ;
 
             [ $passed , $errors ] = $this->check( $io , $belowMinStatus === HttpStatusCode::BAD_REQUEST || $belowMinStatus === 422 , "POST /roles level=" . ( $minBound - 1 ) . " (below min $minBound) → 400/422 validation error (got $belowMinStatus)" , $passed , $errors ) ;
@@ -1076,9 +1082,9 @@ class AuthTestRolesCommand extends Kernel
 
             $aboveMaxStatus = $this->apiPostStatus( $client , '/roles' ,
             [
-                'name'  => "__test_roles_{$suffix}_above_max" ,
-                'color' => '#000000' ,
-                'level' => $aboveAbsoluteMax ,
+                Schema::NAME  => "__test_roles_{$suffix}_above_max" ,
+                Oihana::COLOR => '#000000' ,
+                Oihana::LEVEL => $aboveAbsoluteMax ,
             ]) ;
 
             $aboveMaxOk = $callerMaxLevel >= $maxBound
@@ -1093,20 +1099,20 @@ class AuthTestRolesCommand extends Kernel
 
             $boundsRole = $this->apiPost( $client , '/roles' ,
             [
-                'name'  => $boundsName ,
-                'color' => '#888888' ,
-                'level' => 50 ,
+                Schema::NAME  => $boundsName ,
+                Oihana::COLOR => '#888888' ,
+                Oihana::LEVEL => 50 ,
             ]) ;
-            $boundsKey = is_array( $boundsRole ) ? ( $boundsRole[ '_key' ] ?? null ) : null ;
+            $boundsKey = is_array( $boundsRole ) ? ( $boundsRole[ Schema::_KEY ] ?? null ) : null ;
 
             if( $boundsKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$boundsKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$boundsKey" ] ;
 
-                $patchBelowStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ 'level' => $minBound - 1 ] ) ;
+                $patchBelowStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ Oihana::LEVEL => $minBound - 1 ] ) ;
                 [ $passed , $errors ] = $this->check( $io , $patchBelowStatus === HttpStatusCode::BAD_REQUEST || $patchBelowStatus === 422 , "PATCH /roles/$boundsKey level=" . ( $minBound - 1 ) . " (below min $minBound) → 400/422 (got $patchBelowStatus)" , $passed , $errors ) ;
 
-                $patchAboveStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ 'level' => $aboveAbsoluteMax ] ) ;
+                $patchAboveStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ Oihana::LEVEL => $aboveAbsoluteMax ] ) ;
                 $patchAboveOk = $callerMaxLevel >= $maxBound
                     ? in_array( $patchAboveStatus , [ 400 , 403 , 422 ] , true )
                     : in_array( $patchAboveStatus , [ 400 , 422 ] , true )
@@ -1136,16 +1142,16 @@ class AuthTestRolesCommand extends Kernel
             {
                 $reservedStatus = $this->apiPostStatus( $client , '/roles' ,
                 [
-                    'name'  => "__test_roles_{$suffix}_reserved" ,
-                    'color' => '#000000' ,
-                    'level' => $maxBound ,
+                    Schema::NAME  => "__test_roles_{$suffix}_reserved" ,
+                    Oihana::COLOR => '#000000' ,
+                    Oihana::LEVEL => $maxBound ,
                 ]) ;
 
                 [ $passed , $errors ] = $this->check( $io , $reservedStatus === HttpStatusCode::FORBIDDEN , "POST /roles level=$maxBound (reserved top, caller max=$callerMaxLevel) → 403 (got $reservedStatus)" , $passed , $errors ) ;
 
                 if( $boundsKey )
                 {
-                    $patchReservedStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ 'level' => $maxBound ] ) ;
+                    $patchReservedStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" , [ Oihana::LEVEL => $maxBound ] ) ;
                     [ $passed , $errors ] = $this->check( $io , $patchReservedStatus === HttpStatusCode::FORBIDDEN , "PATCH /roles/$boundsKey level=$maxBound (reserved top) → 403 (got $patchReservedStatus)" , $passed , $errors ) ;
                 }
             }
@@ -1174,15 +1180,15 @@ class AuthTestRolesCommand extends Kernel
 
                 $peerRole = $this->apiPost( $client , '/roles' ,
                 [
-                    'name'  => $peerName ,
-                    'color' => '#999999' ,
-                    'level' => $callerMaxLevel , // exact peer level
+                    Schema::NAME  => $peerName ,
+                    Oihana::COLOR => '#999999' ,
+                    Oihana::LEVEL => $callerMaxLevel , // exact peer level
                 ]) ;
-                $peerKey = is_array( $peerRole ) ? ( $peerRole[ '_key' ] ?? null ) : null ;
+                $peerKey = is_array( $peerRole ) ? ( $peerRole[ Schema::_KEY ] ?? null ) : null ;
 
                 if( $peerKey )
                 {
-                    $cleanup[] = [ 'DELETE' , "/roles/$peerKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/roles/$peerKey" ] ;
 
                     $peerDeleteStatus = $this->apiDeleteStatus( $client , "/roles/$peerKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $peerDeleteStatus === HttpStatusCode::FORBIDDEN , "DELETE /roles/$peerKey (peer level $callerMaxLevel) → 403 (got $peerDeleteStatus)" , $passed , $errors ) ;
@@ -1217,24 +1223,24 @@ class AuthTestRolesCommand extends Kernel
 
             if( $callerMaxLevel >= $maxBound )
             {
-                $guestKey      = $this->resolveRoleKeyByName( $client , 'guest' ) ;
-                $superadminKey = $this->resolveRoleKeyByName( $client , 'superadmin' ) ;
+                $guestKey      = $this->resolveRoleKeyByName( $client , RoleName::GUEST ) ;
+                $superadminKey = $this->resolveRoleKeyByName( $client , RoleName::SUPERADMIN ) ;
 
                 if( $superadminKey )
                 {
-                    $freezeLevelStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ 'level' => $maxBound - 1 ] ) ;
+                    $freezeLevelStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ Oihana::LEVEL => $maxBound - 1 ] ) ;
                     [ $passed , $errors ] = $this->check( $io , $freezeLevelStatus === HttpStatusCode::FORBIDDEN , "PATCH /roles/superadmin {level: " . ( $maxBound - 1 ) . "} → 403 protected freeze (got $freezeLevelStatus)" , $passed , $errors ) ;
 
                     // Cosmetic fields must remain editable on protected roles
-                    $colorBefore = $this->apiGet( $client , "/roles/$superadminKey" )[ 'color' ] ?? null ;
+                    $colorBefore = $this->apiGet( $client , "/roles/$superadminKey" )[ Oihana::COLOR ] ?? null ;
 
-                    $cosmeticStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ 'color' => '#FF00FF' ] ) ;
+                    $cosmeticStatus = $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ Oihana::COLOR => '#FF00FF' ] ) ;
                     [ $passed , $errors ] = $this->check( $io , $cosmeticStatus >= 200 && $cosmeticStatus < 300 , "PATCH /roles/superadmin {color: #FF00FF} → 200 (cosmetic stays editable, got $cosmeticStatus)" , $passed , $errors ) ;
 
                     // Restore the original color so the test is repeatable
                     if( $colorBefore )
                     {
-                        $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ 'color' => $colorBefore ] ) ;
+                        $this->apiPatchStatus( $client , "/roles/$superadminKey" , [ Oihana::COLOR => $colorBefore ] ) ;
                     }
                 }
                 else
@@ -1249,7 +1255,7 @@ class AuthTestRolesCommand extends Kernel
                     // the seed update has not been materialized would
                     // produce a misleading 200 here.
                     $guestDoc           = $this->apiGet( $client , "/roles/$guestKey" ) ;
-                    $guestIsProtected   = is_array( $guestDoc ) && ( $guestDoc[ 'protected' ] ?? null ) === true ;
+                    $guestIsProtected   = is_array( $guestDoc ) && ( $guestDoc[ Oihana::PROTECTED ] ?? null ) === true ;
 
                     if( !$guestIsProtected )
                     {
@@ -1257,7 +1263,7 @@ class AuthTestRolesCommand extends Kernel
                     }
                     else
                     {
-                        $freezeDefaultStatus = $this->apiPatchStatus( $client , "/roles/$guestKey" , [ 'default' => false ] ) ;
+                        $freezeDefaultStatus = $this->apiPatchStatus( $client , "/roles/$guestKey" , [ Oihana::DEFAULT => false ] ) ;
                         [ $passed , $errors ] = $this->check( $io , $freezeDefaultStatus === HttpStatusCode::FORBIDDEN , "PATCH /roles/guest {default: false} → 403 protected freeze (got $freezeDefaultStatus)" , $passed , $errors ) ;
                     }
                 }
@@ -1288,20 +1294,20 @@ class AuthTestRolesCommand extends Kernel
             {
                 $sneakyPatchStatus = $this->apiPatchStatus( $client , "/roles/$boundsKey" ,
                 [
-                    'color'     => '#777777' ,
-                    'system'    => true ,
-                    'protected' => true ,
-                    'default'   => true ,
+                    Oihana::COLOR     => '#777777' ,
+                    Oihana::SYSTEM    => true ,
+                    Oihana::PROTECTED => true ,
+                    Oihana::DEFAULT   => true ,
                 ]) ;
 
                 [ $passed , $errors ] = $this->check( $io , $sneakyPatchStatus >= 200 && $sneakyPatchStatus < 300 , "PATCH /roles/$boundsKey with sneaky flags → 200 (silently dropped, got $sneakyPatchStatus)" , $passed , $errors ) ;
 
                 $afterSneaky = $this->apiGet( $client , "/roles/$boundsKey" ) ;
 
-                $sysAfter = $afterSneaky[ 'system'    ] ?? null ;
-                $proAfter = $afterSneaky[ 'protected' ] ?? null ;
-                $defAfter = $afterSneaky[ 'default'   ] ?? null ;
-                $colAfter = $afterSneaky[ 'color'     ] ?? null ;
+                $sysAfter = $afterSneaky[ Oihana::SYSTEM ]    ?? null ;
+                $proAfter = $afterSneaky[ Oihana::PROTECTED ] ?? null ;
+                $defAfter = $afterSneaky[ Oihana::DEFAULT ]   ?? null ;
+                $colAfter = $afterSneaky[ Oihana::COLOR ]     ?? null ;
 
                 [ $passed , $errors ] = $this->check( $io , $sysAfter === false , 'system stays false after PATCH attempt (got ' . var_export( $sysAfter , true ) . ')'    , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , $proAfter === false , 'protected stays false after PATCH attempt (got ' . var_export( $proAfter , true ) . ')' , $passed , $errors ) ;
@@ -1335,19 +1341,19 @@ class AuthTestRolesCommand extends Kernel
             // stripped and the name is lowercased before being stored.
             [ $canonRole , $canonStatus ] = $this->apiPostVerbose( $client , '/roles' ,
             [
-                'name'  => $canonicalRaw ,
-                'color' => '#22C55E' ,
-                'level' => 50 ,
+                Schema::NAME  => $canonicalRaw ,
+                Oihana::COLOR => '#22C55E' ,
+                Oihana::LEVEL => 50 ,
             ]) ;
-            $canonKey = is_array( $canonRole ) ? ( $canonRole[ '_key' ] ?? null ) : null ;
+            $canonKey = is_array( $canonRole ) ? ( $canonRole[ Schema::_KEY ] ?? null ) : null ;
 
             [ $passed , $errors ] = $this->check( $io , $canonStatus === HttpStatusCode::OK && $canonKey !== null , "POST /roles name='$canonicalRaw' → 200 + _key (got $canonStatus)" , $passed , $errors ) ;
 
             if( $canonKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$canonKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$canonKey" ] ;
 
-                $storedName = is_array( $canonRole ) ? ( $canonRole[ 'name' ] ?? null ) : null ;
+                $storedName = is_array( $canonRole ) ? ( $canonRole[ Schema::NAME ] ?? null ) : null ;
                 [ $passed , $errors ] = $this->check( $io , $storedName === $canonicalLower , "stored name is canonical '$canonicalLower' (got " . var_export( $storedName , true ) . ')' , $passed , $errors ) ;
             }
 
@@ -1357,9 +1363,9 @@ class AuthTestRolesCommand extends Kernel
 
             $duplicateStatus = $this->apiPostStatus( $client , '/roles' ,
             [
-                'name'  => $duplicateRaw ,
-                'color' => '#EF4444' ,
-                'level' => 50 ,
+                Schema::NAME  => $duplicateRaw ,
+                Oihana::COLOR => '#EF4444' ,
+                Oihana::LEVEL => 50 ,
             ]) ;
 
             [ $passed , $errors ] = $this->check( $io , $duplicateStatus === HttpStatusCode::CONFLICT , "POST /roles name='$duplicateRaw' (canonical clash with '$canonicalLower') → 409 (got $duplicateStatus)" , $passed , $errors ) ;
@@ -1369,9 +1375,9 @@ class AuthTestRolesCommand extends Kernel
             $badRaw    = "Bad@Name_$canonicalSuffix" ;
             $badStatus = $this->apiPostStatus( $client , '/roles' ,
             [
-                'name'  => $badRaw ,
-                'color' => '#EF4444' ,
-                'level' => 50 ,
+                Schema::NAME  => $badRaw ,
+                Oihana::COLOR => '#EF4444' ,
+                Oihana::LEVEL => 50 ,
             ]) ;
 
             [ $passed , $errors ] = $this->check( $io , in_array( $badStatus , [ 400 , 422 ] , true ) , "POST /roles name='$badRaw' (illegal '@') → 400/422 validation error (got $badStatus)" , $passed , $errors ) ;
@@ -1380,7 +1386,7 @@ class AuthTestRolesCommand extends Kernel
             // canonical name must NOT trigger a self-conflict.
             if( $canonKey )
             {
-                $noopStatus = $this->apiPatchStatus( $client , "/roles/$canonKey" , [ 'name' => $canonicalLower ] ) ;
+                $noopStatus = $this->apiPatchStatus( $client , "/roles/$canonKey" , [ Schema::NAME => $canonicalLower ] ) ;
                 [ $passed , $errors ] = $this->check( $io , $noopStatus >= 200 && $noopStatus < 300 , "PATCH /roles/$canonKey name='$canonicalLower' (no-op rename) → 200 (got $noopStatus)" , $passed , $errors ) ;
             }
 
@@ -1389,17 +1395,17 @@ class AuthTestRolesCommand extends Kernel
             $secondRaw    = "test_canon_other_$canonicalSuffix" ;
             $secondRole   = $this->apiPost( $client , '/roles' ,
             [
-                'name'  => $secondRaw ,
-                'color' => '#3B82F6' ,
-                'level' => 50 ,
+                Schema::NAME  => $secondRaw ,
+                Oihana::COLOR => '#3B82F6' ,
+                Oihana::LEVEL => 50 ,
             ]) ;
-            $secondKey    = is_array( $secondRole ) ? ( $secondRole[ '_key' ] ?? null ) : null ;
+            $secondKey    = is_array( $secondRole ) ? ( $secondRole[ Schema::_KEY ] ?? null ) : null ;
 
             if( $secondKey && $canonKey )
             {
-                $cleanup[] = [ 'DELETE' , "/roles/$secondKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/roles/$secondKey" ] ;
 
-                $crossStatus = $this->apiPatchStatus( $client , "/roles/$secondKey" , [ 'name' => $canonicalLower ] ) ;
+                $crossStatus = $this->apiPatchStatus( $client , "/roles/$secondKey" , [ Schema::NAME => $canonicalLower ] ) ;
                 [ $passed , $errors ] = $this->check( $io , $crossStatus === HttpStatusCode::CONFLICT , "PATCH /roles/$secondKey name='$canonicalLower' (clash with role $canonKey) → 409 (got $crossStatus)" , $passed , $errors ) ;
             }
             else
@@ -1475,7 +1481,7 @@ class AuthTestRolesCommand extends Kernel
 
         foreach( $roles as $role )
         {
-            $level = (int) ( $role[ 'level' ] ?? 0 ) ;
+            $level = (int) ( $role[ Oihana::LEVEL ] ?? 0 ) ;
 
             if( $level > $max )
             {
@@ -1494,7 +1500,7 @@ class AuthTestRolesCommand extends Kernel
         return array_any
         (
             $roles ,
-            fn( mixed $role ) :bool => ( is_array( $role ) ? ( $role[ '_key' ] ?? null ) : ( $role->_key ?? null ) ) === $roleKey
+            fn( mixed $role ) :bool => ( is_array( $role ) ? ( $role[ Schema::_KEY ] ?? null ) : ( $role->_key ?? null ) ) === $roleKey
         ) ;
     }
 
@@ -1516,9 +1522,9 @@ class AuthTestRolesCommand extends Kernel
 
         foreach( $roles as $role )
         {
-            if( ( $role[ 'name' ] ?? null ) === $name )
+            if( ( $role[ Schema::NAME ] ?? null ) === $name )
             {
-                return $role[ '_key' ] ?? null ;
+                return $role[ Schema::_KEY ] ?? null ;
             }
         }
 
@@ -1555,8 +1561,8 @@ class AuthTestRolesCommand extends Kernel
 
         $perm = $this->apiGet( $client , "/permissions/$permKey" ) ;
 
-        $object = is_array( $perm ) ? ( $perm[ 'object' ] ?? null ) : null ;
-        $action = is_array( $perm ) ? ( $perm[ 'action' ] ?? null ) : null ;
+        $object = is_array( $perm ) ? ( $perm[ Oihana::OBJECT ] ?? null ) : null ;
+        $action = is_array( $perm ) ? ( $perm[ Oihana::ACTION ] ?? null ) : null ;
 
         if( !$object || !$action )
         {
@@ -1566,8 +1572,8 @@ class AuthTestRolesCommand extends Kernel
         return array_any
         (
             $effective ,
-            fn( mixed $entry ) :bool => ( $entry[2] ?? $entry[ 'object' ] ?? null ) === $object
-                                     && ( $entry[3] ?? $entry[ 'action' ] ?? null ) === $action
+            fn( mixed $entry ) :bool => ( $entry[2] ?? $entry[ Oihana::OBJECT ] ?? null ) === $object
+                                     && ( $entry[3] ?? $entry[ Oihana::ACTION ] ?? null ) === $action
         ) ;
     }
 

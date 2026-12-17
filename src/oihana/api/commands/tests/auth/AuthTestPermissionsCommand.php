@@ -11,6 +11,7 @@ use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\http\HttpMethod;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -19,6 +20,9 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use Throwable;
+use org\iso\ISO639_1;
+use org\schema\constants\Schema;
+use xyz\oihana\schema\constants\Oihana;
 
 /**
  * Full integration test for permission CRUD + role/scope attachment + MODE_PERMISSION guard.
@@ -113,10 +117,10 @@ class AuthTestPermissionsCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ 'name' ] ?? 'unknown' ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> Authenticated as <comment>" . ( $me[ Schema::NAME ] ?? 'unknown' ) . "</comment>" ) ;
 
             $apisList = $this->apiGet( $client , '/apis?limit=1' ) ;
-            $apiKey   = !empty( $apisList ) ? ( $apisList[0][ '_key' ] ?? null ) : null ;
+            $apiKey   = !empty( $apisList ) ? ( $apisList[0][ Schema::_KEY ] ?? null ) : null ;
 
             if( !$apiKey )
             {
@@ -124,7 +128,7 @@ class AuthTestPermissionsCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $io->writeln( "  <info>✓</info> API: <comment>" . ( $apisList[0][ 'name' ] ?? $apiKey ) . "</comment>" ) ;
+            $io->writeln( "  <info>✓</info> API: <comment>" . ( $apisList[0][ Schema::NAME ] ?? $apiKey ) . "</comment>" ) ;
 
             // ========================================================
             // Step 1 : POST /permissions — create with every property
@@ -141,23 +145,23 @@ class AuthTestPermissionsCommand extends Kernel
 
             $suffix     = bin2hex( random_bytes( 4 ) ) ;
             $testObject = "/__test_permissions_$suffix" ;
-            $testAction = 'GET' ;
+            $testAction = HttpMethod::GET ;
 
             $permBody =
             [
-                'object'      => $testObject ,
-                'action'      => $testAction ,
-                'subject'     => "__test_permissions_$suffix:read" ,
+                Oihana::OBJECT      => $testObject ,
+                Oihana::ACTION      => $testAction ,
+                Oihana::SUBJECT     => "__test_permissions_$suffix:read" ,
                 // isPartOf omitted on purpose
-                'description' =>
+                Schema::DESCRIPTION =>
                 [
-                    'fr' => 'Permission de test créée par command:auth:test:permissions' ,
-                    'en' => 'Integration test permission created by command:auth:test:permissions' ,
+                    ISO639_1::FR => 'Permission de test créée par command:auth:test:permissions' ,
+                    ISO639_1::EN => 'Integration test permission created by command:auth:test:permissions' ,
                 ] ,
             ] ;
 
             [ $perm , $status , $raw ] = $this->apiPostVerbose( $client , '/permissions' , $permBody ) ;
-            $permKey = $perm[ '_key' ] ?? null ;
+            $permKey = $perm[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $perm , "POST /permissions (status=$status)" , $passed , $errors ) ;
             [ $passed , $errors ] = $this->check( $io , $permKey !== null , '_key returned in response' , $passed , $errors ) ;
@@ -170,16 +174,16 @@ class AuthTestPermissionsCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $cleanup[] = [ 'DELETE' , "/permissions/$permKey" ] ;
+            $cleanup[] = [ HttpMethod::DELETE , "/permissions/$permKey" ] ;
 
-            [ $passed , $errors ] = $this->check( $io , ( $perm[ 'object'  ] ?? null ) === $permBody[ 'object'  ] , 'object persisted'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $perm[ 'action'  ] ?? null ) === $permBody[ 'action'  ] , 'action persisted'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $perm[ 'subject' ] ?? null ) === $permBody[ 'subject' ] , 'subject persisted' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $perm[ 'description' ] ?? null , $permBody[ 'description' ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $perm[ Oihana::OBJECT ]  ?? null ) === $permBody[ Oihana::OBJECT ]  , 'object persisted'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $perm[ Oihana::ACTION ]  ?? null ) === $permBody[ Oihana::ACTION ]  , 'action persisted'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $perm[ Oihana::SUBJECT ] ?? null ) === $permBody[ Oihana::SUBJECT ] , 'subject persisted' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $perm[ Schema::DESCRIPTION ] ?? null , $permBody[ Schema::DESCRIPTION ] ) , 'description persisted (i18n fr/en)' , $passed , $errors ) ;
 
             // Prove the fallback actually hooked the permission to the active API
             // via the api_has_permissions edge (surfaced in skin=FULL under `domain`).
-            $domain = $perm[ 'domain' ] ?? null ;
+            $domain = $perm[ Oihana::DOMAIN ] ?? null ;
             [ $passed , $errors ] = $this->check( $io , !empty( $domain ) , "isPartOf fallback resolved — domain hydrated from api_has_permissions edge ($domain)" , $passed , $errors ) ;
 
             // ========================================================
@@ -191,11 +195,11 @@ class AuthTestPermissionsCommand extends Kernel
             $permFull = $this->apiGet( $client , "/permissions/$permKey" ) ;
 
             [ $passed , $errors ] = $this->check( $io , $permFull , "GET /permissions/$permKey" , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $permFull[ 'object'  ] ?? null ) === $permBody[ 'object'  ] , 'object matches create'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $permFull[ 'action'  ] ?? null ) === $permBody[ 'action'  ] , 'action matches create'  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $permFull[ 'subject' ] ?? null ) === $permBody[ 'subject' ] , 'subject matches create' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $permFull[ 'description' ] ?? null , $permBody[ 'description' ] ) , 'description matches create (i18n fr/en)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $permFull[ 'created' ] ) , 'created timestamp set' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $permFull[ Oihana::OBJECT ]  ?? null ) === $permBody[ Oihana::OBJECT ]  , 'object matches create'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $permFull[ Oihana::ACTION ]  ?? null ) === $permBody[ Oihana::ACTION ]  , 'action matches create'  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $permFull[ Oihana::SUBJECT ] ?? null ) === $permBody[ Oihana::SUBJECT ] , 'subject matches create' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $this->descriptionMatches( $permFull[ Schema::DESCRIPTION ] ?? null , $permBody[ Schema::DESCRIPTION ] ) , 'description matches create (i18n fr/en)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $permFull[ Schema::CREATED ] ) , 'created timestamp set' , $passed , $errors ) ;
 
             // ========================================================
             // Step 3 : GET /permissions (list)
@@ -214,7 +218,7 @@ class AuthTestPermissionsCommand extends Kernel
 
                 foreach( $permsList as $row )
                 {
-                    if( ( $row[ '_key' ] ?? null ) === $permKey )
+                    if( ( $row[ Schema::_KEY ] ?? null ) === $permKey )
                     {
                         $foundInList = true ;
                         break ;
@@ -237,14 +241,14 @@ class AuthTestPermissionsCommand extends Kernel
 
             $io->section( 'Step 4 — MODE_PERMISSION guard (expect 403 on unowned permission)' ) ;
 
-            $guardPolicy = $this->apiPost( $client , '/policies' , [ 'name' => "__test_policy_guard_$suffix" , 'color' => '#FF0000' ] ) ;
-            $guardPolicyKey = $guardPolicy[ '_key' ] ?? null ;
+            $guardPolicy = $this->apiPost( $client , '/policies' , [ Schema::NAME => "__test_policy_guard_$suffix" , Oihana::COLOR => '#FF0000' ] ) ;
+            $guardPolicyKey = $guardPolicy[ Schema::_KEY ] ?? null ;
 
             [ $passed , $errors ] = $this->check( $io , $guardPolicyKey !== null , 'create helper policy for guard test' , $passed , $errors ) ;
 
             if( $guardPolicyKey )
             {
-                $cleanup[] = [ 'DELETE' , "/policies/$guardPolicyKey" ] ;
+                $cleanup[] = [ HttpMethod::DELETE , "/policies/$guardPolicyKey" ] ;
 
                 $guardStatus = $this->apiPostStatus( $client , "/policies/$guardPolicyKey/permissions/$permKey" , [] ) ;
                 [ $passed , $errors ] = $this->check( $io , $guardStatus === 403 , "POST /policies/$guardPolicyKey/permissions/$permKey → 403 (got $guardStatus)" , $passed , $errors ) ;
@@ -257,9 +261,9 @@ class AuthTestPermissionsCommand extends Kernel
             {
                 foreach( $rolesList as $role )
                 {
-                    if( !( $role[ 'system' ] ?? false ) && !( $role[ 'protected' ] ?? false ) )
+                    if( !( $role[ Oihana::SYSTEM ] ?? false ) && !( $role[ Oihana::PROTECTED ] ?? false ) )
                     {
-                        $guardRoleKey = $role[ '_key' ] ?? null ;
+                        $guardRoleKey = $role[ Schema::_KEY ] ?? null ;
                         break ;
                     }
                 }
@@ -297,10 +301,10 @@ class AuthTestPermissionsCommand extends Kernel
 
                 if( $edge !== null )
                 {
-                    $cleanup[] = [ 'DELETE' , "/policies/$guardPolicyKey/permissions/$ownedPermKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/policies/$guardPolicyKey/permissions/$ownedPermKey" ] ;
 
                     $policyFull = $this->apiGet( $client , "/policies/$guardPolicyKey" ) ;
-                    $policyPerms = $policyFull[ 'permissions' ] ?? [] ;
+                    $policyPerms = $policyFull[ Oihana::PERMISSIONS ] ?? [] ;
                     [ $passed , $errors ] = $this->check( $io , count( $policyPerms ) >= 1 , 'policy now exposes the attached permission' , $passed , $errors ) ;
 
                     // Detach immediately to test the delete path
@@ -308,7 +312,7 @@ class AuthTestPermissionsCommand extends Kernel
                     [ $passed , $errors ] = $this->check( $io , $detached , "DELETE /policies/$guardPolicyKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
                     // Cleanup entry no longer needed
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/policies/$guardPolicyKey/permissions/$ownedPermKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/policies/$guardPolicyKey/permissions/$ownedPermKey" ) ;
                 }
             }
 
@@ -324,13 +328,13 @@ class AuthTestPermissionsCommand extends Kernel
 
                 if( $edge !== null )
                 {
-                    $cleanup[] = [ 'DELETE' , "/roles/$guardRoleKey/permissions/$ownedPermKey" ] ;
+                    $cleanup[] = [ HttpMethod::DELETE , "/roles/$guardRoleKey/permissions/$ownedPermKey" ] ;
                     [ $passed , $errors ] = $this->check( $io , true , "POST /roles/$guardRoleKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
                     $detached = $this->apiDelete( $client , "/roles/$guardRoleKey/permissions/$ownedPermKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $detached , "DELETE /roles/$guardRoleKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
-                    $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/roles/$guardRoleKey/permissions/$ownedPermKey" ) ;
+                    $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/roles/$guardRoleKey/permissions/$ownedPermKey" ) ;
                 }
                 else
                 {
@@ -363,7 +367,7 @@ class AuthTestPermissionsCommand extends Kernel
 
             if( $deleted )
             {
-                $cleanup = $this->dropCleanup( $cleanup , 'DELETE' , "/permissions/$permKey" ) ;
+                $cleanup = $this->dropCleanup( $cleanup , HttpMethod::DELETE , "/permissions/$permKey" ) ;
 
                 // A deleted resource is considered gone if either:
                 //   - GET returns 404 (strict REST convention), OR
