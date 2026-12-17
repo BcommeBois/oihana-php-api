@@ -10,10 +10,13 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\Storages ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\DocumentsModel ;
@@ -30,6 +33,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaRecordsModel ;
 
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
 
 /**
@@ -95,7 +99,8 @@ abstract class MediasControllerTestCase extends TestCase
     }
 
     /**
-     * Builds the controller, granting the given capabilities on `/medias` to the user `u42`.
+     * Builds the controller, granting the given capabilities on `/medias` to the user `u42` — `PARAM:` ones without
+     * their prefix, the others with it (`FIELDS:rights.update`).
      *
      * @param list<string> $granted
      */
@@ -108,7 +113,9 @@ abstract class MediasControllerTestCase extends TestCase
 
         $enforcer->method( 'has' )->willReturnCallback
         (
-            fn( string $userId , string $object , string $capability ) :bool => $userId === 'u42' && $object === '/medias' && in_array( $capability , $granted , true )
+            fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias'
+                && in_array( $prefix === CapabilityAction::PARAM ? $capability : $prefix . ':' . $capability , $granted , true )
         ) ;
 
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
@@ -116,6 +123,7 @@ abstract class MediasControllerTestCase extends TestCase
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
+        $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
         $reflection->getProperty( 'storages'           )->setValue( $controller , $this->storages ) ;
 
@@ -148,6 +156,14 @@ abstract class MediasControllerTestCase extends TestCase
         file_put_contents( $file , "%PDF-1.4\n% " . $text . "\n%%EOF\n" ) ;
 
         return $file ;
+    }
+
+    /**
+     * The way out, over the catalogues, the storages and the records of the test.
+     */
+    protected function purger() :MediaPurger
+    {
+        return new MediaPurger( $this->catalogues , $this->storages , $this->records ) ;
     }
 
     /**
@@ -186,8 +202,8 @@ abstract class MediasControllerTestCase extends TestCase
     }
 
     /**
-     * The model of the controller : it reads the records in memory, under the rule of the catalogues it is given,
-     * and returns only the fields asked, as a model would.
+     * The model of the controller : it reads the records in memory, under the rule of the catalogues and of the trash
+     * it is given, returns only the fields asked, as a model would, and writes the records in memory.
      */
     private function model() :DocumentsModel
     {
@@ -198,8 +214,9 @@ abstract class MediasControllerTestCase extends TestCase
             function ( array $init = [] ) :?object
             {
                 $binds    = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
-                $readable = array_key_exists( MediasController::BIND , $binds ) ? (array) $binds[ MediasController::BIND ] : null ;
-                $fields   = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+                $readable   = array_key_exists( MediasController::BIND , $binds ) ? (array) $binds[ MediasController::BIND ] : null ;
+                $fields     = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+                $conditions = (array) ( $init[ Arango::CONDITIONS ] ?? [] ) ;
 
                 foreach ( $this->records->records as $record )
                 {
@@ -213,12 +230,26 @@ abstract class MediasControllerTestCase extends TestCase
                         return null ;
                     }
 
+                    $trashed = ( $record[ MediaProp::TRASHED ] ?? null ) !== null ;
+
+                    if
+                    (
+                        ( $trashed  && in_array( mediaTrashCondition()       , $conditions , true ) ) ||
+                        ( !$trashed && in_array( mediaTrashCondition( true ) , $conditions , true ) )
+                    )
+                    {
+                        return null ;
+                    }
+
                     return (object) ( $fields === [] ? $record : array_intersect_key( $record , $fields ) ) ;
                 }
 
                 return null ;
             }
         ) ;
+
+        $model->method( 'update' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->records->update( $init ) ) ;
+        $model->method( 'delete' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->records->delete( $init ) ) ;
 
         return $model ;
     }

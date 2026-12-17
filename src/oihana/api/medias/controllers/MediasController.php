@@ -2,21 +2,28 @@
 
 namespace oihana\api\medias\controllers ;
 
+use DateInvalidTimeZoneException ;
+use DateMalformedStringException ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
+use stdClass ;
+
+use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
@@ -25,10 +32,12 @@ use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
+use oihana\auth\enums\CapabilityAction ;
 use oihana\controllers\enums\FileResponseOption ;
 use oihana\controllers\traits\RangeTrait ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\FileException ;
@@ -44,9 +53,13 @@ use Psr\Http\Message\UploadedFileInterface ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
+use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaPurgeDate ;
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
+use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -71,12 +84,18 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * - a media whose catalogue is no longer declared is read by nobody ;
  * - a filter of the client on the catalogue only narrows the list : it is added to the rule, never put in its place.
  *
- * Two routes of its own :
+ * A media in the trash is out of every reading but the trash : the rule adds `FILTER doc.trashed == null`.
+ *
+ * Its routes of its own :
  *
  * - {@see post()} sends a file into a catalogue — a `multipart/form-data` form, the capability
  *   {@see mediaUploadCapability()} of the catalogue, then the way in ({@see MediaRecorder}) ;
  * - {@see content()} returns the file of a media, under the rule of reading, with its recorded type, the partial
- *   reading (`Range`) and its `ETag` — its SHA-256 hash.
+ *   reading (`Range`) and its `ETag` — its SHA-256 hash ;
+ * - {@see patch()} changes the properties of a record — the capability {@see mediaManageCapability()} of its
+ *   catalogue, and `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
+ * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
+ *   of it, {@see purge()} removes it for good ({@see MediaPurger}).
  *
  * ```php
  * new MediasController
@@ -85,6 +104,7 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *     [
  *         Arango::MODEL                 => 'medias' ,
  *         MediasController::CATALOGUES  => Catalogues::class ,
+ *         MediasController::PURGER      => MediaPurger::class ,
  *         MediasController::RECORDER    => MediaRecorder::class ,
  *         MediasController::STORAGES    => Storages::class ,
  *         ControllerParam::CAPABILITIES => [ Capability::OBJECT => '/medias' ] ,
@@ -102,7 +122,8 @@ class MediasController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES}, and
-     *                                       {@see self::RECORDER} and {@see self::STORAGES} for the sending and the content.
+     *                                       {@see self::RECORDER}, {@see self::STORAGES} and {@see self::PURGER} for the
+     *                                       sending, the content and the purge.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -129,8 +150,14 @@ class MediasController extends DocumentsController
 
         $this->catalogues = $catalogues ;
 
+        $purger   = $init[ self::PURGER   ] ?? null ;
         $recorder = $init[ self::RECORDER ] ?? null ;
         $storages = $init[ self::STORAGES ] ?? null ;
+
+        if ( is_string( $purger ) && $container->has( $purger ) )
+        {
+            $purger = $container->get( $purger ) ;
+        }
 
         if ( is_string( $recorder ) && $container->has( $recorder ) )
         {
@@ -142,6 +169,7 @@ class MediasController extends DocumentsController
             $storages = $container->get( $storages ) ;
         }
 
+        $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
         $this->recorder = $recorder instanceof MediaRecorder ? $recorder : null ;
         $this->storages = $storages instanceof Storages      ? $storages : null ;
     }
@@ -187,6 +215,16 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
+     * The method that removes a media of the trash for good, {@see purge()} : the method of its route.
+     */
+    public const string PURGE = 'purge' ;
+
+    /**
+     * The option of the way out : a {@see MediaPurger} instance, or its service in the container.
+     */
+    public const string PURGER = 'purger' ;
+
+    /**
      * The option of the way in : a {@see MediaRecorder} instance, or its service in the container.
      */
     public const string RECORDER = 'recorder' ;
@@ -206,14 +244,40 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
+     * The method that takes a media out of the trash, {@see restore()} : the method of its route.
+     */
+    public const string RESTORE = 'restore' ;
+
+    /**
+     * The rights of use of a media : written only with the capability `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE}.
+     */
+    public const array RIGHTS_FIELDS =
+    [
+        Schema::COPYRIGHT_HOLDER ,
+        Schema::CREDIT_TEXT      ,
+        Schema::EXPIRES          ,
+        Schema::LICENSE          ,
+    ] ;
+
+    /**
      * The option of the storages : a {@see Storages} instance, or its service in the container.
      */
     public const string STORAGES = 'storages' ;
 
     /**
+     * The method that lists the trash, {@see trash()} : the method of its route.
+     */
+    public const string TRASH = 'trash' ;
+
+    /**
      * The register of the catalogues.
      */
     protected Catalogues $catalogues ;
+
+    /**
+     * The way out, needed by {@see purge()}.
+     */
+    protected ?MediaPurger $purger = null ;
 
     /**
      * The way in, needed by {@see post()}.
@@ -315,6 +379,128 @@ class MediasController extends DocumentsController
                 FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $mimeType , $name , $key ) ,
             ]
         ) ;
+    }
+
+    /**
+     * Puts a media in the trash : `DELETE /medias/{id}`.
+     *
+     * The record keeps everything, plus the date it went to the trash (`trashed`) and who put it there (`trashedBy`) ;
+     * its file stays where it is. From then on, it is out of every reading but the trash. A media that does not exist,
+     * that is already in the trash, or of a catalogue the caller cannot read answers `404` ; without the capability
+     * {@see mediaManageCapability()} of its catalogue, `403`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed `204`, or the record without a response.
+     *
+     * @throws BindException                If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException              When the capability cannot be checked.
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     */
+    public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $media = $this->managed( $request , $args , false , $denial ) ;
+
+        if ( $media === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $trashed = $this->model->update
+        ([
+            Arango::DOC   =>
+            [
+                MediaProp::TRASHED    => now() ,
+                MediaProp::TRASHED_BY => $request?->getAttribute( RequestAttribute::USER_ID ) ,
+            ] ,
+            Arango::VALUE => $this->keyOf( $args ) ,
+        ]) ;
+
+        return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $trashed ;
+    }
+
+    /**
+     * Changes the properties of a record : `PATCH /medias/{id}`, a JSON body.
+     *
+     * 1. The body holds only the properties of {@see MediaUploadField::RECORD_FIELDS} and {@see self::RIGHTS_FIELDS},
+     *    each a text or null — null, or an empty text, clears it. Anything else answers `422` : what the way in read
+     *    from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires` must be a date.
+     * 2. The record : one that does not exist, is in the trash, or is of a catalogue the caller cannot read answers
+     *    `404`.
+     * 3. The rights : the capability {@see mediaManageCapability()} of its catalogue, and `FIELDS:`
+     *    {@see MediaCapability::RIGHTS_UPDATE} when the body holds a right of use. Without them, `403`.
+     *
+     * The answer is the record, changed.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the record without a response.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $body = $request?->getParsedBody() ;
+        $body = is_array( $body ) ? $body : [] ;
+
+        if ( $body === [] )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The body changes nothing.' ) ;
+        }
+
+        $names   = array_map( strval( ... ) , array_keys( $body ) ) ;
+        $unknown = array_diff( $names , [ ...MediaUploadField::RECORD_FIELDS , ...self::RIGHTS_FIELDS ] ) ;
+
+        if ( $unknown !== [] )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The body holds properties a media does not take, or that cannot change : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        $fields = [] ;
+
+        foreach ( $body as $field => $value )
+        {
+            if ( $value !== null && !is_string( $value ) )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a text or null.' , $field ) ) ;
+            }
+
+            $value = $value === null ? null : trim( $value ) ;
+            $value = $value === '' ? null : $value ;
+
+            if ( $field === Schema::EXPIRES && $value !== null && strtotime( $value ) === false )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date.' , Schema::EXPIRES ) ) ;
+            }
+
+            $fields[ (string) $field ] = $value ;
+        }
+
+        $media = $this->managed( $request , $args , false , $denial ) ;
+
+        if ( $media === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$this->granted( $request , MediaCapability::RIGHTS_UPDATE , CapabilityAction::FIELDS ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
+        }
+
+        $key = $this->keyOf( $args ) ;
+
+        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
     }
 
     /**
@@ -421,6 +607,7 @@ class MediasController extends DocumentsController
             throw new LogicException( 'No temporary file can be made to receive a media.' ) ;
         }
 
+        $media  = null ;
         $reused = false ;
 
         try
@@ -474,6 +661,41 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Removes a media of the trash for good : `DELETE /medias/trash/{id}`.
+     *
+     * The record goes, then its file when no other record holds it ({@see MediaPurger}). A media that is not in the
+     * trash, or of a catalogue the caller cannot read, answers `404` ; without the capability
+     * {@see mediaManageCapability()} of its catalogue, `403`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed `204`, or whether the file was erased without a response.
+     *
+     * @throws BindException    If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException  When the capability cannot be checked.
+     * @throws LogicException   When the controller has no way out.
+     * @throws StorageException When the file cannot be erased.
+     */
+    public function purge( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $purger = $this->purger ?? throw new LogicException( 'The media controller needs the way out to purge a media.' ) ;
+
+        $media = $this->managed( $request , $args , true , $denial ) ;
+
+        if ( $media === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $erased = $purger->purge( $media ) ;
+
+        return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $erased ;
+    }
+
+    /**
      * Returns the keys of the catalogues the caller of a request may read.
      *
      * @param Request|null $request The current request.
@@ -500,7 +722,107 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Adds the rule of the catalogues to every query of the model, after the authorizer of the projection.
+     * Takes a media out of the trash : `POST /medias/trash/{id}`.
+     *
+     * `trashed` and `trashedBy` are cleared, and the record is answered. A media that is not in the trash, or of a
+     * catalogue the caller cannot read, answers `404` ; without the capability {@see mediaManageCapability()} of its
+     * catalogue, `403`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the record without a response.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function restore( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $media = $this->managed( $request , $args , true , $denial ) ;
+
+        if ( $media === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $key = $this->keyOf( $args ) ;
+
+        $this->model->update
+        ([
+            Arango::DOC   => [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null ] ,
+            Arango::VALUE => $key ,
+        ]) ;
+
+        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
+    }
+
+    /**
+     * Lists the trash : `GET /medias/trash`, the media thrown away of the catalogues the caller may read, with the
+     * options of a list (`limit`, `offset`, `filter`, `sort`…). Each gets the day it will be purged, `purgeDate`
+     * ({@see afterModelCall()}) : null for a media of a catalogue no longer declared.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route.
+     * @param array<string,mixed> $init     The options of a list.
+     *
+     * @return mixed The response, or the list without a response.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    public function trash( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
+
+        return $this->list( $request , $response , $args , [ ...$init , Arango::CONDITIONS => [ ...$conditions , mediaTrashCondition( true ) ] ] ) ;
+    }
+
+    /**
+     * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day it went to the trash,
+     * plus the days its catalogue keeps it ({@see mediaPurgeDate()}).
+     *
+     * @param Request|null        $request The current request.
+     * @param array<mixed>        $init    The init array given to the model (by reference).
+     * @param mixed               $result  The result of the model (by reference) : the records, plain objects.
+     *
+     * @return void
+     *
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) : void
+    {
+        parent::afterModelCall( $request , $init , $result ) ;
+
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+
+        if ( !is_array( $result ) || !is_array( $conditions ) || !in_array( mediaTrashCondition( true ) , $conditions , true ) )
+        {
+            return ;
+        }
+
+        foreach ( $result as $media )
+        {
+            if ( !$media instanceof stdClass )
+            {
+                continue ;
+            }
+
+            $trashed   = $media->{ MediaProp::TRASHED   } ?? null ;
+            $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
+            $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
+
+            $media->{ MediaProp::PURGE_DATE } = is_string( $trashed ) && $rules !== null ? mediaPurgeDate( $trashed , $rules->trashDays ) : null ;
+        }
+    }
+
+    /**
+     * Adds the rule of the catalogues to every query of the model, after the authorizer of the projection, and keeps
+     * the media of the trash out — unless the query asks for the trash ({@see trash()}).
      *
      * @param Request|null        $request The current request.
      * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
@@ -530,7 +852,120 @@ class MediasController extends DocumentsController
             aqlBind( $this->readableCatalogues( $request ) , $binds , self::BIND )
         ) ;
 
+        if ( !in_array( mediaTrashCondition( true ) , $conditions , true ) )
+        {
+            $conditions[] = mediaTrashCondition() ;
+        }
+
         $init[ Arango::BINDS      ] = $binds ;
         $init[ Arango::CONDITIONS ] = $conditions ;
+    }
+
+    /**
+     * Whether the caller of a request holds a capability, on the object of the controller.
+     *
+     * @param Request|null $request    The request.
+     * @param string       $capability The capability, without its prefix.
+     * @param string       $prefix     The prefix of the action, one of {@see CapabilityAction}.
+     *
+     * @return bool False without a request, an authenticated user or a capability enforcer.
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function granted( ?Request $request , string $capability , string $prefix = CapabilityAction::PARAM ) :bool
+    {
+        $userId = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+
+        if ( $this->capabilityEnforcer === null || !is_string( $userId ) || $userId === '' )
+        {
+            return false ;
+        }
+
+        return $this->capabilityEnforcer->has( $userId , $this->capabilityObject , $capability , $prefix ) ;
+    }
+
+    /**
+     * Returns the key of the media a route names.
+     *
+     * @param array<string,mixed> $args The arguments of the route : `id`, the key of the media.
+     *
+     * @return string
+     */
+    private function keyOf( array $args ) :string
+    {
+        $key = $args[ Arango::ID ] ?? null ;
+
+        return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+    }
+
+    /**
+     * Returns the record a caller asks to manage — read under the rule of reading, in the trash or out of it — when
+     * the caller holds the capability {@see mediaManageCapability()} of its catalogue.
+     *
+     * @param Request|null        $request The request.
+     * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the media.
+     * @param bool                $trashed True for a media of the trash, false for one out of it.
+     * @param int|null            $denial  Set to `403` when the record exists but the capability is missing.
+     *
+     * @return object|null The record, with the fields of {@see MediaPurger::FIELDS} ; null when it is not found or
+     *                     not managed.
+     *
+     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function managed( ?Request $request , array $args , bool $trashed , ?int &$denial = null ) :?object
+    {
+        $denial = null ;
+
+        $init =
+        [
+            Arango::CONDITIONS   => [ mediaTrashCondition( $trashed ) ] ,
+            Arango::KEY          => Schema::_KEY ,
+            Arango::OPERATION    => ModelOperation::GET ,
+            Arango::QUERY_FIELDS => MediaPurger::FIELDS ,
+            Arango::VALUE        => $args[ Arango::ID ] ?? null ,
+        ] ;
+
+        $this->beforeModelCall( $request , $init ) ;
+
+        $media     = $this->model->get( $init ) ;
+        $catalogue = is_object( $media ) ? ( $media->{ MediaProp::CATALOGUE } ?? null ) : null ;
+
+        if ( !is_object( $media ) || !is_string( $catalogue ) )
+        {
+            return null ;
+        }
+
+        if ( !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        {
+            $denial = HttpStatusCode::FORBIDDEN ;
+            return null ;
+        }
+
+        return $media ;
+    }
+
+    /**
+     * Reads a record, as the caller reads it.
+     *
+     * @param Request|null $request The request.
+     * @param string       $key     The key of the media.
+     *
+     * @return mixed The record.
+     *
+     * @throws BindException If the bind variable of the rule is already bound to another value.
+     */
+    private function readMedia( ?Request $request , string $key ) :mixed
+    {
+        $init =
+        [
+            Arango::KEY       => Schema::_KEY ,
+            Arango::OPERATION => ModelOperation::GET ,
+            Arango::VALUE     => $key ,
+        ] ;
+
+        $this->beforeModelCall( $request , $init ) ;
+
+        return $this->model->get( $init ) ;
     }
 }

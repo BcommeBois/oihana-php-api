@@ -45,6 +45,7 @@ final readonly class Catalogue
      * @param int|null     $maxPixels  The largest image it takes, in pixels (width × height) ; required when it takes images.
      * @param string       $duplicates What it does with a file it already holds, one of {@see MediaDuplicates}.
      * @param string|null  $storage    The key of its storage ; null for the only storage declared.
+     * @param int          $trashDays  How many days a media stays in its trash before it is purged ; at least one.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -57,7 +58,8 @@ final readonly class Catalogue
         public bool    $public     = false ,
         public ?int    $maxPixels  = null ,
         public string  $duplicates = MediaDuplicates::ALLOW ,
-        public ?string $storage    = null
+        public ?string $storage    = null ,
+        public int     $trashDays  = self::TRASH_DAYS
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -107,6 +109,11 @@ final readonly class Catalogue
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a storage it cannot read : "%s".' , $key , $storage ) ) ;
         }
+
+        if ( $trashDays < 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must keep a media in its trash at least one day, %d given.' , $key , $trashDays ) ) ;
+        }
     }
 
     /**
@@ -137,6 +144,7 @@ final readonly class Catalogue
         MediaConfig::NAME       ,
         MediaConfig::PUBLIC     ,
         MediaConfig::STORAGE    ,
+        MediaConfig::TRASH_DAYS ,
     ] ;
 
     /**
@@ -147,6 +155,11 @@ final readonly class Catalogue
     /**
      * The family of the video types.
      */
+    /**
+     * How many days a media stays in the trash of a catalogue that does not say.
+     */
+    public const int TRASH_DAYS = 30 ;
+
     public const string VIDEO_FAMILY = 'video/' ;
 
     /**
@@ -185,6 +198,7 @@ final readonly class Catalogue
         $maxPixels  = $definition[ MediaConfig::MAX_PIXELS ] ?? null ;
         $duplicates = $definition[ MediaConfig::DUPLICATES ] ?? MediaDuplicates::ALLOW ;
         $storage    = $definition[ MediaConfig::STORAGE    ] ?? null ;
+        $trashDays  = $definition[ MediaConfig::TRASH_DAYS ] ?? self::TRASH_DAYS ;
 
         if ( !is_string( $name ) )
         {
@@ -221,7 +235,12 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The storage of the catalogue "%s" must be the key of a storage.' , $key ) ) ;
         }
 
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage ) ;
+        if ( !is_int( $trashDays ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The trash of the catalogue "%s" must keep its media a number of days.' , $key ) ) ;
+        }
+
+        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays ) ;
     }
 
     /**

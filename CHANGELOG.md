@@ -155,6 +155,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media library : changing a record, the trash, the purge** (`MediasController`, `MediaPurger`,
+  `MediasTrashPurgeCommand`).
+  - `patch()` changes the properties of a record : `name`, `alternateName`, `description`, `caption`, `keywords`,
+    `inLanguage`, and the rights of use `license`, `creditText`, `copyrightHolder`, `expires` — each a text or null,
+    `expires` a date. Any other property answers `422` : what the way in read from the file is never written by hand.
+    It asks for the capability `PARAM:manage.<catalogue>` (`mediaManageCapability()`), and the rights of use for
+    `FIELDS:rights.update` too (`MediaCapability::RIGHTS_UPDATE`) — else `403`.
+  - `delete()` no longer removes a record : it puts it in the trash, with `trashed` (the date) and `trashedBy` (the
+    `sub` of the caller) ; its file stays. A media in the trash is out of every reading — the rule of the catalogues
+    adds `doc.trashed == null` (`mediaTrashCondition()`) —, so its record, its content and its changes answer `404`.
+    `trash()` lists the trash — each media with `purgeDate`, the day it will be purged (`mediaPurgeDate()`) —,
+    `restore()` takes a media out of it, `purge()` removes it for good — all three under the same capability. The methods are named `MediasController::TRASH`, `RESTORE`, `PURGE` ; the way out is the
+    option `MediasController::PURGER`.
+  - `MediaPurger` removes a record, then its file when no record — in the trash or not — of the same storage holds the
+    same hash any more ; and lists the records thrown away for longer than their catalogue keeps them.
+  - A catalogue says how long its trash keeps a media : `trashDays`, **30** by default (`Catalogue::TRASH_DAYS`), at
+    least one day.
+  - `command:medias:trash:purge` purges the expired media : a dry run by default, `--yes` to remove, `--limit` to cap
+    the records read in each catalogue ; a record that fails is reported and the command ends on a failure.
+  - The way in (`MediaRecorder`) no longer takes a record in the trash for a duplicate : a file sent again after it was
+    thrown away gets a new record, with the rules `reuse` and `refuse` alike.
+  - `mediaFields()` returns `trashed` and `trashedBy`.
 - **The record of a media gives the address of its file.** `mediaFields()` computes `contentUrl` when the media is
   read, for a file the API keeps (`nature` = `hosted`) : its `url` followed by `MediaPath::CONTENT` (`/content`), the
   route of `MediasController::content()` — never stored. A remote media keeps the address it stores. Built by the

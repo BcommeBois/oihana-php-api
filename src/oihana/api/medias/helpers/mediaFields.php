@@ -29,6 +29,7 @@ use org\schema\constants\Schema ;
  * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
+ * | Trash        | `trashed`, `trashedBy` — null out of the trash                                                  |
  *
  * `width` and `height` are those of the original, read once when the file comes in.
  *
@@ -91,5 +92,8 @@ function mediaFields( string $path ) :array
 
         Schema::CREATED          => Filter::DATETIME ,
         Schema::MODIFIED         => Filter::DATETIME ,
+
+        MediaProp::TRASHED       => Filter::DATETIME ,
+        MediaProp::TRASHED_BY    => Filter::DEFAULT  ,
     ] ;
 }

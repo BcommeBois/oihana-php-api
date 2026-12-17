@@ -30,6 +30,12 @@ class MediaProp
     public const string PROVENANCE = 'provenance' ;
 
     /**
+     * When a media of the trash will be purged : the day it went to the trash, plus the days its catalogue keeps it.
+     * Computed by the list of the trash, never stored.
+     */
+    public const string PURGE_DATE = 'purgeDate' ;
+
+    /**
      * The identity of the file at the source it came from, with the keys of {@see MediaSource}.
      */
     public const string SOURCE = 'source' ;
@@ -38,4 +44,14 @@ class MediaProp
      * The key of the storage that keeps the file of a hosted media. Internal : never returned.
      */
     public const string STORAGE = 'storage' ;
+
+    /**
+     * When the media went to the trash — a date, absent or null while it is not there.
+     */
+    public const string TRASHED = 'trashed' ;
+
+    /**
+     * Who put the media in the trash : the identifier of the account (the `sub` of its token).
+     */
+    public const string TRASHED_BY = 'trashedBy' ;
 }

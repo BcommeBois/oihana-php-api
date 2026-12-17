@@ -91,4 +91,9 @@ class MediaConfig
      * The list of the storages, in the `[medias]` section.
      */
     public const string STORAGES = 'storages' ;
+
+    /**
+     * How many days a media of the catalogue stays in the trash before it is purged.
+     */
+    public const string TRASH_DAYS = 'trashDays' ;
 }

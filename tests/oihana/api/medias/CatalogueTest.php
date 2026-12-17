@@ -36,6 +36,7 @@ final class CatalogueTest extends TestCase
             MediaConfig::DUPLICATES => MediaDuplicates::REUSE ,
             MediaConfig::STORAGE    => 'disk' ,
             MediaConfig::PUBLIC     => true ,
+            MediaConfig::TRASH_DAYS => 90 ,
         ] ;
     }
 
@@ -50,6 +51,7 @@ final class CatalogueTest extends TestCase
         $this->assertSame( 40000000                           , $catalogue->maxPixels ) ;
         $this->assertSame( MediaDuplicates::REUSE             , $catalogue->duplicates ) ;
         $this->assertSame( 'disk'                             , $catalogue->storage   ) ;
+        $this->assertSame( 90                                 , $catalogue->trashDays ) ;
         $this->assertTrue( $catalogue->public ) ;
     }
 
@@ -63,6 +65,16 @@ final class CatalogueTest extends TestCase
 
         $this->assertSame( MediaDuplicates::ALLOW , $catalogue->duplicates ) ;
         $this->assertNull( $catalogue->storage ) ;
+    }
+
+    public function testTheTrashKeepsAMediaThirtyDaysByDefault() :void
+    {
+        $definition = self::posters() ;
+
+        unset( $definition[ MediaConfig::TRASH_DAYS ] ) ;
+
+        $this->assertSame( Catalogue::TRASH_DAYS , Catalogue::fromArray( $definition )->trashDays ) ;
+        $this->assertSame( 30 , Catalogue::TRASH_DAYS ) ;
     }
 
     public function testACatalogueOfImagesMustSayItsLargestImage() :void
@@ -175,6 +187,8 @@ final class CatalogueTest extends TestCase
             'duplicates not a string' => [ [ ...$posters , MediaConfig::DUPLICATES => true ] ] ,
             'a storage not a string'  => [ [ ...$posters , MediaConfig::STORAGE => 42 ] ] ,
             'a dashed storage'        => [ [ ...$posters , MediaConfig::STORAGE => 'local-disk' ] ] ,
+            'a trash of zero day'     => [ [ ...$posters , MediaConfig::TRASH_DAYS => 0 ] ] ,
+            'a trash as text'         => [ [ ...$posters , MediaConfig::TRASH_DAYS => '30' ] ] ,
         ] ;
     }
 

@@ -4,19 +4,25 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
+use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaTrashCondition ;
+
 /**
- * The model of the records, in memory : it keeps what it is given, and finds a record by its catalogue and its hash
- * the way the way in asks for it.
+ * The model of the records, in memory : it keeps what it is given, finds a record by its catalogue and its hash the
+ * way the way in asks for it, and the expired records and the holders of a file the way the way out asks for them.
  */
-final class MediaRecordsModel implements InsertModel , ListModel
+final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
 {
     /**
      * Whether the next insert fails, as a database that is down.
@@ -36,6 +42,55 @@ final class MediaRecordsModel implements InsertModel , ListModel
      * @var list<array<string, mixed>>
      */
     public array $records = [] ;
+
+    /**
+     * Counts the records of a storage that hold a hash.
+     *
+     * @param array<mixed> $init
+     */
+    public function count( array $init = [] ) :int
+    {
+        $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        return count
+        (
+            array_filter
+            (
+                $this->records ,
+                fn( array $record ) :bool => ( $record[ MediaProp::STORAGE ] ?? null ) === ( $binds[ MediaPurger::BIND_STORAGE ] ?? null )
+                                           && ( $record[ Schema::SHA256    ] ?? null ) === ( $binds[ MediaPurger::BIND_SHA256  ] ?? null )
+            )
+        ) ;
+    }
+
+    /**
+     * Removes the record of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function delete( array $init = [] ) :?object
+    {
+        foreach ( $this->records as $index => $record )
+        {
+            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            {
+                array_splice( $this->records , $index , 1 ) ;
+                return (object) $record ;
+            }
+        }
+
+        return null ;
+    }
+
+    /**
+     * Returns the record of a key, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function find( string $key ) :?array
+    {
+        return array_find( $this->records , fn( array $record ) :bool => $record[ Schema::_KEY ] === $key ) ;
+    }
 
     /**
      * Writes a record, with a key.
@@ -66,7 +121,7 @@ final class MediaRecordsModel implements InsertModel , ListModel
     }
 
     /**
-     * Finds the record of a catalogue that holds a hash.
+     * Finds the record of a catalogue that holds a hash — out of the trash when the list asks for it.
      *
      * @param array<mixed> $init
      *
@@ -78,12 +133,20 @@ final class MediaRecordsModel implements InsertModel , ListModel
 
         $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
 
+        if ( array_key_exists( MediaPurger::BIND_CUTOFF , $binds ) )
+        {
+            return $this->expired( $binds , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ;
+        }
+
+        $outOfTrash = in_array( mediaTrashCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+
         foreach ( $this->records as $record )
         {
             if
             (
                 $record[ MediaProp::CATALOGUE ] === ( $binds[ MediaRecorder::BIND_CATALOGUE ] ?? null )
                 && $record[ Schema::SHA256 ] === ( $binds[ MediaRecorder::BIND_SHA256 ] ?? null )
+                && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
             )
             {
                 return [ (object) $record ] ;
@@ -91,5 +154,62 @@ final class MediaRecordsModel implements InsertModel , ListModel
         }
 
         return [] ;
+    }
+
+    /**
+     * Changes the properties of the record of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function update( array $init = [] ) :mixed
+    {
+        foreach ( $this->records as $index => $record )
+        {
+            if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
+            {
+                foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+                {
+                    $record[ (string) $name ] = $value ;
+                }
+
+                $this->records[ $index ] = $record ;
+
+                return (object) $record ;
+            }
+        }
+
+        return null ;
+    }
+
+    /**
+     * The records of a catalogue thrown away at the cut-off date or before, with the fields asked.
+     *
+     * @param array<mixed> $binds
+     * @param array<mixed> $fields
+     *
+     * @return list<object>
+     */
+    private function expired( array $binds , array $fields ) :array
+    {
+        $expired = [] ;
+        $cutoff  = $binds[ MediaPurger::BIND_CUTOFF ] ?? null ;
+
+        foreach ( $this->records as $record )
+        {
+            $trashed = $record[ MediaProp::TRASHED ] ?? null ;
+
+            if
+            (
+                $record[ MediaProp::CATALOGUE ] === ( $binds[ MediaPurger::BIND_CATALOGUE ] ?? null )
+                && is_string( $trashed )
+                && is_string( $cutoff )
+                && $trashed <= $cutoff
+            )
+            {
+                $expired[] = (object) array_intersect_key( $record , $fields ) ;
+            }
+        }
+
+        return $expired ;
     }
 }

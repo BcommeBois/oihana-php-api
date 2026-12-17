@@ -28,6 +28,7 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\storage\hashPath ;
 
@@ -375,6 +376,23 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( 'posters' , $binds[ MediaRecorder::BIND_CATALOGUE ] ) ;
         $this->assertSame( self::hash( $file ) , $binds[ MediaRecorder::BIND_SHA256 ] ) ;
         $this->assertSame( 1 , $this->model->lists[ 0 ][ Arango::LIMIT ] ) ;
+    }
+
+    public function testARecordInTheTrashIsNotADuplicate() :void
+    {
+        $file = $this->png() ;
+
+        $this->recorder( MediaDuplicates::REFUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->model->records[ 0 ][ MediaProp::TRASHED ] = '2027-01-12T09:30:00.000Z' ;
+
+        $reused = true ;
+
+        $this->recorder( MediaDuplicates::REFUSE )->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $reused ) ;
+
+        $this->assertCount( 2 , $this->model->records ) ;
+        $this->assertFalse( $reused ) ;
+        $this->assertContains( mediaTrashCondition() , (array) $this->model->lists[ 0 ][ Arango::CONDITIONS ] ) ;
     }
 
     public function testTheFileStaysStoredWhenTheRecordFails() :void

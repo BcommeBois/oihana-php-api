@@ -39,6 +39,8 @@ final class MediasControllerTest extends TestCase
 {
     private const string CONDITION = 'doc.catalogue IN @mediasCatalogues' ;
 
+    private const string OUT_OF_TRASH = 'doc.trashed == null' ;
+
     /**
      * Builds the controller, with the catalogues `posters`, `datasheets` and `invoices`, and an enforcer that grants
      * the given capabilities on `/medias`.
@@ -123,7 +125,7 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller( [ 'catalogue.datasheets' ] ) , $this->request() ) ;
 
-        $this->assertSame( [ self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'mediasCatalogues' => [ 'datasheets' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -131,7 +133,7 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller() , $this->request() ) ;
 
-        $this->assertSame( [ self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'mediasCatalogues' => [] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -144,7 +146,7 @@ final class MediasControllerTest extends TestCase
             [ Arango::CONDITIONS => [ 'doc.nature == @nature' ] , Arango::BINDS => [ 'nature' => 'hosted' ] ]
         ) ;
 
-        $this->assertSame( [ 'doc.nature == @nature' , self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'doc.nature == @nature' , self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'nature' => 'hosted' , 'mediasCatalogues' => [ 'posters' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -152,7 +154,14 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller() , $this->request() , [ Arango::CONDITIONS => 'doc.nature == "remote"' , Arango::BINDS => null ] ) ;
 
-        $this->assertSame( [ 'doc.nature == "remote"' , self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'doc.nature == "remote"' , self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
+    }
+
+    public function testAQueryOfTheTrashKeepsTheTrash() :void
+    {
+        $init = $this->prepare( $this->controller() , $this->request() , [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ) ;
+
+        $this->assertSame( [ 'doc.trashed != null' , self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
     }
 
     public function testTheRuleIsAddedOnce() :void
@@ -211,10 +220,28 @@ final class MediasControllerTest extends TestCase
         $controller->post( $this->request() ) ;
     }
 
-    public function testTheMethodOfTheContentIsNamed() :void
+    public function testTheMethodsOfTheRoutesAreNamed() :void
     {
+        $reflection = new ReflectionClass( MediasController::class ) ;
+
         $this->assertSame( 'content' , MediasController::CONTENT ) ;
-        $this->assertTrue( new ReflectionClass( MediasController::class )->getMethod( MediasController::CONTENT )->isPublic() ) ;
+        $this->assertSame( 'purge'   , MediasController::PURGE   ) ;
+        $this->assertSame( 'restore' , MediasController::RESTORE ) ;
+        $this->assertSame( 'trash'   , MediasController::TRASH   ) ;
+
+        foreach ( [ MediasController::CONTENT , MediasController::PURGE , MediasController::RESTORE , MediasController::TRASH ] as $method )
+        {
+            $this->assertTrue( $reflection->getMethod( $method )->isPublic() ) ;
+        }
+    }
+
+    public function testWithoutTheWayOutNothingIsPurged() :void
+    {
+        $controller = new MediasController( ControllerContainer::create() , [ MediasController::CATALOGUES => new Catalogues() ] ) ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $controller->purge( $this->request() , new Response() , [ 'id' => '1' ] ) ;
     }
 
     public function testWithoutTheStoragesNoContentIsReturned() :void

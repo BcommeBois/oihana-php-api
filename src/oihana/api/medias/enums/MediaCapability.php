@@ -5,8 +5,8 @@ namespace oihana\api\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * The prefixes of the capabilities of the media library, checked as `PARAM:<prefix>.<catalogue>` on the object of
- * the media controller.
+ * The capabilities of the media library, on the object of the media controller : the prefixes checked as
+ * `PARAM:<prefix>.<catalogue>`, and {@see self::RIGHTS_UPDATE}, checked as it is.
  *
  * The reading of a catalogue keeps its own prefix, {@see MediaProp::CATALOGUE}.
  *
@@ -16,6 +16,17 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaCapability
 {
     use ConstantsTrait ;
+
+    /**
+     * Manages the media of a catalogue : changes a record, puts it in the trash, restores it, purges it.
+     */
+    public const string MANAGE = 'manage' ;
+
+    /**
+     * Writes the rights of use of a media (`license`, `creditText`, `copyrightHolder`, `expires`) — a whole capability,
+     * not a prefix : it is checked as `FIELDS:rights.update`, for every catalogue.
+     */
+    public const string RIGHTS_UPDATE = 'rights.update' ;
 
     /**
      * Sends a file into a catalogue.

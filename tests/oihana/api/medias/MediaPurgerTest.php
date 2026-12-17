@@ -1,0 +1,164 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Arango ;
+use oihana\files\storage\DiskStorage ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+use function oihana\files\deleteDirectory ;
+use function oihana\files\storage\hashPath ;
+
+/**
+ * Tests of {@see MediaPurger} : the records whose time in the trash is over, and the purge of a record and its file.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaPurger::class )]
+final class MediaPurgerTest extends TestCase
+{
+    /**
+     * The date of the clock of the tests.
+     */
+    private const string NOW = '2027-03-01T08:00:00.000Z' ;
+
+    /**
+     * The records, in memory.
+     */
+    private MediaRecordsModel $model ;
+
+    /**
+     * The root of the disk storage.
+     */
+    private string $root ;
+
+    protected function setUp() :void
+    {
+        $this->root  = sys_get_temp_dir() . '/media-purger-' . bin2hex( random_bytes( 6 ) ) ;
+        $this->model = new MediaRecordsModel() ;
+
+        mkdir( $this->root , 0700 , true ) ;
+    }
+
+    protected function tearDown() :void
+    {
+        deleteDirectory( $this->root ) ;
+    }
+
+    /**
+     * Stores a file and writes a record that holds it.
+     */
+    private function hosted( string $key , string $catalogue , string $content , ?string $trashed = null ) :string
+    {
+        $file = $this->root . '/' . $key . '.tmp' ;
+
+        file_put_contents( $file , $content ) ;
+
+        $sha256 = (string) hash_file( 'sha256' , $file ) ;
+
+        new DiskStorage( $this->root )->put( $sha256 , $file ) ;
+
+        unlink( $file ) ;
+
+        $this->model->records[] =
+        [
+            Schema::_KEY         => $key ,
+            Schema::SHA256       => $sha256 ,
+            MediaProp::CATALOGUE => $catalogue ,
+            MediaProp::NATURE    => MediaNature::HOSTED ,
+            MediaProp::STORAGE   => 'disk' ,
+            MediaProp::TRASHED   => $trashed ,
+        ] ;
+
+        return $this->root . '/' . hashPath( $sha256 ) ;
+    }
+
+    private function purger() :MediaPurger
+    {
+        return new MediaPurger
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'posters'  , 'Posters'  , [ 'text/plain' ] , 1048576 ) ,
+                new Catalogue( 'invoices' , 'Invoices' , [ 'text/plain' ] , 1048576 , trashDays : 3650 ) ,
+            ]) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() :string => self::NOW
+        ) ;
+    }
+
+    public function testTheExpiredRecordsAreThoseThrownAwayLongerThanTheirCatalogueKeepsThem() :void
+    {
+        $this->hosted( '1' , 'posters'  , 'a' , '2027-01-01T00:00:00.000Z' ) ; // 59 days : expired
+        $this->hosted( '2' , 'posters'  , 'b' , '2027-02-20T00:00:00.000Z' ) ; // 9 days  : kept
+        $this->hosted( '3' , 'posters'  , 'c' ) ;                              // out of the trash
+        $this->hosted( '4' , 'invoices' , 'd' , '2027-01-01T00:00:00.000Z' ) ; // ten years for the invoices
+        $this->hosted( '5' , 'archives' , 'e' , '2020-01-01T00:00:00.000Z' ) ; // an undeclared catalogue
+
+        $expired = $this->purger()->expired() ;
+
+        $this->assertSame( [ '1' ] , array_map( fn( object $record ) :mixed => $record->{ Schema::_KEY } ?? null , $expired ) ) ;
+        $this->assertObjectHasProperty( MediaProp::STORAGE , $expired[ 0 ] ) ;
+    }
+
+    public function testTheCutOffIsTheDayOfTheClockLessTheDaysOfTheCatalogue() :void
+    {
+        $this->purger()->expired( 10 ) ;
+
+        $binds = (array) $this->model->lists[ 0 ][ Arango::BINDS ] ;
+
+        $this->assertSame( 'posters'                  , $binds[ MediaPurger::BIND_CATALOGUE ] ) ;
+        $this->assertSame( '2027-01-30T08:00:00.000Z' , $binds[ MediaPurger::BIND_CUTOFF ] ) ;
+        $this->assertSame( 10                         , $this->model->lists[ 0 ][ Arango::LIMIT ] ) ;
+        $this->assertSame( MediaPurger::FIELDS        , $this->model->lists[ 0 ][ Arango::QUERY_FIELDS ] ) ;
+    }
+
+    public function testAPurgeRemovesTheRecordThenItsFile() :void
+    {
+        $path = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+
+        $this->assertTrue( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertFileDoesNotExist( $path ) ;
+    }
+
+    public function testAFileHeldByAnotherRecordStaysEvenInTheTrash() :void
+    {
+        $path = $this->hosted( '1' , 'posters'  , 'same' , '2027-01-01T00:00:00.000Z' ) ;
+        $this->hosted( '2' , 'invoices' , 'same' , '2027-02-27T00:00:00.000Z' ) ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+
+        $this->assertCount( 1 , $this->model->records ) ;
+        $this->assertFileExists( $path ) ;
+    }
+
+    public function testARecordWhoseFileTheApiDoesNotKeepLosesOnlyItsRecord() :void
+    {
+        $this->model->records[] = [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::NATURE => MediaNature::REMOTE ] ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+        $this->assertSame( [] , $this->model->records ) ;
+    }
+
+    public function testARecordWithoutKeyIsLeftAlone() :void
+    {
+        $this->hosted( '1' , 'posters' , 'a' ) ;
+
+        $this->assertFalse( $this->purger()->purge( (object) [ Schema::NAME => 'nothing' ] ) ) ;
+        $this->assertCount( 1 , $this->model->records ) ;
+    }
+}

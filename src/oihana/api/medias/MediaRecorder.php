@@ -22,6 +22,7 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
@@ -324,7 +325,8 @@ final class MediaRecorder
     }
 
     /**
-     * Returns the record of the catalogue that already holds a file, or null.
+     * Returns the record of the catalogue that already holds a file, or null. A record in the trash is not one : a
+     * file sent again after it was thrown away gets a new record.
      */
     private function existing( string $catalogue , string $sha256 ) :mixed
     {
@@ -336,6 +338,7 @@ final class MediaRecorder
             [
                 equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
                 equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256    , $binds , self::BIND_SHA256    ) ) ,
+                mediaTrashCondition() ,
             ] ,
             Arango::BINDS => $binds ,
             Arango::LIMIT => 1 ,
