@@ -20,10 +20,10 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
+use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
-use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
@@ -57,7 +57,6 @@ use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
-use Psr\Http\Message\UploadedFileInterface ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
@@ -68,6 +67,7 @@ use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
+use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\now ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -161,54 +161,22 @@ class MediasController extends DocumentsController
         parent::__construct( $container , $init ) ;
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
-        $attacher = $init[ self::ATTACHER ] ?? null ;
-        $copier   = $init[ self::COPIER   ] ?? null ;
-        $folders  = $init[ self::FOLDERS  ] ?? null ;
-        $purger   = $init[ self::PURGER   ] ?? null ;
-        $recorder = $init[ self::RECORDER ] ?? null ;
-        $storages = $init[ self::STORAGES ] ?? null ;
-
-        if ( is_string( $attacher ) && $container->has( $attacher ) )
-        {
-            $attacher = $container->get( $attacher ) ;
-        }
-
-        if ( is_string( $copier ) && $container->has( $copier ) )
-        {
-            $copier = $container->get( $copier ) ;
-        }
-
-        if ( is_string( $folders ) && $container->has( $folders ) )
-        {
-            $folders = $container->get( $folders ) ;
-        }
-
-        if ( is_string( $purger ) && $container->has( $purger ) )
-        {
-            $purger = $container->get( $purger ) ;
-        }
-
-        if ( is_string( $recorder ) && $container->has( $recorder ) )
-        {
-            $recorder = $container->get( $recorder ) ;
-        }
-
-        if ( is_string( $storages ) && $container->has( $storages ) )
-        {
-            $storages = $container->get( $storages ) ;
-        }
+        $attacher = resolveDependency( $init[ self::ATTACHER ] ?? null , $container ) ;
+        $copier   = resolveDependency( $init[ self::COPIER   ] ?? null , $container ) ;
+        $purger   = resolveDependency( $init[ self::PURGER   ] ?? null , $container ) ;
+        $storages = resolveDependency( $init[ self::STORAGES ] ?? null , $container ) ;
 
         $this->attacher = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->copier   = $copier   instanceof MediaCopier   ? $copier   : null ;
-        $this->folders  = $folders  instanceof MediaFolders  ? $folders  : null ;
         $this->purger   = $purger   instanceof MediaPurger   ? $purger   : null ;
-        $this->recorder = $recorder instanceof MediaRecorder ? $recorder : null ;
         $this->storages = $storages instanceof Storages      ? $storages : null ;
     }
 
     use CatalogueRuleTrait ,
         MediaPresentationTrait ,
+        MediaUploadTrait ,
         RangeTrait ;
 
     /**
@@ -348,19 +316,9 @@ class MediasController extends DocumentsController
     protected ?MediaCopier $copier = null ;
 
     /**
-     * The tree of the folders, needed to put a media in a folder.
-     */
-    protected ?MediaFolders $folders = null ;
-
-    /**
      * The way out, needed by {@see purge()}.
      */
     protected ?MediaPurger $purger = null ;
-
-    /**
-     * The way in, needed by {@see post()}.
-     */
-    protected ?MediaRecorder $recorder = null ;
 
     /**
      * The storages, needed by {@see content()}.
@@ -647,145 +605,15 @@ class MediasController extends DocumentsController
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $recorder = $this->recorder ?? throw new LogicException( 'The media controller needs the way in to receive a file.' ) ;
-
-        $form = $request?->getParsedBody() ;
-        $form = is_array( $form ) ? $form : [] ;
-
-        $catalogue = $form[ MediaUploadField::CATALOGUE ] ?? null ;
-
-        $choices = $form[ MediaUploadField::PHOTO_DATA ] ?? [] ;
-
-        unset( $form[ MediaUploadField::CATALOGUE ] , $form[ MediaUploadField::PHOTO_DATA ] ) ;
-
-        if ( !is_string( $catalogue ) || $catalogue === '' )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must name the catalogue under "%s".' , MediaUploadField::CATALOGUE ) ) ;
-        }
-
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , Schema::IS_PART_OF ] ) ;
-
-        if ( $unknown !== [] )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form holds fields a media does not take : %s.' , implode( ', ' , $unknown ) ) ) ;
-        }
-
-        $fields = [] ;
-
-        foreach ( $form as $field => $value )
-        {
-            if ( !is_string( $value ) )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The field "%s" must be a text.' , $field ) ) ;
-            }
-
-            $value = trim( $value ) ;
-
-            if ( $value !== '' )
-            {
-                $fields[ (string) $field ] = $value ;
-            }
-        }
-
-        $authorizer = $this->buildAuthorizer( $request ) ;
-
-        if ( $authorizer === null || $authorizer( mediaUploadCapability( $catalogue ) ) !== true )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
-        }
-
-        if ( !$this->inFolderOf( $fields , $catalogue ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue.' ) ;
-        }
-
-        if ( !is_array( $choices ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The choices on the data of the photo are given as "%s[<data>]".' , MediaUploadField::PHOTO_DATA ) ) ;
-        }
-
-        $rules = $this->catalogues->get( $catalogue ) ;
-
-        if ( $rules !== null )
-        {
-            try
-            {
-                mediaKeptPhotoData( $rules , $choices ) ;
-            }
-            catch ( InvalidArgumentException $exception )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
-            }
-        }
-
-        $file = $request?->getUploadedFiles()[ MediaUploadField::FILE ] ?? null ;
-
-        if ( !$file instanceof UploadedFileInterface || $file->getError() === UPLOAD_ERR_NO_FILE )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must hold one file under "%s".' , MediaUploadField::FILE ) ) ;
-        }
-
-        $error = $file->getError() ;
-
-        if ( $error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ;
-        }
-
-        if ( $error === UPLOAD_ERR_PARTIAL )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ;
-        }
-
-        if ( $error !== UPLOAD_ERR_OK )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ;
-        }
-
-        $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
-
-        if ( $temporary === false )
-        {
-            throw new LogicException( 'No temporary file can be made to receive a media.' ) ;
-        }
-
-        $media  = null ;
         $reused = false ;
+        $media  = $this->receive( $request , $response , $failure , $reused ) ;
 
-        try
+        if ( $media === null )
         {
-            $file->moveTo( $temporary ) ;
-
-            $media = $recorder->record
-            (
-                catalogue  : $catalogue ,
-                file       : $temporary ,
-                provenance : MediaProvenance::UPLOADED ,
-                fields     : $fields ,
-                reused     : $reused ,
-                photoData  : $choices
-            ) ;
-        }
-        catch ( MediaRejectedException $rejection )
-        {
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                $rejection->getMessage() ,
-                [ Output::REASON => $rejection->reason ]
-            ) ;
-        }
-        finally
-        {
-            if ( is_file( $temporary ) )
-            {
-                unlink( $temporary ) ;
-            }
+            return $failure ;
         }
 
-        $key = is_object( $media ) ? ( $media->{ Schema::_KEY } ?? null ) : null ;
+        $key = $media->{ Schema::_KEY } ?? null ;
 
         $record = $key === null ? $media : $this->model->get
         ([
@@ -1111,30 +939,6 @@ class MediasController extends DocumentsController
         }
 
         return $name ;
-    }
-
-    /**
-     * Whether the folder the fields name, `isPartOf`, is one of a catalogue — true when they name none, or the root.
-     *
-     * @param array<string,string|null> $fields    The fields of the record.
-     * @param string                    $catalogue The key of the catalogue.
-     *
-     * @return bool
-     *
-     * @throws LogicException When the fields name a folder and the controller has no tree of the folders.
-     */
-    private function inFolderOf( array $fields , string $catalogue ) :bool
-    {
-        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
-
-        if ( $folder === null )
-        {
-            return true ;
-        }
-
-        $folders = $this->folders ?? throw new LogicException( 'The media controller needs the tree of the folders to put a media in a folder.' ) ;
-
-        return $folders->belongsTo( $folder , $catalogue ) ;
     }
 
     /**

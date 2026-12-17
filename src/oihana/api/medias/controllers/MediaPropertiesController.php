@@ -27,6 +27,8 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\core\container\resolveDependency ;
+
 /**
  * The controller of the properties of the types of resource that hold media : `product.image`, `product.photos`…
  *
@@ -78,18 +80,8 @@ class MediaPropertiesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $attacher   = $init[ self::ATTACHER   ] ?? null ;
-        $properties = $init[ self::PROPERTIES ] ?? null ;
-
-        if ( is_string( $attacher ) && $container->has( $attacher ) )
-        {
-            $attacher = $container->get( $attacher ) ;
-        }
-
-        if ( is_string( $properties ) && $container->has( $properties ) )
-        {
-            $properties = $container->get( $properties ) ;
-        }
+        $attacher   = resolveDependency( $init[ self::ATTACHER   ] ?? null , $container ) ;
+        $properties = resolveDependency( $init[ self::PROPERTIES ] ?? null , $container ) ;
 
         if ( !$properties instanceof MediaProperties )
         {

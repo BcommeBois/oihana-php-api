@@ -5,8 +5,8 @@ namespace oihana\api\medias\diagnosis ;
 use oihana\api\medias\MediaDoctor ;
 
 /**
- * What a {@see MediaDoctor} found : the room of each storage, of its copies and of each catalogue, and where the
- * records and the files of the media library no longer agree.
+ * What a {@see MediaDoctor} found : the room of each storage, of its copies and of each catalogue, where the records
+ * and the files of the media library no longer agree, and the links to the resources that are broken.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\diagnosis
@@ -29,6 +29,9 @@ final readonly class MediaDiagnosis
      * @param array<string, StorageRoom>   $copies     The room of the copies of each storage that keeps them, by the
      *                                                 key of the storage — measured, never checked : a copy is made
      *                                                 again whenever it is missing.
+     * @param list<object>|null            $links      The broken links between the media and the resources — whose
+     *                                                 resource or media is gone — ; null when they were not looked for.
+     *                                                 Counted, never a disagreement : they hide nothing a reader sees.
      */
     public function __construct
     (
@@ -39,7 +42,8 @@ final readonly class MediaDiagnosis
         public array $corrupt    = [] ,
         public array $orphans    = [] ,
         public bool  $verified   = false ,
-        public array $copies     = []
+        public array $copies     = [] ,
+        public ?array $links     = null
     )
     {
     }

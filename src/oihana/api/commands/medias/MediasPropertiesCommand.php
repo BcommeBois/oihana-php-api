@@ -24,6 +24,7 @@ use Symfony\Component\Console\Input\InputInterface ;
 use Symfony\Component\Console\Input\InputOption ;
 use Symfony\Component\Console\Output\OutputInterface ;
 
+use function oihana\core\container\resolveDependency ;
 use function oihana\files\getFileContent ;
 use function oihana\files\writeFileAtomic ;
 
@@ -65,12 +66,7 @@ class MediasPropertiesCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $properties = $init[ self::PROPERTIES ] ?? null ;
-
-        if ( is_string( $properties ) && $container->has( $properties ) )
-        {
-            $properties = $container->get( $properties ) ;
-        }
+        $properties = resolveDependency( $init[ self::PROPERTIES ] ?? null , $container ) ;
 
         if ( !$properties instanceof MediaProperties )
         {

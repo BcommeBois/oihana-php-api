@@ -9,13 +9,18 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaPruneTarget ;
 use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
+use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\StorageException ;
+
+use org\schema\constants\Schema ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -25,24 +30,29 @@ use Symfony\Component\Console\Input\InputOption ;
 use Symfony\Component\Console\Output\OutputInterface ;
 use Symfony\Component\Console\Style\SymfonyStyle ;
 
+use function oihana\core\container\resolveDependency ;
 use function oihana\files\formatFileSize ;
 
 /**
  * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage, of its copies, and of each catalogue, the records
- * without their file, the files that changed, the files no record holds.
+ * without their file, the files that changed, the files no record holds, the broken links to the resources.
  *
  * - it reads, and writes nothing ;
  * - `--verify` reads every file again and compares its hash : as long as reading the whole storage ;
- * - `--prune` lists the files no record holds that are old enough to go ; `--prune --yes` removes them.
+ * - `--prune` lists what may go — the files no record holds that are old enough, the copies no original asks for, the
+ *   links whose resource or media is gone ({@see MediaPruneTarget}) — ; `--prune --yes` removes it. `--only` and
+ *   `--except` name what the prune touches, separated by commas ; `--type` keeps the links of one type of resource.
  *
  * It ends on a failure when something must be looked at — a storage short of room, a record without its file, a file
- * that changed, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds is
- * reported, and is no failure.
+ * that changed, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds, and
+ * a broken link, are reported, and are no failure.
  *
  * ```shell
  * bin/console.php command:medias:doctor
  * bin/console.php command:medias:doctor --verify
  * bin/console.php command:medias:doctor --prune --yes
+ * bin/console.php command:medias:doctor --prune --only=links --type=shops --yes
+ * bin/console.php command:medias:doctor --prune --except=copies
  * ```
  *
  * @package oihana\api\commands\medias
@@ -67,12 +77,7 @@ class MediasDoctorCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $doctor = $init[ self::DOCTOR ] ?? null ;
-
-        if ( is_string( $doctor ) && $container->has( $doctor ) )
-        {
-            $doctor = $container->get( $doctor ) ;
-        }
+        $doctor = resolveDependency( $init[ self::DOCTOR ] ?? null , $container ) ;
 
         if ( !$doctor instanceof MediaDoctor )
         {
@@ -98,9 +103,29 @@ class MediasDoctorCommand extends Kernel
     public const int LINES = 20 ;
 
     /**
-     * The option that lists the files no record holds that are old enough to go.
+     * The option that leaves out of the prune what it names ({@see MediaPruneTarget}), separated by commas.
+     */
+    public const string OPTION_EXCEPT = 'except' ;
+
+    /**
+     * The option that keeps the prune to what it names ({@see MediaPruneTarget}), separated by commas.
+     */
+    public const string OPTION_ONLY = 'only' ;
+
+    /**
+     * The option that lists what may go ; with `--yes`, removes it.
      */
     public const string OPTION_PRUNE = 'prune' ;
+
+    /**
+     * The option that keeps the prune of the links to one type of resource.
+     */
+    public const string OPTION_TYPE = 'type' ;
+
+    /**
+     * What the prune touches, when `--only` and `--except` say nothing.
+     */
+    public const array TARGETS = [ MediaPruneTarget::FILES , MediaPruneTarget::COPIES , MediaPruneTarget::LINKS ] ;
 
     /**
      * The option that reads every file again.
@@ -135,7 +160,28 @@ class MediasDoctorCommand extends Kernel
         (
             name        : self::OPTION_PRUNE ,
             mode        : InputOption::VALUE_NONE ,
-            description : 'List the files no record holds that are old enough to go ; with --yes, remove them.'
+            description : 'List what may go — files, copies, links — ; with --yes, remove it.'
+        ) ;
+
+        $this->addOption
+        (
+            name        : self::OPTION_ONLY ,
+            mode        : InputOption::VALUE_REQUIRED ,
+            description : sprintf( 'With --prune : touch only these, separated by commas (%s).' , implode( ', ' , self::TARGETS ) )
+        ) ;
+
+        $this->addOption
+        (
+            name        : self::OPTION_EXCEPT ,
+            mode        : InputOption::VALUE_REQUIRED ,
+            description : sprintf( 'With --prune : touch all but these, separated by commas (%s).' , implode( ', ' , self::TARGETS ) )
+        ) ;
+
+        $this->addOption
+        (
+            name        : self::OPTION_TYPE ,
+            mode        : InputOption::VALUE_REQUIRED ,
+            description : 'With --prune : touch only the links of this type of resource.'
         ) ;
 
         $this->addOption
@@ -143,7 +189,7 @@ class MediasDoctorCommand extends Kernel
             name        : self::OPTION_YES ,
             shortcut    : 'y' ,
             mode        : InputOption::VALUE_NONE ,
-            description : 'With --prune : remove the files, instead of listing them.'
+            description : 'With --prune : remove, instead of listing.'
         ) ;
     }
 
@@ -167,6 +213,18 @@ class MediasDoctorCommand extends Kernel
         $verify = (bool) $input->getOption( self::OPTION_VERIFY ) ;
         $prune  = (bool) $input->getOption( self::OPTION_PRUNE  ) ;
         $yes    = (bool) $input->getOption( self::OPTION_YES    ) ;
+        $type   = $input->getOption( self::OPTION_TYPE ) ;
+        $type   = is_string( $type ) && $type !== '' ? $type : null ;
+
+        try
+        {
+            $targets = $this->targets( $input->getOption( self::OPTION_ONLY ) , $input->getOption( self::OPTION_EXCEPT ) , $type ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $io->error( $exception->getMessage() ) ;
+            return $this->endCommand( $input , $output , ExitCode::INVALID , $timestamp ) ;
+        }
 
         $diagnosis = $this->doctor->diagnose( $verify ) ;
 
@@ -182,9 +240,14 @@ class MediasDoctorCommand extends Kernel
 
         $this->orphans( $io , 'Files no record holds' , $diagnosis->orphans ) ;
 
+        if ( $diagnosis->links !== null )
+        {
+            $this->links( $io , 'Broken links — their resource or their media is gone' , $diagnosis->links ) ;
+        }
+
         if ( $prune )
         {
-            $this->prune( $io , $diagnosis , $yes ) ;
+            $this->prune( $io , $diagnosis , $yes , $targets , $type ) ;
         }
 
         $alerts = $this->doctor->alerts( $diagnosis ) ;
@@ -265,6 +328,35 @@ class MediasDoctorCommand extends Kernel
     }
 
     /**
+     * Prints a list of links.
+     *
+     * @param list<object> $links
+     */
+    private function links( SymfonyStyle $io , string $title , array $links ) :void
+    {
+        $io->section( sprintf( '%s : %d' , $title , count( $links ) ) ) ;
+
+        $text = static fn( mixed $value ) :string => is_string( $value ) || is_int( $value ) ? (string) $value : '-' ;
+
+        foreach ( array_slice( $links , 0 , self::LINES ) as $link )
+        {
+            $io->writeln
+            (
+                sprintf
+                (
+                    '  %s · %s · %s → %s' ,
+                    $text( $link->{ Schema::_KEY } ?? null ) ,
+                    $text( $link->{ Schema::_FROM } ?? null ) ,
+                    $text( $link->{ MediaLinkField::PROPERTY } ?? null ) ,
+                    $text( $link->{ Schema::_TO } ?? null )
+                )
+            ) ;
+        }
+
+        $this->more( $io , count( $links ) ) ;
+    }
+
+    /**
      * Says how many lines of a list were not printed.
      */
     private function more( SymfonyStyle $io , int $count ) :void
@@ -305,20 +397,55 @@ class MediasDoctorCommand extends Kernel
     }
 
     /**
-     * Lists, or removes, the files no record holds that are old enough to go.
+     * Lists, or removes, what may go : the files no record holds that are old enough, the copies no original asks for,
+     * the broken links — those the targets name.
+     *
+     * @param list<string> $targets What the prune touches, of {@see MediaPruneTarget}.
+     * @param string|null  $type    The key of a type of resource, for the links ; null for every type.
      *
      * @throws BindException
-     * @throws StorageException When a file cannot be removed.
+     * @throws StorageException When a file or a copy cannot be removed.
      */
-    private function prune( SymfonyStyle $io , MediaDiagnosis $diagnosis , bool $yes ) :void
+    private function prune( SymfonyStyle $io , MediaDiagnosis $diagnosis , bool $yes , array $targets , ?string $type ) :void
     {
-        $pruned = $this->doctor->prune( $diagnosis , $yes ) ;
+        $dryRun = $yes ? '' : ' (DRY-RUN : --yes removes)' ;
 
-        $title = $yes
-               ? sprintf( 'Removed — stored more than %d days ago, held by no record' , $this->doctor->pruneAfterDays )
-               : sprintf( 'Would be removed — stored more than %d days ago, held by no record (DRY-RUN : --yes removes)' , $this->doctor->pruneAfterDays ) ;
+        if ( in_array( MediaPruneTarget::FILES , $targets , true ) )
+        {
+            $title = $yes
+                   ? sprintf( 'Removed — stored more than %d days ago, held by no record' , $this->doctor->pruneAfterDays )
+                   : sprintf( 'Would be removed — stored more than %d days ago, held by no record%s' , $this->doctor->pruneAfterDays , $dryRun ) ;
 
-        $this->orphans( $io , $title , $pruned ) ;
+            $this->orphans( $io , $title , $this->doctor->prune( $diagnosis , $yes ) ) ;
+        }
+
+        if ( in_array( MediaPruneTarget::COPIES , $targets , true ) )
+        {
+            $copies = $this->doctor->pruneCopies( $yes ) ;
+
+            if ( $copies === null )
+            {
+                $io->section( 'Copies : the diagnosis has no copier, none is touched' ) ;
+            }
+            else
+            {
+                $this->orphans( $io , ( $yes ? 'Removed' : 'Would be removed' ) . ' — copies no original asks for' . $dryRun , $copies ) ;
+            }
+        }
+
+        if ( in_array( MediaPruneTarget::LINKS , $targets , true ) )
+        {
+            $links = $this->doctor->pruneLinks( $yes , $type ) ;
+
+            if ( $links === null )
+            {
+                $io->section( 'Links : the diagnosis has no links, none is touched' ) ;
+            }
+            else
+            {
+                $this->links( $io , ( $yes ? 'Removed' : 'Would be removed' ) . ' — broken links' . ( $type === null ? '' : sprintf( ' of the type "%s"' , $type ) ) . $dryRun , $links ) ;
+            }
+        }
     }
 
     /**
@@ -345,5 +472,49 @@ class MediasDoctorCommand extends Kernel
         }
 
         $io->table( [ 'Storage' , 'Free' , 'Size' , 'Files' , 'Bytes' ] , $rows ) ;
+    }
+
+    /**
+     * Returns what the prune touches : every target, those `--only` names, or all but those `--except` names.
+     *
+     * @param mixed       $only   The value of `--only`.
+     * @param mixed       $except The value of `--except`.
+     * @param string|null $type   The value of `--type`.
+     *
+     * @return list<string>
+     *
+     * @throws InvalidArgumentException When both options are given, one names a target that does not exist, or a type
+     *                                  is given and the links are not touched.
+     */
+    private function targets( mixed $only , mixed $except , ?string $type ) :array
+    {
+        $all   = self::TARGETS ;
+        $split = static fn( mixed $value ) :array => is_string( $value ) && trim( $value ) !== ''
+                                                   ? array_values( array_filter( array_map( trim( ... ) , explode( Char::COMMA , $value ) ) , static fn( string $item ) :bool => $item !== '' ) )
+                                                   : [] ;
+
+        $only   = $split( $only ) ;
+        $except = $split( $except ) ;
+
+        if ( $only !== [] && $except !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( '--%s and --%s cannot be given together.' , self::OPTION_ONLY , self::OPTION_EXCEPT ) ) ;
+        }
+
+        $unknown = array_diff( [ ...$only , ...$except ] , $all ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The prune knows %s, not %s.' , implode( ', ' , $all ) , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        $targets = $only !== [] ? array_values( array_intersect( $all , $only ) ) : array_values( array_diff( $all , $except ) ) ;
+
+        if ( $type !== null && !in_array( MediaPruneTarget::LINKS , $targets , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( '--%s keeps the links of a type : the prune must touch the links.' , self::OPTION_TYPE ) ) ;
+        }
+
+        return $targets ;
     }
 }

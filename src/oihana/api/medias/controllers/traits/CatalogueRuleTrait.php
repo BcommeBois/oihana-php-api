@@ -26,6 +26,7 @@ use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
+use function oihana\core\container\resolveDependency ;
 use function oihana\core\strings\key ;
 
 /**
@@ -185,12 +186,7 @@ trait CatalogueRuleTrait
      */
     protected function initializeCatalogues( Container $container , array $init , string $option ) :void
     {
-        $catalogues = $init[ $option ] ?? null ;
-
-        if ( is_string( $catalogues ) && $container->has( $catalogues ) )
-        {
-            $catalogues = $container->get( $catalogues ) ;
-        }
+        $catalogues = resolveDependency( $init[ $option ] ?? null , $container ) ;
 
         if ( !$catalogues instanceof Catalogues )
         {

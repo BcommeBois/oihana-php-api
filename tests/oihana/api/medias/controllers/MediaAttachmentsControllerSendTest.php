@@ -1,0 +1,230 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use ReflectionClass ;
+
+use oihana\api\medias\MediaAttacher ;
+use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
+use oihana\api\medias\controllers\MediaAttachmentsController ;
+use oihana\arango\enums\Arango ;
+use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\CapabilityAction ;
+use oihana\models\interfaces\DocumentsModel ;
+use oihana\models\interfaces\ExistModel ;
+use oihana\models\interfaces\GetModel ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+
+use Slim\Psr7\UploadedFile ;
+
+use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\medias\MediaLinksModel ;
+use tests\oihana\api\medias\MediaPropertiesModel ;
+
+use function oihana\api\medias\helpers\mediaTrashCondition ;
+
+/**
+ * Tests of {@see MediaAttachmentsController::post()} with a file : it enters the media library, then is linked.
+ *
+ * The shop 12 exists. The type `shops` has a gallery `photos` (posters, 10 pixels wide at least), a `banner` (posters,
+ * 100 pixels wide at least — the images of the tests are 20 pixels wide) and `sheets` (datasheets or invoices).
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaAttachmentsController::class )]
+final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
+{
+    /**
+     * The capabilities of a caller who reads and sends posters and datasheets.
+     */
+    private const array SENDER = [ 'catalogue.posters' , 'upload.posters' , 'catalogue.datasheets' , 'upload.datasheets' ] ;
+
+    private MediaAttacher $attacher ;
+
+    private MediaLinksModel $links ;
+
+    private MediaResource $shops ;
+
+    protected function setUp() :void
+    {
+        parent::setUp() ;
+
+        $this->links = new MediaLinksModel() ;
+        $this->shops = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
+
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ $this->shops ] ) , $this->catalogues ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 6 , 'minWidth' => 10 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'banner' , 'catalogues' => [ 'posters' ] , 'minWidth' => 100 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'sheets' , 'catalogues' => [ 'datasheets' , 'invoices' ] , 'max' => 6 ] ) ;
+
+        $medias = $this->createStub( GetModel::class ) ;
+
+        $medias->method( 'get' )->willReturnCallback
+        (
+            function( array $init = [] ) :?object
+            {
+                $key    = $init[ Arango::VALUE ] ?? null ;
+                $record = is_string( $key ) ? $this->records->find( $key ) : null ;
+
+                return $record === null ? null : (object) $record ;
+            }
+        ) ;
+
+        $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+    }
+
+    /**
+     * Builds the controller of the shops, granting the given capabilities on `/medias` to the user `u42`.
+     *
+     * @param list<string> $granted
+     */
+    private function attachments( array $granted ) :MediaAttachmentsController
+    {
+        $reflection = new ReflectionClass( MediaAttachmentsController::class ) ;
+        $controller = $reflection->newInstanceWithoutConstructor() ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            static fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
+        ) ;
+
+        $shops = $this->createStub( ExistModel::class ) ;
+
+        $shops->method( 'exist' )->willReturnCallback( static fn( array $init = [] ) :bool => ( $init[ Arango::VALUE ] ?? null ) === '12' ) ;
+
+        $model = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'list' )->willReturnCallback
+        (
+            function( array $init = [] ) :array
+            {
+                $binds    = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+                $keys     = (array) ( $binds[ MediaAttachmentsController::BIND_KEYS ] ?? [] ) ;
+                $readable = (array) ( $binds[ MediaAttachmentsController::BIND ] ?? [] ) ;
+                $trash    = in_array( mediaTrashCondition( true ) , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+
+                return array_values
+                (
+                    array_map
+                    (
+                        static fn( array $record ) :object => (object) $record ,
+                        array_filter
+                        (
+                            $this->records->records ,
+                            static fn( array $record ) :bool => in_array( $record[ Schema::_KEY ] , $keys , true )
+                                                             && in_array( $record[ 'catalogue' ] , $readable , true )
+                                                             && ( ( $record[ 'trashed' ] ?? null ) !== null ) === $trash
+                        )
+                    )
+                ) ;
+            }
+        ) ;
+
+        $reflection->getProperty( 'attacher'           )->setValue( $controller , $this->attacher ) ;
+        $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'container'          )->setValue( $controller , ControllerContainer::create( [ 'models:shops' => $shops ] ) ) ;
+        $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records ) ) ;
+        $reflection->getProperty( 'model'              )->setValue( $controller , $model ) ;
+        $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
+        $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
+        $reflection->getProperty( 'resource'           )->setValue( $controller , $this->shops ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * Sends a file through a property of the shop 12.
+     *
+     * @param array<string, mixed> $form
+     * @param list<string>         $granted
+     */
+    private function send( string $property , string $file , array $form = [] , array $granted = self::SENDER , string $id = '12' ) :Response
+    {
+        $request = $this->request( 'POST' , '/shops/' . $id . '/medias/' . $property )
+                        ->withParsedBody( $form )
+                        ->withUploadedFiles( [ 'file' => new UploadedFile( $file , basename( $file ) , 'application/octet-stream' , (int) filesize( $file ) ) ] ) ;
+
+        $response = $this->attachments( $granted )->post( $request , $this->response() , [ 'id' => $id , 'property' => $property ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    public function testAFileSentThroughAPropertyEntersTheMediaLibraryThenIsLinked() :void
+    {
+        $response = $this->send( 'photos' , $this->png() , [ 'name' => 'Front' , 'position' => '0' ] ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( 'photos' , $result[ 'property' ] ?? null ) ;
+        $this->assertCount( 1 , $this->records->records ) ;
+        $this->assertSame( 'Front' , $this->records->records[ 0 ][ Schema::NAME ] ?? null ) ;
+        $this->assertSame( 'posters' , $this->records->records[ 0 ][ 'catalogue' ] ?? null , 'the one catalogue of the property' ) ;
+        $key = $this->records->records[ 0 ][ Schema::_KEY ] ?? null ;
+
+        $this->assertIsString( $key ) ;
+        $this->assertSame( [ '0:medias/' . $key ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testAFileTheCatalogueOfThePropertyCannotTakeIsRefused() :void
+    {
+        $this->assertSame( 422 , $this->send( 'sheets' , $this->pdf() )->getStatusCode() , 'two catalogues : the form names one' ) ;
+        $this->assertSame( 422 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'posters' ] )->getStatusCode() , 'not a catalogue of the property' ) ;
+        $this->assertSame( 403 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'invoices' ] )->getStatusCode() , 'no right to send into it' ) ;
+        $this->assertSame( 201 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'datasheets' ] )->getStatusCode() ) ;
+    }
+
+    public function testAFileThePropertyRefusesLeavesTheMediaLibrary() :void
+    {
+        $response = $this->send( 'banner' , $this->png() ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() ) ;
+        $this->assertSame( 'notAdmitted' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertSame( [] , $this->records->records , 'the record written is removed' ) ;
+        $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    public function testAFileAlreadyInTheMediaLibraryStaysWhenThePropertyRefusesIt() :void
+    {
+        $file = $this->png() ;
+        $copy = $file . '.copy.png' ;
+
+        copy( $file , $copy ) ;
+
+        $this->send( 'photos' , $file ) ;
+
+        $this->assertSame( 422 , $this->send( 'banner' , $copy )->getStatusCode() , 'the same bytes, sent again' ) ;
+        $this->assertCount( 1 , $this->records->records , 'the rule reuse returned the record of the photos' ) ;
+    }
+
+    public function testNothingIsSentToAResourceThatIsNotThereOrAnUnknownProperty() :void
+    {
+        $this->assertSame( 404 , $this->send( 'photos' , $this->png() , id : '99' )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->send( 'logo' , $this->png() )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    public function testThePositionOfAFileSentIsAWholeNumber() :void
+    {
+        $this->assertSame( 422 , $this->send( 'photos' , $this->png() , [ 'position' => 'first' ] )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+    }
+}

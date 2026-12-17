@@ -32,6 +32,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\core\container\resolveDependency ;
 
 /**
  * The controller of the folders of the media library.
@@ -94,12 +95,7 @@ class MediaFoldersController extends DocumentsController
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
-        $folders = $init[ self::FOLDERS ] ?? null ;
-
-        if ( is_string( $folders ) && $container->has( $folders ) )
-        {
-            $folders = $container->get( $folders ) ;
-        }
+        $folders = resolveDependency( $init[ self::FOLDERS ] ?? null , $container ) ;
 
         if ( !$folders instanceof MediaFolders )
         {

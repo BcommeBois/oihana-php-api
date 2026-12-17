@@ -127,6 +127,40 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( [ '0:medias/3' , '1:medias/1' , '2:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
     }
 
+    public function testTheBrokenLinksAreThoseWhoseResourceOrMediaIsGone() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '13' , 'photos' , '3' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'logo'   , '4' ) ;
+
+        $this->assertSame( [] , $this->attacher->broken() ) ;
+
+        $this->links->gone = [ 'places/13' , 'medias/1' ] ;
+
+        $broken = array_map( static fn( object $link ) :string => self::field( $link , '_from' ) . ' → ' . self::field( $link , '_to' ) , $this->attacher->broken() ) ;
+
+        $this->assertSame( [ 'places/12 → medias/1' , 'places/13 → medias/3' ] , $broken ) ;
+        $this->assertCount( 2 , $this->attacher->broken( 'shops' ) ) ;
+        $this->assertSame( [] , $this->attacher->broken( 'posters' ) , 'another type of resource' ) ;
+    }
+
+    public function testTheBrokenLinksGoAndTheOthersMoveUp() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' ) ;
+        $this->attacher->attach( $this->shops , '13' , 'logo'   , '4' ) ;
+
+        $this->links->gone = [ 'medias/1' , 'places/13' ] ;
+
+        $this->assertSame( 0 , $this->attacher->detachBroken( 'posters' ) , 'another type of resource' ) ;
+        $this->assertSame( 2 , $this->attacher->detachBroken() ) ;
+        $this->assertSame( [ '0:medias/2' , '1:medias/3' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( [] , $this->links->order( 'places/13' , 'logo' ) ) ;
+        $this->assertSame( 0 , $this->attacher->detachBroken() ) ;
+    }
+
     public function testALinkIsRefusedWhenThePropertyOrTheMediaCannotBeLinked() :void
     {
         $this->refused( MediaRejection::UNKNOWN_PROPERTY  , fn() => $this->attacher->attach( $this->shops , '12' , 'banner' , '1' ) ) ;

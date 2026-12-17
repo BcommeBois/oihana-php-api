@@ -6,7 +6,11 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\diagnosis\CatalogueRoom ;
 use oihana\api\medias\diagnosis\FileIssue ;
@@ -17,6 +21,7 @@ use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
 use oihana\files\storage\DiskStorage ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -350,5 +355,44 @@ final class MediaDoctorTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->doctor( pruneAfterDays : 0 ) ;
+    }
+
+    public function testWithoutTheLinksAndTheCopiesTheDiagnosisTellsNothingOfThem() :void
+    {
+        $doctor = $this->doctor() ;
+
+        $this->assertNull( $doctor->diagnose()->links ) ;
+        $this->assertNull( $doctor->pruneLinks( true ) ) ;
+        $this->assertNull( $doctor->pruneCopies( true ) ) ;
+    }
+
+    public function testTheBrokenLinksAreCountedAndNeverAlert() :void
+    {
+        $links = new MediaLinksModel() ;
+
+        $links->insert( [ Arango::DOC => [ Schema::_FROM => 'places/12' , Schema::ADDITIONAL_TYPE => 'shops' , Schema::_TO => 'medias/1' , 'property' => 'logo' , 'position' => 0 ] ] ) ;
+        $links->insert( [ Arango::DOC => [ Schema::_FROM => 'places/13' , Schema::ADDITIONAL_TYPE => 'shops' , Schema::_TO => 'medias/2' , 'property' => 'logo' , 'position' => 0 ] ] ) ;
+
+        $links->gone = [ 'places/13' ] ;
+
+        $attacher = new MediaAttacher
+        (
+            $links ,
+            $this->createStub( GetModel::class ) ,
+            new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) , new Catalogues( [] ) ) ,
+            'medias'
+        ) ;
+
+        $doctor    = new MediaDoctor( new Catalogues( [] ) , new Storages( [ 'disk' => $this->storage ] ) , $this->model , attacher : $attacher ) ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertCount( 1 , $diagnosis->links ?? [] ) ;
+        $this->assertTrue( $diagnosis->agrees() ) ;
+        $this->assertSame( [] , $doctor->alerts( $diagnosis ) ) ;
+
+        $this->assertCount( 1 , $doctor->pruneLinks() ?? [] , 'a dry run' ) ;
+        $this->assertCount( 2 , $links->edges ) ;
+        $this->assertCount( 1 , $doctor->pruneLinks( true ) ?? [] ) ;
+        $this->assertCount( 1 , $links->edges ) ;
     }
 }

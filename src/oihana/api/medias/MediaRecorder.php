@@ -199,6 +199,7 @@ final class MediaRecorder
      * @param array<string, mixed>|null $source     The identity of the file at the source it came from, with the keys of {@see MediaSource} ; `name` and `identifier` required.
      * @param bool                      $reused     Set to `true` when the rule `reuse` returns the record that already held the file, to `false` when a record is written.
      * @param array<mixed, mixed>       $photoData  The choices of the sending on the data of the photo : `keep` or `drop` by data of {@see \oihana\api\medias\enums\MediaPhotoData} ; never more than the catalogue allows.
+     * @param array<string, string>     $photoRules The rules of the property the file is sent through, on the data of the photo : they only narrow those of the catalogue ({@see mediaKeptPhotoData()}).
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -215,7 +216,8 @@ final class MediaRecorder
         array  $fields = [] ,
         ?array $source = null ,
         bool   &$reused = false ,
-        array  $photoData = []
+        array  $photoData  = [] ,
+        array  $photoRules = []
     )
     :mixed
     {
@@ -242,7 +244,7 @@ final class MediaRecorder
             sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
         ) ;
 
-        $kept = mediaKeptPhotoData( $rules , $photoData ) ;
+        $kept = mediaKeptPhotoData( $rules , $photoData , $photoRules ) ;
 
         $storageKey = $this->storages->keyOf( $rules ) ;
         $storage    = $this->storages->forCatalogue( $rules ) ;

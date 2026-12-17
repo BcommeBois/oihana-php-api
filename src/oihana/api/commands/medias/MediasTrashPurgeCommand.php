@@ -23,6 +23,8 @@ use Symfony\Component\Console\Input\InputInterface ;
 use Symfony\Component\Console\Input\InputOption ;
 use Symfony\Component\Console\Output\OutputInterface ;
 
+use function oihana\core\container\resolveDependency ;
+
 /**
  * Purges the trash of the media library : removes for good the media thrown away for longer than their catalogue
  * keeps them (`trashDays`), then their file when no record holds it any more ({@see MediaPurger}).
@@ -60,12 +62,7 @@ class MediasTrashPurgeCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $purger = $init[ self::PURGER ] ?? null ;
-
-        if ( is_string( $purger ) && $container->has( $purger ) )
-        {
-            $purger = $container->get( $purger ) ;
-        }
+        $purger = resolveDependency( $init[ self::PURGER ] ?? null , $container ) ;
 
         if ( !$purger instanceof MediaPurger )
         {

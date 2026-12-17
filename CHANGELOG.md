@@ -51,6 +51,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   media of the trash are read by whoever manages its catalogue.
 - A purge removes the links of the media first, when `MediaPurger` is given the links (`attacher`, its last argument) ;
   `MediaPropertiesController` keeps a property through which a resource holds a media (`409`, option `ATTACHER`).
+- **A file sent through a property** : `POST /{type}/{id}/medias/{property}` with a file (`file`, and the fields of
+  `POST /medias`) puts it in the media library, then links it — one call. The file enters one of the catalogues of the
+  property (`catalogue` of the form, or the one catalogue of the property ; `422` otherwise), with the right to send
+  into it (`403`) ; a file the property then refuses leaves the media library again, unless it was already there
+  (`MediaAttachmentsController`, options `RECORDER`, `FOLDERS`, `PURGER`).
+- The `photoData` of a property takes part only when a file enters the media library through it : between the rule
+  of the catalogue and the choice of the sending, the stricter rule wins (`drop` before `ask` before `keep`) — a
+  property narrows, never widens. `mediaKeptPhotoData()` gains its third argument, the rules of the property ;
+  `MediaRecorder::record()` its argument `photoRules`.
+- **The broken links** — whose resource, or whose media, is gone — : `MediaAttacher::broken()` reads them,
+  `detachBroken()` removes them and moves up the links after them (`mediaBrokenLinkCondition()`). `MediaDoctor`, given
+  the links (`attacher`), counts them in its diagnosis (`MediaDiagnosis::$links`) — never a disagreement, never an
+  alert — and removes them (`pruneLinks()`) ; given the copier (`copier`), it removes the copies no original asks for
+  (`pruneCopies()`).
+- `command:medias:doctor` prints the broken links ; `--prune` touches the files, the copies and the links
+  (`MediaPruneTarget`) — `--only` and `--except` name some of them, separated by commas ; `--type` keeps the links of
+  one type of resource.
 
 - **The copies of an image.** A catalogue names the sizes of its copies — `sizes`, a list of `MediaSize` (`name`,
   `width`, `height`, `fit` : `contain` by default, or `cover`, cut around the center) — and `MediaCopier` makes them from
@@ -130,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What a reader of the media library sees of a record — the position of a photo out of it without the capability, its
   copies in it — moves from `MediasController` to `MediaPresentationTrait`, shared with `MediaAttachmentsController`.
   Nothing changes for a reader.
+- The way in of a file moves from `MediasController::post()` to `MediaUploadTrait` (`receive()`), shared with
+  `MediaAttachmentsController`. Nothing changes for a caller of `POST /medias`.
+- The controllers and the commands of the media library read their services with `resolveDependency()` of
+  `oihana/php-core` (`d0fda98` or later), which returns an object given as it came : an option holds the instance or
+  the identifier of its service, as before.
 - The rule of a query of the records — the catalogues the caller reads, the trash kept out unless the query asks for
   it — moves from `MediasController::beforeModelCall()` to `CatalogueRuleTrait::addMediaRule()`, shared with
   `MediaAttachmentsController`. Nothing changes for a reader.

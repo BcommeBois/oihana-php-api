@@ -67,6 +67,39 @@ final class MediaKeptPhotoDataTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: string, 1: string, 2: string|null, 3: bool}>
+     */
+    public static function catalogueAndPropertyRules() :array
+    {
+        return
+        [
+            'keep, keep, nothing said' => [ MediaPhotoRule::KEEP , MediaPhotoRule::KEEP , null                 , true  ] ,
+            'keep, ask, nothing said'  => [ MediaPhotoRule::KEEP , MediaPhotoRule::ASK  , null                 , false ] ,
+            'keep, ask, kept'          => [ MediaPhotoRule::KEEP , MediaPhotoRule::ASK  , MediaPhotoRule::KEEP , true  ] ,
+            'keep, drop, kept'         => [ MediaPhotoRule::KEEP , MediaPhotoRule::DROP , MediaPhotoRule::KEEP , false ] ,
+            'ask, keep, nothing said'  => [ MediaPhotoRule::ASK  , MediaPhotoRule::KEEP , null                 , false ] ,
+            'ask, keep, kept'          => [ MediaPhotoRule::ASK  , MediaPhotoRule::KEEP , MediaPhotoRule::KEEP , true  ] ,
+            'ask, drop, kept'          => [ MediaPhotoRule::ASK  , MediaPhotoRule::DROP , MediaPhotoRule::KEEP , false ] ,
+            'drop, keep, kept'         => [ MediaPhotoRule::DROP , MediaPhotoRule::KEEP , MediaPhotoRule::KEEP , false ] ,
+            'keep, unknown, kept'      => [ MediaPhotoRule::KEEP , 'forever'            , MediaPhotoRule::KEEP , false ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'catalogueAndPropertyRules' )]
+    public function testThePropertyOnlyNarrowsTheCatalogue( string $catalogue , string $property , ?string $choice , bool $kept ) :void
+    {
+        $choices = $choice === null ? [] : [ MediaPhotoData::CAMERA => $choice ] ;
+        $data    = mediaKeptPhotoData( self::catalogue( [ MediaPhotoData::CAMERA => $catalogue ] ) , $choices , [ MediaPhotoData::CAMERA => $property ] ) ;
+
+        $this->assertSame( $kept , in_array( MediaPhotoData::CAMERA , $data , true ) ) ;
+    }
+
+    public function testAPropertyThatSaysNothingLeavesTheCatalogue() :void
+    {
+        $this->assertSame( mediaKeptPhotoData( self::catalogue() ) , mediaKeptPhotoData( self::catalogue() , [] , [] ) ) ;
+    }
+
+    /**
      * @return array<string, array{0: array<mixed, mixed>}>
      */
     public static function unreadableChoices() :array

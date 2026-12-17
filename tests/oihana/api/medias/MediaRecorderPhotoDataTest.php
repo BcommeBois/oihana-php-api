@@ -54,14 +54,15 @@ final class MediaRecorderPhotoDataTest extends TestCase
     /**
      * Sends a file into a catalogue of photos, and returns the record written.
      *
-     * @param array<string, string> $rules   The `photoData` of the catalogue.
-     * @param array<mixed, mixed>   $choices The choices of the sending.
+     * @param array<string, string> $rules    The `photoData` of the catalogue.
+     * @param array<mixed, mixed>   $choices  The choices of the sending.
      * @param array<string, mixed>  $fields   The properties the caller gives.
      * @param string|null           $timezone The timezone of the way in ; the one of PHP when null.
+     * @param array<string, string> $property The `photoData` of the property the file is sent through.
      *
      * @return array<string, mixed>
      */
-    private function record( string $file , array $rules = [] , array $choices = [] , array $fields = [] , ?string $timezone = null ) :array
+    private function record( string $file , array $rules = [] , array $choices = [] , array $fields = [] , ?string $timezone = null , array $property = [] ) :array
     {
         $recorder = new MediaRecorder
         (
@@ -74,7 +75,7 @@ final class MediaRecorderPhotoDataTest extends TestCase
             timezone : $timezone
         ) ;
 
-        $recorder->record( catalogue : 'sites' , file : $file , provenance : MediaProvenance::UPLOADED , fields : $fields , photoData : $choices ) ;
+        $recorder->record( catalogue : 'sites' , file : $file , provenance : MediaProvenance::UPLOADED , fields : $fields , photoData : $choices , photoRules : $property ) ;
 
         $record = end( $this->model->records ) ;
 
@@ -165,6 +166,33 @@ final class MediaRecorderPhotoDataTest extends TestCase
         $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $record ) ;
         $this->assertArrayNotHasKey( Schema::EXIF_DATA , $record , 'the author dropped by the catalogue, the camera by the sending' ) ;
         $this->assertSame( 'Façade nord' , $record[ Schema::CAPTION ] ) ;
+    }
+
+    public function testThePropertyNarrowsTheCatalogueBeforeTheSendingChooses() :void
+    {
+        $record = $this->record
+        (
+            self::phonePhoto( $this->directory ) ,
+            [ MediaPhotoData::LOCATION => MediaPhotoRule::KEEP ] ,
+            [ MediaPhotoData::LOCATION => MediaPhotoRule::KEEP , MediaPhotoData::KEYWORDS => MediaPhotoRule::KEEP ] ,
+            property : [ MediaPhotoData::LOCATION => MediaPhotoRule::DROP , MediaPhotoData::KEYWORDS => MediaPhotoRule::ASK ]
+        ) ;
+
+        $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $record , 'the property drops what the catalogue keeps' ) ;
+        $this->assertSame( 'cladding, larch' , $record[ Schema::KEYWORDS ] , 'the property asks, the sending keeps' ) ;
+    }
+
+    public function testThePropertyNeverKeepsWhatTheCatalogueDrops() :void
+    {
+        $record = $this->record
+        (
+            self::phonePhoto( $this->directory ) ,
+            [ MediaPhotoData::LOCATION => MediaPhotoRule::DROP ] ,
+            [ MediaPhotoData::LOCATION => MediaPhotoRule::KEEP ] ,
+            property : [ MediaPhotoData::LOCATION => MediaPhotoRule::KEEP ]
+        ) ;
+
+        $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $record ) ;
     }
 
     public function testWhatTheCallerGivesIsNeverReplaced() :void

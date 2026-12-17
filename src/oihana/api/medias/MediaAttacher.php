@@ -24,6 +24,7 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
@@ -35,7 +36,8 @@ use function oihana\core\strings\key ;
  * - {@see attach()} links a media, {@see replace()} replaces the media of a property of one media ;
  * - {@see move()} changes the place of a link, {@see detach()} removes it — the media stays in the media library ;
  * - {@see links()} reads the links of a resource, {@see usages()} those of a media, {@see count()} those of a property ;
- * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged.
+ * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged ;
+ * - {@see broken()} reads the links whose resource or media is gone, {@see detachBroken()} removes them.
  *
  * Every link names who set it (`origin`) : {@see MediaOrigin::MANUAL} through the routes, or the name of a source. A
  * link is moved or removed only by its own origin : else {@see MediaRejection::MANAGED_BY_SOURCE}. The positions of a
@@ -205,6 +207,34 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Returns the broken links : those whose resource, or whose media, is no longer there — a resource removed without
+     * its model, a record removed without the way out ({@see mediaBrokenLinkCondition()}).
+     *
+     * @param string|null $type The key of a type of resource ; null for every type.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function broken( ?string $type = null ) :array
+    {
+        $binds      = [] ;
+        $conditions = [ mediaBrokenLinkCondition() ] ;
+
+        if ( $type !== null )
+        {
+            $conditions[] = equal( key( Schema::ADDITIONAL_TYPE , AQL::DOC ) , aqlBind( $type , $binds , self::BIND_TYPE ) ) ;
+        }
+
+        return $this->read
+        ([
+            Arango::CONDITIONS   => $conditions ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+    }
+
+    /**
      * Counts the links of a property, on every resource of its type.
      *
      * @param MediaProperty $property The property.
@@ -263,6 +293,21 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Removes the broken links ({@see broken()}) ; the links after them, in a property whose resource is still there,
+     * move up.
+     *
+     * @param string|null $type The key of a type of resource ; null for every type.
+     *
+     * @return int How many links were removed.
+     *
+     * @throws BindException
+     */
+    public function detachBroken( ?string $type = null ) :int
+    {
+        return $this->remove( $this->broken( $type ) ) ;
+    }
+
+    /**
      * Removes every link of a media — before the media is purged —, whatever set them ; the links after them move up.
      *
      * @param string $media The key of the media.
@@ -273,36 +318,7 @@ final readonly class MediaAttacher
      */
     public function detachMedia( string $media ) :int
     {
-        $removed = $this->usages( $media ) ;
-
-        foreach ( $removed as $link )
-        {
-            $key = $link->{ Schema::_KEY } ?? null ;
-
-            if ( is_string( $key ) )
-            {
-                $this->links->delete( [ Arango::VALUE => $key ] ) ;
-            }
-        }
-
-        $done = [] ;
-
-        foreach ( $removed as $link )
-        {
-            $from     = $link->{ Schema::_FROM } ?? null ;
-            $property = $link->{ MediaLinkField::PROPERTY } ?? null ;
-
-            if ( !is_string( $from ) || !is_string( $property ) || isset( $done[ $from ][ $property ] ) )
-            {
-                continue ;
-            }
-
-            $done[ $from ][ $property ] = true ;
-
-            $this->renumber( $this->ordered( $from , $property ) ) ;
-        }
-
-        return count( $removed ) ;
+        return $this->remove( $this->usages( $media ) ) ;
     }
 
     /**
@@ -355,6 +371,40 @@ final readonly class MediaAttacher
         $this->renumber( $links ) ;
 
         return $moved[ 0 ] ;
+    }
+
+    /**
+     * Returns a property of a type of resource that takes new media — before a file is sent through it.
+     *
+     * @param MediaResource $resource The type of resource.
+     * @param string        $property The name of the property.
+     *
+     * @return MediaProperty
+     *
+     * @throws MediaRejectedException When the type has no such property, or the property takes no new media.
+     */
+    public function property( MediaResource $resource , string $property ) :MediaProperty
+    {
+        try
+        {
+            $rules = $this->properties->get( $resource->key , $property ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , $exception->getMessage() ) ;
+        }
+
+        if ( $rules === null )
+        {
+            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , sprintf( 'The type "%s" has no property "%s".' , $resource->key , $property ) ) ;
+        }
+
+        if ( !$rules->active )
+        {
+            throw self::reject( MediaRejection::INACTIVE_PROPERTY , sprintf( 'The property "%s" takes no new media.' , $rules->key() ) ) ;
+        }
+
+        return $rules ;
     }
 
     /**
@@ -533,24 +583,7 @@ final readonly class MediaAttacher
      */
     private function admitted( MediaResource $resource , string $property , string $media ) :MediaProperty
     {
-        try
-        {
-            $rules = $this->properties->get( $resource->key , $property ) ;
-        }
-        catch ( InvalidArgumentException $exception )
-        {
-            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , $exception->getMessage() ) ;
-        }
-
-        if ( $rules === null )
-        {
-            throw self::reject( MediaRejection::UNKNOWN_PROPERTY , sprintf( 'The type "%s" has no property "%s".' , $resource->key , $property ) ) ;
-        }
-
-        if ( !$rules->active )
-        {
-            throw self::reject( MediaRejection::INACTIVE_PROPERTY , sprintf( 'The property "%s" takes no new media.' , $rules->key() ) ) ;
-        }
+        $rules = $this->property( $resource , $property ) ;
 
         $record = $media === '' ? null : $this->medias->get
         ([
@@ -701,6 +734,47 @@ final readonly class MediaAttacher
     private static function reject( string $reason , string $message , string $catalogue = '' ) :MediaRejectedException
     {
         return new MediaRejectedException( $reason , $catalogue , $message ) ;
+    }
+
+    /**
+     * Removes links, whatever set them ; the links after them, in each property they leave, move up.
+     *
+     * @param list<object> $links The links.
+     *
+     * @return int How many links were removed.
+     *
+     * @throws BindException
+     */
+    private function remove( array $links ) :int
+    {
+        foreach ( $links as $link )
+        {
+            $key = $link->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $this->links->delete( [ Arango::VALUE => $key ] ) ;
+            }
+        }
+
+        $done = [] ;
+
+        foreach ( $links as $link )
+        {
+            $from     = $link->{ Schema::_FROM } ?? null ;
+            $property = $link->{ MediaLinkField::PROPERTY } ?? null ;
+
+            if ( !is_string( $from ) || !is_string( $property ) || isset( $done[ $from ][ $property ] ) )
+            {
+                continue ;
+            }
+
+            $done[ $from ][ $property ] = true ;
+
+            $this->renumber( $this->ordered( $from , $property ) ) ;
+        }
+
+        return count( $links ) ;
     }
 
     /**

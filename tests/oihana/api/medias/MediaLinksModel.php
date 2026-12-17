@@ -12,9 +12,11 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
+
 /**
  * The model of the links, in memory : it reads the edges whose start, end, type or property the binds name, the way
- * the links ask for them.
+ * the links ask for them — and, when the condition of the broken links is given, only those whose start or end is gone.
  */
 final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
 {
@@ -24,6 +26,13 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
      * @var array<int|string, array<string, mixed>>
      */
     public array $edges = [] ;
+
+    /**
+     * The ids of the documents that are gone — resources or media — : the condition of the broken links reads them.
+     *
+     * @var list<string>
+     */
+    public array $gone = [] ;
 
     /**
      * The next key.
@@ -89,8 +98,10 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
      */
     public function list( array $init = [] ) :array
     {
-        $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
-        $match =
+        $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+        $broken = in_array( mediaBrokenLinkCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+        $gone   = $this->gone ;
+        $match  =
         [
             MediaAttacher::BIND_FROM     => Schema::_FROM ,
             MediaAttacher::BIND_PROPERTY => 'property' ,
@@ -101,8 +112,13 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
         $edges = array_filter
         (
             $this->edges ,
-            static function( array $edge ) use ( $binds , $match ) :bool
+            static function( array $edge ) use ( $binds , $match , $broken , $gone ) :bool
             {
+                if ( $broken && !in_array( $edge[ Schema::_FROM ] ?? null , $gone , true ) && !in_array( $edge[ Schema::_TO ] ?? null , $gone , true ) )
+                {
+                    return false ;
+                }
+
                 foreach ( $match as $bind => $field )
                 {
                     if ( array_key_exists( $bind , $binds ) && ( $edge[ $field ] ?? null ) !== $binds[ $bind ] )

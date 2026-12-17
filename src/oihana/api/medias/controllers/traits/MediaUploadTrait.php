@@ -1,0 +1,308 @@
+<?php
+
+namespace oihana\api\medias\controllers\traits ;
+
+use InvalidArgumentException ;
+use LogicException ;
+
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaUploadField ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
+use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
+
+use org\schema\constants\Schema ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+use Psr\Http\Message\ServerRequestInterface as Request ;
+use Psr\Http\Message\UploadedFileInterface ;
+
+use function oihana\api\medias\helpers\mediaKeptPhotoData ;
+use function oihana\api\medias\helpers\mediaUploadCapability ;
+use function oihana\core\container\resolveDependency ;
+
+/**
+ * The sending of a file into the media library, shared by the controllers that receive one : `POST /medias`, and the
+ * sending through a property of a resource.
+ *
+ * {@see receive()} reads a `multipart/form-data` form — the catalogue, the properties of the record, the folder, the
+ * choices on the data of the photo, the file —, checks the right to send into the catalogue, then gives the file to the
+ * way in ({@see MediaRecorder}). The record is the answer of the way in ; the refusal, an answer of the controller.
+ *
+ * The class that uses it uses {@see CatalogueRuleTrait} too, builds an authorizer (`buildAuthorizer()`), and answers
+ * with `fail()`, as every controller does ; it declares `REJECTION_STATUS`, the status of each reason of a refusal.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\controllers\traits
+ */
+trait MediaUploadTrait
+{
+    /**
+     * The tree of the folders, needed to put a media in a folder.
+     */
+    protected ?MediaFolders $folders = null ;
+
+    /**
+     * The way in, needed to receive a file.
+     */
+    protected ?MediaRecorder $recorder = null ;
+
+    /**
+     * Whether the folder the fields name, `isPartOf`, is one of a catalogue — true when they name none, or the root.
+     *
+     * @param array<string,string|null> $fields    The fields of the record.
+     * @param string                    $catalogue The key of the catalogue.
+     *
+     * @return bool
+     *
+     * @throws LogicException When the fields name a folder and the controller has no tree of the folders.
+     */
+    protected function inFolderOf( array $fields , string $catalogue ) :bool
+    {
+        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+
+        if ( $folder === null )
+        {
+            return true ;
+        }
+
+        $folders = $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
+
+        return $folders->belongsTo( $folder , $catalogue ) ;
+    }
+
+    /**
+     * Sets the way in and the tree of the folders from the options of the controller.
+     *
+     * @param Container           $container The DI container.
+     * @param array<string,mixed> $init      The options of the controller.
+     * @param string              $recorder  The option that holds the way in : an instance, or its service.
+     * @param string              $folders   The option that holds the tree of the folders : an instance, or its service.
+     *
+     * @return void
+     *
+     * @throws DependencyException
+     * @throws NotFoundException
+     */
+    protected function initializeUpload( Container $container , array $init , string $recorder , string $folders ) :void
+    {
+        $theRecorder = resolveDependency( $init[ $recorder ] ?? null , $container ) ;
+        $theFolders  = resolveDependency( $init[ $folders  ] ?? null , $container ) ;
+
+        $this->folders  = $theFolders  instanceof MediaFolders  ? $theFolders  : null ;
+        $this->recorder = $theRecorder instanceof MediaRecorder ? $theRecorder : null ;
+    }
+
+    /**
+     * Receives a file sent by a `multipart/form-data` form, and returns the record the way in answers.
+     *
+     * 1. The form : the key of the catalogue under `catalogue` — it may be left out when `$catalogues` names one only —,
+     *    and only the properties of {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on
+     *    the data of the photo, `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else
+     *    answers `422` ; so does a catalogue `$catalogues` does not name.
+     * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
+     *    catalogue exists or not.
+     * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
+     *    catalogue. A choice on the data of the photo that names a data the media library does not know, or is neither
+     *    `keep` nor `drop`, answers `422` too.
+     * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
+     * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
+     *    rules `$photoRules` on the data of the photo —, then removed, whatever happens.
+     * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
+     *
+     * @param Request|null          $request    The request.
+     * @param Response|null         $response   The response.
+     * @param mixed                 $failure    Set to the answer of a failure — a response, or null without one.
+     * @param bool                  $reused     Set to true when the rule `reuse` returns the record that already
+     *                                          held the file.
+     * @param list<string>          $catalogues The catalogues the file may enter ; none, any.
+     * @param array<string, string> $photoRules The rules of a property on the data of the photo, which only narrow
+     *                                          those of the catalogue.
+     *
+     * @return object|null The record ; null on a failure.
+     *
+     * @throws FileException    When the file sent cannot be read.
+     * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
+     *                          a folder and the controller has no tree of the folders.
+     * @throws StorageException When the file cannot be stored.
+     */
+    protected function receive
+    (
+        ?Request  $request ,
+        ?Response $response ,
+        mixed     &$failure ,
+        bool      &$reused    = false ,
+        array     $catalogues = [] ,
+        array     $photoRules = []
+    )
+    :?object
+    {
+        $failure  = null ;
+        $reused   = false ;
+        $recorder = $this->recorder ?? throw new LogicException( 'The controller needs the way in to receive a file.' ) ;
+
+        $form = $request?->getParsedBody() ;
+        $form = is_array( $form ) ? $form : [] ;
+
+        $catalogue = $form[ MediaUploadField::CATALOGUE ] ?? ( count( $catalogues ) === 1 ? $catalogues[ 0 ] : null ) ;
+
+        $choices = $form[ MediaUploadField::PHOTO_DATA ] ?? [] ;
+
+        unset( $form[ MediaUploadField::CATALOGUE ] , $form[ MediaUploadField::PHOTO_DATA ] ) ;
+
+        if ( !is_string( $catalogue ) || $catalogue === '' )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must name the catalogue under "%s".' , MediaUploadField::CATALOGUE ) ) ;
+            return null ;
+        }
+
+        if ( $catalogues !== [] && !in_array( $catalogue , $catalogues , true ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The catalogue "%s" is not one the file may enter here : %s.' , $catalogue , implode( ', ' , $catalogues ) ) ) ;
+            return null ;
+        }
+
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , Schema::IS_PART_OF ] ) ;
+
+        if ( $unknown !== [] )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form holds fields a media does not take : %s.' , implode( ', ' , $unknown ) ) ) ;
+            return null ;
+        }
+
+        $fields = [] ;
+
+        foreach ( $form as $field => $value )
+        {
+            if ( !is_string( $value ) )
+            {
+                $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The field "%s" must be a text.' , $field ) ) ;
+                return null ;
+            }
+
+            $value = trim( $value ) ;
+
+            if ( $value !== '' )
+            {
+                $fields[ (string) $field ] = $value ;
+            }
+        }
+
+        $authorizer = $this->buildAuthorizer( $request ) ;
+
+        if ( $authorizer === null || $authorizer( mediaUploadCapability( $catalogue ) ) !== true )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
+            return null ;
+        }
+
+        if ( !$this->inFolderOf( $fields , $catalogue ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue.' ) ;
+            return null ;
+        }
+
+        if ( !is_array( $choices ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The choices on the data of the photo are given as "%s[<data>]".' , MediaUploadField::PHOTO_DATA ) ) ;
+            return null ;
+        }
+
+        $rules = $this->catalogues->get( $catalogue ) ;
+
+        if ( $rules !== null )
+        {
+            try
+            {
+                mediaKeptPhotoData( $rules , $choices , $photoRules ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+                return null ;
+            }
+        }
+
+        $file = $request?->getUploadedFiles()[ MediaUploadField::FILE ] ?? null ;
+
+        if ( !$file instanceof UploadedFileInterface || $file->getError() === UPLOAD_ERR_NO_FILE )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must hold one file under "%s".' , MediaUploadField::FILE ) ) ;
+            return null ;
+        }
+
+        $error = $file->getError() ;
+
+        if ( $error !== UPLOAD_ERR_OK )
+        {
+            $failure = match ( $error )
+            {
+                UPLOAD_ERR_INI_SIZE ,
+                UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ,
+                UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ,
+                default              => $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ,
+            } ;
+
+            return null ;
+        }
+
+        $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
+
+        if ( $temporary === false )
+        {
+            throw new LogicException( 'No temporary file can be made to receive a media.' ) ;
+        }
+
+        try
+        {
+            $file->moveTo( $temporary ) ;
+
+            $media = $recorder->record
+            (
+                catalogue  : $catalogue ,
+                file       : $temporary ,
+                provenance : MediaProvenance::UPLOADED ,
+                fields     : $fields ,
+                reused     : $reused ,
+                photoData  : $choices ,
+                photoRules : $photoRules
+            ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $failure = $this->fail
+            (
+                $request ,
+                $response ,
+                static::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                $rejection->getMessage() ,
+                [ Output::REASON => $rejection->reason ]
+            ) ;
+
+            return null ;
+        }
+        finally
+        {
+            if ( is_file( $temporary ) )
+            {
+                unlink( $temporary ) ;
+            }
+        }
+
+        if ( !is_object( $media ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The way in wrote no record.' ) ;
+            return null ;
+        }
+
+        return $media ;
+    }
+}

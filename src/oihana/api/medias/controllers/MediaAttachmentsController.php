@@ -15,13 +15,18 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\MediaAttacher ;
+use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
+use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\enums\MediaLinkField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
@@ -32,6 +37,8 @@ use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Char ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
+use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\ExistModel ;
 
 use org\schema\constants\Schema ;
@@ -46,6 +53,7 @@ use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
+use function oihana\core\container\resolveDependency ;
 use function oihana\core\strings\key ;
 
 /**
@@ -53,7 +61,8 @@ use function oihana\core\strings\key ;
  * service of this controller for each type ({@see self::RESOURCE}). Its model is the one of the records of the media.
  *
  * - {@see list()} reads the media of a resource — of one of its properties, when the route names it ;
- * - {@see post()} links a media to a property, {@see put()} replaces the media of a property of one media ;
+ * - {@see post()} links a media to a property — one of the media library, or a file sent through the property —,
+ *   {@see put()} replaces the media of a property of one media ;
  * - {@see patch()} moves a link, {@see delete()} removes it — the media stays in the media library.
  *
  * Each element of a list is a link and its media, by property then by position :
@@ -94,7 +103,9 @@ class MediaAttachmentsController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::ATTACHER},
-     *                                       {@see self::CATALOGUES}, {@see self::RESOURCE} and {@see self::RESOURCES}.
+     *                                       {@see self::CATALOGUES}, {@see self::RESOURCE} and {@see self::RESOURCES} ;
+     *                                       {@see self::RECORDER}, {@see self::FOLDERS} and {@see self::PURGER} to send
+     *                                       a file through a property.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -108,20 +119,12 @@ class MediaAttachmentsController extends DocumentsController
         parent::__construct( $container , $init ) ;
 
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
-        $attacher  = $init[ self::ATTACHER  ] ?? null ;
-        $resources = $init[ self::RESOURCES ] ?? null ;
+        $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
+        $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
+        $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
         $resource  = $init[ self::RESOURCE  ] ?? null ;
-
-        if ( is_string( $attacher ) && $container->has( $attacher ) )
-        {
-            $attacher = $container->get( $attacher ) ;
-        }
-
-        if ( is_string( $resources ) && $container->has( $resources ) )
-        {
-            $resources = $container->get( $resources ) ;
-        }
 
         if ( !$attacher instanceof MediaAttacher )
         {
@@ -139,11 +142,13 @@ class MediaAttachmentsController extends DocumentsController
         }
 
         $this->attacher = $attacher ;
+        $this->purger   = $purger instanceof MediaPurger ? $purger : null ;
         $this->resource = $resource ;
     }
 
     use CatalogueRuleTrait ,
-        MediaPresentationTrait ;
+        MediaPresentationTrait ,
+        MediaUploadTrait ;
 
     /**
      * The option of the links : a {@see MediaAttacher} instance, or its service in the container.
@@ -166,6 +171,12 @@ class MediaAttachmentsController extends DocumentsController
     public const string CATALOGUES = 'catalogues' ;
 
     /**
+     * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container — to put
+     * a file sent in a folder.
+     */
+    public const string FOLDERS = 'folders' ;
+
+    /**
      * The argument of a route that names the key of a link.
      */
     public const string LINK = 'link' ;
@@ -174,6 +185,17 @@ class MediaAttachmentsController extends DocumentsController
      * The argument of a route that names a property.
      */
     public const string PROPERTY = 'property' ;
+
+    /**
+     * The option of the way out : a {@see MediaPurger} instance, or its service in the container — to remove a file
+     * sent that its property refuses.
+     */
+    public const string PURGER = 'purger' ;
+
+    /**
+     * The option of the way in : a {@see MediaRecorder} instance, or its service in the container — to receive a file.
+     */
+    public const string RECORDER = 'recorder' ;
 
     /**
      * The status of each reason a link is refused for — those of a file sent too, {@see MediasController::REJECTION_STATUS}.
@@ -215,6 +237,11 @@ class MediaAttachmentsController extends DocumentsController
      * The links.
      */
     protected MediaAttacher $attacher ;
+
+    /**
+     * The way out, which removes a file sent that its property refuses.
+     */
+    protected ?MediaPurger $purger = null ;
 
     /**
      * The type of resource.
@@ -347,15 +374,22 @@ class MediaAttachmentsController extends DocumentsController
     }
 
     /**
-     * Links a media to a property : `POST /{type}/{id}/medias/{property}`, a JSON body
-     * `{ "media" : "1048576" , "position" : 0 }` — `position` may be left out : at the end.
+     * Links a media to a property : `POST /{type}/{id}/medias/{property}`.
      *
-     * The caller reads the media, else `404`. The answer is the link and its media : `201`.
+     * - A JSON body `{ "media" : "1048576" , "position" : 0 }` links a media of the media library — `position` may be
+     *   left out : at the end. The caller reads the media, else `404`.
+     * - A `multipart/form-data` form with a file under `file` sends the file into the media library, then links it : the
+     *   form of `POST /medias` ({@see MediaUploadTrait::receive()}), and `position`. The catalogue may be left out when
+     *   the property has one only, and must be one of the property ; the rules of the property on the data of the photo
+     *   narrow those of the catalogue. A file the property then refuses — its type, its weight, its dimensions — is
+     *   removed from the media library, unless the rule `reuse` returned a record that was already there.
      *
-     * @param Request|null $request The request.
-     * @param Response|null $response The response.
-     * @param array<string,mixed> $args The arguments of the route : `id`, `property`.
-     * @param array<string,mixed> $init Unused, kept for the signature of a route.
+     * The answer is the link and its media : `201`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, `property`.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the link without a response.
      *
@@ -364,18 +398,25 @@ class MediaAttachmentsController extends DocumentsController
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      * @throws DependencyException
+     * @throws FileException
      * @throws NotFoundException
+     * @throws StorageException
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $id       = $this->keyOf( $args ) ;
-        $body     = $this->bodyOf( $request ) ;
-        $media    = $this->mediaOf( $body ) ;
-        $position = $body[ MediaLinkField::POSITION ] ?? null ;
+        $id = $this->keyOf( $args ) ;
 
-        if ( !$this->exists( $id ) || $media === null || !$this->readable( $request , $media ) )
+        if ( !$this->exists( $id ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $body     = $this->bodyOf( $request ) ;
+        $position = $body[ MediaLinkField::POSITION ] ?? null ;
+
+        if ( is_string( $position ) && ctype_digit( $position ) )
+        {
+            $position = (int) $position ;
         }
 
         if ( $position !== null && ( !is_int( $position ) || $position < 0 ) )
@@ -383,9 +424,23 @@ class MediaAttachmentsController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The position is a whole number, from 0.' ) ;
         }
 
+        $property = self::argument( $args , self::PROPERTY ) ;
+
+        if ( isset( $request?->getUploadedFiles()[ MediaUploadField::FILE ] ) )
+        {
+            return $this->send( $request , $response , $id , $property , $position ) ;
+        }
+
+        $media = $this->mediaOf( $body ) ;
+
+        if ( $media === null || !$this->readable( $request , $media ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
         try
         {
-            $link = $this->attacher->attach( $this->resource , $id , self::argument( $args , self::PROPERTY ) , $media , $position , author : $this->authorOf( $request ) ) ;
+            $link = $this->attacher->attach( $this->resource , $id , $property , $media , $position , author : $this->authorOf( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -681,6 +736,66 @@ class MediaAttachmentsController extends DocumentsController
             $rejection->getMessage() ,
             [ Output::REASON => $rejection->reason ]
         ) ;
+    }
+
+    /**
+     * Sends a file through a property : it enters the media library, then is linked — {@see post()}.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property.
+     * @param int|null      $position The place of the link ; null at the end.
+     *
+     * @return mixed The response, or the link without a response.
+     *
+     * @throws BindException
+     * @throws CasbinException
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
+     * @throws FileException
+     * @throws StorageException
+     */
+    private function send( ?Request $request , ?Response $response , string $id , string $property , ?int $position ) :mixed
+    {
+        try
+        {
+            $rules = $this->attacher->property( $this->resource , $property ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $this->rejected( $request , $response , $rejection ) ;
+        }
+
+        $form = $this->bodyOf( $request ) ;
+
+        unset( $form[ MediaLinkField::POSITION ] ) ;
+
+        $reused = false ;
+        $media  = $this->receive( $request?->withParsedBody( $form ) , $response , $failure , $reused , $rules->catalogues , $rules->photoData ) ;
+
+        if ( $media === null )
+        {
+            return $failure ;
+        }
+
+        $key = $media->{ Schema::_KEY } ?? null ;
+
+        try
+        {
+            $link = $this->attacher->attach( $this->resource , $id , $property , is_string( $key ) ? $key : '' , $position , author : $this->authorOf( $request ) ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            if ( !$reused )
+            {
+                $this->purger?->purge( $media ) ;
+            }
+
+            return $this->rejected( $request , $response , $rejection ) ;
+        }
+
+        return $this->success( $request , $response , $this->items( $request , [ $link ] )[ 0 ] ?? $link , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
     }
 
     /**

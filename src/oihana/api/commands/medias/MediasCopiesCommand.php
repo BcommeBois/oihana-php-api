@@ -22,6 +22,7 @@ use Symfony\Component\Console\Input\InputInterface ;
 use Symfony\Component\Console\Input\InputOption ;
 use Symfony\Component\Console\Output\OutputInterface ;
 
+use function oihana\core\container\resolveDependency ;
 use function oihana\files\formatFileSize ;
 
 /**
@@ -63,12 +64,7 @@ class MediasCopiesCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $copier = $init[ self::COPIER ] ?? null ;
-
-        if ( is_string( $copier ) && $container->has( $copier ) )
-        {
-            $copier = $container->get( $copier ) ;
-        }
+        $copier = resolveDependency( $init[ self::COPIER ] ?? null , $container ) ;
 
         if ( !$copier instanceof MediaCopier )
         {

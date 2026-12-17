@@ -34,7 +34,8 @@ use function oihana\files\formatFileSize ;
 
 /**
  * The diagnosis of the media library : it measures the room of the storages, of their copies and of the catalogues, and
- * checks that the records and the files agree. It reads, and writes nothing — but {@see prune()}, when it is asked to.
+ * checks that the records and the files agree. It reads, and writes nothing — but {@see prune()}, {@see pruneCopies()}
+ * and {@see pruneLinks()}, when it is asked to.
  *
  * Four checks, from the cheapest :
  *
@@ -42,7 +43,9 @@ use function oihana\files\formatFileSize ;
  * 2. **a file that does not weigh what its record says** — a file damaged or replaced ;
  * 3. **a file no record holds** — room taken for nothing (the record goes before the file when a media is purged, and
  *    a restored database may lack the records of its last files) : reported, never an alert ;
- * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte.
+ * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte ;
+ * 5. **a broken link** — a link to a resource, or to a media, that is gone — : counted, never an alert ; only when the
+ *    diagnosis has the links ({@see MediaAttacher::broken()}).
  *
  * A file several records hold is checked once. Only a storage that lists itself ({@see StorageInventory}) is searched
  * for the files no record holds, and measured.
@@ -73,6 +76,8 @@ final class MediaDoctor
      * @param int                                $pruneAfterDays How many days a file no record holds stays before
      *                                                           {@see prune()} may remove it ; at least one.
      * @param callable():int|null                $clock          Returns the current Unix time ; `time()` when null.
+     * @param MediaAttacher|null                 $attacher       The links to the resources, to find the broken ones.
+     * @param MediaCopier|null                   $copier         The copies, to remove those no original asks for.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -83,7 +88,9 @@ final class MediaDoctor
         private readonly CountModel&ListModel&StreamModel $model      ,
         public  readonly ?int                             $alertFreeBytes = null ,
         public  readonly int                              $pruneAfterDays = self::PRUNE_AFTER_DAYS ,
-        ?callable                                         $clock          = null
+        ?callable                                         $clock          = null ,
+        private readonly ?MediaAttacher                   $attacher       = null ,
+        private readonly ?MediaCopier                     $copier         = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -290,7 +297,8 @@ final class MediaDoctor
             corrupt    : $corrupt ,
             orphans    : $orphans ,
             verified   : $verify ,
-            copies     : $this->copies()
+            copies     : $this->copies() ,
+            links      : $this->attacher?->broken()
         ) ;
     }
 
@@ -337,6 +345,48 @@ final class MediaDoctor
         }
 
         return $pruned ;
+    }
+
+    /**
+     * Removes the copies no original of a catalogue asks for any more ({@see MediaCopier::prune()}).
+     *
+     * @param bool $apply Whether to remove them ; false only lists them.
+     *
+     * @return list<OrphanFile>|null The copies removed — or that would be — ; null when the diagnosis has no copies.
+     *
+     * @throws BindException
+     * @throws StorageException When a copy cannot be removed.
+     */
+    public function pruneCopies( bool $apply = false ) :?array
+    {
+        return $this->copier?->prune( $apply ) ;
+    }
+
+    /**
+     * Removes the broken links : those whose resource, or whose media, is gone ({@see MediaAttacher::detachBroken()}).
+     *
+     * @param bool        $apply Whether to remove them ; false only lists them.
+     * @param string|null $type  The key of a type of resource ; null for every type.
+     *
+     * @return list<object>|null The links removed — or that would be — ; null when the diagnosis has no links.
+     *
+     * @throws BindException
+     */
+    public function pruneLinks( bool $apply = false , ?string $type = null ) :?array
+    {
+        if ( $this->attacher === null )
+        {
+            return null ;
+        }
+
+        $links = $this->attacher->broken( $type ) ;
+
+        if ( $apply )
+        {
+            $this->attacher->detachBroken( $type ) ;
+        }
+
+        return $links ;
     }
 
     /**

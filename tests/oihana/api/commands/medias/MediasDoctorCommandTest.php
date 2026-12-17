@@ -7,11 +7,17 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasDoctorCommand ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Arango ;
 use oihana\files\storage\DiskStorage ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -22,13 +28,15 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaDoctorModel ;
+use tests\oihana\api\medias\MediaLinksModel ;
+use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\RoomStorage ;
 
 use function oihana\files\deleteDirectory ;
 use function oihana\files\storage\hashPath ;
 
 /**
- * Tests of {@see MediasDoctorCommand} : the report, the failure that sends the alert, the prune.
+ * Tests of {@see MediasDoctorCommand} : the report, the failure that sends the alert, the prune and what it touches.
  *
  * @package tests\oihana\api\commands\medias
  * @author  Marc Alcaraz
@@ -57,6 +65,41 @@ final class MediasDoctorCommandTest extends TestCase
         deleteDirectory( $this->directory ) ;
     }
 
+    /**
+     * Builds the links of a library where the shop 13 and the media 1 are gone : the shop 12 holds the media 1 and 2,
+     * the shop 13 the media 3, the poster 20 the media 4.
+     */
+    private function links() :MediaLinksModel
+    {
+        $links = new MediaLinksModel() ;
+
+        foreach ( [ [ 'places/12' , 'shops' , 'medias/1' , 0 ] , [ 'places/12' , 'shops' , 'medias/2' , 1 ] , [ 'places/13' , 'shops' , 'medias/3' , 0 ] , [ 'places/20' , 'posters' , 'medias/1' , 0 ] ] as [ $from , $type , $to , $position ] )
+        {
+            $links->insert( [ Arango::DOC => [ Schema::_FROM => $from , Schema::ADDITIONAL_TYPE => $type , Schema::_TO => $to , 'property' => 'photos' , 'position' => $position ] ] ) ;
+        }
+
+        $links->gone = [ 'places/13' , 'medias/1' ] ;
+
+        return $links ;
+    }
+
+    private function attacher( MediaLinksModel $links ) :MediaAttacher
+    {
+        $resources = new MediaResources
+        ([
+            new MediaResource( 'posters' , 'places' , 'models:posters' , '/posters' ) ,
+            new MediaResource( 'shops'   , 'places' , 'models:shops'   , '/shops'   ) ,
+        ]) ;
+
+        return new MediaAttacher
+        (
+            $links ,
+            $this->createStub( GetModel::class ) ,
+            new MediaProperties( new MediaPropertiesModel() , $resources , new Catalogues( [] ) ) ,
+            'medias'
+        ) ;
+    }
+
     private function store( string $content ) :string
     {
         $file = $this->directory . '/' . bin2hex( random_bytes( 4 ) ) . '.txt' ;
@@ -81,7 +124,7 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null ) :CommandTester
     {
         $doctor = new MediaDoctor
         (
@@ -89,7 +132,8 @@ final class MediasDoctorCommandTest extends TestCase
             new Storages( [ 'disk' => $this->storage ] ) ,
             $this->model ,
             alertFreeBytes : $alertFreeBytes ,
-            clock          : fn() :int => 1_800_000_000
+            clock          : fn() :int => 1_800_000_000 ,
+            attacher       : $attacher
         ) ;
 
         return new CommandTester
@@ -192,5 +236,66 @@ final class MediasDoctorCommandTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         new MediasDoctorCommand( 'command:medias:doctor' , ControllerContainer::create() , [] ) ;
+    }
+
+    public function testTheBrokenLinksAreCountedWithoutAFailure() :void
+    {
+        $tester = $this->tester( attacher : $this->attacher( $this->links() ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Broken links — their resource or their media is gone : 3' , $tester->getDisplay() ) ;
+    }
+
+    public function testWithoutTheLinksNothingIsSaidOfThem() :void
+    {
+        $tester = $this->tester() ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' ] ) ) ;
+        $this->assertStringNotContainsString( 'Broken links' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'the diagnosis has no links' , $tester->getDisplay() ) ;
+    }
+
+    public function testThePruneOfTheLinksOfATypeRemovesOnlyThem() :void
+    {
+        $links  = $this->links() ;
+        $tester = $this->tester( attacher : $this->attacher( $links ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' , '--type' => 'shops' ] ) ) ;
+        $this->assertStringContainsString( 'DRY-RUN' , $tester->getDisplay() ) ;
+        $this->assertCount( 4 , $links->edges ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' , '--type' => 'shops' , '--yes' => true ] ) ) ;
+        $this->assertSame( [ '0:medias/2' ] , $links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( [ '0:medias/1' ] , $links->order( 'places/20' , 'photos' ) , 'a poster : another type' ) ;
+    }
+
+    public function testThePruneTouchesOnlyWhatItIsGiven() :void
+    {
+        $sha256 = $this->store( 'lost' ) ;
+
+        touch( $this->directory . '/storage/' . hashPath( $sha256 ) , 1_700_000_000 ) ;
+
+        $links  = $this->links() ;
+        $tester = $this->tester( attacher : $this->attacher( $links ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--except' => 'files, copies' , '--yes' => true ] ) ) ;
+        $this->assertTrue( $this->storage->has( $sha256 ) , 'the files are left out' ) ;
+        $this->assertCount( 1 , $links->edges , 'the three broken links go' ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'files' , '--yes' => true ] ) ) ;
+        $this->assertFalse( $this->storage->has( $sha256 ) ) ;
+    }
+
+    public function testThePruneRefusesWhatItCannotRead() :void
+    {
+        $tester = $this->tester( attacher : $this->attacher( $this->links() ) ) ;
+
+        $this->assertSame( 2 , $tester->execute( [ '--prune' => true , '--only' => 'links' , '--except' => 'files' ] ) ) ;
+        $this->assertSame( 2 , $tester->execute( [ '--prune' => true , '--only' => 'files' , '--type' => 'shops' ] ) ) ;
+
+        $tester = $this->tester( attacher : $this->attacher( $this->links() ) ) ;
+
+        $this->assertSame( 2 , $tester->execute( [ '--prune' => true , '--only' => 'thumbnails' ] ) ) ;
+        $this->assertStringContainsString( 'not thumbnails' , $tester->getDisplay() ) ;
     }
 }
