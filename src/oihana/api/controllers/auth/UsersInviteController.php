@@ -54,8 +54,9 @@ use function oihana\core\strings\key;
  *   existing pending one. Delegates the verification-code generation to
  *   Zitadel (`requestPasswordResetCode`), stores the SHA-256 hash of the
  *   code in `invitation.token`, and dispatches a MJML-rendered email.
- *   Retry-friendly: if the SMTP dispatch fails, the invitation is persisted
- *   with `sentCount = 0` so the same token can be reused on the next try.
+ *   Retry-friendly: if the SMTP dispatch fails, the invitation stays pending
+ *   with `sentCount` unchanged ; the next POST asks Zitadel for a fresh code,
+ *   which replaces the stored one.
  * - **DELETE /users/{id}/invite** : soft-cancels the pending invitation
  *   (silent, no email) and sets `actionStatus = cancelled`.
  *
@@ -341,6 +342,14 @@ class UsersInviteController extends DocumentsController
                     $customRedirect ?: ( $this->redirectUrl ?: null ) ,
                     $request
                 ) ;
+
+                if( $invitation === null )
+                {
+                    $this->logger?->error( 'UsersInviteController: the invitation of the user ' . $userKey . ' could not be stored.' ) ;
+
+                    return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Failed to create the invitation' ) ;
+                }
+
                 $invitationIsNew = true ;
             }
 
@@ -507,6 +516,13 @@ class UsersInviteController extends DocumentsController
     /**
      * Creates a new pending invitation document for the given user.
      *
+     * @param string       $userKey     The `_key` of the invited user.
+     * @param string       $email       The address the invitation is sent to.
+     * @param string|null  $redirectUrl Where the activation lands, if any.
+     * @param Request|null $request     The request, to find the inviter.
+     *
+     * @return object|null The stored invitation, or null when the collection stored nothing.
+     *
      * @throws Throwable
      */
     protected function createPendingInvitation
@@ -515,7 +531,7 @@ class UsersInviteController extends DocumentsController
         string  $email ,
         ?string $redirectUrl ,
         ?Request $request
-    ) :object
+    ) :?object
     {
         $now     = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
         $endTime = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->expirationHours * 3600 ) ) ;

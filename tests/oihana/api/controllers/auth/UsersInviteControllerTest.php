@@ -487,6 +487,29 @@ final class UsersInviteControllerTest extends TestCase
     }
 
     /**
+     * An invitation the collection did not store stops the workflow before Zitadel : no code
+     * is asked for, no mail leaves, and the error says what failed.
+     */
+    public function testAnInvitationThatCannotBeStoredIsAServerErrorAndIsLogged() :void
+    {
+        $zitadel = $this->createMock( ZitadelClient::class ) ;
+        $zitadel->expects( $this->never() )->method( 'requestPasswordResetCode' ) ;
+
+        $logger     = new RecordingLogger() ;
+        $controller = $this->controller( $this->invitations( insertStores: false ) , $this->users( $this->user() ) , $zitadel ) ;
+        $controller->setLogger( $logger ) ;
+
+        $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->statusOf( $response ) ) ;
+        $this->assertSame( 'Failed to create the invitation' , $this->detailsOf( $response ) ) ;
+        $this->assertNull( $this->mail ) ;
+        $this->assertSame( [] , $this->userWrites ) ;
+        $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
+        $this->assertStringContainsString( 'could not be stored' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
+    }
+
+    /**
      * A rollback that fails is only logged : the answer stays the `502` of Zitadel.
      */
     public function testARollbackThatFailsIsLogged() :void
@@ -517,7 +540,7 @@ final class UsersInviteControllerTest extends TestCase
 
     /**
      * A mail that does not leave is a `502` ; the code is stored, the invitation is not
-     * counted as sent, so the next try reuses it.
+     * counted as sent, so the next try reuses the invitation with a fresh code.
      */
     public function testAMailThatDoesNotLeaveKeepsTheInvitationForTheNextTry() :void
     {
@@ -826,13 +849,15 @@ final class UsersInviteControllerTest extends TestCase
      * @param bool         $writesFail   Whether every update throws.
      * @param bool         $writesAnswer Whether an update answers the written row, or nothing.
      * @param bool         $deleteFails  Whether the delete throws.
+     * @param bool         $insertStores Whether the insert answers the stored row, or nothing.
      */
     private function invitations
     (
         array $pending      = [] ,
         bool  $writesFail   = false ,
         bool  $writesAnswer = true ,
-        bool  $deleteFails  = false
+        bool  $deleteFails  = false ,
+        bool  $insertStores = true
     )
     :Documents
     {
@@ -843,11 +868,11 @@ final class UsersInviteControllerTest extends TestCase
 
         $model->method( 'list' )->willReturn( $pending ) ;
 
-        $model->method( 'insert' )->willReturnCallback( function( array $init ) :object
+        $model->method( 'insert' )->willReturnCallback( function( array $init ) use ( $insertStores ) :?object
         {
             $this->inserted[] = $init[ Arango::DOC ] ;
 
-            return (object) ( [ Schema::_KEY => self::INVITATION_KEY ] + $init[ Arango::DOC ] ) ;
+            return $insertStores ? (object) ( [ Schema::_KEY => self::INVITATION_KEY ] + $init[ Arango::DOC ] ) : null ;
         }) ;
 
         $model->method( 'update' )->willReturnCallback( function( array $init ) use ( $writesFail , $writesAnswer ) :?object

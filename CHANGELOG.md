@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as its documentation said : the identity provider is set back on the current address, which kills the code, and
   the `pendingEmail*` columns are cleared. The errors are those of the cancellation (`502`
   `zitadel_rollback_failed`, `503` `zitadel_not_configured`). Without a pending change, nothing changes.
+- `UsersInviteController` : an invitation the collection does not store answers `500` « Failed to create the
+  invitation », logged, before any code is asked of the identity provider. `createPendingInvitation()` returned
+  `:object` while `insert()` may answer `null` : the `TypeError` became a `500` « Invitation workflow failed » whose
+  log spoke of a type. The class documentation no longer says that the same token is reused after a mail that did
+  not leave : every new try asks the identity provider for a fresh code, which replaces the stored one.
 - **The media library : `uploadDate` is written as `created` and `modified`.** `MediaRecorder` wrote `uploadDate`,
   `created` and `modified` with `date( DATE_ATOM )`, in the local time of the server (`2026-12-01T10:00:00+01:00`) ;
   the model then set `created` and `modified` again, in UTC with milliseconds (`2026-12-01T09:00:00.000Z`) — a
