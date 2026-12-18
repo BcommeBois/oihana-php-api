@@ -28,8 +28,9 @@ use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 
 /**
- * The rights a catalogue is born with : its four capabilities — read its media, send files to it, manage its media,
- * publish them —, written as permissions and given to a role — the superadmin — and to the policies named.
+ * The rights a catalogue is born with : its capabilities — read its media, send files to it, manage its media,
+ * publish them, this one for a public catalogue only —, written as permissions and given to a role — the superadmin —
+ * and to the policies named.
  *
  * Casbin compares strictly : no right reaches every catalogue. A catalogue made after the seeds has no right until
  * its capabilities are written ; {@see grant()} writes them, the same as a seed would :
@@ -171,8 +172,10 @@ final readonly class MediaCatalogueRights
     }
 
     /**
-     * Writes the four capabilities of a catalogue, and gives them to the role and to the policies named. The role and
-     * every policy are found before anything is written.
+     * Writes the capabilities of a catalogue, and gives them to the role and to the policies named. The role and every
+     * policy are found before anything is written. The capability that publishes is written for a public catalogue
+     * only : nothing is published in another one, and a right that opens nothing is not given. Granted again once the
+     * catalogue is public, it writes the one missing.
      *
      * @param Catalogue    $catalogue The catalogue.
      * @param list<string> $policies  The keys of the policies that receive them too.
@@ -188,6 +191,11 @@ final readonly class MediaCatalogueRights
 
         foreach ( $this->capabilities( $catalogue->key ) as $kind => $capability )
         {
+            if ( $kind === MediaCapability::PUBLISH && !$catalogue->public )
+            {
+                continue ;
+            }
+
             $subject = $this->resource . Char::COLON . $capability ;
             $current = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
             $key     = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;

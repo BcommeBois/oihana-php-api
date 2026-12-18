@@ -571,6 +571,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`MediaCatalogueRights::grant()`** writes the capability that publishes for a public catalogue only : nothing is
+  published in another one, and the right it gave opened nothing. A catalogue made public — by `PATCH
+  /medias/catalogues/{id}` or `medias:catalogues change --public true` — is granted again, which writes the one
+  missing. A catalogue made public no longer, or one that already held it, keeps it ; `revoke()` still removes all four.
 - **`MediaHistory`** — `lastMeasure()` and `lastAlert()` failed on every call : the condition on `object.@type`
   was written `doc.object.@type`, and AQL reads a bare `@type` as a bind parameter it was not given. The alerter, which
   never throws, read an empty journal : no return to normal was ever sent, a second refusal within the hour was

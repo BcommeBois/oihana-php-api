@@ -237,11 +237,11 @@ final class MediaCatalogueDestroyerTest extends TestCase
         $destroyed = $this->destroyer()->destroy( 'drafts' ) ;
 
         $this->assertSame( 1 , $destroyed[ MediaCatalogueDestroyer::FOLDERS ] ?? null ) ;
-        $this->assertCount( 4 , $destroyed[ MediaCatalogueDestroyer::PERMISSIONS ] ?? [] ) ;
+        $this->assertCount( 3 , $destroyed[ MediaCatalogueDestroyer::PERMISSIONS ] ?? [] , 'not public : no capability to publish' ) ;
         $this->assertArrayNotHasKey( 'drafts' , $this->model->documents ) ;
         $this->assertSame( [ 'f1' , 'f2' ] , array_column( $this->folders->records , Schema::_KEY ) ) ;
         $this->assertSame( [] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
-        $this->assertCount( 8 , $this->edgesRemoved , 'the edges of the role and of the policies' ) ;
+        $this->assertCount( 6 , $this->edgesRemoved , 'the edges of the role and of the policies' ) ;
     }
 
     public function testDestroyNowWritesTheExportThenPurgesAndDestroys() :void

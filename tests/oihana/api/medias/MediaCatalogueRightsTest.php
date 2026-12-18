@@ -95,7 +95,19 @@ final class MediaCatalogueRightsTest extends TestCase
 
     private static function posters() :Catalogue
     {
-        return new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 , alternateName : [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ) ;
+        return new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , public : true , maxPixels : 1000000 , alternateName : [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ) ;
+    }
+
+    public function testACatalogueThatIsNotPublicGetsNoCapabilityToPublishUntilItIs() :void
+    {
+        $rights = $this->rights() ;
+        $notes  = new Catalogue( 'notes' , 'notes' , [ 'text/plain' ] , 100 ) ;
+
+        $this->assertSame( [ 'medias:catalogue.notes' , 'medias:upload.notes' , 'medias:manage.notes' ] , $rights->grant( $notes ) ) ;
+
+        $notes = new Catalogue( 'notes' , 'notes' , [ 'text/plain' ] , 100 , public : true ) ;
+
+        $this->assertSame( [ 'medias:publish.notes' ] , $rights->grant( $notes ) , 'granted again once public : the one missing' ) ;
     }
 
     public function testTheFourCapabilitiesAreWrittenAsTheSeedWritesThem() :void

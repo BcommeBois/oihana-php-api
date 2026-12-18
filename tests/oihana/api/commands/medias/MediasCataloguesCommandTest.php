@@ -258,9 +258,19 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
         $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
-        $this->assertCount( 4 , $this->permissions->documents ) ;
-        $this->assertCount( 4 , $this->roleEdges ) ;
+        $this->assertCount( 3 , $this->permissions->documents , 'not public : no capability to publish' ) ;
+        $this->assertCount( 3 , $this->roleEdges ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'grant' , 'key' => 'notes' ] )->getStatusCode() ) ;
+    }
+
+    public function testACatalogueMadePublicReceivesTheCapabilityToPublish() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
+        $this->assertContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+        $this->assertCount( 4 , $this->roleEdges ) ;
     }
 
     public function testChangeEmptiesAFieldWithAnEmptyValue() :void
@@ -542,7 +552,7 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( [ 'fr' => 'Notes' , 'en' => 'Notes' ] , $notes[ Schema::ALTERNATE_NAME ] ) ;
         $this->assertTrue( $notes[ MediaCatalogue::SYSTEM ] ) ;
         $this->assertFalse( $this->model->documents[ 'posters' ][ MediaCatalogue::SYSTEM ] ) ;
-        $this->assertCount( 8 , $this->permissions->documents , 'the four capabilities of each' ) ;
+        $this->assertCount( 6 , $this->permissions->documents , 'three capabilities each : neither is public' ) ;
         $this->assertSame( [ 'medias.catalogues.init' , 'medias.catalogues.grant' , 'medias.catalogues.init' , 'medias.catalogues.grant' ] , array_column( $this->traces , 'event' ) ) ;
     }
 

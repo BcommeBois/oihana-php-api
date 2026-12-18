@@ -54,7 +54,7 @@ use function oihana\core\container\resolveDependency ;
  * - {@see patch()} changes it, with the capability `manage.<key>` : its display ; its rules with the capability
  *   {@see MediaCapability::RULES_UPDATE}, its storage with {@see MediaCapability::STORAGE_UPDATE} — neither on a
  *   protected catalogue, nor when a property of media would no longer hold : `409`, the properties named ;
- * - {@see post()} makes a catalogue, then its four capabilities ({@see MediaCatalogueRights}) — the right of the route
+ * - {@see post()} makes a catalogue, then its capabilities ({@see MediaCatalogueRights}) — the right of the route
  *   only ; never its flags ;
  * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes only ;
  *   a system catalogue is never archived.
@@ -293,6 +293,7 @@ class MediaCataloguesController extends DocumentsController
      *    {@see MediaCapability::STORAGE_UPDATE}, neither on a protected catalogue : else `403`.
      * 4. A change of the rules that a property of media naming the catalogue would no longer hold answers `409`, the
      *    reason `properties` and the keys of the properties in `properties` : they change first.
+     * 5. A catalogue made public receives the capability that publishes in it, given to the role of the rights.
      *
      * The answer is the catalogue, changed.
      *
@@ -358,6 +359,16 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
+        if ( ( $body[ MediaCatalogue::PUBLIC ] ?? false ) === true )
+        {
+            $catalogue = Catalogues::fromDocuments( [ $changed ] )->get( $key ) ;
+
+            if ( $catalogue !== null )
+            {
+                $this->rights?->grant( $catalogue ) ;
+            }
+        }
+
         return $this->success( $request , $response , $this->read( $request , $key ) ) ;
     }
 
@@ -371,7 +382,7 @@ class MediaCataloguesController extends DocumentsController
      *    cannot be read, a key that cannot be one, or a catalogue that cannot be used.
      * 3. A key taken answers `409`.
      *
-     * The catalogue is made, then its four capabilities, given to the role of the rights and to the policies. The
+     * The catalogue is made, then its capabilities, given to the role of the rights and to the policies. The
      * answer is `201` and the catalogue.
      *
      * @param Request|null        $request  The request.

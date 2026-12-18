@@ -34,6 +34,7 @@ use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRightsModel ;
 
+use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\constants\Write ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
@@ -316,7 +317,20 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 201 , $status ) ;
         $this->assertSame( 'sheets' , $sheets[ '_key' ] ?? null , 'read before the enforcer knows its capabilities' ) ;
         $this->assertSame( 'u42' , $this->model->documents[ 'sheets' ][ Schema::AUTHOR ] ) ;
-        $this->assertCount( 4 , $this->permissions->documents ) ;
+        $this->assertCount( 3 , $this->permissions->documents , 'not public : no capability to publish' ) ;
+    }
+
+    public function testACatalogueMadePublicReceivesTheCapabilityToPublish() :void
+    {
+        $this->rights() ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] )[ 0 ] ) ;
+        $this->assertSame( [] , $this->permissions->documents , 'nothing granted while it is not made public' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
     }
 
     public function testPostRefusesAKeyTakenAFlagOrAPolicyMissing() :void

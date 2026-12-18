@@ -59,7 +59,7 @@ use function oihana\files\writeFileAtomic ;
  *   their flags, then gives them their rights ; a catalogue already there is never touched ;
  * - `list` shows each catalogue : its state and its flags, its storage, what its records hold, its room, its types ;
  * - `create <key> --types <type>… --max-bytes <bytes> [--storage <key>] [--max-pixels …] [--public true] [--policy <key>…] …`
- *   makes the catalogue, then its four capabilities ({@see MediaCatalogueRights}), given to the superadmin and to the
+ *   makes the catalogue, then its capabilities ({@see MediaCatalogueRights}), given to the superadmin and to the
  *   policies named ;
  * - `change <key> [--name …] [--types …] [--storage …] … [--narrow-properties]` changes any field but its key and its
  *   flags — an empty value empties a field that may be. A change of the rules that a property of media naming the
@@ -665,7 +665,8 @@ class MediasCataloguesCommand extends Kernel
     }
 
     /**
-     * Changes the fields of a catalogue ; narrows the properties of media it would break with `--narrow-properties`.
+     * Changes the fields of a catalogue ; narrows the properties of media it would break with `--narrow-properties`. A
+     * catalogue made public receives the capability that publishes in it.
      *
      * @throws InvalidArgumentException       When a value cannot be read, the catalogue cannot be used, or a property
      *                                        cannot be narrowed.
@@ -706,6 +707,11 @@ class MediasCataloguesCommand extends Kernel
         }
 
         $io->success( sprintf( 'The catalogue "%s" is changed : %s.' , $key , implode( ', ' , array_keys( $fields ) ) ) ) ;
+
+        if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? false ) === true )
+        {
+            return $this->give( $io , $key , $after , $input ) ;
+        }
 
         return true ;
     }
