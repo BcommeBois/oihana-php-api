@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediasStoragesCommand`** — the storages of the media library managed from the server : `list` (each storage, its
+  state and its flags, its records and their bytes, its room and its directories), `create <key> --driver --root
+  [--cache] [--name] [--min-free] [--alert-free] …`, `change <key> …` (an empty value empties a field that may be),
+  `protect` and `system <key> <true|false>`, `archive` and `restore <key>`, `destroy <key> [--remove-dirs]` — its key
+  typed again, or `--yes` ; never a directory another storage uses —, `export [file]` and `import <file> [--yes]
+  [--root <key>=<dir>]`, which reads a JSON export or the `[medias]` section of a TOML file — the seed. A directory
+  the command makes is given the mode and the owner of `[medias] chmod` and `chown` (`MediaConfig::CHMOD`, `CHOWN`) —
+  a warning when they cannot be given, the directory kept. Every change leaves its trace in the audit : who ran it on
+  the server, the storage before and after (`AuditResource::MEDIAS`, method `CLI`).
+- `MediaStorages::usage()` : what the records keep in each storage, their count and their bytes, in one reading. The
+  model of the records it takes is now a `CountModel&ListModel`.
+- `MediaConfig::SECTION` : the name of the section of the media library, `medias`.
 - **The storages of the media library as documents of the base** — a storage is managed while the API runs, no more
   only in the configuration. `Storages::fromDocuments()` builds the register from the documents of the storages
   (`_key`, `driver`, `root`, `cache`, `minFreeBytes`, `alertFreeBytes`, `active`) : a document that cannot be read —

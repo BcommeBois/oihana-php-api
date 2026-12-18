@@ -11,8 +11,10 @@ use oihana\reflect\traits\ConstantsTrait ;
  *
  * ```toml
  * [medias]
- * alertFreeBytes = 26843545600 # 25 GiB : the diagnosis alerts below
- * minFreeBytes   = 10737418240 # 10 GiB : no file enters below
+ * alertFreeBytes = 26843545600       # 25 GiB : the diagnosis alerts below
+ * chmod          = "2770"            # the mode of a directory the command makes
+ * chown          = "deploy:www-data" # its owner and its group
+ * minFreeBytes   = 10737418240       # 10 GiB : no file enters below
  * pruneAfterDays = 7
  *
  * [medias.links]
@@ -68,6 +70,18 @@ class MediaConfig
      * The list of the catalogues, in the `[medias]` section.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The mode a directory of a storage is given when the command makes it, in octal (`2770`), in the `[medias]`
+     * section.
+     */
+    public const string CHMOD = 'chmod' ;
+
+    /**
+     * The owner and the group a directory of a storage is given when the command makes it (`user:group`), in the
+     * `[medias]` section.
+     */
+    public const string CHOWN = 'chown' ;
 
     /**
      * When a catalogue makes the copies of its images, one of {@see MediaCopies}.
@@ -185,6 +199,11 @@ class MediaConfig
      * The secret that signs the links : empty, no link is made, and none opens.
      */
     public const string SECRET = 'secret' ;
+
+    /**
+     * The section of the media library in the configuration : `[medias]`.
+     */
+    public const string SECTION = 'medias' ;
 
     /**
      * The named sizes of the copies of a catalogue : a list of `{ name, width, height?, fit? }`.

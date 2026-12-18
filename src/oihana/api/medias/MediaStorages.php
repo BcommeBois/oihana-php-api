@@ -26,6 +26,8 @@ use xyz\oihana\schema\medias\MediaStorage ;
 
 use function oihana\api\medias\helpers\mediaIsLabel ;
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\length ;
+use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertDirectory ;
@@ -62,7 +64,7 @@ final readonly class MediaStorages
      * Creates the storages.
      *
      * @param DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $model      The model of the storages.
-     * @param CountModel                                             $medias     The model of the records of the media,
+     * @param CountModel&ListModel                                   $medias     The model of the records of the media,
      *                                                                           to count those a storage keeps.
      * @param Catalogues                                             $catalogues The register of the catalogues, to
      *                                                                           know which name a storage.
@@ -70,7 +72,7 @@ final readonly class MediaStorages
     public function __construct
     (
         private DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $model      ,
-        private CountModel                                             $medias     ,
+        private CountModel&ListModel                                   $medias     ,
         private Catalogues                                             $catalogues
     )
     {
@@ -80,6 +82,11 @@ final readonly class MediaStorages
      * The bind variable of the key of a storage, when its media are counted.
      */
     public const string BIND_STORAGE = 'mediaStoragesStorage' ;
+
+    /**
+     * The name of the bytes of the records of a storage, in {@see usage()}.
+     */
+    public const string BYTES = 'bytes' ;
 
     /**
      * The fields of a storage the command changes : all but its key and its flags.
@@ -96,6 +103,11 @@ final readonly class MediaStorages
         MediaStorage::ROOT             ,
         MediaStorage::SECRET           ,
     ] ;
+
+    /**
+     * The name of the count of the records of a storage, in {@see usage()}.
+     */
+    public const string COUNT = 'count' ;
 
     /**
      * The fields a storage takes when it is made : those that change.
@@ -603,6 +615,53 @@ final readonly class MediaStorages
         self::check( $key , [ ...self::fields( $current ) , ...$fields ] ) ;
 
         return $this->write( $key , $fields ) ;
+    }
+
+    /**
+     * Returns what the records keep in each storage, the trash included, in one reading : their count and their bytes,
+     * by key of storage. A storage that keeps nothing is not named.
+     *
+     * ```php
+     * $storages->usage() ; // [ 'disk' => [ 'count' => 1250 , 'bytes' => 3221225472 ] ]
+     * ```
+     *
+     * @return array<string, array{count: int, bytes: int}>
+     */
+    public function usage() :array
+    {
+        $rows = $this->medias->list
+        ([
+            Arango::COLLECT =>
+            [
+                AQL::ASSIGN    => [ MediaProp::STORAGE => key( MediaProp::STORAGE , AQL::DOC ) ] ,
+                AQL::AGGREGATE =>
+                [
+                    self::BYTES => sum( key( Schema::CONTENT_SIZE , AQL::DOC ) ) ,
+                    self::COUNT => length( 1 ) ,
+                ] ,
+            ] ,
+        ]) ;
+
+        $usage = [] ;
+
+        foreach ( $rows as $row )
+        {
+            $row = is_object( $row ) || is_array( $row ) ? self::fields( $row ) : [] ;
+            $key = $row[ MediaProp::STORAGE ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                continue ;
+            }
+
+            $usage[ $key ] =
+            [
+                self::COUNT => is_numeric( $row[ self::COUNT ] ?? null ) ? (int) $row[ self::COUNT ] : 0 ,
+                self::BYTES => is_numeric( $row[ self::BYTES ] ?? null ) ? (int) $row[ self::BYTES ] : 0 ,
+            ] ;
+        }
+
+        return $usage ;
     }
 
     /**

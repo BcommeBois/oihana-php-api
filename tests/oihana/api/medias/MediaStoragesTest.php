@@ -11,8 +11,6 @@ use oihana\api\medias\enums\MediaStorageChange ;
 use oihana\api\medias\enums\MediaStorageDriver ;
 use oihana\api\medias\enums\MediaStorageRefusal ;
 use oihana\api\medias\exceptions\MediaStorageRefusedException ;
-use oihana\arango\enums\Arango ;
-use oihana\models\interfaces\CountModel ;
 
 use org\schema\constants\Schema ;
 
@@ -34,12 +32,7 @@ final class MediaStoragesTest extends TestCase
 
     private MediaPropertiesModel $model ;
 
-    /**
-     * How many records each storage keeps, by key.
-     *
-     * @var array<string, int>
-     */
-    private array $counts = [] ;
+    private MediaStorageRecordsModel $records ;
 
     protected function setUp() :void
     {
@@ -50,7 +43,7 @@ final class MediaStoragesTest extends TestCase
         mkdir( $this->directory . '/other'  , 0777 , true ) ;
 
         $this->model  = new MediaPropertiesModel() ;
-        $this->counts = [] ;
+        $this->records = new MediaStorageRecordsModel() ;
     }
 
     protected function tearDown() :void
@@ -70,30 +63,8 @@ final class MediaStoragesTest extends TestCase
             $catalogues[] = new Catalogue( 'catalogue' . $index , 'Catalogue' , [ 'text/plain' ] , 100 , storage : $storage ) ;
         }
 
-        $counts = &$this->counts ;
 
-        $medias = new class( $counts ) implements CountModel
-        {
-            /**
-             * @param array<string, int> $counts
-             */
-            public function __construct( private array &$counts )
-            {
-            }
-
-            /**
-             * @param array<mixed> $init
-             */
-            public function count( array $init = [] ) :int
-            {
-                $binds = $init[ Arango::BINDS ] ?? [] ;
-                $key   = is_array( $binds ) ? ( $binds[ MediaStorages::BIND_STORAGE ] ?? null ) : null ;
-
-                return is_string( $key ) ? ( $this->counts[ $key ] ?? 0 ) : 0 ;
-            }
-        } ;
-
-        return new MediaStorages( $this->model , $medias , new Catalogues( $catalogues ) ) ;
+        return new MediaStorages( $this->model , $this->records , new Catalogues( $catalogues ) ) ;
     }
 
     /**
@@ -373,12 +344,27 @@ final class MediaStoragesTest extends TestCase
         $storages->create( 'disk'    , $this->disk() ) ;
         $storages->create( 'archive' , $this->disk() ) ;
 
-        $this->counts[ 'archive' ] = 3 ;
+        $this->records->counts[ 'archive' ] = 3 ;
 
         $this->assertSame( 3 , $storages->mediaCount( 'archive' ) ) ;
         $this->assertSame( MediaStorageRefusal::HOLDS_MEDIA , self::refusal( fn() => $storages->destroy( 'archive' ) ) ) ;
         $this->assertArrayHasKey( 'archive' , $this->model->documents ) ;
         $this->assertNull( $storages->destroy( 'cloud' ) ) ;
+    }
+
+    public function testTellsWhatTheRecordsKeepInEachStorage() :void
+    {
+        $this->records->counts = [ 'disk' => 3 , 'archive' => 1 ] ;
+        $this->records->bytes  = [ 'disk' => 3000 ] ;
+
+        $this->assertSame
+        (
+            [
+                'disk'    => [ MediaStorages::COUNT => 3 , MediaStorages::BYTES => 3000 ] ,
+                'archive' => [ MediaStorages::COUNT => 1 , MediaStorages::BYTES => 0    ] ,
+            ] ,
+            $this->storages()->usage()
+        ) ;
     }
 
     public function testAStorageACatalogueNamesIsNotDestroyed() :void
