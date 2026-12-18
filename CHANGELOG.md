@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaStoragesController`** — the storages of the media library as an interface reads them : `GET
+  /medias/storages` lists the active ones (`?active=false`, the archived ones), `GET /medias/storages/{id}` reads one
+  (`404`), `PATCH /medias/storages/{id}` changes its labels, and its room with the capability `FIELDS:rules.update`
+  (`MediaCapability::RULES_UPDATE`) on a storage that is not protected (`403` ; `422` for anything else, its
+  directories, its driver, its flags). A storage is served as a `MediaStorage` : its labels — an `alternateName`
+  missing is its name in the language of the API —, its driver, its room and its flags ; its room as measured
+  (`freeBytes`, `totalBytes`), what its records keep (`mediaCount`, `usedBytes`), the catalogues that keep their files
+  in it ; `writes`, what a `PATCH` takes — the same for everyone, without the room on a protected storage —, and
+  `can`, what the caller may do (`MediaStorageCan` : `update`, `rules`). Its directories and the name of its
+  credentials (`root`, `cache`, `secret`) never leave the server. No route makes nor destroys a storage.
 - **`MediasStoragesCommand`** — the storages of the media library managed from the server : `list` (each storage, its
   state and its flags, its records and their bytes, its room and its directories), `create <key> --driver --root
   [--cache] [--name] [--min-free] [--alert-free] …`, `change <key> …` (an empty value empties a field that may be),

@@ -6,7 +6,8 @@ use oihana\reflect\traits\ConstantsTrait ;
 
 /**
  * The capabilities of the media library, on the object of the media controller : the prefixes checked as
- * `PARAM:<prefix>.<catalogue>`, and {@see self::RIGHTS_UPDATE}, checked as it is.
+ * `PARAM:<prefix>.<catalogue>`, and {@see self::RIGHTS_UPDATE}, checked as it is ; and, on the object of the controller
+ * of the storages, {@see self::RULES_UPDATE}.
  *
  * The reading of a catalogue keeps its own prefix, {@see MediaProp::CATALOGUE}.
  *
@@ -46,6 +47,12 @@ class MediaCapability
      * not a prefix : it is checked as `FIELDS:rights.update`, for every catalogue.
      */
     public const string RIGHTS_UPDATE = 'rights.update' ;
+
+    /**
+     * Changes the room of a storage (`minFreeBytes`, `alertFreeBytes`) — a whole capability, checked as
+     * `FIELDS:rules.update` on the object of the controller of the storages.
+     */
+    public const string RULES_UPDATE = 'rules.update' ;
 
     /**
      * Sends a file into a catalogue.

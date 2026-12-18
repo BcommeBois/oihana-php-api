@@ -580,9 +580,9 @@ final readonly class MediaStorages
      * Changes what a route may change of a storage : its labels ; its room with the right of the rules, and never on a
      * protected storage.
      *
-     * @param string               $key    The key of the storage.
-     * @param array<string, mixed> $fields The fields that change : {@see self::UPDATE_FIELDS}.
-     * @param bool                 $rules  Whether the caller may change the rules.
+     * @param string       $key    The key of the storage.
+     * @param array<mixed> $fields The fields that change : {@see self::UPDATE_FIELDS} ; a body as a client sends it.
+     * @param bool         $rules  Whether the caller may change the rules.
      *
      * @return object|null The document written ; null when no storage has the key.
      *
