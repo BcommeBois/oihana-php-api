@@ -17,11 +17,15 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaMover ;
+use oihana\exceptions\BindException ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
 use oihana\arango\enums\Arango ;
 use oihana\commands\enums\ExitCode ;
@@ -76,6 +80,9 @@ use function oihana\files\writeFileAtomic ;
  *   media, the trash included — its folders and its four capabilities with it. `--now` writes the catalogue and all
  *   its media in a JSON file first — `--backup`, or a dated file in the directory of the backups —, then purges every
  *   media, then destroys it. Neither on a system or a protected catalogue, nor while a property of media names it ;
+ * - `move <from> --to <key> [--types <type>…] [--folder <key>] [--yes]` tells how many media of a catalogue would move to
+ *   another one, and which would be refused and why ({@see MediaMover}) ; `--yes` moves them, one by one — a media
+ *   refused stays where it is ;
  * - `export [file]` writes every catalogue in a JSON file — or prints it — ;
  * - `import <file> [--yes]` tells what each catalogue of a JSON file — or of the `[medias]` section of a TOML file,
  *   the seed — would become ; `--yes` writes them.
@@ -96,6 +103,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
  * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
  * bin/console.php command:medias:catalogues import seed.toml --yes
+ * bin/console.php command:medias:catalogues move drafts --to posters --types image/* --yes
  * bin/console.php command:medias:catalogues destroy drafts --now --yes
  * ```
  *
@@ -111,8 +119,8 @@ class MediasCataloguesCommand extends Kernel
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
      *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
-     *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, and the model of
-     *                                       the audit.
+     *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, {@see self::MOVER}
+     *                                       for `move`, and the model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -140,11 +148,13 @@ class MediasCataloguesCommand extends Kernel
 
         $backups   = $init[ self::BACKUPS ] ?? null ;
         $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
+        $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
 
         $this->backups           = is_string( $backups ) && $backups !== '' ? $backups : null ;
         $this->catalogues        = $catalogues ;
         $this->defaultCatalogues = self::defaultCatalogues( $init[ self::DEFAULT_CATALOGUES ] ?? null ) ;
         $this->destroyer         = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
+        $this->mover             = $mover     instanceof MediaMover              ? $mover     : null ;
         $this->rights            = $rights ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
@@ -196,6 +206,11 @@ class MediasCataloguesCommand extends Kernel
      * The action that shows the catalogues.
      */
     public const string ACTION_LIST = 'list' ;
+
+    /**
+     * The action that moves the media of a catalogue to another one.
+     */
+    public const string ACTION_MOVE = 'move' ;
 
     /**
      * The action that sets the flag `protected`.
@@ -260,6 +275,12 @@ class MediasCataloguesCommand extends Kernel
     public const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ;
 
     /**
+     * The option of the move of a media to another catalogue, for `move` : a {@see MediaMover} instance, or its service
+     * in the container.
+     */
+    public const string MOVER = 'mover' ;
+
+    /**
      * The largest file an import reads, in bytes.
      */
     public const int MAX_BYTES = 1048576 ;
@@ -288,6 +309,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : what it does with a file it holds already.
      */
     public const string OPTION_DUPLICATES = 'duplicates' ;
+
+    /**
+     * The option of `move` : the key of the folder of the target the media go in ; its root by default.
+     */
+    public const string OPTION_FOLDER = 'folder' ;
 
     /**
      * The option : the formats of its copies.
@@ -358,6 +384,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : the key of its storage.
      */
     public const string OPTION_STORAGE = 'storage' ;
+
+    /**
+     * The option of `move` : the key of the target catalogue.
+     */
+    public const string OPTION_TO = 'to' ;
 
     /**
      * The option : how many days a media stays in its trash.
@@ -514,6 +545,11 @@ class MediasCataloguesCommand extends Kernel
     protected ?MediaCatalogueDestroyer $destroyer = null ;
 
     /**
+     * The move of a media to another catalogue ; null when the command moves none.
+     */
+    protected ?MediaMover $mover = null ;
+
+    /**
      * The rights of a catalogue.
      */
     protected MediaCatalogueRights $rights ;
@@ -529,7 +565,7 @@ class MediasCataloguesCommand extends Kernel
         [
             self::ACTION_INIT , self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
             self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_TRASH , self::ACTION_DESTROY ,
-            self::ACTION_EXPORT , self::ACTION_IMPORT ,
+            self::ACTION_MOVE , self::ACTION_EXPORT , self::ACTION_IMPORT ,
         ]) ;
 
         $many = InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY ;
@@ -543,7 +579,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_DESCRIPTION     , null , $many                       , 'Its description : a text, or <language>=<text> once a language ; empty for none.' ) ;
         $this->addOption( self::OPTION_ORDER           , null , InputOption::VALUE_REQUIRED , 'Its rank among the catalogues ; empty for none.' ) ;
         $this->addOption( self::OPTION_STORAGE         , null , InputOption::VALUE_REQUIRED , 'The key of its storage ; empty for the only one.' ) ;
-        $this->addOption( self::OPTION_TYPES           , null , $many                       , 'The types of file it takes : image/*, application/pdf…' ) ;
+        $this->addOption( self::OPTION_TYPES           , null , $many                       , 'The types of file it takes : image/*, application/pdf… ; with move, the types of the media moved, all by default.' ) ;
         $this->addOption( self::OPTION_MAX_BYTES       , null , InputOption::VALUE_REQUIRED , 'The largest file it takes, in bytes.' ) ;
         $this->addOption( self::OPTION_MAX_PIXELS      , null , InputOption::VALUE_REQUIRED , 'The largest image it takes, in pixels ; required when it takes images.' ) ;
         $this->addOption( self::OPTION_MAX_TOTAL_BYTES , null , InputOption::VALUE_REQUIRED , 'The room all its files may take, in bytes ; empty for no limit.' ) ;
@@ -559,7 +595,9 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_NARROW_PROPERTIES , null , InputOption::VALUE_NONE   , 'With change, narrow the properties of media the change would break, rather than refuse it.' ) ;
         $this->addOption( self::OPTION_NOW             , null , InputOption::VALUE_NONE     , 'With destroy, export then purge the media of the catalogue first.' ) ;
         $this->addOption( self::OPTION_BACKUP          , null , InputOption::VALUE_REQUIRED , 'With destroy --now, the file of the export ; a dated file in the directory of the backups by default.' ) ;
-        $this->addOption( self::OPTION_YES             , 'y'  , InputOption::VALUE_NONE     , 'With import, write the catalogues ; with trash and destroy, do it.' ) ;
+        $this->addOption( self::OPTION_TO              , null , InputOption::VALUE_REQUIRED , 'With move, the key of the target catalogue.' ) ;
+        $this->addOption( self::OPTION_FOLDER          , null , InputOption::VALUE_REQUIRED , 'With move, the key of the folder of the target the media go in ; its root by default.' ) ;
+        $this->addOption( self::OPTION_YES             , 'y'  , InputOption::VALUE_NONE     , 'With import, write the catalogues ; with trash, destroy and move, do it.' ) ;
     }
 
     /**
@@ -604,7 +642,8 @@ class MediasCataloguesCommand extends Kernel
                 self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
                 self::ACTION_TRASH   => $this->trash( $io , self::required( $key ) , $input ) ,
                 self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, grant, protect, system, archive, restore, trash, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                self::ACTION_MOVE    => $this->move( $io , self::required( $key ) , $input ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, grant, protect, system, archive, restore, trash, destroy, move, export or import.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
@@ -1290,6 +1329,78 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return true ;
+    }
+
+    /**
+     * Moves the media of a catalogue to another one, one by one, each checked as {@see MediaMover} checks a move.
+     * Without `--yes`, tells how many would move and which would be refused, and why ; a media refused stays where it
+     * is. Each media moved leaves its trace in the audit.
+     *
+     * @throws BindException            If a bind variable is already bound to another value.
+     * @throws InvalidArgumentException When the command moves no media, or the target is not given.
+     */
+    private function move( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $mover  = $this->mover ?? throw new InvalidArgumentException( 'The command of the catalogues moves no media : it is not given the move.' ) ;
+        $to     = $input->getOption( self::OPTION_TO ) ;
+        $folder = $input->getOption( self::OPTION_FOLDER ) ;
+        $folder = is_string( $folder ) && $folder !== '' ? $folder : null ;
+
+        if ( !is_string( $to ) || $to === '' )
+        {
+            throw new InvalidArgumentException( 'The move needs the key of the target catalogue : --to <key>.' ) ;
+        }
+
+        $io->title( sprintf( 'Media library — the media of the catalogue "%s" move to "%s"' , $key , $to ) ) ;
+
+        if ( $this->catalogues->find( $key ) === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $write   = (bool) $input->getOption( self::OPTION_YES ) ;
+        $moved   = 0 ;
+        $refused = [] ;
+
+        foreach ( $mover->keys( $key , self::values( $input , self::OPTION_TYPES ) ?? [] ) as $media )
+        {
+            try
+            {
+                if ( !$write )
+                {
+                    $mover->check( $media , $to , $folder ) ;
+                    $moved++ ;
+                    continue ;
+                }
+
+                $fields = $mover->move( $media , $to , $folder ) ;
+
+                $this->trace( self::ACTION_MOVE , AuditActionType::UPDATE , $media , (object) [ MediaProp::CATALOGUE => $key ] , (object) $fields ) ;
+
+                $moved++ ;
+            }
+            catch ( MediaRejectedException $rejection )
+            {
+                $refused[] = [ $media , $rejection->reason , $rejection->getMessage() ] ;
+            }
+        }
+
+        if ( $refused !== [] )
+        {
+            $io->table( [ 'Media' , 'Reason' , 'Why' ] , $refused ) ;
+        }
+
+        if ( !$write )
+        {
+            $io->writeln( sprintf( '%d media of the catalogue "%s" would move to "%s" ; %d would be refused.' , $moved , $key , $to , count( $refused ) ) ) ;
+            $io->note( 'Nothing is moved : run it again with --yes.' ) ;
+            return true ;
+        }
+
+        $io->success( sprintf( '%d media of the catalogue "%s" moved to "%s" ; %d refused, where they were.' , $moved , $key , $to , count( $refused ) ) ) ;
+
+        return $refused === [] ;
     }
 
     /**

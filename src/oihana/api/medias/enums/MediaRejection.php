@@ -66,6 +66,11 @@ class MediaRejection
     public const string PROPERTY_FULL = 'propertyFull' ;
 
     /**
+     * A media is moved to the catalogue it is already in.
+     */
+    public const string SAME_CATALOGUE = 'sameCatalogue' ;
+
+    /**
      * The storage would have less room left than the media library keeps free (`minFreeBytes`).
      */
     public const string STORAGE_FULL = 'storageFull' ;

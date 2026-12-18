@@ -34,6 +34,7 @@ use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaLinks ;
+use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaResource ;
@@ -157,6 +158,7 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *         MediasController::COPIER      => MediaCopier::class ,
  *         MediasController::FOLDERS     => MediaFolders::class ,
  *         MediasController::LINKS       => MediaLinks::class ,
+ *         MediasController::MOVER       => MediaMover::class ,
  *         MediasController::PUBLIC_URL  => 'https://api.example.org/files' ,
  *         MediasController::PURGER      => MediaPurger::class ,
  *         MediasController::RECORDER    => MediaRecorder::class ,
@@ -178,8 +180,9 @@ class MediasController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES}, and
      *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER},
-     *                                       {@see self::FOLDERS}, {@see self::COPIER} and {@see self::ATTACHER} for the
-     *                                       sending, the content, the purge, the folders, the copies and the usages ;
+     *                                       {@see self::FOLDERS}, {@see self::COPIER}, {@see self::ATTACHER} and
+     *                                       {@see self::MOVER} for the sending, the content, the purge, the folders,
+     *                                       the copies, the usages and the move ;
      *                                       {@see self::PUBLIC_URL}, {@see self::PUBLIC_MAX_AGE} and {@see self::LINKS}
      *                                       for the reading without a token.
      *
@@ -200,6 +203,7 @@ class MediasController extends DocumentsController
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
         $copier    = resolveDependency( $init[ self::COPIER    ] ?? null , $container ) ;
+        $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
         $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
         $links     = resolveDependency( $init[ self::LINKS     ] ?? null , $container ) ;
         $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
@@ -220,6 +224,7 @@ class MediasController extends DocumentsController
         $this->attacher  = $attacher  instanceof MediaAttacher  ? $attacher  : null ;
         $this->copier    = $copier    instanceof MediaCopier    ? $copier    : null ;
         $this->links     = $links     instanceof MediaLinks     ? $links     : null ;
+        $this->mover     = $mover     instanceof MediaMover     ? $mover     : null ;
         $this->purger    = $purger    instanceof MediaPurger    ? $purger    : null ;
         $this->resources = $resources instanceof MediaResources ? $resources : null ;
         $this->storages  = $storages  instanceof Storages       ? $storages  : null ;
@@ -358,6 +363,17 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
+     * The method that moves a media to another catalogue, {@see move()} : the method of its route.
+     */
+    public const string MOVE = 'move' ;
+
+    /**
+     * The option of the move of a media to another catalogue : a {@see MediaMover} instance, or its service in the
+     * container — needed by {@see move()}.
+     */
+    public const string MOVER = 'mover' ;
+
+    /**
      * The method that removes a media of the trash for good, {@see purge()} : the method of its route.
      */
     public const string PURGE = 'purge' ;
@@ -397,8 +413,10 @@ class MediasController extends DocumentsController
         MediaRejection::ARCHIVED_CATALOGUE => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::CATALOGUE_FULL     => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::DUPLICATE          => HttpStatusCode::CONFLICT               ,
+        MediaRejection::NOT_ADMITTED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::SAME_CATALOGUE     => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::TOO_LARGE          => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
         MediaRejection::TOO_LONG           => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
@@ -460,6 +478,11 @@ class MediasController extends DocumentsController
      * The signed links, needed by {@see link()} and by {@see file()} to open one.
      */
     protected ?MediaLinks $links = null ;
+
+    /**
+     * The move of a media to another catalogue, needed by {@see move()}.
+     */
+    protected ?MediaMover $mover = null ;
 
     /**
      * How long a browser or a proxy keeps a file read without a token by its publication, in seconds.
@@ -912,6 +935,82 @@ class MediasController extends DocumentsController
         }
 
         return $this->success( $request , $response , $catalogues ) ;
+    }
+
+    /**
+     * Moves a media to another catalogue : `POST /medias/{id}/move`, the body `{ "catalogue" : … , "isPartOf" : … }`.
+     *
+     * The same record, the same key, the same file — which stays on its storage. The media must be out of the trash
+     * and of a catalogue the caller manages ({@see mediaManageCapability()}) — else `404`, or `403` without the
+     * capability ; the caller must send into the target ({@see mediaUploadCapability()}) — else `403`. The target is
+     * checked by {@see MediaMover} as a sending would check the file, and refuses with the status and the `reason` of
+     * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `tooLarge`, `tooManyPixels`,
+     * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
+     * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
+     * A folder that is not one of the target : `422`, as for a sending.
+     *
+     * The record lies in the folder given, or at the root of the target ; it loses the data of the photo the target
+     * drops, and its publication when the target is not public.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The record moved, or the response.
+     *
+     * @throws BindException    If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException  When a capability cannot be checked.
+     * @throws LogicException   When the controller has no move.
+     */
+    public function move( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $mover = $this->mover ?? throw new LogicException( 'The media controller needs the move to move a media.' ) ;
+
+        $body      = $request?->getParsedBody() ;
+        $catalogue = is_array( $body ) ? ( $body[ MediaProp::CATALOGUE ] ?? null ) : null ;
+        $folder    = is_array( $body ) ? ( $body[ Schema::IS_PART_OF ] ?? null ) : null ;
+
+        if ( !is_string( $catalogue ) || $catalogue === Char::EMPTY || ( $folder !== null && !is_string( $folder ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The move needs the key of the catalogue, and the key of a folder or nothing.' ) ;
+        }
+
+        $media = $this->managed( $request , $args , false , $denial ) ;
+
+        if ( $media === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->granted( $request , mediaUploadCapability( $catalogue ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Sending into the target catalogue is not allowed.' ) ;
+        }
+
+        $key = $this->keyOf( $args ) ;
+
+        try
+        {
+            $mover->move( $key , $catalogue , $folder === Char::EMPTY ? null : $folder ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                $rejection->getMessage() ,
+                [ Output::REASON => $rejection->reason , ...$rejection->details ]
+            ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+
+        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
     }
 
     /**

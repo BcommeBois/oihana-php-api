@@ -7,17 +7,20 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasCataloguesCommand ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\enums\RoleName ;
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaRejection ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
@@ -34,6 +37,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
+use tests\oihana\api\medias\MediaMoverModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaRightsModel ;
@@ -437,6 +441,55 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertFalse( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
         $this->assertSame( [ 'medias.catalogues.trash' ] , array_column( $this->traces , 'event' ) ) ;
         $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->media ) ;
+    }
+
+    public function testMoveTellsThenMovesTheMediaTheTargetTakes() :void
+    {
+        $this->notes() ;
+
+        $this->media->records[] = [ Schema::_KEY => 'm3' , MediaProp::CATALOGUE => 'notes' , Schema::NAME => 'c.png' , Schema::ENCODING_FORMAT => 'image/png' , Schema::CONTENT_SIZE => 10 , Schema::SHA256 => 'c3' ] ;
+        $this->media->records[ 0 ] += [ Schema::ENCODING_FORMAT => 'text/plain' , Schema::CONTENT_SIZE => 10 , Schema::SHA256 => 'a1' ] ;
+
+        $init =
+        [
+            MediasCataloguesCommand::MOVER => new MediaMover
+            (
+                new Catalogues
+                ([
+                    new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 100 ) ,
+                    new Catalogue( 'memos' , 'Memos' , [ 'text/plain' ] , 100 ) ,
+                ]) ,
+                new MediaMoverModel( $this->media )
+            ) ,
+        ] ;
+
+        $tester = $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' ] , init : $init ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 media of the catalogue "notes" would move to "memos" ; 1 would be refused.' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( MediaRejection::TYPE_NOT_ALLOWED , $tester->getDisplay() ) ;
+        $this->assertSame( 'notes' , $this->media->find( 'm1' )[ MediaProp::CATALOGUE ] ?? null ) ;
+
+        $tester = $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' , '--types' => [ 'text/plain' ] , '--yes' => true ] , init : $init ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertSame( 'memos' , $this->media->find( 'm1' )[ MediaProp::CATALOGUE ] ?? null ) ;
+        $this->assertSame( 'notes' , $this->media->find( 'm2' )[ MediaProp::CATALOGUE ] ?? null , 'the trash stays' ) ;
+        $this->assertSame( 'notes' , $this->media->find( 'm3' )[ MediaProp::CATALOGUE ] ?? null , 'another type' ) ;
+        $this->assertSame( [ 'medias.catalogues.move' ] , array_column( $this->traces , 'event' ) ) ;
+        $this->assertSame( 'm1' , $this->traces[ 0 ][ Oihana::RESOURCE_ID ] ) ;
+    }
+
+    public function testMoveNeedsTheMoverAndTheTarget() :void
+    {
+        $this->notes() ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' ] )->getStatusCode() , 'no mover' ) ;
+
+        $init = [ MediasCataloguesCommand::MOVER => new MediaMover( new Catalogues( [] ) , new MediaMoverModel( $this->media ) ) ] ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'move' , 'key' => 'notes' ] , init : $init )->getStatusCode() , 'no target' ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'move' , 'key' => 'drafts' , '--to' => 'memos' ] , init : $init )->getStatusCode() , 'no source' ) ;
     }
 
     public function testDestroyRemovesAnEmptyCatalogueOnly() :void

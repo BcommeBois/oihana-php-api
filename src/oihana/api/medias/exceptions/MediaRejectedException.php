@@ -21,17 +21,20 @@ class MediaRejectedException extends RuntimeException
     /**
      * Creates the exception.
      *
-     * @param string         $reason    Why the file is refused, one of {@see MediaRejection}.
-     * @param string         $catalogue The key of the catalogue the file was given to.
-     * @param string         $message   The message.
-     * @param Throwable|null $previous  The cause, if any.
+     * @param string               $reason    Why the file is refused, one of {@see MediaRejection}.
+     * @param string               $catalogue The key of the catalogue the file was given to.
+     * @param string               $message   The message.
+     * @param Throwable|null       $previous  The cause, if any.
+     * @param array<string, mixed> $details   What the caller needs besides the reason : the links that refuse a move,
+     *                                        the record that already holds the file… ; empty for most refusals.
      */
     public function __construct
     (
         public readonly string $reason ,
         public readonly string $catalogue ,
         string                 $message ,
-        ?Throwable             $previous = null
+        ?Throwable             $previous = null ,
+        public readonly array  $details  = []
     )
     {
         parent::__construct( $message , 0 , $previous ) ;

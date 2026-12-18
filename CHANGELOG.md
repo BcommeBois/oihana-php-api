@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaMover`** — moves a media to another catalogue : the same record, the same key, the same file, which stays on
+  its storage. `check()` writes nothing and refuses as a sending would, with the reason of a sending : the media out of
+  the trash (`unknownMedia`), the target declared and open, never the catalogue it is in (`sameCatalogue`), its types,
+  its sizes, its pixels, its duplicates (`allow` lets it, `refuse` and `reuse` refuse it with the record that holds the
+  file), its room ; a folder that is not one of the target refused as at the sending ; a link whose property does not
+  take the target refused (`notAdmitted`) with the links. `move()` writes once : the catalogue, the folder — the root by
+  default —, the data of the photo the target drops (`caption` and `keywords` are never dropped), and the publication
+  when the target is not public. `keys()` lists the media of a catalogue out of the trash, of the types given.
+- **`POST /medias/{id}/move`** (`MediasController::move()`, the option `MOVER`) — `{ "catalogue" : …, "isPartOf" : … }` :
+  the caller manages the catalogue of the media and sends into the target, else `403` ; a refusal answers the status
+  of a sending, `notAdmitted` `409` with `usages`, `sameCatalogue` `422`, `duplicate` with `media` ; a folder of
+  another catalogue `422`. `200` and the record moved.
+- **`medias:catalogues move <from> --to <key> [--types …] [--folder <key>] [--yes]`** — tells how many media would
+  move and which would be refused, and why ; `--yes` moves them one by one, each traced in the audit ; a media refused
+  stays where it is. The command takes the move (`MOVER`).
+- **`MediaRejection::SAME_CATALOGUE`** (`sameCatalogue`) — a media moved to the catalogue it is in.
+- **`MediaRejectedException::$details`** — what a refusal gives besides its reason : the links that refuse a move, the
+  record that holds the file.
 - **`mediaPurgeDateOf()`** — the day a media of the trash will be purged : the one written, or for a media thrown
   away before it was, the day reckoned from its catalogue.
 - **`MediaDiagnosis::$undated`** — the records of the trash whose day of purge was never written, counted by
