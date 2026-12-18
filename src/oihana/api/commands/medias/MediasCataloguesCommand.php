@@ -55,6 +55,8 @@ use function oihana\files\writeFileAtomic ;
  * The catalogues of the media library, managed from the server ({@see MediaCatalogues}) : make a catalogue with its
  * rights, change any of its fields, set its flags, archive it, carry the catalogues from one instance to another.
  *
+ * - `init` makes the catalogues of the instance — {@see self::DEFAULT_CATALOGUES} — the base does not hold yet, with
+ *   their flags, then gives them their rights ; a catalogue already there is never touched ;
  * - `list` shows each catalogue : its state and its flags, its storage, what its records hold, its room, its types ;
  * - `create <key> --types <type>… --max-bytes <bytes> [--storage <key>] [--max-pixels …] [--public true] [--policy <key>…] …`
  *   makes the catalogue, then its four capabilities ({@see MediaCatalogueRights}), given to the superadmin and to the
@@ -89,6 +91,7 @@ use function oihana\files\writeFileAtomic ;
  * after.
  *
  * ```shell
+ * bin/console.php command:medias:catalogues init
  * bin/console.php command:medias:catalogues list
  * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
  * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
@@ -108,7 +111,8 @@ class MediasCataloguesCommand extends Kernel
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
      *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
-     *                                       catalogue, and the model of the audit.
+     *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, and the model of
+     *                                       the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -138,8 +142,9 @@ class MediasCataloguesCommand extends Kernel
         $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
 
         $this->backups    = is_string( $backups ) && $backups !== '' ? $backups : null ;
-        $this->catalogues = $catalogues ;
-        $this->destroyer  = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
+        $this->catalogues        = $catalogues ;
+        $this->defaultCatalogues = self::defaultCatalogues( $init[ self::DEFAULT_CATALOGUES ] ?? null ) ;
+        $this->destroyer         = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
         $this->rights     = $rights ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
@@ -181,6 +186,11 @@ class MediasCataloguesCommand extends Kernel
      * The action that writes the catalogues of a file.
      */
     public const string ACTION_IMPORT = 'import' ;
+
+    /**
+     * The action that makes the catalogues of the instance the base does not hold yet.
+     */
+    public const string ACTION_INIT = 'init' ;
 
     /**
      * The action that shows the catalogues.
@@ -231,6 +241,12 @@ class MediasCataloguesCommand extends Kernel
      * The option of the catalogues : a {@see MediaCatalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the catalogues of the instance, made by `init` : a list of catalogues as an import reads them —
+     * each with its key (`_key`), its fields, its flags.
+     */
+    public const string DEFAULT_CATALOGUES = 'defaultCatalogues' ;
 
     /**
      * The option of the way a catalogue goes : a {@see MediaCatalogueDestroyer} instance, or its service in the
@@ -486,6 +502,13 @@ class MediasCataloguesCommand extends Kernel
     protected MediaCatalogues $catalogues ;
 
     /**
+     * The catalogues of the instance, made by `init` ; empty when it declares none.
+     *
+     * @var list<array<string, mixed>>
+     */
+    protected array $defaultCatalogues = [] ;
+
+    /**
      * The way a catalogue goes ; null when the command neither empties nor destroys one.
      */
     protected ?MediaCatalogueDestroyer $destroyer = null ;
@@ -504,7 +527,7 @@ class MediasCataloguesCommand extends Kernel
     {
         $actions = implode( ', ' ,
         [
-            self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
+            self::ACTION_INIT , self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
             self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_TRASH , self::ACTION_DESTROY ,
             self::ACTION_EXPORT , self::ACTION_IMPORT ,
         ]) ;
@@ -568,6 +591,7 @@ class MediasCataloguesCommand extends Kernel
         {
             $done = match ( $action )
             {
+                self::ACTION_INIT    => $this->initCatalogues( $io , $input ) ,
                 self::ACTION_LIST    => $this->list( $io ) ,
                 self::ACTION_EXPORT  => $this->export( $io , (string) $key ) ,
                 self::ACTION_IMPORT  => $this->import( $io , self::required( $key , 'file' ) , $input ) ,
@@ -580,7 +604,7 @@ class MediasCataloguesCommand extends Kernel
                 self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
                 self::ACTION_TRASH   => $this->trash( $io , self::required( $key ) , $input ) ,
                 self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run list, create, change, grant, protect, system, archive, restore, trash, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, grant, protect, system, archive, restore, trash, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
@@ -729,6 +753,35 @@ class MediasCataloguesCommand extends Kernel
         $io->success( sprintf( 'The catalogue "%s" is made.' , $key ) ) ;
 
         return $this->give( $io , $key , $after , $input ) ;
+    }
+
+    /**
+     * Returns the catalogues of the instance an option gives : each a table with its key ; anything else is left out.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function defaultCatalogues( mixed $value ) :array
+    {
+        $catalogues = [] ;
+
+        foreach ( is_array( $value ) ? $value : [] as $catalogue )
+        {
+            if ( !is_array( $catalogue ) || !is_string( $catalogue[ Schema::_KEY ] ?? null ) )
+            {
+                continue ;
+            }
+
+            $fields = [] ;
+
+            foreach ( $catalogue as $name => $field )
+            {
+                $fields[ (string) $name ] = $field ;
+            }
+
+            $catalogues[] = $fields ;
+        }
+
+        return $catalogues ;
     }
 
     /**
@@ -1085,6 +1138,73 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return true ;
+    }
+
+    /**
+     * Makes the catalogues of the instance the base does not hold yet — all of them read and checked before one is
+     * written, with their flags —, then gives each its rights. A catalogue already there is never touched.
+     *
+     * @throws InvalidArgumentException When the instance declares no catalogue, one cannot be used, or the role is not
+     *                                  in the base.
+     */
+    private function initCatalogues( SymfonyStyle $io , InputInterface $input ) :bool
+    {
+        if ( $this->defaultCatalogues === [] )
+        {
+            throw new InvalidArgumentException( 'This instance declares no catalogue of its own : make one with create.' ) ;
+        }
+
+        $io->title( 'Media library — the catalogues of the instance' ) ;
+
+        $missing = [] ;
+
+        foreach ( $this->defaultCatalogues as $catalogue )
+        {
+            $key = $catalogue[ Schema::_KEY ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                continue ;
+            }
+
+            if ( $this->catalogues->find( $key ) !== null )
+            {
+                $io->writeln( sprintf( '  The catalogue "%s" is already there : nothing changes.' , $key ) ) ;
+                continue ;
+            }
+
+            $missing[] = $catalogue ;
+        }
+
+        if ( $missing === [] )
+        {
+            $io->success( 'Every catalogue of the instance is there : nothing changes.' ) ;
+            return true ;
+        }
+
+        $this->catalogues->import( $missing , true ) ;
+
+        $done = true ;
+
+        foreach ( $missing as $catalogue )
+        {
+            $key = $catalogue[ Schema::_KEY ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                continue ;
+            }
+
+            $after = $this->catalogues->find( $key ) ;
+
+            $this->trace( self::ACTION_INIT , AuditActionType::CREATE , $key , null , $after ) ;
+
+            $io->success( sprintf( 'The catalogue "%s" is made.' , $key ) ) ;
+
+            $done = $this->give( $io , $key , $after , $input ) && $done ;
+        }
+
+        return $done ;
     }
 
     /**

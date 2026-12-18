@@ -512,4 +512,69 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( [ 'medias.catalogues.change' , 'medias.catalogues.properties.narrow' ] , array_column( $this->traces , 'event' ) ) ;
         $this->assertSame( 'shops.note' , $this->traces[ 1 ][ Oihana::RESOURCE_ID ] ) ;
     }
+
+    /**
+     * The catalogues of an instance, as its definition gives them : `notes`, a system catalogue, and `posters`.
+     *
+     * @return array<string, mixed>
+     */
+    private static function defaults() :array
+    {
+        return
+        [
+            MediasCataloguesCommand::DEFAULT_CATALOGUES =>
+            [
+                [ Schema::_KEY => 'notes'   , Schema::ALTERNATE_NAME => [ 'fr' => 'Notes' , 'en' => 'Notes' ] , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::SYSTEM => true ] ,
+                [ Schema::_KEY => 'posters' , MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 ] ,
+            ] ,
+        ] ;
+    }
+
+    public function testInitMakesTheCataloguesOfTheInstanceWithTheirFlagsAndTheirRights() :void
+    {
+        $tester = $this->command( [ 'action' => 'init' ] , init : self::defaults() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+
+        $notes = $this->model->documents[ 'notes' ] ;
+
+        $this->assertSame( 'notes' , $notes[ Schema::NAME ] , 'its name : its key' ) ;
+        $this->assertSame( [ 'fr' => 'Notes' , 'en' => 'Notes' ] , $notes[ Schema::ALTERNATE_NAME ] ) ;
+        $this->assertTrue( $notes[ MediaCatalogue::SYSTEM ] ) ;
+        $this->assertFalse( $this->model->documents[ 'posters' ][ MediaCatalogue::SYSTEM ] ) ;
+        $this->assertCount( 8 , $this->permissions->documents , 'the four capabilities of each' ) ;
+        $this->assertSame( [ 'medias.catalogues.init' , 'medias.catalogues.grant' , 'medias.catalogues.init' , 'medias.catalogues.grant' ] , array_column( $this->traces , 'event' ) ) ;
+    }
+
+    public function testInitNeverTouchesACatalogueAlreadyThere() :void
+    {
+        $this->catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 50 ] ) ;
+
+        $tester = $this->command( [ 'action' => 'init' ] , init : self::defaults() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( '"notes" is already there' , $tester->getDisplay() ) ;
+        $this->assertSame( 50 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertFalse( $this->model->documents[ 'notes' ][ MediaCatalogue::SYSTEM ] ) ;
+        $this->assertArrayHasKey( 'posters' , $this->model->documents ) ;
+
+        $this->traces = [] ;
+
+        $tester = $this->command( [ 'action' => 'init' ] , init : self::defaults() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'nothing changes' , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->traces , 'a second pass writes nothing' ) ;
+    }
+
+    public function testInitWritesNothingWhenACatalogueCannotBeUsed() :void
+    {
+        $defaults = self::defaults() ;
+
+        $defaults[ MediasCataloguesCommand::DEFAULT_CATALOGUES ][ 1 ][ MediaCatalogue::MAX_PIXELS ] = null ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'init' ] , init : $defaults )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->model->documents , 'posters takes images without maxPixels : neither is written' ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'init' ] )->getStatusCode() , 'no catalogue declared' ) ;
+    }
 }

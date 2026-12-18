@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`medias:catalogues init`** — makes the catalogues of the instance the base does not hold yet, given by the
+  definition of the command (`MediasCataloguesCommand::DEFAULT_CATALOGUES` : each with its key, its fields, its
+  flags) : all read and checked before one is written, then each given its rights. A catalogue already there is never
+  touched ; a second pass writes nothing and says so.
 - **`POST /medias/catalogues`** (`MediaCataloguesController::post()`) — makes a catalogue, then its four capabilities,
   given to the role of the rights and to the policies of `policies` : `_key`, the display, the rules and the storage in
   the body, never the flags. The role and every policy are found before anything is written. `201` and the catalogue ;
