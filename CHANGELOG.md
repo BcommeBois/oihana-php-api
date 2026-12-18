@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediasStoragesCommand init`** — makes the storage of an instance when the base does not hold it yet, and changes
+  nothing when it is there : its fields come from the option `MediasStoragesCommand::DEFAULT_STORAGE` the instance
+  gives (`_key`, `driver`, `root`, `cache`…), its directories are made as `create` makes them, its trace is
+  `medias.storages.init`. Run once on an instance that has no storage yet. A storage `init` or `create` makes without
+  a room now takes the room of the instance — the options `MediasStoragesCommand::MIN_FREE_BYTES` and
+  `ALERT_FREE_BYTES`, the `minFreeBytes` and `alertFreeBytes` of `[medias]` — unless `--min-free` / `--alert-free`
+  say otherwise ; an empty option leaves it without one.
 - **`MediaStoragesController`** — the storages of the media library as an interface reads them : `GET
   /medias/storages` lists the active ones (`?active=false`, the archived ones), `GET /medias/storages/{id}` reads one
   (`404`), `PATCH /medias/storages/{id}` changes its labels, and its room with the capability `FIELDS:rules.update`

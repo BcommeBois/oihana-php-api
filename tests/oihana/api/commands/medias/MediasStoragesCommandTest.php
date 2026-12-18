@@ -435,4 +435,108 @@ final class MediasStoragesCommandTest extends TestCase
 
         $this->tester( null , [ MediasStoragesCommand::CHMOD => 'rwx' ] ) ;
     }
+
+    /**
+     * The storage of the instance the tests give to `init`.
+     *
+     * @return array<string, mixed>
+     */
+    private function instance() :array
+    {
+        return
+        [
+            Schema::_KEY         => 'disk' ,
+            MediaStorage::DRIVER => MediaStorageDriver::DISK ,
+            MediaStorage::ROOT   => $this->directory . '/instance/files' ,
+            MediaStorage::CACHE  => $this->directory . '/instance/copies' ,
+        ] ;
+    }
+
+    public function testInitMakesTheStorageOfTheInstanceWithTheRoomOfTheInstance() :void
+    {
+        $tester = $this->tester( null ,
+        [
+            MediasStoragesCommand::DEFAULT_STORAGE  => $this->instance() ,
+            MediasStoragesCommand::MIN_FREE_BYTES   => 1000 ,
+            MediasStoragesCommand::ALERT_FREE_BYTES => '2000' ,
+        ]) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'init' ] ) , $tester->getDisplay() ) ;
+        $this->assertDirectoryExists( $this->directory . '/instance/files' ) ;
+        $this->assertDirectoryExists( $this->directory . '/instance/copies' ) ;
+
+        $disk = $this->model->documents[ 'disk' ] ?? [] ;
+
+        $this->assertSame( $this->directory . '/instance/files' , $disk[ MediaStorage::ROOT ] ?? null ) ;
+        $this->assertSame( 1000 , $disk[ MediaStorage::MIN_FREE_BYTES ] ?? null ) ;
+        $this->assertSame( 2000 , $disk[ MediaStorage::ALERT_FREE_BYTES ] ?? null ) ;
+        $this->assertSame( 'medias.storages.init' , $this->traces[ 0 ][ 'event' ] ?? null ) ;
+    }
+
+    public function testInitTakesTheRoomOfItsOptions() :void
+    {
+        $tester = $this->tester( null ,
+        [
+            MediasStoragesCommand::DEFAULT_STORAGE => $this->instance() ,
+            MediasStoragesCommand::MIN_FREE_BYTES  => 1000 ,
+        ]) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'init' , '--min-free' => '5000' , '--alert-free' => '9000' ] ) , $tester->getDisplay() ) ;
+        $this->assertSame( 5000 , $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ?? null ) ;
+        $this->assertSame( 9000 , $this->model->documents[ 'disk' ][ MediaStorage::ALERT_FREE_BYTES ] ?? null ) ;
+    }
+
+    public function testInitChangesNothingWhenTheStorageIsThere() :void
+    {
+        $storages = $this->disk() ;
+
+        $storages->update( 'disk' , [ Schema::NAME => 'Main disk' ] ) ;
+
+        $tester = $this->tester( $storages , [ MediasStoragesCommand::DEFAULT_STORAGE => $this->instance() , MediasStoragesCommand::MIN_FREE_BYTES => 1000 ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'init' ] ) ) ;
+        $this->assertStringContainsString( 'already there' , $tester->getDisplay() ) ;
+        $this->assertSame( 'Main disk' , $this->model->documents[ 'disk' ][ Schema::NAME ] ) ;
+        $this->assertSame( $this->directory . '/files' , $this->model->documents[ 'disk' ][ MediaStorage::ROOT ] ) ;
+        $this->assertArrayNotHasKey( MediaStorage::MIN_FREE_BYTES , $this->model->documents[ 'disk' ] ) ;
+        $this->assertSame( [] , $this->traces ) ;
+        $this->assertDirectoryDoesNotExist( $this->directory . '/instance' ) ;
+    }
+
+    public function testInitWithoutAStorageOfTheInstanceEndsOnAFailure() :void
+    {
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'init' ] ) ) ;
+        $this->assertStringContainsString( 'no storage of its own' , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->model->documents ) ;
+    }
+
+    public function testCreateTakesTheRoomOfTheInstanceUnlessItsOptionsSayOtherwise() :void
+    {
+        $tester = $this->tester( null , [ MediasStoragesCommand::MIN_FREE_BYTES => 1000 , MediasStoragesCommand::ALERT_FREE_BYTES => 2000 ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'create' , 'key' => 'disk' , '--driver' => MediaStorageDriver::DISK , '--root' => [ $this->directory . '/files' ] ] ) , $tester->getDisplay() ) ;
+        $this->assertSame( 1000 , $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ?? null ) ;
+        $this->assertSame( 2000 , $this->model->documents[ 'disk' ][ MediaStorage::ALERT_FREE_BYTES ] ?? null ) ;
+
+        $tester = $this->tester( null , [ MediasStoragesCommand::MIN_FREE_BYTES => 1000 ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'create' , 'key' => 'archive' , '--driver' => MediaStorageDriver::DISK , '--root' => [ $this->directory . '/files' ] , '--min-free' => '' ] ) , $tester->getDisplay() ) ;
+        $this->assertNull( $this->model->documents[ 'archive' ][ MediaStorage::MIN_FREE_BYTES ] ?? null , 'an empty option : no guard' ) ;
+    }
+
+    public function testTheRoomOfTheInstanceIsANumberOfBytes() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->tester( null , [ MediasStoragesCommand::MIN_FREE_BYTES => '10 GiB' ] ) ;
+    }
+
+    public function testTheStorageOfTheInstanceHasAKey() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->tester( null , [ MediasStoragesCommand::DEFAULT_STORAGE => [ MediaStorage::DRIVER => MediaStorageDriver::DISK ] ] ) ;
+    }
 }

@@ -54,6 +54,9 @@ use function oihana\files\writeFileAtomic ;
  * The storages of the media library, managed from the server ({@see MediaStorages}) : what no route does — make a
  * storage, move its directories, destroy it, carry the storages from one instance to another.
  *
+ * - `init [--min-free <bytes>] [--alert-free <bytes>] [--name …]` makes the storage of an instance,
+ *   {@see self::DEFAULT_STORAGE}, when the base does not hold it yet — its directories as `create` makes them — ; when
+ *   it is there, nothing changes ;
  * - `list` shows each storage : its state, what its records keep, its room, its directories ;
  * - `create <key> --driver disk --root <dir> [--cache <dir>] [--name …] [--min-free <bytes>] [--alert-free <bytes>]`
  *   makes its directories when they are missing — the mode and the owner of {@see self::CHMOD} and {@see self::CHOWN}
@@ -69,10 +72,14 @@ use function oihana\files\writeFileAtomic ;
  * - `import <file> [--yes] [--root <key>=<dir>]` tells what each storage of a JSON file — or of the `[medias]` section
  *   of a TOML file, the seed — would become ; `--yes` writes them. `--root` gives a storage another root.
  *
+ * A storage `init` or `create` makes without a room takes the room of {@see self::MIN_FREE_BYTES} and
+ * {@see self::ALERT_FREE_BYTES}, when given ; an empty option leaves it without one.
+ *
  * Every action that writes leaves its trace in the audit : who ran it on the server, what, the storage before and
  * after.
  *
  * ```shell
+ * bin/console.php command:medias:storages init
  * bin/console.php command:medias:storages list
  * bin/console.php command:medias:storages create archive --driver disk --root /srv/library/archive --min-free 1073741824
  * bin/console.php command:medias:storages import storages.json --root archive=/srv/other/archive --yes
@@ -89,11 +96,14 @@ class MediasStoragesCommand extends Kernel
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a command, {@see self::STORAGES}, {@see self::CHMOD},
-     *                                       {@see self::CHOWN}, {@see self::PROJECT_PATH} and the model of the audit.
+     *                                       {@see self::CHOWN}, {@see self::PROJECT_PATH},
+     *                                       {@see self::DEFAULT_STORAGE}, {@see self::MIN_FREE_BYTES},
+     *                                       {@see self::ALERT_FREE_BYTES} and the model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws InvalidArgumentException When the storages are missing, or the mode or the owner cannot be read.
+     * @throws InvalidArgumentException When the storages are missing, or the mode, the owner, the storage of the
+     *                                  instance or a room cannot be read.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      */
@@ -113,6 +123,13 @@ class MediasStoragesCommand extends Kernel
         $this->projectPath = is_string( $init[ self::PROJECT_PATH ] ?? null ) && $init[ self::PROJECT_PATH ] !== '' ? $init[ self::PROJECT_PATH ] : null ;
 
         [ $this->owner , $this->group ] = self::owner( $init[ self::CHOWN ] ?? null ) ;
+
+        $this->defaultStorage = self::defaultStorage( $init[ self::DEFAULT_STORAGE ] ?? null ) ;
+        $this->room           = array_filter
+        ([
+            MediaStorage::MIN_FREE_BYTES   => self::room( self::MIN_FREE_BYTES   , $init[ self::MIN_FREE_BYTES   ] ?? null ) ,
+            MediaStorage::ALERT_FREE_BYTES => self::room( self::ALERT_FREE_BYTES , $init[ self::ALERT_FREE_BYTES ] ?? null ) ,
+        ] , static fn( ?int $value ) :bool => $value !== null ) ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
     }
@@ -150,6 +167,11 @@ class MediasStoragesCommand extends Kernel
     public const string ACTION_IMPORT = 'import' ;
 
     /**
+     * The action that makes the storage of an instance, when the base does not hold it.
+     */
+    public const string ACTION_INIT = 'init' ;
+
+    /**
      * The action that shows the storages.
      */
     public const string ACTION_LIST = 'list' ;
@@ -168,6 +190,12 @@ class MediasStoragesCommand extends Kernel
      * The action that sets or clears the flag `system`.
      */
     public const string ACTION_SYSTEM = 'system' ;
+
+    /**
+     * The option of the room under which the diagnosis alerts, in bytes, given to a storage that `init` or `create`
+     * makes without one : the `alertFreeBytes` of `[medias]`.
+     */
+    public const string ALERT_FREE_BYTES = MediaConfig::ALERT_FREE_BYTES ;
 
     /**
      * The argument of the action.
@@ -195,6 +223,15 @@ class MediasStoragesCommand extends Kernel
     public const string CHOWN = MediaConfig::CHOWN ;
 
     /**
+     * The option of the storage of an instance, which `init` makes : the fields of a storage, its key in `_key`.
+     *
+     * ```php
+     * [ '_key' => 'disk' , 'driver' => 'disk' , 'root' => '/srv/api/storage/medias' , 'cache' => '/srv/api/storage/medias-cache' ]
+     * ```
+     */
+    public const string DEFAULT_STORAGE = 'defaultStorage' ;
+
+    /**
      * The options of the JSON of the export : indented, slashes and accents as they are, an error thrown.
      */
     public const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ;
@@ -203,6 +240,12 @@ class MediasStoragesCommand extends Kernel
      * The largest file the import reads, in bytes.
      */
     public const int MAX_BYTES = 1048576 ;
+
+    /**
+     * The option of the room a storage keeps free, in bytes, given to a storage that `init` or `create` makes without
+     * one : the `minFreeBytes` of `[medias]`.
+     */
+    public const string MIN_FREE_BYTES = MediaConfig::MIN_FREE_BYTES ;
 
     /**
      * The option of the room under which the diagnosis alerts.
@@ -341,6 +384,13 @@ class MediasStoragesCommand extends Kernel
     private const string TOML_EXTENSION = 'toml' ;
 
     /**
+     * The storage of the instance, which `init` makes ; null when not given.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $defaultStorage ;
+
+    /**
      * The group a directory the command makes is given ; null to leave it.
      */
     protected ?string $group ;
@@ -361,6 +411,14 @@ class MediasStoragesCommand extends Kernel
     protected ?string $projectPath ;
 
     /**
+     * The room given to a storage made without one, by field : {@see MediaStorage::MIN_FREE_BYTES},
+     * {@see MediaStorage::ALERT_FREE_BYTES}.
+     *
+     * @var array<string, int>
+     */
+    protected array $room ;
+
+    /**
      * The storages.
      */
     protected MediaStorages $storages ;
@@ -374,7 +432,8 @@ class MediasStoragesCommand extends Kernel
     {
         $actions = implode( ', ' ,
         [
-            self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_PROTECT , self::ACTION_SYSTEM ,
+            self::ACTION_INIT , self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_PROTECT ,
+            self::ACTION_SYSTEM ,
             self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_DESTROY , self::ACTION_EXPORT , self::ACTION_IMPORT ,
         ]) ;
 
@@ -424,6 +483,7 @@ class MediasStoragesCommand extends Kernel
         {
             $done = match ( $action )
             {
+                self::ACTION_INIT    => $this->initStorage( $io , $input ) ,
                 self::ACTION_LIST    => $this->list( $io ) ,
                 self::ACTION_EXPORT  => $this->export( $io , (string) $key ) ,
                 self::ACTION_IMPORT  => $this->import( $io , self::required( $key , 'file' ) , $input ) ,
@@ -434,7 +494,7 @@ class MediasStoragesCommand extends Kernel
                 self::ACTION_ARCHIVE ,
                 self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
                 self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run list, create, change, protect, system, archive, restore, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, protect, system, archive, restore, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
@@ -518,7 +578,7 @@ class MediasStoragesCommand extends Kernel
             return false ;
         }
 
-        $fields = $this->fields( $input ) ;
+        $fields = [ ...$this->room , ...$this->fields( $input ) ] ;
 
         $this->makeDirectories( $io , $fields ) ;
 
@@ -529,6 +589,35 @@ class MediasStoragesCommand extends Kernel
         $io->success( sprintf( 'The storage "%s" is made.' , $key ) ) ;
 
         return true ;
+    }
+
+    /**
+     * Reads the storage of the instance : the fields of a storage, its key in `_key` ; null when not given.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws InvalidArgumentException When the value is not a table with a key.
+     */
+    private static function defaultStorage( mixed $value ) :?array
+    {
+        if ( $value === null )
+        {
+            return null ;
+        }
+
+        if ( !is_array( $value ) || !is_string( $value[ Schema::_KEY ] ?? null ) || $value[ Schema::_KEY ] === '' )
+        {
+            throw new InvalidArgumentException( 'The storage of the instance is a table of the fields of a storage, its key in _key.' ) ;
+        }
+
+        $fields = [] ;
+
+        foreach ( $value as $name => $field )
+        {
+            $fields[ (string) $name ] = $field ;
+        }
+
+        return $fields ;
     }
 
     /**
@@ -755,6 +844,42 @@ class MediasStoragesCommand extends Kernel
                 $count( MediaStorageChange::UNCHANGED )
             )
         ) ;
+
+        return true ;
+    }
+
+    /**
+     * Makes the storage of the instance when the base does not hold it : its fields, the room of the options — or the
+     * room of the instance —, its directories as `create` makes them. When it is there, nothing changes.
+     *
+     * @throws InvalidArgumentException When the instance has no storage of its own, or a value cannot be read.
+     */
+    private function initStorage( SymfonyStyle $io , InputInterface $input ) :bool
+    {
+        $key = $this->defaultStorage[ Schema::_KEY ] ?? null ;
+
+        if ( $this->defaultStorage === null || !is_string( $key ) )
+        {
+            throw new InvalidArgumentException( 'This instance declares no storage of its own : make one with create.' ) ;
+        }
+
+        $io->title( sprintf( 'Media library — the storage "%s" of the instance' , $key ) ) ;
+
+        if ( $this->storages->find( $key ) !== null )
+        {
+            $io->success( sprintf( 'The storage "%s" is already there : nothing changes.' , $key ) ) ;
+            return true ;
+        }
+
+        $fields = [ ...array_diff_key( $this->defaultStorage , [ Schema::_KEY => true ] ) , ...$this->room , ...$this->fields( $input ) ] ;
+
+        $this->makeDirectories( $io , $fields ) ;
+
+        $after = $this->storages->create( $key , $fields , self::actor() ) ;
+
+        $this->trace( self::ACTION_INIT , AuditActionType::CREATE , $key , null , $after ) ;
+
+        $io->success( sprintf( 'The storage "%s" is made.' , $key ) ) ;
 
         return true ;
     }
@@ -1040,6 +1165,31 @@ class MediasStoragesCommand extends Kernel
     private static function required( ?string $value , string $name = 'key' ) :string
     {
         return $value ?? throw new InvalidArgumentException( sprintf( 'The action needs its %s.' , $name ) ) ;
+    }
+
+    /**
+     * Reads a room of the instance, in bytes ; null when not given.
+     *
+     * @throws InvalidArgumentException When the room is not a number of bytes.
+     */
+    private static function room( string $name , mixed $value ) :?int
+    {
+        if ( $value === null || $value === '' )
+        {
+            return null ;
+        }
+
+        if ( is_int( $value ) && $value >= 0 )
+        {
+            return $value ;
+        }
+
+        if ( is_string( $value ) && ctype_digit( $value ) )
+        {
+            return (int) $value ;
+        }
+
+        throw new InvalidArgumentException( sprintf( 'The %s of the media library is a number of bytes, "%s" given.' , $name , is_scalar( $value ) ? (string) $value : '' ) ) ;
     }
 
     /**
