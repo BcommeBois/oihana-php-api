@@ -12,6 +12,10 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
 /**
  * Tests of {@see Catalogue} : a catalogue read from one block of the configuration, or refused.
  *
@@ -224,6 +228,13 @@ final class CatalogueTest extends TestCase
             'a dashed storage'        => [ [ ...$posters , MediaConfig::STORAGE => 'local-disk' ] ] ,
             'a trash of zero day'     => [ [ ...$posters , MediaConfig::TRASH_DAYS => 0 ] ] ,
             'a trash as text'         => [ [ ...$posters , MediaConfig::TRASH_DAYS => '30' ] ] ,
+            'a label as a number'     => [ [ ...$posters , Schema::ALTERNATE_NAME => 42 ] ] ,
+            'a label by no language'  => [ [ ...$posters , Schema::ALTERNATE_NAME => [ 'french' => 'Affiches' ] ] ] ,
+            'an empty label'          => [ [ ...$posters , Schema::DESCRIPTION => [] ] ] ,
+            'an order as text'        => [ [ ...$posters , MediaCatalogue::ORDER => '2' ] ] ,
+            'an active flag as text'  => [ [ ...$posters , Schema::ACTIVE => 'yes' ] ] ,
+            'a system flag as number' => [ [ ...$posters , MediaCatalogue::SYSTEM => 1 ] ] ,
+            'a protected flag text'  => [ [ ...$posters , MediaCatalogue::PROTECTED => 'no' ] ] ,
         ] ;
     }
 
@@ -244,5 +255,57 @@ final class CatalogueTest extends TestCase
         $this->expectExceptionMessage( '"posters"' ) ;
 
         Catalogue::fromArray( [ ...self::posters() , MediaConfig::MAX_BYTES => 0 ] ) ;
+    }
+
+    public function testItsDisplayAndItsFlagsAreRead() :void
+    {
+        $catalogue = Catalogue::fromArray
+        ([
+            ...self::posters() ,
+            Schema::ALTERNATE_NAME    => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ,
+            Schema::DESCRIPTION       => 'The posters of the shows' ,
+            MediaCatalogue::ORDER     => 2 ,
+            Schema::ACTIVE            => false ,
+            MediaCatalogue::SYSTEM    => true ,
+            MediaCatalogue::PROTECTED => true ,
+        ]) ;
+
+        $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $catalogue->alternateName ) ;
+        $this->assertSame( 'The posters of the shows' , $catalogue->description ) ;
+        $this->assertSame( 2 , $catalogue->order ) ;
+        $this->assertFalse( $catalogue->active ) ;
+        $this->assertTrue( $catalogue->system ) ;
+        $this->assertTrue( $catalogue->protected ) ;
+    }
+
+    public function testACatalogueIsActiveWithoutFlagsNorDisplayByDefault() :void
+    {
+        $catalogue = Catalogue::fromArray( self::posters() ) ;
+
+        $this->assertNull( $catalogue->alternateName ) ;
+        $this->assertNull( $catalogue->description ) ;
+        $this->assertNull( $catalogue->order ) ;
+        $this->assertTrue( $catalogue->active ) ;
+        $this->assertFalse( $catalogue->system ) ;
+        $this->assertFalse( $catalogue->protected ) ;
+    }
+
+    public function testItsLabelsAreAlwaysByLanguage() :void
+    {
+        $byLanguage = Catalogue::fromArray( [ ...self::posters() , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
+        $text       = Catalogue::fromArray( [ ...self::posters() , Schema::ALTERNATE_NAME => 'Affiches' ] ) ;
+        $none       = Catalogue::fromArray( self::posters() ) ;
+
+        $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $byLanguage->labels( 'en' ) ) ;
+        $this->assertSame( [ 'fr' => 'Affiches' ] , $text->labels( 'fr' ) ) ;
+        $this->assertSame( [ 'en' => $none->name ] , $none->labels( 'en' ) ) ;
+    }
+
+    public function testTheConstructorRefusesALabelItCannotRead() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( '"alternateName"' ) ;
+
+        new Catalogue( 'posters' , 'posters' , [ 'text/plain' ] , 100 , alternateName : [ 'FR' => 'Affiches' ] ) ;
     }
 }

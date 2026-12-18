@@ -13,7 +13,12 @@ use oihana\files\enums\ImageFormat ;
 use oihana\files\enums\ImageMimeType ;
 use oihana\files\enums\WriteImageOption ;
 
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
 use function oihana\api\medias\helpers\mediaHasPixels ;
+use function oihana\api\medias\helpers\mediaIsLabel ;
 
 /**
  * A catalogue of the media library : the rules a set of media shares, and the line that decides who reads them.
@@ -61,6 +66,11 @@ use function oihana\api\medias\helpers\mediaHasPixels ;
  *
  * A catalogue with sizes takes images ; it makes copies unless `copies` is `none` ({@see self::hasCopies()}).
  *
+ * `name` is the handle of the catalogue — its key when it gives none —, `alternateName` the label a reader sees, a text
+ * or a text by language ({@see self::labels()}), `description` a text of the same kind, `order` its rank among the
+ * others. `active` is false for an archived catalogue : its media are still read, it takes no new one. `system` keeps
+ * it from being archived or destroyed, `protected` freezes its rules through a route.
+ *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
  */
@@ -85,6 +95,13 @@ final readonly class Catalogue
      * @param string          $copies  When the copies are made, one of {@see MediaCopies}.
      * @param list<string>    $formats The formats of the copies, in the order it prefers them : some of {@see self::COPY_FORMATS}.
      * @param int             $quality The quality of the copies, from 1 to 100.
+     * @param array<string, string>|string|null $alternateName The label a reader sees : a text, or a text by language ;
+     *                                                         null for its name.
+     * @param array<string, string>|string|null $description   What it holds : a text, or a text by language.
+     * @param int|null        $order     Its rank among the catalogues ; null to come after those that have one.
+     * @param bool            $active    Whether it takes new media ; false for an archived catalogue.
+     * @param bool            $system    Whether it is a catalogue of the system : it is never archived nor destroyed.
+     * @param bool            $protected Whether its rules are frozen through a route.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -104,7 +121,13 @@ final readonly class Catalogue
         public array   $sizes         = [] ,
         public string  $copies        = MediaCopies::DEMAND ,
         public array   $formats       = self::FORMATS ,
-        public int     $quality       = WriteImageOption::DEFAULT_QUALITY
+        public int     $quality       = WriteImageOption::DEFAULT_QUALITY ,
+        public array|string|null $alternateName = null ,
+        public array|string|null $description   = null ,
+        public ?int    $order         = null ,
+        public bool    $active        = true ,
+        public bool    $system        = false ,
+        public bool    $protected     = false
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -220,6 +243,14 @@ final readonly class Catalogue
         {
             throw new InvalidArgumentException( sprintf( 'The quality of the copies of the catalogue "%s" must be from 1 to 100, %d given.' , $key , $quality ) ) ;
         }
+
+        foreach ( [ Schema::ALTERNATE_NAME => $alternateName , Schema::DESCRIPTION => $description ] as $field => $label )
+        {
+            if ( $label !== null && !mediaIsLabel( $label ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The field "%s" of the catalogue "%s" is a text, or a text by language.' , $field , $key ) ) ;
+            }
+        }
     }
 
     /**
@@ -253,25 +284,31 @@ final readonly class Catalogue
     public const string KEY_PATTERN = '/^[a-z][a-z0-9_]*$/' ;
 
     /**
-     * The keys a block of the configuration may hold.
+     * The keys a block of the configuration may hold — those of a document of the base, its key aside.
      */
-    private const array KEYS =
+    public const array KEYS =
     [
-        MediaConfig::COPIES     ,
-        MediaConfig::DUPLICATES ,
-        MediaConfig::FORMATS    ,
-        MediaConfig::KEY        ,
-        MediaConfig::MAX_BYTES  ,
-        MediaConfig::MAX_PIXELS ,
+        Schema::ACTIVE               ,
+        Schema::ALTERNATE_NAME       ,
+        MediaConfig::COPIES          ,
+        Schema::DESCRIPTION          ,
+        MediaConfig::DUPLICATES      ,
+        MediaConfig::FORMATS         ,
+        MediaConfig::KEY             ,
+        MediaConfig::MAX_BYTES       ,
+        MediaConfig::MAX_PIXELS      ,
         MediaConfig::MAX_TOTAL_BYTES ,
-        MediaConfig::MIME_TYPES ,
-        MediaConfig::NAME       ,
-        MediaConfig::PHOTO_DATA ,
-        MediaConfig::PUBLIC     ,
-        MediaConfig::QUALITY    ,
-        MediaConfig::SIZES      ,
-        MediaConfig::STORAGE    ,
-        MediaConfig::TRASH_DAYS ,
+        MediaConfig::MIME_TYPES      ,
+        MediaConfig::NAME            ,
+        MediaCatalogue::ORDER        ,
+        MediaConfig::PHOTO_DATA      ,
+        MediaCatalogue::PROTECTED    ,
+        MediaConfig::PUBLIC          ,
+        MediaConfig::QUALITY         ,
+        MediaConfig::SIZES           ,
+        MediaConfig::STORAGE         ,
+        MediaCatalogue::SYSTEM       ,
+        MediaConfig::TRASH_DAYS      ,
     ] ;
 
     /**
@@ -308,7 +345,8 @@ final readonly class Catalogue
      *
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
      * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
-     * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `maxPixels` on nothing — but it
+     * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description` and `order` on
+     * nothing, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on nothing — but it
      * is required when the catalogue takes images ; every other key is required, and a key the catalogue does not know
      * is refused — a misspelled rule would otherwise be dropped in silence.
      *
@@ -348,6 +386,12 @@ final readonly class Catalogue
         $copies     = $definition[ MediaConfig::COPIES     ] ?? MediaCopies::DEMAND ;
         $formats    = $definition[ MediaConfig::FORMATS    ] ?? self::FORMATS ;
         $quality    = $definition[ MediaConfig::QUALITY    ] ?? WriteImageOption::DEFAULT_QUALITY ;
+        $alternate  = $definition[ Schema::ALTERNATE_NAME  ] ?? null ;
+        $describe   = $definition[ Schema::DESCRIPTION     ] ?? null ;
+        $order      = $definition[ MediaCatalogue::ORDER   ] ?? null ;
+        $active     = $definition[ Schema::ACTIVE          ] ?? true ;
+        $system     = $definition[ MediaCatalogue::SYSTEM  ] ?? false ;
+        $protected  = $definition[ MediaCatalogue::PROTECTED ] ?? false ;
 
         if ( !is_string( $name ) )
         {
@@ -419,10 +463,36 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The quality of the copies of the catalogue "%s" must be a number.' , $key ) ) ;
         }
 
+        foreach ( [ Schema::ALTERNATE_NAME => $alternate , Schema::DESCRIPTION => $describe ] as $field => $label )
+        {
+            if ( $label !== null && !mediaIsLabel( $label ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The field "%s" of the catalogue "%s" is a text, or a text by language.' , $field , $key ) ) ;
+            }
+        }
+
+        if ( $order !== null && !is_int( $order ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The order of the catalogue "%s" must be a number.' , $key ) ) ;
+        }
+
+        if ( !is_bool( $active ) || !is_bool( $system ) || !is_bool( $protected ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The flags "%s", "%s" and "%s" of the catalogue "%s" must be true or false.' , Schema::ACTIVE , MediaCatalogue::SYSTEM , MediaCatalogue::PROTECTED , $key ) ) ;
+        }
+
         $sizes = array_map( static fn( array $size ) :MediaSize => MediaSize::fromArray( $size , $key ) , $sizes ) ;
 
-        /** @var array<string, string> $photoData */
-        return new Catalogue( $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal , $photoData , $sizes , $copies , $formats , $quality ) ;
+        /**
+         * @var array<string, string>             $photoData
+         * @var array<string, string>|string|null $alternate
+         * @var array<string, string>|string|null $describe
+         */
+        return new Catalogue
+        (
+            $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
+            $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected
+        ) ;
     }
 
     /**
@@ -433,6 +503,29 @@ final readonly class Catalogue
     public function hasCopies() :bool
     {
         return $this->sizes !== [] && $this->copies !== MediaCopies::NONE ;
+    }
+
+    /**
+     * Returns the label a reader sees, always by language : the text by language it gives ; its text, or its name when
+     * it gives none, under the language given.
+     *
+     * ```php
+     * $posters->labels( 'fr' ) ; // [ 'fr' => 'Affiches' , 'en' => 'Posters' ] — given by language
+     * $files->labels( 'fr' ) ;   // [ 'fr' => 'files' ] — no label : its name
+     * ```
+     *
+     * @param string $language The language of a label given as a text, or of the name.
+     *
+     * @return array<string, string>
+     */
+    public function labels( string $language ) :array
+    {
+        if ( is_array( $this->alternateName ) )
+        {
+            return $this->alternateName ;
+        }
+
+        return [ $language => $this->alternateName ?? $this->name ] ;
     }
 
     /**

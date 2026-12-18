@@ -12,6 +12,10 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
 /**
  * Tests of {@see Catalogues} : the register of the catalogues, read from the `[medias]` section.
  *
@@ -78,5 +82,106 @@ final class CataloguesTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         Catalogues::fromConfig( $section ) ;
+    }
+
+    /**
+     * A document of the base : the block of a catalogue, its key in `_key`.
+     *
+     * @return array<string, mixed>
+     */
+    private static function document( string $key , array $fields = [] ) :array
+    {
+        $block = self::block( $key ) ;
+
+        unset( $block[ MediaConfig::KEY ] ) ;
+
+        return [ Schema::_KEY => $key , ...$block , ...$fields ] ;
+    }
+
+    public function testReadsTheDocumentsByTheirOrderThenByKey() :void
+    {
+        $catalogues = Catalogues::fromDocuments
+        ([
+            (object) self::document( 'zebras' ) ,
+            (object) self::document( 'posters'    , [ MediaCatalogue::ORDER => 2 ] ) ,
+            (object) self::document( 'apples' ) ,
+            (object) self::document( 'datasheets' , [ MediaCatalogue::ORDER => 1 ] ) ,
+        ]) ;
+
+        $this->assertSame( [ 'datasheets' , 'posters' , 'apples' , 'zebras' ] , $catalogues->keys() ) ;
+        $this->assertSame( [] , $catalogues->unreadable() ) ;
+    }
+
+    public function testADocumentIsReadWithItsObjectsAndWithoutTheFieldsOfTheBase() :void
+    {
+        $document = (object)
+        [
+            ...self::document( 'posters' ) ,
+            '_id'                  => 'medias_catalogues/posters' ,
+            '_rev'                 => '_abc' ,
+            Schema::AUTHOR         => 'u42' ,
+            Schema::ALTERNATE_NAME => (object) [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ,
+            MediaConfig::SIZES     => [ (object) [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 160 ] ] ,
+            MediaConfig::MAX_TOTAL_BYTES => null ,
+        ] ;
+
+        $posters = Catalogues::fromDocuments( [ $document ] )->get( 'posters' ) ;
+
+        $this->assertNotNull( $posters ) ;
+        $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $posters->alternateName ) ;
+        $this->assertSame( 'thumb' , $posters->sizes[ 0 ]->name ) ;
+        $this->assertNull( $posters->maxTotalBytes ) ;
+    }
+
+    public function testAnArchivedCatalogueStaysButIsNotActive() :void
+    {
+        $catalogues = Catalogues::fromDocuments
+        ([
+            self::document( 'posters' ) ,
+            self::document( 'drafts' , [ Schema::ACTIVE => false ] ) ,
+        ]) ;
+
+        $this->assertTrue( $catalogues->has( 'drafts' ) ) ;
+        $this->assertFalse( $catalogues->isActive( 'drafts' ) ) ;
+        $this->assertTrue( $catalogues->isActive( 'posters' ) ) ;
+        $this->assertFalse( $catalogues->isActive( 'avatars' ) ) ;
+        $this->assertSame( [ 'drafts' , 'posters' ] , $catalogues->keys() ) ;
+        $this->assertSame( [ 'posters' ] , array_map( static fn( Catalogue $catalogue ) :string => $catalogue->key , $catalogues->active() ) ) ;
+    }
+
+    public function testADocumentThatCannotBeReadIsSetApart() :void
+    {
+        $catalogues = Catalogues::fromDocuments
+        ([
+            self::document( 'posters' ) ,
+            self::document( 'drafts' , [ MediaConfig::MAX_BYTES => 0 ] ) ,
+            [ Schema::_KEY => 'Bad-Key' ] ,
+            'not a document' ,
+        ]) ;
+
+        $this->assertSame( [ 'posters' ] , $catalogues->keys() ) ;
+        $this->assertSame( [ 'drafts' , '#3' , '#4' ] , array_keys( $catalogues->unreadable() ) ) ;
+        $this->assertStringContainsString( '"drafts"' , $catalogues->unreadable()[ 'drafts' ] ) ;
+    }
+
+    public function testADocumentGivenTwiceIsSetApart() :void
+    {
+        $catalogues = Catalogues::fromDocuments
+        ([
+            self::document( 'posters' ) ,
+            self::document( 'drafts' ) ,
+            self::document( 'posters' ) ,
+        ]) ;
+
+        $this->assertSame( [ 'drafts' ] , $catalogues->keys() ) ;
+        $this->assertArrayHasKey( 'posters' , $catalogues->unreadable() ) ;
+    }
+
+    public function testTheConfigurationKeepsItsOrder() :void
+    {
+        $catalogues = Catalogues::fromConfig( [ MediaConfig::CATALOGUES => [ self::block( 'posters' ) , [ ...self::block( 'datasheets' ) , MediaCatalogue::ORDER => 1 ] ] ] ) ;
+
+        $this->assertSame( [ 'posters' , 'datasheets' ] , $catalogues->keys() ) ;
+        $this->assertSame( [] , $catalogues->unreadable() ) ;
     }
 }

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaCatalogues`** — the catalogues of the media library as documents of the base, as `MediaStorages` is for the
+  storages : `create` (its name is its key when it gives none ; active, neither protected nor a system catalogue),
+  `change` (the command : every field but the key and the flags), `update` (a route : its display — `name`,
+  `alternateName`, `description`, `order` —, even on a protected catalogue ; its rules — `RULES` — with the right of
+  the rules, its `storage` with the right of the storage, neither on a protected catalogue), `archive` (refused on a
+  system catalogue), `restore`, `protect`, `system`, `find`, `all` (the export), `import` (every catalogue read and
+  checked before one is written ; `MediaCatalogueChange`), `usage` (the records and their bytes by catalogue, the
+  trash included). Every writing builds the whole catalogue first (`Catalogue::fromArray()`) and writes it whole, its
+  defaults included ; the storage it names must be declared and active. A refusal is a
+  `MediaCatalogueRefusedException` (`MediaCatalogueRefusal` : `rules`, `storage`, `protected`, `system`) ; a field that
+  cannot be read, or that it does not take, an `InvalidArgumentException`.
+- **`MediaCatalogueRights`** — the rights a catalogue is born with : its four capabilities (`catalogue.`, `upload.`,
+  `manage.`, `publish.` + its key) written as permissions, the same as a seed writes them (`object` and the first word
+  of the `subject` given by the application ; a description in English and in French from the label of the
+  catalogue), and given to a role — the superadmin by default — and to the policies named, through their edges. A
+  permission or an edge already there is kept : granting twice changes nothing. The role and the policies are found
+  before anything is written.
+
 - **`MediaRoomAlerter`** — tells the team by email when the media library runs short of room : in French, in plain
   text, the origin first (`alertOrigin()`), one email a problem, for a storage, the copies of a storage or a
   catalogue. Three cases (`MediaRoomCase`) : **refused** — a file or a copy refused for want of room (`507`) emails at
@@ -288,6 +306,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`Catalogue`** — a catalogue has a display and flags : `alternateName` and `description` (a text, or a text by
+  language), `order` (its rank ; null after the others), `active` (false for an archived catalogue : its media are
+  still read, it takes no new one), `system` and `protected`. `name` is its handle, its key when it gives none ;
+  `labels( $language )` gives the label a reader sees, always by language — its name when it gives none.
+  `Catalogue::KEYS`, the keys a block or a document may hold, is public.
+- **`Catalogues`** — the register is built from the documents of the base too, `Catalogues::fromDocuments()`, in their
+  `order` then by key : a document that cannot be read is set apart (`unreadable()`) rather than refused, so the other
+  catalogues stay usable. An archived catalogue stays in the register (`isActive()` ; `active()` leaves it out).
+  `fromConfig()` stays, to read a seed.
 - **`MediaRecorder`**, **`MediaCopier`** — an optional `alerter` is told when a file, or a copy, is refused for want of
   room, just before the refusal goes on its way.
 - **`MediaDoctor::alerts()`** — leaves the room out with `room : false`. **`MediasDoctorCommand`** : when its doctor has

@@ -1,0 +1,381 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaCatalogueChange ;
+use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\enums\MediaCopies ;
+use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\files\storage\DiskStorage ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
+use function oihana\files\deleteDirectory ;
+
+/**
+ * The catalogues as documents : made, changed by the command and by a route, archived, imported, exported, measured.
+ */
+#[CoversClass( MediaCatalogues::class )]
+final class MediaCataloguesTest extends TestCase
+{
+    private string $directory ;
+
+    private MediaPropertiesModel $model ;
+
+    private MediaCatalogueRecordsModel $records ;
+
+    protected function setUp() :void
+    {
+        $this->directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'oihana-media-catalogues-' . bin2hex( random_bytes( 4 ) ) ;
+
+        mkdir( $this->directory , 0777 , true ) ;
+
+        $this->model   = new MediaPropertiesModel() ;
+        $this->records = new MediaCatalogueRecordsModel() ;
+    }
+
+    protected function tearDown() :void
+    {
+        deleteDirectory( $this->directory ) ;
+    }
+
+    /**
+     * The catalogues, with the storages given — `disk` only by default —, the archived ones apart.
+     *
+     * @param list<string> $keys     The keys of the storages.
+     * @param list<string> $archived The keys of the archived storages.
+     */
+    private function catalogues( array $keys = [ 'disk' ] , array $archived = [] ) :MediaCatalogues
+    {
+        $storages = [] ;
+
+        foreach ( $keys as $key )
+        {
+            $storages[ $key ] = new DiskStorage( $this->directory ) ;
+        }
+
+        return new MediaCatalogues( $this->model , $this->records , new Storages( $storages , archived : $archived ) ) ;
+    }
+
+    /**
+     * The fields of a catalogue of posters.
+     *
+     * @return array<string, mixed>
+     */
+    private static function posters( array $fields = [] ) :array
+    {
+        return [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , ...$fields ] ;
+    }
+
+    public function testACatalogueIsMadeWholeWithItsDefaultsAndItsFlags() :void
+    {
+        $written = $this->catalogues()->create( 'posters' , self::posters() , 'u42' ) ;
+
+        $this->assertNotNull( $written ) ;
+
+        $document = $this->model->documents[ 'posters' ] ;
+
+        $this->assertSame( 'posters'               , $document[ Schema::NAME ] ) ;
+        $this->assertSame( 'u42'                   , $document[ Schema::AUTHOR ] ) ;
+        $this->assertSame( MediaDuplicates::ALLOW  , $document[ MediaCatalogue::DUPLICATES ] ) ;
+        $this->assertSame( MediaCopies::DEMAND     , $document[ MediaCatalogue::COPIES ] ) ;
+        $this->assertSame( 30                      , $document[ MediaCatalogue::TRASH_DAYS ] ) ;
+        $this->assertSame( []                      , $document[ MediaCatalogue::SIZES ] ) ;
+        $this->assertNull( $document[ MediaCatalogue::STORAGE ] ) ;
+        $this->assertNull( $document[ Schema::ALTERNATE_NAME ] ) ;
+        $this->assertTrue( $document[ Schema::ACTIVE ] ) ;
+        $this->assertFalse( $document[ MediaCatalogue::SYSTEM ] ) ;
+        $this->assertFalse( $document[ MediaCatalogue::PROTECTED ] ) ;
+    }
+
+    public function testASizeIsWrittenAsATable() :void
+    {
+        $this->catalogues()->create( 'posters' , self::posters( [ MediaCatalogue::SIZES => [ [ 'name' => 'thumb' , 'width' => 160 ] ] ] ) ) ;
+
+        $this->assertSame( [ [ 'name' => 'thumb' , 'width' => 160 , 'fit' => 'contain' ] ] , $this->model->documents[ 'posters' ][ MediaCatalogue::SIZES ] ) ;
+    }
+
+    public function testACatalogueIsNotMadeTwice() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $this->assertNull( $catalogues->create( 'posters' , self::posters( [ MediaCatalogue::MAX_BYTES => 2048 ] ) ) ) ;
+        $this->assertSame( 1024 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: array<string, mixed>, 2: list<string>}>
+     */
+    public static function refusedCreations() :array
+    {
+        return
+        [
+            'a dashed key'             => [ 'local-posters' , self::posters() , [ 'disk' ] ] ,
+            'a rule it breaks'         => [ 'posters' , self::posters( [ MediaCatalogue::MAX_BYTES => 0 ] ) , [ 'disk' ] ] ,
+            'a field it does not take' => [ 'posters' , self::posters( [ 'colour' => 'red' ] ) , [ 'disk' ] ] ,
+            'a flag'                   => [ 'posters' , self::posters( [ MediaCatalogue::SYSTEM => true ] ) , [ 'disk' ] ] ,
+            'an empty rule'            => [ 'posters' , self::posters( [ MediaCatalogue::DUPLICATES => null ] ) , [ 'disk' ] ] ,
+            'an unknown storage'       => [ 'posters' , self::posters( [ MediaCatalogue::STORAGE => 'cloud' ] ) , [ 'disk' ] ] ,
+            'no storage among two'     => [ 'posters' , self::posters() , [ 'disk' , 'archive' ] ] ,
+            'no field'                 => [ 'posters' , [] , [ 'disk' ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @param list<string>         $storages
+     */
+    #[DataProvider( 'refusedCreations' )]
+    public function testACatalogueThatCannotBeUsedIsNotMade( string $key , array $fields , array $storages ) :void
+    {
+        try
+        {
+            $this->catalogues( $storages )->create( $key , $fields ) ;
+            $this->fail( 'The catalogue should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException )
+        {
+            $this->assertSame( 0 , $this->model->writes ) ;
+        }
+    }
+
+    public function testACatalogueCannotNameAnArchivedStorage() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'archived' ) ;
+
+        $this->catalogues( [ 'disk' , 'archive' ] , [ 'archive' ] )->create( 'posters' , self::posters( [ MediaCatalogue::STORAGE => 'archive' ] ) ) ;
+    }
+
+    public function testTheCommandChangesAFieldAndKeepsTheOthers() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters( [ Schema::ALTERNATE_NAME => 'Posters' ] ) ) ;
+        $catalogues->change( 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 , Schema::ALTERNATE_NAME => null ] ) ;
+
+        $document = $this->model->documents[ 'posters' ] ;
+
+        $this->assertSame( 2048 , $document[ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertSame( [ 'image/*' ] , $document[ MediaCatalogue::MIME_TYPES ] ) ;
+        $this->assertNull( $document[ Schema::ALTERNATE_NAME ] ) ;
+        $this->assertNull( $catalogues->change( 'avatars' , [ MediaCatalogue::MAX_BYTES => 2048 ] ) ) ;
+    }
+
+    public function testTheCommandRefusesARuleTheCatalogueCannotKeep() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters( [ MediaCatalogue::MAX_TOTAL_BYTES => 4096 ] ) ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $catalogues->change( 'posters' , [ MediaCatalogue::MAX_BYTES => 8192 ] ) ;
+    }
+
+    public function testARouteChangesTheDisplayOfAProtectedCatalogue() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->protect( 'posters' , true ) ;
+        $catalogues->update( 'posters' , [ Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , MediaCatalogue::ORDER => 3 ] ) ;
+
+        $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
+        $this->assertSame( 3 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
+        $this->assertTrue( $this->model->documents[ 'posters' ][ MediaCatalogue::PROTECTED ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: bool, 2: bool, 3: bool, 4: string}>
+     */
+    public static function refusedUpdates() :array
+    {
+        return
+        [
+            'the rules without their right'   => [ [ MediaCatalogue::MAX_BYTES => 2048 ] , false , true  , false , MediaCatalogueRefusal::RULES     ] ,
+            'the storage without its right'   => [ [ MediaCatalogue::STORAGE => 'disk' ] , true  , false , false , MediaCatalogueRefusal::STORAGE   ] ,
+            'the rules of a protected one'    => [ [ MediaCatalogue::PUBLIC => true ]    , true  , true  , true  , MediaCatalogueRefusal::PROTECTED ] ,
+            'the storage of a protected one'  => [ [ MediaCatalogue::STORAGE => 'disk' ] , true  , true  , true  , MediaCatalogueRefusal::PROTECTED ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'refusedUpdates' )]
+    public function testARouteChangesTheRulesAndTheStorageWithTheirRightOnly( array $fields , bool $rules , bool $storage , bool $protected , string $reason ) :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->protect( 'posters' , $protected ) ;
+
+        $writes = $this->model->writes ;
+
+        try
+        {
+            $catalogues->update( 'posters' , $fields , $rules , $storage ) ;
+            $this->fail( 'The change should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( $reason , $exception->reason ) ;
+            $this->assertSame( 'posters' , $exception->catalogue ) ;
+            $this->assertSame( $writes , $this->model->writes ) ;
+        }
+    }
+
+    public function testARouteChangesTheRulesAndTheStorageWithTheirRight() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->update( 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 , MediaCatalogue::STORAGE => 'disk' ] , rules : true , storage : true ) ;
+
+        $this->assertSame( 2048   , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertSame( 'disk' , $this->model->documents[ 'posters' ][ MediaCatalogue::STORAGE ] ) ;
+    }
+
+    public function testARouteNeverChangesAFlag() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( Schema::ACTIVE ) ;
+
+        $catalogues->update( 'posters' , [ Schema::ACTIVE => false ] , true , true ) ;
+    }
+
+    public function testASystemCatalogueIsNotArchived() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'library' , self::posters() ) ;
+        $catalogues->system( 'library' , true ) ;
+
+        try
+        {
+            $catalogues->archive( 'library' ) ;
+            $this->fail( 'The archive should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::SYSTEM , $exception->reason ) ;
+            $this->assertTrue( $this->model->documents[ 'library' ][ Schema::ACTIVE ] ) ;
+        }
+    }
+
+    public function testACatalogueIsArchivedThenRestored() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $catalogues->archive( 'posters' ) ;
+        $this->assertFalse( $this->model->documents[ 'posters' ][ Schema::ACTIVE ] ) ;
+
+        $catalogues->restore( 'posters' ) ;
+        $this->assertTrue( $this->model->documents[ 'posters' ][ Schema::ACTIVE ] ) ;
+
+        $this->assertNull( $catalogues->archive( 'avatars' ) ) ;
+        $this->assertNull( $catalogues->restore( 'avatars' ) ) ;
+        $this->assertNull( $catalogues->protect( 'avatars' , true ) ) ;
+        $this->assertNull( $catalogues->system( 'avatars' , true ) ) ;
+    }
+
+    public function testAnImportTellsWhatChangesThenWrites() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $writes    = $this->model->writes ;
+        $documents =
+        [
+            [ Schema::_KEY => 'posters' , ...self::posters() ] ,
+            (object) [ Schema::_KEY => 'notes' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 200 ] ,
+            [ Schema::_KEY => 'library' , ...self::posters() , Schema::ALTERNATE_NAME => [ 'fr' => 'Médiathèque' , 'en' => 'Media library' ] , MediaCatalogue::SYSTEM => true ] ,
+        ] ;
+
+        $expected = [ 'posters' => MediaCatalogueChange::UNCHANGED , 'notes' => MediaCatalogueChange::UPDATED , 'library' => MediaCatalogueChange::CREATED ] ;
+
+        $this->assertSame( $expected , $catalogues->import( $documents ) ) ;
+        $this->assertSame( $writes , $this->model->writes ) ;
+
+        $this->assertSame( $expected , $catalogues->import( $documents , true ) ) ;
+        $this->assertSame( 200 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertTrue( $this->model->documents[ 'library' ][ MediaCatalogue::SYSTEM ] ) ;
+
+        $this->assertSame( MediaCatalogueChange::UNCHANGED , $catalogues->import( $documents , true )[ 'library' ] ) ;
+    }
+
+    public function testAnImportWritesNothingWhenOneCatalogueCannotBeRead() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        try
+        {
+            $catalogues->import
+            (
+                [
+                    [ Schema::_KEY => 'posters' , ...self::posters() ] ,
+                    [ Schema::_KEY => 'notes' , MediaCatalogue::MIME_TYPES => [] , MediaCatalogue::MAX_BYTES => 100 ] ,
+                ] ,
+                true
+            ) ;
+
+            $this->fail( 'The import should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException )
+        {
+            $this->assertSame( [] , $this->model->documents ) ;
+        }
+    }
+
+    public function testAnImportRefusesACatalogueNamedTwice() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'twice' ) ;
+
+        $this->catalogues()->import( [ [ Schema::_KEY => 'posters' , ...self::posters() ] , [ Schema::_KEY => 'posters' , ...self::posters() ] ] ) ;
+    }
+
+    public function testTheExportGivesTheFieldsOfACatalogueByKey() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() , 'u42' ) ;
+        $catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $all = $catalogues->all() ;
+
+        $this->assertSame( [ 'notes' , 'posters' ] , array_column( $all , Schema::_KEY ) ) ;
+        $this->assertArrayNotHasKey( Schema::AUTHOR , $all[ 1 ] ) ;
+        $this->assertSame( [ 'image/*' ] , $all[ 1 ][ MediaCatalogue::MIME_TYPES ] ) ;
+    }
+
+    public function testTheUsageCountsTheRecordsAndTheirBytesByCatalogue() :void
+    {
+        $this->records->counts = [ 'posters' => 3 ] ;
+        $this->records->bytes  = [ 'posters' => 4096 ] ;
+
+        $this->assertSame( [ 'posters' => [ MediaCatalogues::COUNT => 3 , MediaCatalogues::BYTES => 4096 ] ] , $this->catalogues()->usage() ) ;
+    }
+}

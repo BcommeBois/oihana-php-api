@@ -1,0 +1,739 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaCatalogueChange ;
+use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
+use function oihana\arango\db\functions\length ;
+use function oihana\arango\db\functions\numerics\sum ;
+use function oihana\core\objects\toAssociativeArray ;
+use function oihana\core\strings\key ;
+
+/**
+ * The catalogues of the media library, as documents of the base : what the command and the routes ask of them before
+ * they write. The register the media library reads ({@see Catalogues}) is built from the same documents.
+ *
+ * - {@see create()} makes a catalogue — its key never changes —, {@see change()} changes any of its fields (the
+ *   command), {@see update()} those a route may change : its display, its rules behind the right of the rules, its
+ *   storage behind the right of the storage — neither on a protected catalogue ;
+ * - {@see archive()} and {@see restore()} close and open it ; {@see protect()} and {@see system()} set its flags ;
+ * - {@see find()} returns the document of a key, {@see all()} every document — the export ;
+ * - {@see import()} writes a list of documents, all of them read before one is written ;
+ * - {@see usage()} tells how many media each catalogue holds, and their bytes.
+ *
+ * Every writing builds the whole catalogue first ({@see Catalogue::fromArray()}) : a rule it cannot keep is refused,
+ * and nothing is written. The storage it names must be declared and active. A field the catalogue does not take is
+ * refused. The document written is the catalogue whole : every field, its default when it gives none.
+ *
+ * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}.
+ *
+ * ```php
+ * $catalogues = new MediaCatalogues( $model , $medias , $storages ) ;
+ *
+ * $catalogues->create( 'posters' , [ 'mimeTypes' => [ 'image/*' ] , 'maxBytes' => 20971520 , 'maxPixels' => 50000000 ] , 'u42' ) ;
+ * $catalogues->update( 'posters' , [ 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
+ * $catalogues->update( 'posters' , [ 'maxBytes' => 10485760 ] , rules : true ) ;
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaCatalogues
+{
+    /**
+     * Creates the catalogues.
+     *
+     * @param GetModel&InsertModel&ListModel&UpdateModel $model    The model of the catalogues.
+     * @param ListModel                                  $medias   The model of the records of the media, to measure
+     *                                                             what each catalogue holds.
+     * @param Storages                                   $storages The register of the storages, to check the one a
+     *                                                             catalogue names.
+     */
+    public function __construct
+    (
+        private GetModel&InsertModel&ListModel&UpdateModel $model    ,
+        private ListModel                                  $medias   ,
+        private Storages                                   $storages
+    )
+    {
+    }
+
+    /**
+     * The name of the bytes of the records of a catalogue, in {@see usage()}.
+     */
+    public const string BYTES = 'bytes' ;
+
+    /**
+     * The fields of a catalogue the command changes : all but its key and its flags.
+     */
+    public const array CHANGE_FIELDS =
+    [
+        ...self::DISPLAY ,
+        ...self::RULES   ,
+        MediaCatalogue::STORAGE ,
+    ] ;
+
+    /**
+     * The name of the count of the records of a catalogue, in {@see usage()}.
+     */
+    public const string COUNT = 'count' ;
+
+    /**
+     * The fields a catalogue takes when it is made : those that change.
+     */
+    public const array CREATE_FIELDS = self::CHANGE_FIELDS ;
+
+    /**
+     * The fields of the display of a catalogue : a route changes them, on a protected catalogue too.
+     */
+    public const array DISPLAY =
+    [
+        Schema::ALTERNATE_NAME ,
+        Schema::DESCRIPTION    ,
+        Schema::NAME           ,
+        MediaCatalogue::ORDER  ,
+    ] ;
+
+    /**
+     * The fields of a catalogue read and exported.
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY                    => Filter::DEFAULT ,
+        Schema::NAME                    => Filter::DEFAULT ,
+        Schema::ALTERNATE_NAME          => Filter::DEFAULT ,
+        Schema::DESCRIPTION             => Filter::DEFAULT ,
+        MediaCatalogue::ORDER           => Filter::DEFAULT ,
+        MediaCatalogue::STORAGE         => Filter::DEFAULT ,
+        MediaCatalogue::MIME_TYPES      => Filter::DEFAULT ,
+        MediaCatalogue::MAX_BYTES       => Filter::DEFAULT ,
+        MediaCatalogue::MAX_PIXELS      => Filter::DEFAULT ,
+        MediaCatalogue::MAX_TOTAL_BYTES => Filter::DEFAULT ,
+        MediaCatalogue::DUPLICATES      => Filter::DEFAULT ,
+        MediaCatalogue::PHOTO_DATA      => Filter::DEFAULT ,
+        MediaCatalogue::SIZES           => Filter::DEFAULT ,
+        MediaCatalogue::COPIES          => Filter::DEFAULT ,
+        MediaCatalogue::FORMATS         => Filter::DEFAULT ,
+        MediaCatalogue::QUALITY         => Filter::DEFAULT ,
+        MediaCatalogue::PUBLIC          => Filter::DEFAULT ,
+        MediaCatalogue::TRASH_DAYS      => Filter::DEFAULT ,
+        MediaCatalogue::SYSTEM          => Filter::DEFAULT ,
+        MediaCatalogue::PROTECTED       => Filter::DEFAULT ,
+        Schema::ACTIVE                  => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The flags of a catalogue, and their value when it is made : never through a route.
+     */
+    public const array FLAGS =
+    [
+        Schema::ACTIVE            => true  ,
+        MediaCatalogue::PROTECTED => false ,
+        MediaCatalogue::SYSTEM    => false ,
+    ] ;
+
+    /**
+     * The fields an import takes : those of a creation, and the flags.
+     */
+    public const array IMPORT_FIELDS =
+    [
+        ...self::CREATE_FIELDS    ,
+        Schema::ACTIVE            ,
+        MediaCatalogue::PROTECTED ,
+        MediaCatalogue::SYSTEM    ,
+    ] ;
+
+    /**
+     * The fields of a catalogue that may be empty.
+     */
+    public const array NULLABLE =
+    [
+        Schema::ALTERNATE_NAME          ,
+        Schema::DESCRIPTION             ,
+        MediaCatalogue::MAX_PIXELS      ,
+        MediaCatalogue::MAX_TOTAL_BYTES ,
+        MediaCatalogue::ORDER           ,
+        MediaCatalogue::STORAGE         ,
+    ] ;
+
+    /**
+     * The fields of the rules of a catalogue : a route changes them with the right of the rules only, and never on a
+     * protected catalogue.
+     */
+    public const array RULES =
+    [
+        MediaCatalogue::COPIES          ,
+        MediaCatalogue::DUPLICATES      ,
+        MediaCatalogue::FORMATS         ,
+        MediaCatalogue::MAX_BYTES       ,
+        MediaCatalogue::MAX_PIXELS      ,
+        MediaCatalogue::MAX_TOTAL_BYTES ,
+        MediaCatalogue::MIME_TYPES      ,
+        MediaCatalogue::PHOTO_DATA      ,
+        MediaCatalogue::PUBLIC          ,
+        MediaCatalogue::QUALITY         ,
+        MediaCatalogue::SIZES           ,
+        MediaCatalogue::TRASH_DAYS      ,
+    ] ;
+
+    /**
+     * The fields a route changes : all those the command changes, each behind its right.
+     */
+    public const array UPDATE_FIELDS = self::CHANGE_FIELDS ;
+
+    /**
+     * Returns every catalogue, as written, in the order of their keys : the fields of {@see self::FIELDS}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function all() :array
+    {
+        return array_map( static fn( array $document ) :array => array_intersect_key( $document , self::FIELDS ) , $this->documents() ) ;
+    }
+
+    /**
+     * Archives a catalogue : its media are still read, it takes no new one, and it leaves the tabs.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     *
+     * @throws MediaCatalogueRefusedException When the catalogue is a system catalogue.
+     */
+    public function archive( string $key ) :?object
+    {
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        if ( ( self::fields( $current )[ MediaCatalogue::SYSTEM ] ?? false ) === true )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::SYSTEM ,
+                $key ,
+                sprintf( 'The catalogue "%s" is a system catalogue : clear its flag first.' , $key )
+            ) ;
+        }
+
+        return $this->write( $key , [ Schema::ACTIVE => false ] ) ;
+    }
+
+    /**
+     * Changes the fields of a catalogue — the command : all but its key and its flags.
+     *
+     * @param string               $key    The key of the catalogue.
+     * @param array<string, mixed> $fields The fields that change ; null empties a field of {@see self::NULLABLE}.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     *
+     * @throws InvalidArgumentException When a field cannot be read, or the catalogue it makes cannot be used.
+     */
+    public function change( string $key , array $fields ) :?object
+    {
+        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , array_key_exists( MediaCatalogue::STORAGE , $fields ) ) ;
+
+        return $this->write( $key , self::document( $catalogue ) ) ;
+    }
+
+    /**
+     * Makes a catalogue. Its name is its key when it gives none ; it is active, neither protected nor a system
+     * catalogue.
+     *
+     * @param string               $key    The key of the catalogue.
+     * @param array<string, mixed> $fields Its fields : {@see self::CREATE_FIELDS}, `mimeTypes` and `maxBytes` at least.
+     * @param string|null          $author Who makes it.
+     *
+     * @return object|null The document written ; null when a catalogue already has the key.
+     *
+     * @throws InvalidArgumentException When a field cannot be read, or the catalogue cannot be used.
+     */
+    public function create( string $key , array $fields , ?string $author = null ) :?object
+    {
+        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$this->read( $fields , self::CREATE_FIELDS ) ] , true ) ;
+
+        if ( $this->find( $key ) !== null )
+        {
+            return null ;
+        }
+
+        return self::object( $this->model->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_KEY   => $key ,
+                ...self::document( $catalogue ) ,
+                Schema::AUTHOR => $author ,
+            ] ,
+        ])) ;
+    }
+
+    /**
+     * Returns the document of a catalogue, or null.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return object|null
+     */
+    public function find( string $key ) :?object
+    {
+        if ( $key === '' )
+        {
+            return null ;
+        }
+
+        return self::object( $this->model->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+            Arango::VALUE        => $key ,
+        ])) ;
+    }
+
+    /**
+     * Writes a list of catalogues — a seed, or an export —, all of them read and checked before one is written. A
+     * catalogue is written whole : a field it does not give takes its default, a flag it does not give the value of a
+     * new catalogue.
+     *
+     * @param list<mixed> $documents The catalogues, each with its key (`_key`).
+     * @param bool        $apply     Whether to write ; false tells only what would change.
+     *
+     * @return array<string, string> What changes, by key : a value of {@see MediaCatalogueChange}.
+     *
+     * @throws InvalidArgumentException When a catalogue cannot be read, or cannot be used — nothing is written.
+     */
+    public function import( array $documents , bool $apply = false ) :array
+    {
+        $planned = [] ;
+
+        foreach ( $documents as $index => $document )
+        {
+            if ( !is_array( $document ) && !is_object( $document ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must be a table.' , $index + 1 ) ) ;
+            }
+
+            $document = self::fields( $document ) ;
+            $key      = $document[ Schema::_KEY ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must have a key, as a string.' , $index + 1 ) ) ;
+            }
+
+            if ( isset( $planned[ $key ] ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" is named twice.' , $key ) ) ;
+            }
+
+            unset( $document[ Schema::_KEY ] ) ;
+
+            $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
+
+            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true ) ) ;
+        }
+
+        $changes = [] ;
+
+        foreach ( $planned as $key => $values )
+        {
+            $current = $this->find( $key ) ;
+
+            if ( $current === null )
+            {
+                $changes[ $key ] = MediaCatalogueChange::CREATED ;
+
+                if ( $apply )
+                {
+                    $this->model->insert( [ Arango::DOC => [ Schema::_KEY => $key , ...$values ] ] ) ;
+                }
+
+                continue ;
+            }
+
+            $stored = self::fields( $current ) ;
+            $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
+
+            if ( self::same( $stored , $values ) )
+            {
+                $changes[ $key ] = MediaCatalogueChange::UNCHANGED ;
+                continue ;
+            }
+
+            $changes[ $key ] = MediaCatalogueChange::UPDATED ;
+
+            if ( $apply )
+            {
+                $this->write( $key , $values ) ;
+            }
+        }
+
+        return $changes ;
+    }
+
+    /**
+     * Sets or clears the flag that freezes the rules and the storage of a catalogue through a route.
+     *
+     * @param string $key   The key of the catalogue.
+     * @param bool   $value Whether it is protected.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     */
+    public function protect( string $key , bool $value ) :?object
+    {
+        return $this->find( $key ) === null ? null : $this->write( $key , [ MediaCatalogue::PROTECTED => $value ] ) ;
+    }
+
+    /**
+     * Opens an archived catalogue again.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     */
+    public function restore( string $key ) :?object
+    {
+        return $this->find( $key ) === null ? null : $this->write( $key , [ Schema::ACTIVE => true ] ) ;
+    }
+
+    /**
+     * Sets or clears the flag that keeps a catalogue from being archived or destroyed.
+     *
+     * @param string $key   The key of the catalogue.
+     * @param bool   $value Whether it is a system catalogue.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     */
+    public function system( string $key , bool $value ) :?object
+    {
+        return $this->find( $key ) === null ? null : $this->write( $key , [ MediaCatalogue::SYSTEM => $value ] ) ;
+    }
+
+    /**
+     * Changes what a route may change of a catalogue : its display ; its rules with the right of the rules, its
+     * storage with the right of the storage — neither on a protected catalogue.
+     *
+     * @param string       $key     The key of the catalogue.
+     * @param array<mixed> $fields  The fields that change : {@see self::UPDATE_FIELDS} ; a body as a client sends it.
+     * @param bool         $rules   Whether the caller may change the rules.
+     * @param bool         $storage Whether the caller may change the storage.
+     *
+     * @return object|null The document written ; null when no catalogue has the key.
+     *
+     * @throws InvalidArgumentException       When a field is not one a route changes, or cannot be read.
+     * @throws MediaCatalogueRefusedException When the rules or the storage change without their right, or on a
+     *                                        protected catalogue.
+     */
+    public function update( string $key , array $fields , bool $rules = false , bool $storage = false ) :?object
+    {
+        $fields  = $this->read( $fields , self::UPDATE_FIELDS ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $changesRules   = array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] ;
+        $changesStorage = array_key_exists( MediaCatalogue::STORAGE , $fields ) ;
+
+        if ( $changesRules && !$rules )
+        {
+            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::RULES , $key , sprintf( 'The rules of the catalogue "%s" change with the right of the rules only.' , $key ) ) ;
+        }
+
+        if ( $changesStorage && !$storage )
+        {
+            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::STORAGE , $key , sprintf( 'The storage of the catalogue "%s" changes with the right of the storage only.' , $key ) ) ;
+        }
+
+        if ( ( $changesRules || $changesStorage ) && ( self::fields( $current )[ MediaCatalogue::PROTECTED ] ?? false ) === true )
+        {
+            throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
+        }
+
+        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage ) ;
+
+        return $this->write( $key , self::document( $catalogue ) ) ;
+    }
+
+    /**
+     * Returns what the records hold in each catalogue, the trash included, in one reading : their count and their
+     * bytes, by key of catalogue. A catalogue that holds nothing is not named.
+     *
+     * ```php
+     * $catalogues->usage() ; // [ 'posters' => [ 'count' => 1250 , 'bytes' => 3221225472 ] ]
+     * ```
+     *
+     * @return array<string, array{count: int, bytes: int}>
+     */
+    public function usage() :array
+    {
+        $rows = $this->medias->list
+        ([
+            Arango::COLLECT =>
+            [
+                AQL::ASSIGN    => [ MediaProp::CATALOGUE => key( MediaProp::CATALOGUE , AQL::DOC ) ] ,
+                AQL::AGGREGATE =>
+                [
+                    self::BYTES => sum( key( Schema::CONTENT_SIZE , AQL::DOC ) ) ,
+                    self::COUNT => length( 1 ) ,
+                ] ,
+            ] ,
+        ]) ;
+
+        $usage = [] ;
+
+        foreach ( $rows as $row )
+        {
+            $row = is_object( $row ) || is_array( $row ) ? self::fields( $row ) : [] ;
+            $key = $row[ MediaProp::CATALOGUE ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                continue ;
+            }
+
+            $usage[ $key ] =
+            [
+                self::COUNT => is_numeric( $row[ self::COUNT ] ?? null ) ? (int) $row[ self::COUNT ] : 0 ,
+                self::BYTES => is_numeric( $row[ self::BYTES ] ?? null ) ? (int) $row[ self::BYTES ] : 0 ,
+            ] ;
+        }
+
+        return $usage ;
+    }
+
+    /**
+     * Builds the catalogue its fields make, before it is written : its rules, and the storage it names when asked.
+     *
+     * @param string               $key     The key of the catalogue.
+     * @param array<string, mixed> $fields  Its fields, whole.
+     * @param bool                 $storage Whether to check its storage : declared, and active.
+     *
+     * @return Catalogue
+     *
+     * @throws InvalidArgumentException When the catalogue cannot be used.
+     */
+    private function check( string $key , array $fields , bool $storage ) :Catalogue
+    {
+        $definition = array_filter
+        (
+            array_intersect_key( $fields , array_flip( Catalogue::KEYS ) ) ,
+            static fn( mixed $value ) :bool => $value !== null
+        ) ;
+
+        $catalogue = Catalogue::fromArray( [ ...$definition , MediaConfig::KEY => $key ] ) ;
+
+        if ( $storage )
+        {
+            $name = $this->storages->keyOf( $catalogue ) ;
+
+            if ( !$this->storages->isActive( $name ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names the storage "%s", which is archived.' , $key , $name ) ) ;
+            }
+        }
+
+        return $catalogue ;
+    }
+
+    /**
+     * Returns the document of a catalogue : every field but its key, its default when it gives none.
+     *
+     * @param Catalogue $catalogue The catalogue.
+     *
+     * @return array<string, mixed>
+     */
+    private static function document( Catalogue $catalogue ) :array
+    {
+        $sizes = [] ;
+
+        foreach ( $catalogue->sizes as $size )
+        {
+            $sizes[] = array_filter
+            (
+                [
+                    MediaConfig::NAME   => $size->name   ,
+                    MediaConfig::WIDTH  => $size->width  ,
+                    MediaConfig::HEIGHT => $size->height ,
+                    MediaConfig::FIT    => $size->fit    ,
+                ] ,
+                static fn( mixed $value ) :bool => $value !== null
+            ) ;
+        }
+
+        return
+        [
+            Schema::NAME                    => $catalogue->name          ,
+            Schema::ALTERNATE_NAME          => $catalogue->alternateName ,
+            Schema::DESCRIPTION             => $catalogue->description   ,
+            MediaCatalogue::ORDER           => $catalogue->order         ,
+            MediaCatalogue::STORAGE         => $catalogue->storage       ,
+            MediaCatalogue::MIME_TYPES      => $catalogue->mimeTypes     ,
+            MediaCatalogue::MAX_BYTES       => $catalogue->maxBytes      ,
+            MediaCatalogue::MAX_PIXELS      => $catalogue->maxPixels     ,
+            MediaCatalogue::MAX_TOTAL_BYTES => $catalogue->maxTotalBytes ,
+            MediaCatalogue::DUPLICATES      => $catalogue->duplicates    ,
+            MediaCatalogue::PHOTO_DATA      => $catalogue->photoData     ,
+            MediaCatalogue::SIZES           => $sizes                    ,
+            MediaCatalogue::COPIES          => $catalogue->copies        ,
+            MediaCatalogue::FORMATS         => $catalogue->formats       ,
+            MediaCatalogue::QUALITY         => $catalogue->quality       ,
+            MediaCatalogue::PUBLIC          => $catalogue->public        ,
+            MediaCatalogue::TRASH_DAYS      => $catalogue->trashDays     ,
+            MediaCatalogue::SYSTEM          => $catalogue->system        ,
+            MediaCatalogue::PROTECTED       => $catalogue->protected     ,
+            Schema::ACTIVE                  => $catalogue->active        ,
+        ] ;
+    }
+
+    /**
+     * Returns every document of the base, in the order of their keys.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function documents() :array
+    {
+        $documents = [] ;
+
+        foreach ( $this->model->list( [ Arango::QUERY_FIELDS => self::FIELDS ] ) as $document )
+        {
+            if ( is_object( $document ) || is_array( $document ) )
+            {
+                $documents[] = self::fields( $document ) ;
+            }
+        }
+
+        usort( $documents , static fn( array $a , array $b ) :int => strcmp( self::text( $a[ Schema::_KEY ] ?? null ) , self::text( $b[ Schema::_KEY ] ?? null ) ) ) ;
+
+        return $documents ;
+    }
+
+    /**
+     * Returns the fields of a document as an array, its objects — a size, a label by language — as arrays too.
+     *
+     * @param array<mixed>|object $document The document.
+     *
+     * @return array<string, mixed>
+     */
+    private static function fields( array|object $document ) :array
+    {
+        $fields = [] ;
+
+        foreach ( toAssociativeArray( $document ) as $name => $value )
+        {
+            $fields[ (string) $name ] = $value ;
+        }
+
+        return $fields ;
+    }
+
+    /**
+     * Returns what a model wrote when it is an object, null otherwise.
+     */
+    private static function object( mixed $written ) :?object
+    {
+        return is_object( $written ) ? $written : null ;
+    }
+
+    /**
+     * Reads the fields given : none unknown, none empty but those that may be.
+     *
+     * @param array<mixed> $fields  The fields.
+     * @param list<string> $allowed The fields allowed.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException When the fields are empty, or one is unknown or empty.
+     */
+    private function read( array $fields , array $allowed ) :array
+    {
+        $fields = self::fields( $fields ) ;
+
+        if ( $fields === [] )
+        {
+            throw new InvalidArgumentException( 'The body changes nothing.' ) ;
+        }
+
+        $unknown = array_diff( array_keys( $fields ) , $allowed ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The body holds fields a catalogue does not take, or that cannot change : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        foreach ( $fields as $name => $value )
+        {
+            if ( $value === null && !in_array( $name , self::NULLABLE , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The field "%s" of a catalogue is never empty.' , $name ) ) ;
+            }
+        }
+
+        return $fields ;
+    }
+
+    /**
+     * Whether two sets of fields hold the same values, whatever the order of their names.
+     *
+     * @param array<string, mixed> $a
+     * @param array<string, mixed> $b
+     */
+    private static function same( array $a , array $b ) :bool
+    {
+        ksort( $a ) ;
+        ksort( $b ) ;
+
+        return json_encode( $a ) === json_encode( $b ) ;
+    }
+
+    /**
+     * Returns a key or a text as a text, anything else as an empty text.
+     */
+    private static function text( mixed $value ) :string
+    {
+        return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
+    }
+
+    /**
+     * Writes fields of a catalogue.
+     *
+     * @param string               $key    The key of the catalogue.
+     * @param array<string, mixed> $fields The fields.
+     *
+     * @return object|null The document written.
+     */
+    private function write( string $key , array $fields ) :?object
+    {
+        return self::object( $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ) ;
+    }
+}

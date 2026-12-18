@@ -6,20 +6,27 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaConfig ;
 
+use org\schema\constants\Schema ;
+
+use function oihana\core\objects\toAssociativeArray ;
+
 /**
  * The register of the catalogues of the media library.
  *
- * It reads the `[medias]` section of the configuration once, and refuses it whole when one catalogue cannot be
- * read, or when two share a key :
+ * A catalogue is a document of the base, read by {@see fromDocuments()} — written by {@see MediaCatalogues} —, or a
+ * block of the configuration, read by {@see fromConfig()} — the seed of a new installation, refused whole when one
+ * catalogue cannot be read, or when two share a key :
  *
  * ```php
- * $catalogues = Catalogues::fromConfig( $config[ 'medias' ] ?? null ) ;
+ * $catalogues = Catalogues::fromDocuments( $model->list() ) ;
  *
- * $catalogues->has( 'posters' ) ; // true
- * $catalogues->keys() ;           // [ 'posters' , 'datasheets' ]
+ * $catalogues->has( 'posters' ) ;      // true
+ * $catalogues->keys() ;                // [ 'posters' , 'datasheets' , 'drafts' ]
+ * $catalogues->isActive( 'drafts' ) ;  // false : archived
  * ```
  *
- * No catalogue declared is a valid register : every list of media is then empty.
+ * An archived catalogue stays in the register : its media are still read, it takes no new one ({@see active()} leaves
+ * it out). No catalogue declared is a valid register : every list of media is then empty.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -29,11 +36,12 @@ final readonly class Catalogues
     /**
      * Creates the register.
      *
-     * @param list<Catalogue> $catalogues The catalogues, in the order of the configuration.
+     * @param list<Catalogue>       $catalogues The catalogues, in their order.
+     * @param array<string, string> $unreadable The documents that could not be read, by key : why.
      *
      * @throws InvalidArgumentException If two catalogues share a key.
      */
-    public function __construct( array $catalogues = [] )
+    public function __construct( array $catalogues = [] , array $unreadable = [] )
     {
         $byKey = [] ;
 
@@ -48,6 +56,7 @@ final readonly class Catalogues
         }
 
         $this->catalogues = $byKey ;
+        $this->unreadable = $unreadable ;
     }
 
     /**
@@ -56,6 +65,23 @@ final readonly class Catalogues
      * @var array<string, Catalogue>
      */
     private array $catalogues ;
+
+    /**
+     * The documents that could not be read, by key : why.
+     *
+     * @var array<string, string>
+     */
+    private array $unreadable ;
+
+    /**
+     * Returns the active catalogues — those that take new media —, in their order.
+     *
+     * @return list<Catalogue>
+     */
+    public function active() :array
+    {
+        return array_values( array_filter( $this->catalogues , static fn( Catalogue $catalogue ) :bool => $catalogue->active ) ) ;
+    }
 
     /**
      * Creates the register from the `[medias]` section of the configuration.
@@ -101,6 +127,72 @@ final readonly class Catalogues
     }
 
     /**
+     * Creates the register from the documents of the base : each one a catalogue, its key in `_key`, in the order they
+     * give — `order` first, a catalogue without one after the others —, then by key.
+     *
+     * A document that cannot be read — a rule it breaks, a field it does not know — is set apart rather than refused :
+     * the other catalogues stay usable, and {@see unreadable()} tells why for the diagnosis. Its media cannot be read
+     * until it is mended.
+     *
+     * ```php
+     * $catalogues = Catalogues::fromDocuments( $model->list() ) ;
+     * $catalogues->unreadable() ; // [ 'drafts' => 'The catalogue "drafts" must take at least one type of file.' ]
+     * ```
+     *
+     * @param iterable<mixed> $documents The documents.
+     *
+     * @return Catalogues
+     */
+    public static function fromDocuments( iterable $documents ) :Catalogues
+    {
+        $catalogues = [] ;
+        $unreadable = [] ;
+        $index      = 0 ;
+
+        foreach ( $documents as $document )
+        {
+            $index++ ;
+
+            $fields = is_object( $document ) || is_array( $document ) ? toAssociativeArray( $document ) : null ;
+            $key    = $fields === null ? null : ( $fields[ Schema::_KEY ] ?? null ) ;
+
+            if ( $fields === null || !is_string( $key ) || preg_match( Catalogue::KEY_PATTERN , $key ) !== 1 )
+            {
+                $unreadable[ sprintf( '#%d' , $index ) ] = sprintf( 'The catalogue n° %d has no key that can be read.' , $index ) ;
+                continue ;
+            }
+
+            if ( isset( $catalogues[ $key ] ) || isset( $unreadable[ $key ] ) )
+            {
+                $unreadable[ $key ] = sprintf( 'The catalogue "%s" is declared twice.' , $key ) ;
+                unset( $catalogues[ $key ] ) ;
+                continue ;
+            }
+
+            $definition = array_filter
+            (
+                array_intersect_key( $fields , array_flip( Catalogue::KEYS ) ) ,
+                static fn( mixed $value ) :bool => $value !== null
+            ) ;
+
+            try
+            {
+                $catalogues[ $key ] = Catalogue::fromArray( [ ...$definition , MediaConfig::KEY => $key ] ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                $unreadable[ $key ] = $exception->getMessage() ;
+            }
+        }
+
+        $catalogues = array_values( $catalogues ) ;
+
+        usort( $catalogues , static fn( Catalogue $a , Catalogue $b ) :int => [ $a->order === null , $a->order , $a->key ] <=> [ $b->order === null , $b->order , $b->key ] ) ;
+
+        return new Catalogues( $catalogues , $unreadable ) ;
+    }
+
+    /**
      * Returns the catalogue of a key, or null when none is declared under it.
      *
      * @param string $key The key of the catalogue.
@@ -125,7 +217,19 @@ final readonly class Catalogues
     }
 
     /**
-     * Returns the keys of the catalogues, in the order of the configuration.
+     * Tells whether a catalogue is active : declared, and not archived.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return bool
+     */
+    public function isActive( string $key ) :bool
+    {
+        return ( $this->catalogues[ $key ] ?? null )?->active === true ;
+    }
+
+    /**
+     * Returns the keys of the catalogues, in their order.
      *
      * @return list<string>
      */
@@ -135,7 +239,18 @@ final readonly class Catalogues
     }
 
     /**
-     * Returns the catalogues, in the order of the configuration.
+     * Returns the documents that could not be read, by key — a document without a key that can be read under `#n`,
+     * its rank : why.
+     *
+     * @return array<string, string>
+     */
+    public function unreadable() :array
+    {
+        return $this->unreadable ;
+    }
+
+    /**
+     * Returns the catalogues, archived or not, in their order.
      *
      * @return list<Catalogue>
      */
