@@ -82,6 +82,7 @@ final class MediaRecorderTest extends TestCase
             ([
                 new Catalogue( 'posters'    , 'Posters'    , [ 'image/*' ]                           , 4096 , maxPixels : 1000 , duplicates : $duplicates ) ,
                 new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' , 'image/svg+xml' ] , 4096 ) ,
+                new Catalogue( 'drafts'     , 'Drafts'     , [ 'application/pdf' ]                   , 4096 , active : false ) ,
             ]) ,
             new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
             $this->model ,
@@ -248,6 +249,12 @@ final class MediaRecorderTest extends TestCase
     public function testAnUnknownCatalogueIsRefused() :void
     {
         $this->assertSame( MediaRejection::UNKNOWN_CATALOGUE , $this->rejection( 'invoices' , $this->pdf() ) ) ;
+    }
+
+    public function testAnArchivedCatalogueTakesNoNewMedia() :void
+    {
+        $this->assertSame( MediaRejection::ARCHIVED_CATALOGUE , $this->rejection( 'drafts' , $this->pdf() ) ) ;
+        $this->assertSame( [] , $this->model->records ) ;
     }
 
     public function testAnEmptyFileIsRefused() :void

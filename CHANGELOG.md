@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaCataloguesController`** — the catalogues of the media library as an interface reads them, from the base :
+  `list()` (`GET /medias/catalogues` : the active catalogues the caller reads, by `order` then key ; the archived ones
+  with `?active=false`), `get()` (one catalogue, archived or not), `patch()` (its display with `manage.<key>` ; its
+  rules with `FIELDS:rules.update`, its storage with `FIELDS:storage.update`, neither on a protected catalogue —
+  `403` ; a field it does not take, or a rule the catalogue cannot keep, `422`). A catalogue the caller does not read
+  (`catalogue.<key>`, checked on the object of the media controller) is never named : `404`. A catalogue is served
+  with `alternateName` by language, `photoData` with every data for a catalogue of images, `mediaCount` and
+  `usedBytes`, `writes` (what a `PATCH` takes, its display only on a protected catalogue) and `can`
+  (`MediaCatalogueCan` : `upload`, `manage`, `publish`, `update`, `rules`, `storage`).
+- **`MediasCataloguesCommand`** (`medias:catalogues`) — the catalogues managed from the server : `list`, `create`
+  (the catalogue, then its four capabilities through `MediaCatalogueRights`, given to the superadmin and to each
+  `--policy`), `change` (an empty value empties a field that may be), `grant` (writes the missing rights again),
+  `protect`, `system`, `archive`, `restore`, `export`, `import` (a JSON list, or the `[[medias.catalogues]]` blocks of
+  a TOML seed ; a dry run without `--yes`). A label is a text or `<language>=<text>` once a language, a size
+  `<name>:<width>[x<height>][:<fit>]`. Every writing leaves its trace in the audit (`medias.catalogues.<action>`).
+- **`MediaCapability::STORAGE_UPDATE`** (`storage.update`) — the capability that changes the storage of a catalogue.
+- **`MediaRejection::ARCHIVED_CATALOGUE`** (`archivedCatalogue`) — a file sent to an archived catalogue : `422` for
+  a caller who reads the catalogue ; `403` is unchanged for one who does not.
 - **`MediaCatalogues`** — the catalogues of the media library as documents of the base, as `MediaStorages` is for the
   storages : `create` (its name is its key when it gives none ; active, neither protected nor a system catalogue),
   `change` (the command : every field but the key and the flags), `update` (a route : its display — `name`,
@@ -306,6 +324,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MediaRecorder`** — a file sent to an archived catalogue is refused (`MediaRejection::ARCHIVED_CATALOGUE`).
+- **`MediasController::listCatalogues()`** — an archived catalogue leaves the list, as one the caller does not read.
+- **`MediaDoctor::alerts()`** — a catalogue whose document cannot be read (`Catalogues::unreadable()`) is an alert,
+  as a storage is.
 - **`Catalogue`** — a catalogue has a display and flags : `alternateName` and `description` (a text, or a text by
   language), `order` (its rank ; null after the others), `active` (false for an archived catalogue : its media are
   still read, it takes no new one), `system` and `protected`. `name` is its handle, its key when it gives none ;

@@ -1,0 +1,1126 @@
+<?php
+
+namespace oihana\api\commands\medias ;
+
+use InvalidArgumentException ;
+use JsonException ;
+use Throwable ;
+
+use Devium\Toml\TomlError ;
+
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\enums\AuditResource ;
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaCatalogueChange ;
+use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\api\medias\MediaCatalogueRights ;
+use oihana\api\medias\MediaCatalogues ;
+use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
+use oihana\arango\enums\Arango ;
+use oihana\commands\enums\ExitCode ;
+use oihana\commands\Kernel ;
+use oihana\files\exceptions\DirectoryException ;
+use oihana\files\exceptions\FileException ;
+
+use org\schema\constants\Schema ;
+
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
+
+use Symfony\Component\Console\Input\InputArgument ;
+use Symfony\Component\Console\Input\InputInterface ;
+use Symfony\Component\Console\Input\InputOption ;
+use Symfony\Component\Console\Output\OutputInterface ;
+use Symfony\Component\Console\Style\SymfonyStyle ;
+
+use xyz\oihana\schema\constants\Oihana ;
+use xyz\oihana\schema\enumerations\AuditActionType ;
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
+use function oihana\core\container\resolveDependency ;
+use function oihana\files\formatFileSize ;
+use function oihana\files\getFileContent ;
+use function oihana\files\toml\resolveTomlConfig ;
+use function oihana\files\writeFileAtomic ;
+
+/**
+ * The catalogues of the media library, managed from the server ({@see MediaCatalogues}) : make a catalogue with its
+ * rights, change any of its fields, set its flags, archive it, carry the catalogues from one instance to another.
+ *
+ * - `list` shows each catalogue : its state and its flags, its storage, what its records hold, its room, its types ;
+ * - `create <key> --types <type>… --max-bytes <bytes> [--storage <key>] [--max-pixels …] [--public true] [--policy <key>…] …`
+ *   makes the catalogue, then its four capabilities ({@see MediaCatalogueRights}), given to the superadmin and to the
+ *   policies named ;
+ * - `change <key> [--name …] [--types …] [--storage …] …` changes any field but its key and its flags — an empty
+ *   value empties a field that may be ;
+ * - `grant <key> [--policy <key>…]` writes the capabilities of a catalogue again — those missing —, and gives them to
+ *   the superadmin and to the policies named ;
+ * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
+ * - `archive <key>` and `restore <key>` close it to new media, and open it again — a system catalogue is never
+ *   archived ;
+ * - `export [file]` writes every catalogue in a JSON file — or prints it — ;
+ * - `import <file> [--yes]` tells what each catalogue of a JSON file — or of the `[medias]` section of a TOML file,
+ *   the seed — would become ; `--yes` writes them.
+ *
+ * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
+ * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
+ * the data of a photo `<data>=<rule>`, a list (`--types`, `--formats`) the option given again or its values separated
+ * by commas.
+ *
+ * Every action that writes leaves its trace in the audit : who ran it on the server, what, the catalogue before and
+ * after.
+ *
+ * ```shell
+ * bin/console.php command:medias:catalogues list
+ * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
+ * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
+ * bin/console.php command:medias:catalogues import seed.toml --yes
+ * ```
+ *
+ * @package oihana\api\commands\medias
+ * @author  Marc Alcaraz
+ */
+class MediasCataloguesCommand extends Kernel
+{
+    /**
+     * Creates the command.
+     *
+     * @param string|null         $name      The name of the command.
+     * @param Container           $container The DI container.
+     * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS} and
+     *                                       the model of the audit.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws InvalidArgumentException When the catalogues, or their rights, are missing.
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     */
+    public function __construct( ?string $name , Container $container , array $init = [] )
+    {
+        parent::__construct( $name , $container , $init ) ;
+
+        $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
+
+        if ( !$catalogues instanceof MediaCatalogues )
+        {
+            throw new InvalidArgumentException( 'The command of the catalogues needs the catalogues, as an instance or a service of the container.' ) ;
+        }
+
+        $rights = resolveDependency( $init[ self::RIGHTS ] ?? null , $container ) ;
+
+        if ( !$rights instanceof MediaCatalogueRights )
+        {
+            throw new InvalidArgumentException( 'The command of the catalogues needs the rights of a catalogue, as an instance or a service of the container.' ) ;
+        }
+
+        $this->catalogues = $catalogues ;
+        $this->rights     = $rights ;
+
+        $this->initializeAuditLogsModel( $init , $container ) ;
+    }
+
+    use AuditLogsModelTrait ;
+
+    /**
+     * The action that closes a catalogue to new media.
+     */
+    public const string ACTION_ARCHIVE = 'archive' ;
+
+    /**
+     * The action that changes a catalogue.
+     */
+    public const string ACTION_CHANGE = 'change' ;
+
+    /**
+     * The action that makes a catalogue, and its rights.
+     */
+    public const string ACTION_CREATE = 'create' ;
+
+    /**
+     * The action that writes every catalogue in a file.
+     */
+    public const string ACTION_EXPORT = 'export' ;
+
+    /**
+     * The action that writes the rights of a catalogue again.
+     */
+    public const string ACTION_GRANT = 'grant' ;
+
+    /**
+     * The action that writes the catalogues of a file.
+     */
+    public const string ACTION_IMPORT = 'import' ;
+
+    /**
+     * The action that shows the catalogues.
+     */
+    public const string ACTION_LIST = 'list' ;
+
+    /**
+     * The action that sets the flag `protected`.
+     */
+    public const string ACTION_PROTECT = 'protect' ;
+
+    /**
+     * The action that opens an archived catalogue again.
+     */
+    public const string ACTION_RESTORE = 'restore' ;
+
+    /**
+     * The action that sets the flag `system`.
+     */
+    public const string ACTION_SYSTEM = 'system' ;
+
+    /**
+     * The argument of the action.
+     */
+    public const string ARGUMENT_ACTION = 'action' ;
+
+    /**
+     * The argument of the key of the catalogue — the file of export and import.
+     */
+    public const string ARGUMENT_KEY = 'key' ;
+
+    /**
+     * The argument of the value of a flag.
+     */
+    public const string ARGUMENT_VALUE = 'value' ;
+
+    /**
+     * The option of the catalogues : a {@see MediaCatalogues} instance, or its service in the container.
+     */
+    public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The options of the JSON of the export : indented, slashes and accents as they are, an error thrown.
+     */
+    public const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ;
+
+    /**
+     * The largest file an import reads, in bytes.
+     */
+    public const int MAX_BYTES = 1048576 ;
+
+    /**
+     * The option : its label.
+     */
+    public const string OPTION_ALTERNATE_NAME = 'alternate-name' ;
+
+    /**
+     * The option : when its copies are made.
+     */
+    public const string OPTION_COPIES = 'copies' ;
+
+    /**
+     * The option : its description.
+     */
+    public const string OPTION_DESCRIPTION = 'description' ;
+
+    /**
+     * The option : what it does with a file it holds already.
+     */
+    public const string OPTION_DUPLICATES = 'duplicates' ;
+
+    /**
+     * The option : the formats of its copies.
+     */
+    public const string OPTION_FORMATS = 'formats' ;
+
+    /**
+     * The option : the largest file it takes.
+     */
+    public const string OPTION_MAX_BYTES = 'max-bytes' ;
+
+    /**
+     * The option : the largest image it takes.
+     */
+    public const string OPTION_MAX_PIXELS = 'max-pixels' ;
+
+    /**
+     * The option : the room all its files may take.
+     */
+    public const string OPTION_MAX_TOTAL_BYTES = 'max-total-bytes' ;
+
+    /**
+     * The option : its name.
+     */
+    public const string OPTION_NAME = 'name' ;
+
+    /**
+     * The option : its rank among the catalogues.
+     */
+    public const string OPTION_ORDER = 'order' ;
+
+    /**
+     * The option : what it keeps of a data of a photo.
+     */
+    public const string OPTION_PHOTO_DATA = 'photo-data' ;
+
+    /**
+     * The option : a policy that receives its capabilities too.
+     */
+    public const string OPTION_POLICY = 'policy' ;
+
+    /**
+     * The option : whether its media may be read without a token.
+     */
+    public const string OPTION_PUBLIC = 'public' ;
+
+    /**
+     * The option : the quality of its copies.
+     */
+    public const string OPTION_QUALITY = 'quality' ;
+
+    /**
+     * The option : a size of its copies.
+     */
+    public const string OPTION_SIZE = 'size' ;
+
+    /**
+     * The option : the key of its storage.
+     */
+    public const string OPTION_STORAGE = 'storage' ;
+
+    /**
+     * The option : how many days a media stays in its trash.
+     */
+    public const string OPTION_TRASH_DAYS = 'trash-days' ;
+
+    /**
+     * The option : the types of file it takes.
+     */
+    public const string OPTION_TYPES = 'types' ;
+
+    /**
+     * The option : write the catalogues of an import.
+     */
+    public const string OPTION_YES = 'yes' ;
+
+    /**
+     * The option of the rights of a catalogue : a {@see MediaCatalogueRights} instance, or its service in the container.
+     */
+    public const string RIGHTS = 'rights' ;
+
+    /**
+     * The actor of a trace : who ran the command.
+     */
+    private const string AUDIT_ACTOR = 'actor' ;
+
+    /**
+     * The event of a trace.
+     */
+    private const string AUDIT_EVENT = 'event' ;
+
+    /**
+     * The method of a trace : the console.
+     */
+    private const string AUDIT_METHOD = 'CLI' ;
+
+    /**
+     * The permissions a grant writes, in its trace.
+     */
+    private const string AUDIT_PERMISSIONS = 'permissions' ;
+
+    /**
+     * What separates the values of a list given in one option.
+     */
+    private const string COMMA = ',' ;
+
+    /**
+     * What a trace of the catalogues starts with.
+     */
+    private const string EVENT_PREFIX = 'medias.catalogues.' ;
+
+    /**
+     * The values of a flag, and of `--public`.
+     */
+    private const array FLAGS = [ 'true' => true , 'false' => false ] ;
+
+    /**
+     * The fields of a label, a text or a text by language, by option.
+     */
+    private const array LABELS =
+    [
+        self::OPTION_ALTERNATE_NAME => Schema::ALTERNATE_NAME ,
+        self::OPTION_DESCRIPTION    => Schema::DESCRIPTION    ,
+    ] ;
+
+    /**
+     * What separates a language and its text, a data and its rule.
+     */
+    private const string LANGUAGE_SEPARATOR = '=' ;
+
+    /**
+     * The fields of a list, by option.
+     */
+    private const array LISTS =
+    [
+        self::OPTION_FORMATS => MediaCatalogue::FORMATS    ,
+        self::OPTION_TYPES   => MediaCatalogue::MIME_TYPES ,
+    ] ;
+
+    /**
+     * The fields of a number, by option.
+     */
+    private const array NUMBERS =
+    [
+        self::OPTION_MAX_BYTES       => MediaCatalogue::MAX_BYTES       ,
+        self::OPTION_MAX_PIXELS      => MediaCatalogue::MAX_PIXELS      ,
+        self::OPTION_MAX_TOTAL_BYTES => MediaCatalogue::MAX_TOTAL_BYTES ,
+        self::OPTION_ORDER           => MediaCatalogue::ORDER           ,
+        self::OPTION_QUALITY         => MediaCatalogue::QUALITY         ,
+        self::OPTION_TRASH_DAYS      => MediaCatalogue::TRASH_DAYS      ,
+    ] ;
+
+    /**
+     * The field of the name of a user of the server, in what `posix_getpwuid()` returns.
+     */
+    private const string POSIX_NAME = 'name' ;
+
+    /**
+     * A size : `<name>:<width>[x<height>][:<fit>]`.
+     */
+    private const string SIZE_PATTERN = '/^([^:]+):(\d+)(?:x(\d+))?(?::([a-z-]+))?$/' ;
+
+    /**
+     * The fields of a text, by option.
+     */
+    private const array TEXTS =
+    [
+        self::OPTION_COPIES     => MediaCatalogue::COPIES     ,
+        self::OPTION_DUPLICATES => MediaCatalogue::DUPLICATES ,
+        self::OPTION_NAME       => Schema::NAME               ,
+        self::OPTION_STORAGE    => MediaCatalogue::STORAGE    ,
+    ] ;
+
+    /**
+     * The extension of a TOML file : the seed of the catalogues.
+     */
+    private const string TOML_EXTENSION = 'toml' ;
+
+    /**
+     * The catalogues.
+     */
+    protected MediaCatalogues $catalogues ;
+
+    /**
+     * The rights of a catalogue.
+     */
+    protected MediaCatalogueRights $rights ;
+
+    /**
+     * Declares the arguments and the options.
+     *
+     * @return void
+     */
+    protected function configure() :void
+    {
+        $actions = implode( ', ' ,
+        [
+            self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
+            self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_EXPORT , self::ACTION_IMPORT ,
+        ]) ;
+
+        $many = InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY ;
+
+        $this->addArgument( self::ARGUMENT_ACTION , InputArgument::REQUIRED , sprintf( 'The action : %s.' , $actions ) ) ;
+        $this->addArgument( self::ARGUMENT_KEY    , InputArgument::OPTIONAL , 'The key of the catalogue ; the file of export and import.' ) ;
+        $this->addArgument( self::ARGUMENT_VALUE  , InputArgument::OPTIONAL , 'true or false, for protect and system.' ) ;
+
+        $this->addOption( self::OPTION_NAME            , null , InputOption::VALUE_REQUIRED , 'Its name, the handle : its key by default.' ) ;
+        $this->addOption( self::OPTION_ALTERNATE_NAME  , null , $many                       , 'Its label : a text, or <language>=<text> once a language ; empty for none.' ) ;
+        $this->addOption( self::OPTION_DESCRIPTION     , null , $many                       , 'Its description : a text, or <language>=<text> once a language ; empty for none.' ) ;
+        $this->addOption( self::OPTION_ORDER           , null , InputOption::VALUE_REQUIRED , 'Its rank among the catalogues ; empty for none.' ) ;
+        $this->addOption( self::OPTION_STORAGE         , null , InputOption::VALUE_REQUIRED , 'The key of its storage ; empty for the only one.' ) ;
+        $this->addOption( self::OPTION_TYPES           , null , $many                       , 'The types of file it takes : image/*, application/pdf…' ) ;
+        $this->addOption( self::OPTION_MAX_BYTES       , null , InputOption::VALUE_REQUIRED , 'The largest file it takes, in bytes.' ) ;
+        $this->addOption( self::OPTION_MAX_PIXELS      , null , InputOption::VALUE_REQUIRED , 'The largest image it takes, in pixels ; required when it takes images.' ) ;
+        $this->addOption( self::OPTION_MAX_TOTAL_BYTES , null , InputOption::VALUE_REQUIRED , 'The room all its files may take, in bytes ; empty for no limit.' ) ;
+        $this->addOption( self::OPTION_DUPLICATES      , null , InputOption::VALUE_REQUIRED , 'What it does with a file it holds already : allow, refuse, reuse.' ) ;
+        $this->addOption( self::OPTION_PUBLIC          , null , InputOption::VALUE_REQUIRED , 'true when its media may be read without a token, once published.' ) ;
+        $this->addOption( self::OPTION_TRASH_DAYS      , null , InputOption::VALUE_REQUIRED , 'How many days a media stays in its trash.' ) ;
+        $this->addOption( self::OPTION_SIZE            , null , $many                       , 'A size of its copies : <name>:<width>[x<height>][:<fit>] ; empty for none.' ) ;
+        $this->addOption( self::OPTION_COPIES          , null , InputOption::VALUE_REQUIRED , 'When its copies are made : demand, upload, none.' ) ;
+        $this->addOption( self::OPTION_FORMATS         , null , $many                       , 'The formats of its copies, in the order it prefers them.' ) ;
+        $this->addOption( self::OPTION_QUALITY         , null , InputOption::VALUE_REQUIRED , 'The quality of its copies, from 1 to 100.' ) ;
+        $this->addOption( self::OPTION_PHOTO_DATA      , null , $many                       , 'What it keeps of a data of a photo : <data>=<rule>.' ) ;
+        $this->addOption( self::OPTION_POLICY          , null , $many                       , 'With create and grant, a policy that receives its capabilities too.' ) ;
+        $this->addOption( self::OPTION_YES             , 'y'  , InputOption::VALUE_NONE     , 'With import, write the catalogues.' ) ;
+    }
+
+    /**
+     * Runs an action.
+     *
+     * @param InputInterface  $input  The input.
+     * @param OutputInterface $output The output.
+     *
+     * @return int {@see ExitCode::SUCCESS}, or {@see ExitCode::FAILURE} when the action is unknown or refused, a value
+     *             cannot be read, or a file cannot be read or written.
+     *
+     * @throws JsonException When the catalogues cannot be printed.
+     */
+    protected function execute( InputInterface $input , OutputInterface $output ) :int
+    {
+        $action = $input->getArgument( self::ARGUMENT_ACTION ) ;
+        $key    = $input->getArgument( self::ARGUMENT_KEY ) ;
+        $key    = is_string( $key ) && $key !== '' ? $key : null ;
+
+        if ( $action === self::ACTION_EXPORT && $key === null )
+        {
+            $output->write( json_encode( $this->catalogues->all() , self::JSON ) . PHP_EOL ) ;
+            return ExitCode::SUCCESS ;
+        }
+
+        [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
+
+        try
+        {
+            $done = match ( $action )
+            {
+                self::ACTION_LIST    => $this->list( $io ) ,
+                self::ACTION_EXPORT  => $this->export( $io , (string) $key ) ,
+                self::ACTION_IMPORT  => $this->import( $io , self::required( $key , 'file' ) , $input ) ,
+                self::ACTION_CREATE  => $this->create( $io , self::required( $key ) , $input ) ,
+                self::ACTION_CHANGE  => $this->change( $io , self::required( $key ) , $input ) ,
+                self::ACTION_GRANT   => $this->grant( $io , self::required( $key ) , $input ) ,
+                self::ACTION_PROTECT ,
+                self::ACTION_SYSTEM  => $this->flag( $io , $action , self::required( $key ) , $input->getArgument( self::ARGUMENT_VALUE ) ) ,
+                self::ACTION_ARCHIVE ,
+                self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run list, create, change, grant, protect, system, archive, restore, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+            } ;
+
+            return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
+        }
+        catch ( DirectoryException | FileException | InvalidArgumentException | JsonException | MediaCatalogueRefusedException | TomlError $exception )
+        {
+            $io->error( $exception->getMessage() ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+    }
+
+    /**
+     * Returns the user of the server who runs the command.
+     */
+    private static function actor() :?string
+    {
+        $user = function_exists( 'posix_geteuid' ) ? posix_getpwuid( posix_geteuid() ) : false ;
+
+        if ( is_array( $user ) )
+        {
+            return $user[ self::POSIX_NAME ] ;
+        }
+
+        $name = get_current_user() ;
+
+        return $name !== '' ? $name : null ;
+    }
+
+    /**
+     * Returns the catalogue a document makes, or null when it cannot be read.
+     */
+    private static function catalogue( ?object $document , string $key ) :?Catalogue
+    {
+        return $document === null ? null : Catalogues::fromDocuments( [ $document ] )->get( $key ) ;
+    }
+
+    /**
+     * Changes the fields of a catalogue.
+     *
+     * @throws InvalidArgumentException When a value cannot be read, or the catalogue cannot be used.
+     */
+    private function change( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $io->title( sprintf( 'Media library — the catalogue "%s" changes' , $key ) ) ;
+
+        $before = $this->catalogues->find( $key ) ;
+
+        if ( $before === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $fields = $this->fields( $input ) ;
+        $after  = $this->catalogues->change( $key , $fields ) ;
+
+        $this->trace( self::ACTION_CHANGE , AuditActionType::UPDATE , $key , $before , $after ) ;
+
+        $io->success( sprintf( 'The catalogue "%s" is changed : %s.' , $key , implode( ', ' , array_keys( $fields ) ) ) ) ;
+
+        return true ;
+    }
+
+    /**
+     * Makes a catalogue, then its rights.
+     *
+     * @throws InvalidArgumentException When a value cannot be read, the catalogue cannot be used, or its rights cannot
+     *                                  be given — the catalogue is made, `grant` gives them once the cause is mended.
+     */
+    private function create( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $io->title( sprintf( 'Media library — the catalogue "%s" is made' , $key ) ) ;
+
+        if ( $this->catalogues->find( $key ) !== null )
+        {
+            $io->error( sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $after = $this->catalogues->create( $key , $this->fields( $input ) , self::actor() ) ;
+
+        $this->trace( self::ACTION_CREATE , AuditActionType::CREATE , $key , null , $after ) ;
+
+        $io->success( sprintf( 'The catalogue "%s" is made.' , $key ) ) ;
+
+        return $this->give( $io , $key , $after , $input ) ;
+    }
+
+    /**
+     * Writes every catalogue in a file.
+     *
+     * @throws JsonException When the catalogues cannot be written as JSON.
+     * @throws FileException When the file cannot be written.
+     * @throws DirectoryException When the directory of the file cannot be used.
+     */
+    private function export( SymfonyStyle $io , string $file ) :bool
+    {
+        $io->title( 'Media library — export of the catalogues' ) ;
+
+        $catalogues = $this->catalogues->all() ;
+
+        writeFileAtomic( $file , json_encode( $catalogues , self::JSON ) . PHP_EOL ) ;
+
+        $io->success( sprintf( '%d catalogues written in %s.' , count( $catalogues ) , $file ) ) ;
+
+        return true ;
+    }
+
+    /**
+     * Reads the fields the options give : an empty value empties a field.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException When a value cannot be read.
+     */
+    private function fields( InputInterface $input ) :array
+    {
+        $fields = [] ;
+
+        foreach ( self::TEXTS as $option => $field )
+        {
+            $value = $input->getOption( $option ) ;
+
+            if ( is_string( $value ) )
+            {
+                $fields[ $field ] = $value === '' ? null : $value ;
+            }
+        }
+
+        foreach ( self::NUMBERS as $option => $field )
+        {
+            $value = $input->getOption( $option ) ;
+
+            if ( !is_string( $value ) )
+            {
+                continue ;
+            }
+
+            if ( $value !== '' && !ctype_digit( $value ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is a number, "%s" given.' , $option , $value ) ) ;
+            }
+
+            $fields[ $field ] = $value === '' ? null : (int) $value ;
+        }
+
+        foreach ( self::LABELS as $option => $field )
+        {
+            $values = self::values( $input , $option ) ;
+
+            if ( $values !== null )
+            {
+                $fields[ $field ] = self::label( $option , $values ) ;
+            }
+        }
+
+        foreach ( self::LISTS as $option => $field )
+        {
+            $values = self::values( $input , $option ) ;
+
+            if ( $values !== null )
+            {
+                $fields[ $field ] = array_values( array_filter( array_map( trim( ... ) , explode( self::COMMA , implode( self::COMMA , $values ) ) ) , static fn( string $value ) :bool => $value !== '' ) ) ;
+            }
+        }
+
+        $public = $input->getOption( self::OPTION_PUBLIC ) ;
+
+        if ( is_string( $public ) )
+        {
+            if ( !array_key_exists( $public , self::FLAGS ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is true or false, "%s" given.' , self::OPTION_PUBLIC , $public ) ) ;
+            }
+
+            $fields[ MediaCatalogue::PUBLIC ] = self::FLAGS[ $public ] ;
+        }
+
+        $sizes = self::values( $input , self::OPTION_SIZE ) ;
+
+        if ( $sizes !== null )
+        {
+            $fields[ MediaCatalogue::SIZES ] = self::sizes( $sizes ) ;
+        }
+
+        $photoData = self::values( $input , self::OPTION_PHOTO_DATA ) ;
+
+        if ( $photoData !== null )
+        {
+            $fields[ MediaCatalogue::PHOTO_DATA ] = self::pairs( self::OPTION_PHOTO_DATA , $photoData ) ;
+        }
+
+        return $fields ;
+    }
+
+    /**
+     * Sets or clears a flag of a catalogue.
+     *
+     * @throws InvalidArgumentException When the value is neither true nor false.
+     */
+    private function flag( SymfonyStyle $io , string $action , string $key , mixed $value ) :bool
+    {
+        if ( !is_string( $value ) || !array_key_exists( $value , self::FLAGS ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'Run "%s <key> true" or "%s <key> false".' , $action , $action ) ) ;
+        }
+
+        $io->title( sprintf( 'Media library — the flag %s of the catalogue "%s"' , $action , $key ) ) ;
+
+        $before = $this->catalogues->find( $key ) ;
+        $flag   = self::FLAGS[ $value ] ;
+        $after  = $action === self::ACTION_PROTECT ? $this->catalogues->protect( $key , $flag ) : $this->catalogues->system( $key , $flag ) ;
+
+        if ( $after === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $this->trace( $action , AuditActionType::UPDATE , $key , $before , $after ) ;
+
+        $io->success( sprintf( $flag ? 'The catalogue "%s" is %s.' : 'The catalogue "%s" is no longer %s.' , $key , $action === self::ACTION_PROTECT ? 'protected' : 'a system catalogue' ) ) ;
+
+        return true ;
+    }
+
+    /**
+     * Gives a catalogue its rights, and says which permissions are written.
+     *
+     * @throws InvalidArgumentException When the role, or a policy, is not in the base.
+     */
+    private function give( SymfonyStyle $io , string $key , ?object $document , InputInterface $input ) :bool
+    {
+        $catalogue = self::catalogue( $document , $key ) ;
+
+        if ( $catalogue === null )
+        {
+            $io->error( sprintf( 'The catalogue "%s" cannot be read : its rights are not given.' , $key ) ) ;
+            return false ;
+        }
+
+        $policies = self::values( $input , self::OPTION_POLICY ) ?? [] ;
+        $written  = $this->rights->grant( $catalogue , $policies ) ;
+
+        $this->trace( self::ACTION_GRANT , AuditActionType::UPDATE , $key , null , (object) [ self::OPTION_POLICY => $policies , self::AUDIT_PERMISSIONS => $written ] ) ;
+
+        $io->success
+        (
+            sprintf
+            (
+                'Its capabilities %s : %s%s.' ,
+                $written === [] ? 'were there' : 'are written' ,
+                implode( ', ' , $written === [] ? array_values( $this->rights->subjects( $key ) ) : $written ) ,
+                $policies === [] ? '' : sprintf( ' — given to the policies %s too' , implode( ', ' , $policies ) )
+            )
+        ) ;
+
+        return true ;
+    }
+
+    /**
+     * Writes the rights of a catalogue again : those missing, and the edges to the role and to the policies named.
+     *
+     * @throws InvalidArgumentException When the role, or a policy, is not in the base.
+     */
+    private function grant( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $io->title( sprintf( 'Media library — the rights of the catalogue "%s"' , $key ) ) ;
+
+        $document = $this->catalogues->find( $key ) ;
+
+        if ( $document === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        return $this->give( $io , $key , $document , $input ) ;
+    }
+
+    /**
+     * Imports the catalogues of a file : what would change, written with `--yes`.
+     *
+     * @throws DirectoryException When the file cannot be read.
+     * @throws FileException      When the file cannot be read.
+     * @throws JsonException      When the file is not JSON.
+     * @throws TomlError          When the file is not TOML.
+     */
+    private function import( SymfonyStyle $io , string $file , InputInterface $input ) :bool
+    {
+        $io->title( 'Media library — import of the catalogues' ) ;
+
+        $yes       = (bool) $input->getOption( self::OPTION_YES ) ;
+        $documents = $this->read( $file ) ;
+
+        if ( !$yes )
+        {
+            $io->writeln( '  <comment>DRY-RUN</comment> — nothing is written. Run again with <info>--yes</info> to write.' ) ;
+            $io->newLine() ;
+        }
+
+        $before = [] ;
+
+        foreach ( $documents as $document )
+        {
+            $key = is_array( $document ) ? ( $document[ Schema::_KEY ] ?? null ) : null ;
+
+            if ( is_string( $key ) )
+            {
+                $before[ $key ] = $this->catalogues->find( $key ) ;
+            }
+        }
+
+        $changes = $this->catalogues->import( $documents , $yes ) ;
+
+        foreach ( $changes as $key => $change )
+        {
+            $io->writeln( sprintf( '  %s · %s' , $key , $change ) ) ;
+
+            if ( $yes && $change !== MediaCatalogueChange::UNCHANGED )
+            {
+                $this->trace
+                (
+                    self::ACTION_IMPORT ,
+                    $change === MediaCatalogueChange::CREATED ? AuditActionType::CREATE : AuditActionType::UPDATE ,
+                    $key ,
+                    $before[ $key ] ?? null ,
+                    $this->catalogues->find( $key )
+                ) ;
+            }
+        }
+
+        $count = static fn( string $change ) :int => count( array_filter( $changes , static fn( string $value ) :bool => $value === $change ) ) ;
+
+        $io->success
+        (
+            sprintf
+            (
+                $yes ? '%d created, %d updated, %d unchanged.' : '%d would be created, %d updated, %d unchanged.' ,
+                $count( MediaCatalogueChange::CREATED ) ,
+                $count( MediaCatalogueChange::UPDATED ) ,
+                $count( MediaCatalogueChange::UNCHANGED )
+            )
+        ) ;
+
+        if ( $yes && $count( MediaCatalogueChange::CREATED ) > 0 )
+        {
+            $io->note( 'A catalogue imported has no capability yet : run grant <key> for each one made, unless the seeds of the rights hold them.' ) ;
+        }
+
+        return true ;
+    }
+
+    /**
+     * Reads a label : one text, or `<language>=<text>` once a language ; an empty value for none.
+     *
+     * @param list<string> $values The values of the option.
+     *
+     * @return array<string, string>|string|null
+     *
+     * @throws InvalidArgumentException When a text by language does not name its language.
+     */
+    private static function label( string $option , array $values ) :array|string|null
+    {
+        if ( $values === [ '' ] )
+        {
+            return null ;
+        }
+
+        if ( count( $values ) === 1 && !str_contains( $values[ 0 ] , self::LANGUAGE_SEPARATOR ) )
+        {
+            return $values[ 0 ] ;
+        }
+
+        return self::pairs( $option , $values ) ;
+    }
+
+    /**
+     * Shows each catalogue : its state and its flags, its storage, what its records hold, its room, its types.
+     */
+    private function list( SymfonyStyle $io ) :bool
+    {
+        $io->title( 'Media library — the catalogues' ) ;
+
+        $documents = $this->catalogues->all() ;
+
+        if ( $documents === [] )
+        {
+            $io->writeln( '  No catalogue.' ) ;
+            return true ;
+        }
+
+        $register = Catalogues::fromDocuments( $documents ) ;
+        $usage    = $this->catalogues->usage() ;
+        $rows     = [] ;
+
+        foreach ( $register->values() as $catalogue )
+        {
+            $label = $catalogue->alternateName ;
+            $label = is_array( $label ) ? implode( ' / ' , $label ) : ( $label ?? $catalogue->name ) ;
+            $state = array_keys( array_filter
+            ([
+                'active'                  => $catalogue->active ,
+                'archived'                => !$catalogue->active ,
+                MediaCatalogue::SYSTEM    => $catalogue->system ,
+                MediaCatalogue::PROTECTED => $catalogue->protected ,
+                MediaCatalogue::PUBLIC    => $catalogue->public ,
+            ])) ;
+
+            $rows[] =
+            [
+                $catalogue->key ,
+                $label ,
+                implode( ', ' , $state ) ,
+                $catalogue->storage ?? '—' ,
+                (string) ( $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ) ,
+                formatFileSize( $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ) ,
+                $catalogue->maxTotalBytes === null ? '—' : formatFileSize( $catalogue->maxTotalBytes ) ,
+                implode( ', ' , $catalogue->mimeTypes ) ,
+            ] ;
+        }
+
+        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Records' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
+
+        foreach ( $register->unreadable() as $key => $reason )
+        {
+            $io->warning( sprintf( '%s : %s' , $key , $reason ) ) ;
+        }
+
+        return true ;
+    }
+
+    /**
+     * Reads values `<name>=<value>`, by name.
+     *
+     * @param list<string> $values The values of the option.
+     *
+     * @return array<string, string>
+     *
+     * @throws InvalidArgumentException When a value does not name what it gives.
+     */
+    private static function pairs( string $option , array $values ) :array
+    {
+        $pairs = [] ;
+
+        foreach ( $values as $value )
+        {
+            $parts = explode( self::LANGUAGE_SEPARATOR , $value , 2 ) ;
+
+            if ( count( $parts ) !== 2 || $parts[ 0 ] === '' )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is <name>=<value> here, "%s" given.' , $option , $value ) ) ;
+            }
+
+            $pairs[ $parts[ 0 ] ] = $parts[ 1 ] ;
+        }
+
+        return $pairs ;
+    }
+
+    /**
+     * Reads the catalogues of a file : a JSON list, or the `[[medias.catalogues]]` blocks of a TOML file — their `key`
+     * read as `_key`.
+     *
+     * @return list<mixed>
+     *
+     * @throws DirectoryException       When the file cannot be read.
+     * @throws FileException            When the file cannot be read.
+     * @throws InvalidArgumentException When the file holds no list of catalogues.
+     * @throws JsonException            When the file is not JSON.
+     * @throws TomlError                When the file is not TOML.
+     */
+    private function read( string $file ) :array
+    {
+        if ( strtolower( pathinfo( $file , PATHINFO_EXTENSION ) ) === self::TOML_EXTENSION )
+        {
+            $config  = resolveTomlConfig( $file ) ;
+            $section = is_array( $config[ MediaConfig::SECTION ] ?? null ) ? $config[ MediaConfig::SECTION ] : $config ;
+            $blocks  = $section[ MediaConfig::CATALOGUES ] ?? null ;
+
+            if ( !is_array( $blocks ) || !array_is_list( $blocks ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The file %s holds no [[medias.catalogues]] blocks.' , $file ) ) ;
+            }
+
+            return array_map
+            (
+                static fn( mixed $block ) :mixed => is_array( $block ) && array_key_exists( MediaConfig::KEY , $block )
+                    ? [ Schema::_KEY => $block[ MediaConfig::KEY ] , ...array_diff_key( $block , [ MediaConfig::KEY => true ] ) ]
+                    : $block ,
+                $blocks
+            ) ;
+        }
+
+        $documents = json_decode( getFileContent( $file , self::MAX_BYTES ) , true , 512 , JSON_THROW_ON_ERROR ) ;
+
+        if ( !is_array( $documents ) || !array_is_list( $documents ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The file %s must hold a list of catalogues.' , $file ) ) ;
+        }
+
+        return $documents ;
+    }
+
+    /**
+     * Returns the argument an action needs.
+     *
+     * @throws InvalidArgumentException When it is missing.
+     */
+    private static function required( ?string $value , string $name = 'key' ) :string
+    {
+        return $value ?? throw new InvalidArgumentException( sprintf( 'The action needs its %s.' , $name ) ) ;
+    }
+
+    /**
+     * Reads the sizes : `<name>:<width>[x<height>][:<fit>]` ; an empty value for none.
+     *
+     * @param list<string> $values The values of the option.
+     *
+     * @return list<array<string, int|string>>
+     *
+     * @throws InvalidArgumentException When a size cannot be read.
+     */
+    private static function sizes( array $values ) :array
+    {
+        if ( $values === [ '' ] )
+        {
+            return [] ;
+        }
+
+        $sizes = [] ;
+
+        foreach ( $values as $value )
+        {
+            if ( preg_match( self::SIZE_PATTERN , $value , $matches ) !== 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is <name>:<width>[x<height>][:<fit>], "%s" given.' , self::OPTION_SIZE , $value ) ) ;
+            }
+
+            $sizes[] = array_filter
+            (
+                [
+                    MediaConfig::NAME   => $matches[ 1 ] ,
+                    MediaConfig::WIDTH  => (int) $matches[ 2 ] ,
+                    MediaConfig::HEIGHT => ( $matches[ 3 ] ?? '' ) === '' ? null : (int) $matches[ 3 ] ,
+                    MediaConfig::FIT    => ( $matches[ 4 ] ?? '' ) === '' ? null : $matches[ 4 ] ,
+                ] ,
+                static fn( mixed $part ) :bool => $part !== null
+            ) ;
+        }
+
+        return $sizes ;
+    }
+
+    /**
+     * Archives or restores a catalogue.
+     *
+     * @throws MediaCatalogueRefusedException When the catalogue cannot be archived.
+     */
+    private function state( SymfonyStyle $io , string $action , string $key ) :bool
+    {
+        $io->title( sprintf( 'Media library — the catalogue "%s" is %s' , $key , $action === self::ACTION_ARCHIVE ? 'archived' : 'restored' ) ) ;
+
+        $before = $this->catalogues->find( $key ) ;
+        $after  = $action === self::ACTION_ARCHIVE ? $this->catalogues->archive( $key ) : $this->catalogues->restore( $key ) ;
+
+        if ( $after === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $this->trace( $action , AuditActionType::UPDATE , $key , $before , $after ) ;
+
+        $io->success( sprintf( $action === self::ACTION_ARCHIVE ? 'The catalogue "%s" is archived : its media are still read, it takes no new one.' : 'The catalogue "%s" is open again.' , $key ) ) ;
+
+        return true ;
+    }
+
+    /**
+     * Writes the trace of a change in the audit. Never throws : the change is done.
+     */
+    private function trace( string $action , string $type , string $key , ?object $before , ?object $after ) :void
+    {
+        if ( $this->auditLogsModel === null )
+        {
+            return ;
+        }
+
+        try
+        {
+            $this->auditLogsModel->insert
+            ([
+                Arango::DOC =>
+                [
+                    Schema::ADDITIONAL_TYPE => $type ,
+                    self::AUDIT_EVENT       => self::EVENT_PREFIX . $action ,
+                    self::AUDIT_ACTOR       => [ Schema::NAME => self::actor() ] ,
+                    Oihana::METHOD          => self::AUDIT_METHOD ,
+                    Oihana::PATH            => trim( $this->getName() . ' ' . $action ) ,
+                    Oihana::RESOURCE        => AuditResource::MEDIAS ,
+                    Oihana::RESOURCE_ID     => $key ,
+                    Schema::OBJECT          => $before ,
+                    Schema::RESULT          => $after ,
+                ] ,
+            ]) ;
+        }
+        catch ( Throwable )
+        {
+            // The trace failed : the change is done all the same.
+        }
+    }
+
+    /**
+     * Returns the values of an option given several times, or null when it is not given.
+     *
+     * @return list<string>|null
+     */
+    private static function values( InputInterface $input , string $option ) :?array
+    {
+        $values = $input->getOption( $option ) ;
+
+        if ( !is_array( $values ) || $values === [] )
+        {
+            return null ;
+        }
+
+        return array_values( array_filter( $values , is_string( ... ) ) ) ;
+    }
+}

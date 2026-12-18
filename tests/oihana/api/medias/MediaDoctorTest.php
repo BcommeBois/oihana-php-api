@@ -296,6 +296,18 @@ final class MediaDoctorTest extends TestCase
         $this->assertSame( [ 'The storage "archive" cannot be read : The storage "archive" names a driver it does not know : "cloud".' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
     }
 
+    public function testACatalogueThatCannotBeReadAlerts() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 , storage : 'disk' ) ] , [ 'posters' => 'The catalogue "posters" takes images : it needs its maxPixels.' ] ) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model
+        ) ;
+
+        $this->assertSame( [ 'The catalogue "posters" cannot be read : The catalogue "posters" takes images : it needs its maxPixels.' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
+    }
+
     public function testTheCopiesOfAStorageAreMeasuredAndAreNoOrphans() :void
     {
         mkdir( $this->directory . '/copies' ) ;

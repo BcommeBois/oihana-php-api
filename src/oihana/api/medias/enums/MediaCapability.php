@@ -49,10 +49,17 @@ class MediaCapability
     public const string RIGHTS_UPDATE = 'rights.update' ;
 
     /**
-     * Changes the room of a storage (`minFreeBytes`, `alertFreeBytes`) — a whole capability, checked as
-     * `FIELDS:rules.update` on the object of the controller of the storages.
+     * Changes the rules of what it is given to : the room of a storage (`minFreeBytes`, `alertFreeBytes`), the rules of
+     * a catalogue — a whole capability, checked as `FIELDS:rules.update` on the object of the controller of the
+     * storages, or of the catalogues.
      */
     public const string RULES_UPDATE = 'rules.update' ;
+
+    /**
+     * Changes the storage of a catalogue — a whole capability, checked as `FIELDS:storage.update` on the object of the
+     * controller of the catalogues.
+     */
+    public const string STORAGE_UPDATE = 'storage.update' ;
 
     /**
      * Sends a file into a catalogue.

@@ -244,6 +244,16 @@ final class MediaRecorder
             sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
         ) ;
 
+        if ( !$rules->active )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::ARCHIVED_CATALOGUE ,
+                $catalogue ,
+                sprintf( 'The catalogue "%s" is archived : it takes no new media.' , $catalogue )
+            ) ;
+        }
+
         $kept = mediaKeptPhotoData( $rules , $photoData , $photoRules ) ;
 
         $storageKey = $this->storages->keyOf( $rules ) ;

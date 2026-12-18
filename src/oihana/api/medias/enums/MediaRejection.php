@@ -21,6 +21,11 @@ class MediaRejection
     public const string ALREADY_ATTACHED = 'alreadyAttached' ;
 
     /**
+     * The catalogue is archived : its media are still read, it takes no new one.
+     */
+    public const string ARCHIVED_CATALOGUE = 'archivedCatalogue' ;
+
+    /**
      * The files of the catalogue would take more room than it has (`maxTotalBytes`).
      */
     public const string CATALOGUE_FULL = 'catalogueFull' ;

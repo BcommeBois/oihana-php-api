@@ -4,6 +4,8 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionProperty ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaCatalogueField ;
 use oihana\api\medias\enums\MediaProp ;
@@ -53,13 +55,19 @@ final class MediasControllerCataloguesTest extends MediasControllerTestCase
     /**
      * Lists the catalogues as the user `u42` granted the given capabilities, or as nobody.
      *
-     * @param list<string> $granted
+     * @param list<string>    $granted
+     * @param Catalogues|null $register The register of the catalogues, instead of the one of the test.
      *
      * @return array<mixed>
      */
-    private function catalogues( array $granted , ?string $userId = 'u42' ) :array
+    private function catalogues( array $granted , ?string $userId = 'u42' , ?Catalogues $register = null ) :array
     {
         $controller = $this->controller( $granted ) ;
+
+        if ( $register !== null )
+        {
+            new ReflectionProperty( MediasController::class , 'catalogues' )->setValue( $controller , $register ) ;
+        }
 
         new ReflectionProperty( MediasController::class , 'model' )->setValue( $controller , $this->counter() ) ;
 
@@ -123,6 +131,19 @@ final class MediasControllerCataloguesTest extends MediasControllerTestCase
         $this->assertSame( [ 'upload' => false , 'manage' => true  , 'publish' => false ] , $catalogues[ 1 ][ 'can' ] ) ;
         $this->assertSame( 'Posters' , $catalogues[ 0 ][ 'name' ] ) ;
         $this->assertSame( [ 'image/*' ] , $catalogues[ 0 ][ 'mimeTypes' ] ) ;
+    }
+
+    public function testAnArchivedCatalogueLeavesTheList() :void
+    {
+        $register = new Catalogues
+        ([
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/webp' ] , 4096 , maxPixels : 1000 , active : false ) ,
+            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 4096 ) ,
+        ]) ;
+
+        $catalogues = $this->catalogues( [ 'catalogue.invoices' , 'catalogue.posters' ] , register : $register ) ;
+
+        $this->assertSame( [ 'invoices' ] , array_column( $catalogues , 'key' ) ) ;
     }
 
     public function testCountsTheMediaOutOfTheTrashInOneQuery() :void

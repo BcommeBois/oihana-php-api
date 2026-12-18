@@ -393,18 +393,19 @@ class MediasController extends DocumentsController
      */
     public const array REJECTION_STATUS =
     [
-        MediaRejection::CATALOGUE_FULL    => HttpStatusCode::INSUFFICIENT_STORAGE   ,
-        MediaRejection::DUPLICATE         => HttpStatusCode::CONFLICT               ,
-        MediaRejection::NOT_PUBLIC        => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::EMPTY             => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::STORAGE_FULL      => HttpStatusCode::INSUFFICIENT_STORAGE   ,
-        MediaRejection::TOO_LARGE         => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
-        MediaRejection::TOO_LONG          => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::TOO_MANY_PIXELS   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::TYPE_NOT_ALLOWED  => HttpStatusCode::UNSUPPORTED_MEDIA_TYPE ,
-        MediaRejection::UNKNOWN_CATALOGUE => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::UNKNOWN_SIZE      => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
-        MediaRejection::UNREADABLE_IMAGE  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::ARCHIVED_CATALOGUE => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::CATALOGUE_FULL     => HttpStatusCode::INSUFFICIENT_STORAGE   ,
+        MediaRejection::DUPLICATE          => HttpStatusCode::CONFLICT               ,
+        MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
+        MediaRejection::TOO_LARGE          => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
+        MediaRejection::TOO_LONG           => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::TOO_MANY_PIXELS    => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::TYPE_NOT_ALLOWED   => HttpStatusCode::UNSUPPORTED_MEDIA_TYPE ,
+        MediaRejection::UNKNOWN_CATALOGUE  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::UNKNOWN_SIZE       => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::UNREADABLE_IMAGE   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
     ] ;
 
     /**
@@ -840,7 +841,8 @@ class MediasController extends DocumentsController
      * [ { "key" : "posters" , "name" : "Posters" , "mimeTypes" : [ "image/*" ] , … , "can" : { "upload" : true , "manage" : false , "publish" : false } , "total" : 128 } ]
      * ```
      *
-     * A catalogue the caller cannot read is left out, as in every reading ; a caller who reads none gets an empty list.
+     * A catalogue the caller cannot read is left out, as in every reading, and an archived catalogue too ; a caller who
+     * reads none gets an empty list.
      * The numbers are counted in one query, under the rule of reading.
      *
      * @param Request|null        $request  The request.
@@ -887,7 +889,7 @@ class MediasController extends DocumentsController
 
         foreach ( $this->catalogues->values() as $catalogue )
         {
-            if ( !in_array( $catalogue->key , $readable , true ) )
+            if ( !$catalogue->active || !in_array( $catalogue->key , $readable , true ) )
             {
                 continue ;
             }

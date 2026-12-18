@@ -174,6 +174,8 @@ final class MediaDoctor
      * Returns what goes wrong in a diagnosis, one sentence each — what an alert says. Empty when all is well.
      *
      * - a storage whose document cannot be read ({@see Storages::unreadable()}) : its media cannot be read ;
+     * - a catalogue whose document cannot be read ({@see Catalogues::unreadable()}) : it takes no media, its media are
+     *   not served ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
@@ -195,6 +197,11 @@ final class MediaDoctor
         foreach ( $this->storages->unreadable() as $key => $reason )
         {
             $alerts[] = sprintf( 'The storage "%s" cannot be read : %s' , $key , $reason ) ;
+        }
+
+        foreach ( $this->catalogues->unreadable() as $key => $reason )
+        {
+            $alerts[] = sprintf( 'The catalogue "%s" cannot be read : %s' , $key , $reason ) ;
         }
 
         foreach ( $room ? $diagnosis->storages : [] as $key => $storage )
