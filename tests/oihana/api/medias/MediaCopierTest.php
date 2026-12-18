@@ -101,10 +101,9 @@ final class MediaCopierTest extends TestCase
         return new MediaCopier
         (
             new Catalogues( array_values( array_filter( [ $catalogue ?? self::photos() , ...$others ] ) ) ) ,
-            new Storages( [ 'disk' => $this->originals ] , [ 'disk' => $this->copies ] ) ,
+            new Storages( [ 'disk' => $this->originals ] , [ 'disk' => $this->copies ] , minFreeBytes : $minFreeBytes === null ? [] : [ 'disk' => $minFreeBytes ] ) ,
             $this->model ,
-            minFreeBytes : $minFreeBytes ,
-            temporary    : $this->directory
+            temporary : $this->directory
         ) ;
     }
 

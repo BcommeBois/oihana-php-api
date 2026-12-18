@@ -129,9 +129,8 @@ final class MediasDoctorCommandTest extends TestCase
         $doctor = new MediaDoctor
         (
             new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 , maxTotalBytes : 5 * 1024 ** 3 ) ] ) ,
-            new Storages( [ 'disk' => $this->storage ] ) ,
+            new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
             $this->model ,
-            alertFreeBytes : $alertFreeBytes ,
             clock          : fn() :int => 1_800_000_000 ,
             attacher       : $attacher
         ) ;

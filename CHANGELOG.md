@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The storages of the media library as documents of the base** — a storage is managed while the API runs, no more
+  only in the configuration. `Storages::fromDocuments()` builds the register from the documents of the storages
+  (`_key`, `driver`, `root`, `cache`, `minFreeBytes`, `alertFreeBytes`, `active`) : a document that cannot be read —
+  no key, a driver it does not know, a directory that is missing, a room that is not bytes, a key declared twice — is
+  set apart and named (`unreadable()`, `isUnreadable()`), the other storages stay usable. An archived storage
+  (`active` false) is still read : its files stay served, no catalogue may name it (`isActive()`).
+- Each storage keeps its own room : `Storages::minFreeBytes()`, the room under which it refuses a file, and
+  `alertFreeBytes()`, the room under which the doctor alerts. In the configuration, the `minFreeBytes` and
+  `alertFreeBytes` of the section are the room of a storage that gives none, and a block of `storages` may give its
+  own. The doctor alerts on a storage that cannot be read too.
+- `MediaStorages` writes the storages : `create()` (its name is its key when it gives none), `change()` — every field
+  but its key and its flags, for the command —, `update()` — what a route changes : its labels, and its room with the
+  right of the rules only, never on a protected storage —, `archive()` and `restore()`, `protect()`, `system()`,
+  `destroy()` — the document only, its directories and files left as they are —, `find()`, `all()` (the export : a
+  directory under the project is written `{{{projectPath}}}`) and `import()` (every storage read and checked before
+  one is written ; `roots` puts another root to a storage, `MediaStorageChange` : `created`, `updated`, `unchanged`).
+  Every writing checks the storage : its key, a driver it knows, directories that exist and can be written, a room in
+  bytes, an alert never under the room kept free. A storage a catalogue names is neither archived nor destroyed, nor
+  one that keeps the files of a record, nor a system storage : `MediaStorageRefusedException` and its reason,
+  `MediaStorageRefusal` (`holdsMedia`, `inUse`, `protected`, `rules`, `system`). `MediaStorages::HIDDEN` names the
+  fields no route gives : `root`, `cache`, `secret`.
+- `mediaIsLabel()` : whether a value is a label of the media library — a text, or a text by language. `MediaProperties`
+  reads its labels with it.
+- The original of a media whose storage cannot be read answers `503` (`MediasController`), without telling why : the
+  reason stays in the diagnosis.
 - **The properties of the types of resource that hold media** — the first half of the attachment of a media to a
   resource. A type of resource that receives media is declared in the code of the application : `MediaResource`
   (`collection`, `model` — the service of its model —, `path`) in the register `MediaResources`. Its properties —
@@ -214,6 +239,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **Breaking** — the room of the storages is read from the register `Storages`, storage by storage : the argument
+  `minFreeBytes` of `MediaRecorder` and `MediaCopier` and the argument `alertFreeBytes` of `MediaDoctor` are removed.
+  A definition passes them to `Storages` (`fromConfig()` reads them from the section `[medias]` as before) ;
+  `MediaCopier::make()` takes the room of the storage of its copies.
 - What a reader of the media library sees of a record — the position of a photo out of it without the capability, its
   copies in it — moves from `MediasController` to `MediaPresentationTrait`, shared with `MediaAttachmentsController`.
   Nothing changes for a reader.

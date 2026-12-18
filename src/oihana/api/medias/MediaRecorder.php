@@ -56,8 +56,9 @@ use function oihana\files\normalizeMimeType ;
  * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
- * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and the storage
- *    keeps the `minFreeBytes` of the media library free — a file the storage already holds takes no more room on it ;
+ * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
+ *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
+ *    more room on it ;
  * 7. the file is stored by its hash, in the storage of the catalogue ;
  * 8. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
@@ -91,18 +92,15 @@ final class MediaRecorder
     /**
      * Creates the way in.
      *
-     * @param Catalogues             $catalogues   The catalogues.
-     * @param Storages               $storages     The storages of the catalogues.
-     * @param InsertModel&ListModel  $model        The model of the collection of the records.
-     * @param callable():string|null $clock        Returns the current date, as `now()` writes it (ISO 8601, UTC, with
-     *                                             milliseconds) — the format of `created` and `modified`, which the
-     *                                             model sets ; `now()` when null.
-     * @param int|null               $minFreeBytes The room a storage keeps free, in bytes : no file enters when it would
-     *                                             leave less ; null for no guard. Only a storage that measures itself
-     *                                             ({@see StorageInventory}) is guarded.
-     * @param string|null            $timezone     The timezone a photo is taken in when its camera writes no offset
-     *                                             (`Europe/Paris`) : the date of the shot is read there ; the timezone
-     *                                             of PHP when null.
+     * @param Catalogues             $catalogues The catalogues.
+     * @param Storages               $storages   The storages of the catalogues.
+     * @param InsertModel&ListModel  $model      The model of the collection of the records.
+     * @param callable():string|null $clock      Returns the current date, as `now()` writes it (ISO 8601, UTC, with
+     *                                           milliseconds) — the format of `created` and `modified`, which the
+     *                                           model sets ; `now()` when null.
+     * @param string|null            $timezone   The timezone a photo is taken in when its camera writes no offset
+     *                                           (`Europe/Paris`) : the date of the shot is read there ; the timezone
+     *                                           of PHP when null.
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
@@ -111,9 +109,8 @@ final class MediaRecorder
         private readonly Catalogues            $catalogues ,
         private readonly Storages              $storages   ,
         private readonly InsertModel&ListModel $model      ,
-        ?callable                              $clock        = null ,
-        private readonly ?int                  $minFreeBytes = null ,
-        ?string                                $timezone     = null
+        ?callable                              $clock      = null ,
+        ?string                                $timezone   = null
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -310,7 +307,7 @@ final class MediaRecorder
             }
         }
 
-        $this->assertRoom( $rules , $storage , $sha256 , $size ) ;
+        $this->assertRoom( $rules , $storage , $storageKey , $sha256 , $size ) ;
 
         $storage->put( $sha256 , $file ) ;
 
@@ -347,16 +344,17 @@ final class MediaRecorder
     /**
      * Refuses a file there is no room for : in its catalogue, or on its storage.
      *
-     * @param Catalogue $rules   The catalogue.
-     * @param Storage   $storage The storage of the catalogue.
-     * @param string    $sha256  The hash of the file.
-     * @param int       $size    The size of the file, in bytes.
+     * @param Catalogue $rules      The catalogue.
+     * @param Storage   $storage    The storage of the catalogue.
+     * @param string    $storageKey The key of the storage, whose `minFreeBytes` it keeps free.
+     * @param string    $sha256     The hash of the file.
+     * @param int       $size       The size of the file, in bytes.
      *
      * @return void
      *
      * @throws MediaRejectedException When the catalogue or the storage has no room for the file.
      */
-    private function assertRoom( Catalogue $rules , Storage $storage , string $sha256 , int $size ) :void
+    private function assertRoom( Catalogue $rules , Storage $storage , string $storageKey , string $sha256 , int $size ) :void
     {
         if ( $rules->maxTotalBytes !== null )
         {
@@ -380,14 +378,16 @@ final class MediaRecorder
             }
         }
 
-        if ( $this->minFreeBytes === null || !$storage instanceof StorageInventory || $storage->has( $sha256 ) )
+        $minFreeBytes = $this->storages->minFreeBytes( $storageKey ) ;
+
+        if ( $minFreeBytes === null || !$storage instanceof StorageInventory || $storage->has( $sha256 ) )
         {
             return ;
         }
 
         $free = $storage->freeBytes() ;
 
-        if ( $free !== null && $free - $size < $this->minFreeBytes )
+        if ( $free !== null && $free - $size < $minFreeBytes )
         {
             throw new MediaRejectedException
             (
@@ -395,10 +395,11 @@ final class MediaRecorder
                 $rules->key ,
                 sprintf
                 (
-                    'The storage of the catalogue "%s" has %s left, and keeps %s free : the file of %s does not fit.' ,
+                    'The storage "%s" of the catalogue "%s" has %s left, and keeps %s free : the file of %s does not fit.' ,
+                    $storageKey ,
                     $rules->key ,
                     formatFileSize( $free ) ,
-                    formatFileSize( $this->minFreeBytes ) ,
+                    formatFileSize( $minFreeBytes ) ,
                     formatFileSize( $size )
                 )
             ) ;

@@ -64,8 +64,9 @@ use function oihana\http\helpers\negotiation\negotiate ;
  * $copy->path ;   // '/srv/library/copies/3f/a2/3fa2…'
  * ```
  *
- * The room of the copies is guarded as the room of the originals (`minFreeBytes`) ; it does not count in the room of
- * a catalogue (`maxTotalBytes`) : a copy is made again, and removed, at will.
+ * The room of the copies is guarded as the room of the originals, by the `minFreeBytes` of their storage
+ * ({@see Storages::minFreeBytes()}) ; it does not count in the room of a catalogue (`maxTotalBytes`) : a copy is made
+ * again, and removed, at will.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -75,15 +76,12 @@ final class MediaCopier
     /**
      * Creates the copier.
      *
-     * @param Catalogues  $catalogues   The catalogues.
-     * @param Storages    $storages     The storages, of the originals and of the copies.
-     * @param StreamModel $model        The model of the collection of the records, read by {@see makeAll()} and
-     *                                  {@see prune()}.
-     * @param int|null    $minFreeBytes The room a storage of copies keeps free, in bytes : no copy enters when it would
-     *                                  leave less ; null for no guard. Only a storage that measures itself
-     *                                  ({@see StorageInventory}) is guarded.
-     * @param string|null $temporary    The directory of the files a copy is written to before it is stored ; the
-     *                                  temporary directory of the system when null.
+     * @param Catalogues  $catalogues The catalogues.
+     * @param Storages    $storages   The storages, of the originals and of the copies.
+     * @param StreamModel $model      The model of the collection of the records, read by {@see makeAll()} and
+     *                                {@see prune()}.
+     * @param string|null $temporary  The directory of the files a copy is written to before it is stored ; the
+     *                                temporary directory of the system when null.
      *
      * @throws InvalidArgumentException When a catalogue makes copies, and the storage of its originals keeps none.
      */
@@ -92,8 +90,7 @@ final class MediaCopier
         private readonly Catalogues  $catalogues ,
         private readonly Storages    $storages   ,
         private readonly StreamModel $model      ,
-        private readonly ?int        $minFreeBytes = null ,
-        ?string                      $temporary    = null
+        ?string                      $temporary  = null
     )
     {
         foreach ( $catalogues->keys() as $key )
@@ -193,14 +190,14 @@ final class MediaCopier
             ) ;
         }
 
-        [ $originals , $copies ] = $this->storagesOf( $storage ) ;
+        [ $originals , $copies , $minFreeBytes ] = $this->storagesOf( $storage ) ;
 
         $format = $this->negotiate( $catalogue , $accept ) ?? $this->fallback( $catalogue , $originals , $copies , $sha256 , $box ) ;
         $key    = $this->key( $sha256 , $box , $format , $catalogue->quality ) ;
 
         if ( !$copies->has( $key ) )
         {
-            $this->make( $catalogue->key , $originals , $copies , $sha256 , $box , $format , $catalogue->quality , $key ) ;
+            $this->make( $catalogue->key , $originals , $copies , $minFreeBytes , $sha256 , $box , $format , $catalogue->quality , $key ) ;
         }
 
         return new MediaCopy( $storage , $key , $format , Catalogue::COPY_FORMATS[ $format ] , $copies->path( $key ) ) ;
@@ -262,7 +259,7 @@ final class MediaCopier
                 {
                     try
                     {
-                        [ $originals , $copies ] = $this->storagesOf( $storage ) ;
+                        [ $originals , $copies , $minFreeBytes ] = $this->storagesOf( $storage ) ;
 
                         $copyKey = $this->key( $sha256 , $size , $format , $rules->quality ) ;
 
@@ -272,7 +269,7 @@ final class MediaCopier
                             continue ;
                         }
 
-                        $this->make( $catalogueKey , $originals , $copies , $sha256 , $size , $format , $rules->quality , $copyKey ) ;
+                        $this->make( $catalogueKey , $originals , $copies , $minFreeBytes , $sha256 , $size , $format , $rules->quality , $copyKey ) ;
                         $made++ ;
                     }
                     catch ( Throwable $exception )
@@ -436,7 +433,7 @@ final class MediaCopier
      * @throws LogicException         When no temporary file can be made.
      * @throws StorageException       When the original is missing, or the copy cannot be stored.
      */
-    private function make( string $catalogue , Storage $originals , Storage $copies , string $sha256 , MediaSize $size , string $format , int $quality , string $key ) :void
+    private function make( string $catalogue , Storage $originals , Storage $copies , ?int $minFreeBytes , string $sha256 , MediaSize $size , string $format , int $quality , string $key ) :void
     {
         $temporary = tempnam( $this->temporary , self::TEMPORARY_PREFIX ) ;
 
@@ -466,7 +463,7 @@ final class MediaCopier
 
             clearstatcache( true , $temporary ) ;
 
-            $this->guardRoom( $catalogue , $copies , (int) filesize( $temporary ) ) ;
+            $this->guardRoom( $catalogue , $copies , $minFreeBytes , (int) filesize( $temporary ) ) ;
 
             $copies->put( $key , $temporary ) ;
         }
@@ -482,26 +479,26 @@ final class MediaCopier
     }
 
     /**
-     * Refuses a copy that would leave the storage of the copies with less room than `minFreeBytes`.
+     * Refuses a copy that would leave the storage of the copies with less room than the `minFreeBytes` of its storage.
      *
      * @throws MediaRejectedException When there is no room left.
      */
-    private function guardRoom( string $catalogue , Storage $copies , int $size ) :void
+    private function guardRoom( string $catalogue , Storage $copies , ?int $minFreeBytes , int $size ) :void
     {
-        if ( $this->minFreeBytes === null || !$copies instanceof StorageInventory )
+        if ( $minFreeBytes === null || !$copies instanceof StorageInventory )
         {
             return ;
         }
 
         $free = $copies->freeBytes() ;
 
-        if ( $free !== null && $free - $size < $this->minFreeBytes )
+        if ( $free !== null && $free - $size < $minFreeBytes )
         {
             throw new MediaRejectedException
             (
                 MediaRejection::STORAGE_FULL ,
                 $catalogue ,
-                sprintf( 'The storage of the copies has %s left, under the %s it keeps free.' , formatFileSize( $free ) , formatFileSize( $this->minFreeBytes ) )
+                sprintf( 'The storage of the copies has %s left, under the %s it keeps free.' , formatFileSize( $free ) , formatFileSize( $minFreeBytes ) )
             ) ;
         }
     }
@@ -590,9 +587,9 @@ final class MediaCopier
     }
 
     /**
-     * The storage of the originals and the storage of the copies of a key.
+     * The storage of the originals, the storage of the copies of a key, and the room it keeps free.
      *
-     * @return array{0: Storage, 1: Storage}
+     * @return array{0: Storage, 1: Storage, 2: int|null}
      *
      * @throws StorageException When the storage is not declared, or keeps no copies.
      */
@@ -602,6 +599,7 @@ final class MediaCopier
         [
             $this->storages->get( $storage )   ?? throw new StorageException( sprintf( 'The storage "%s" is not declared.' , $storage ) ) ,
             $this->storages->cache( $storage ) ?? throw new StorageException( sprintf( 'The storage "%s" keeps no copies.' , $storage ) ) ,
+            $this->storages->minFreeBytes( $storage ) ,
         ] ;
     }
 }

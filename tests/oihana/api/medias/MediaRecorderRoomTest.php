@@ -65,9 +65,8 @@ final class MediaRecorderRoomTest extends TestCase
             ([
                 new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 60 , duplicates : $duplicates , maxTotalBytes : $maxTotalBytes ) ,
             ]) ,
-            new Storages( [ 'disk' => $this->storage ] ) ,
-            $this->model ,
-            minFreeBytes : $minFreeBytes
+            new Storages( [ 'disk' => $this->storage ] , minFreeBytes : $minFreeBytes === null ? [] : [ 'disk' => $minFreeBytes ] ) ,
+            $this->model
         ) ;
     }
 
@@ -206,9 +205,8 @@ final class MediaRecorderRoomTest extends TestCase
         $recorder = new MediaRecorder
         (
             new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 60 ) ] ) ,
-            new Storages( [ 'disk' => new PlainStorage( new DiskStorage( $this->directory . '/storage' ) ) ] ) ,
-            $this->model ,
-            minFreeBytes : PHP_INT_MAX
+            new Storages( [ 'disk' => new PlainStorage( new DiskStorage( $this->directory . '/storage' ) ) ] , minFreeBytes : [ 'disk' => PHP_INT_MAX ] ) ,
+            $this->model
         ) ;
 
         $recorder->record( 'notes' , $this->note( 10 ) , MediaProvenance::UPLOADED ) ;

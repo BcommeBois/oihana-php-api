@@ -10,14 +10,19 @@ use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaStorageDriver ;
 use oihana\files\storage\DiskStorage ;
 
+use org\schema\constants\Schema ;
+
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\MediaStorage ;
+
 use function oihana\files\deleteDirectory ;
 
 /**
- * The register of the storages : read from the configuration, and the storage of each catalogue.
+ * The register of the storages : read from the documents of the base or from the configuration, the room of each one,
+ * and the storage of each catalogue.
  */
 #[CoversClass( Storages::class )]
 final class StoragesTest extends TestCase
@@ -177,5 +182,132 @@ final class StoragesTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         Storages::fromConfig( $section ) ;
+    }
+
+    public function testTheRoomOfTheSectionIsTheRoomOfAStorageThatGivesNone() :void
+    {
+        $storages = Storages::fromConfig
+        ([
+            MediaConfig::MIN_FREE_BYTES   => 1000 ,
+            MediaConfig::ALERT_FREE_BYTES => 2000 ,
+            MediaConfig::STORAGES         => [ self::disk( 'disk' ) , [ ...self::disk( 'archive' ) , MediaConfig::MIN_FREE_BYTES => 10 ] ] ,
+        ]) ;
+
+        $this->assertSame( 1000 , $storages->minFreeBytes( 'disk' ) ) ;
+        $this->assertSame( 2000 , $storages->alertFreeBytes( 'disk' ) ) ;
+        $this->assertSame( 10   , $storages->minFreeBytes( 'archive' ) , 'its own room first' ) ;
+        $this->assertSame( 2000 , $storages->alertFreeBytes( 'archive' ) ) ;
+        $this->assertNull( $storages->minFreeBytes( 'cloud' ) ) ;
+    }
+
+    public function testAStorageWithoutRoomHasNoGuard() :void
+    {
+        $storages = Storages::fromConfig( [ MediaConfig::STORAGES => [ self::disk() ] ] ) ;
+
+        $this->assertNull( $storages->minFreeBytes( 'disk' ) ) ;
+        $this->assertNull( $storages->alertFreeBytes( 'disk' ) ) ;
+    }
+
+    public function testReadsTheDocumentsOfTheBase() :void
+    {
+        $copies = self::$root . '/copies' ;
+
+        if ( !is_dir( $copies ) )
+        {
+            mkdir( $copies ) ;
+        }
+
+        $storages = Storages::fromDocuments
+        ([
+            (object) [ Schema::_KEY => 'disk' , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root , MediaStorage::CACHE => $copies , MediaStorage::MIN_FREE_BYTES => 1000 , MediaStorage::ALERT_FREE_BYTES => 2000 , Schema::NAME => 'Disk' , Schema::ACTIVE => true ] ,
+            [ Schema::_KEY => 'archive' , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root , Schema::ACTIVE => false ] ,
+        ]) ;
+
+        $this->assertSame( [ 'disk' , 'archive' ] , $storages->keys() ) ;
+        $cache = $storages->cache( 'disk' ) ;
+
+        $this->assertInstanceOf( DiskStorage::class , $cache ) ;
+        $this->assertSame( $copies , $cache->root ) ;
+        $this->assertSame( 1000 , $storages->minFreeBytes( 'disk' ) ) ;
+        $this->assertSame( 2000 , $storages->alertFreeBytes( 'disk' ) ) ;
+        $this->assertTrue( $storages->isActive( 'disk' ) ) ;
+        $this->assertFalse( $storages->isActive( 'archive' ) , 'archived' ) ;
+        $this->assertTrue( $storages->has( 'archive' ) , 'an archived storage is still read' ) ;
+        $this->assertFalse( $storages->isActive( 'cloud' ) ) ;
+        $this->assertSame( [] , $storages->unreadable() ) ;
+    }
+
+    public function testADocumentThatCannotBeReadIsSetApart() :void
+    {
+        $storages = Storages::fromDocuments
+        ([
+            [ Schema::_KEY => 'disk'    , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root ] ,
+            [ Schema::_KEY => 'gone'    , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root . '/oihana-missing-' . bin2hex( random_bytes( 4 ) ) ] ,
+            [ Schema::_KEY => 'cloud'   , MediaStorage::DRIVER => 'cloud' , MediaStorage::ROOT => self::$root ] ,
+            [ Schema::_KEY => 'room'    , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root , MediaStorage::MIN_FREE_BYTES => -1 ] ,
+            [ MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root ] ,
+            'not a document' ,
+        ]) ;
+
+        $this->assertSame( [ 'disk' ] , $storages->keys() , 'the other storages stay usable' ) ;
+        $this->assertSame( [ 'gone' , 'cloud' , 'room' , '#5' , '#6' ] , array_keys( $storages->unreadable() ) ) ;
+        $this->assertTrue( $storages->isUnreadable( 'gone' ) ) ;
+        $this->assertFalse( $storages->isUnreadable( 'disk' ) ) ;
+        $this->assertNull( $storages->get( 'gone' ) ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'cannot be read' ) ;
+
+        $storages->forCatalogue( self::catalogue( 'gone' ) ) ;
+    }
+
+    public function testADocumentDeclaredTwiceIsSetApart() :void
+    {
+        $storages = Storages::fromDocuments
+        ([
+            [ Schema::_KEY => 'disk' , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root , MediaStorage::MIN_FREE_BYTES => 10 , Schema::ACTIVE => false ] ,
+            [ Schema::_KEY => 'disk' , MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => self::$root ] ,
+        ]) ;
+
+        $this->assertSame( [] , $storages->keys() ) ;
+        $this->assertNull( $storages->minFreeBytes( 'disk' ) ) ;
+        $this->assertTrue( $storages->isUnreadable( 'disk' ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function unreadableRegisters() :array
+    {
+        return
+        [
+            'a room without its storage'    => [ [ 'minFreeBytes'   => [ 'disk' => 10 ] ] ] ,
+            'an alert without its storage'  => [ [ 'alertFreeBytes' => [ 'disk' => 10 ] ] ] ,
+            'a negative room'               => [ [ 'storages' => true , 'minFreeBytes' => [ 'disk' => -1 ] ] ] ,
+            'an archived storage not given' => [ [ 'archived' => [ 'disk' ] ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    #[DataProvider( 'unreadableRegisters' )]
+    public function testARegisterThatCannotBeReadIsRefused( array $arguments ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $storages = isset( $arguments[ 'storages' ] ) ? [ 'disk' => new DiskStorage( self::$root ) ] : [] ;
+
+        unset( $arguments[ 'storages' ] ) ;
+
+        new Storages( $storages , ...$arguments ) ;
+    }
+
+    public function testTheRoomOfTheSectionMustBeBytes() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'of the media library' ) ;
+
+        Storages::fromConfig( [ MediaConfig::MIN_FREE_BYTES => '10 GiB' , MediaConfig::STORAGES => [ self::disk() ] ] ) ;
     }
 }

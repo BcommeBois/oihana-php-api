@@ -81,9 +81,8 @@ final class MediaDoctorTest extends TestCase
                 new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 50 , maxTotalBytes : 100 ) ,
                 new Catalogue( 'notes'   , 'Notes'   , [ 'text/plain' ] , 50 ) ,
             ]) ,
-            new Storages( [ 'disk' => $this->storage ] ) ,
+            new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
             $this->model ,
-            alertFreeBytes : $alertFreeBytes ,
             pruneAfterDays : $pruneAfterDays ,
             clock          : fn() :int => self::NOW
         ) ;
@@ -269,6 +268,34 @@ final class MediaDoctorTest extends TestCase
         $this->assertSame( [] , $doctor->alerts( $doctor->diagnose() ) , 'exactly the room of the alert : no alert' ) ;
     }
 
+    public function testEachStorageAlertsUnderItsOwnRoom() :void
+    {
+        mkdir( $this->directory . '/archive' ) ;
+
+        $archive = new RoomStorage( new DiskStorage( $this->directory . '/archive' ) , free : 1_000 , total : 10_000 ) ;
+
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 ) ] ) ,
+            new Storages( [ 'disk' => $this->storage , 'archive' => $archive ] , alertFreeBytes : [ 'archive' => 2_000 ] ) ,
+            $this->model
+        ) ;
+
+        $this->assertSame( [ 'The storage "archive" has 1000 B left, under the 1.95 KB of the alert.' ] , $doctor->alerts( $doctor->diagnose() ) , 'the disk gives no room of alert' ) ;
+    }
+
+    public function testAStorageThatCannotBeReadAlerts() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 , storage : 'disk' ) ] ) ,
+            new Storages( [ 'disk' => $this->storage ] , unreadable : [ 'archive' => 'The storage "archive" names a driver it does not know : "cloud".' ] ) ,
+            $this->model
+        ) ;
+
+        $this->assertSame( [ 'The storage "archive" cannot be read : The storage "archive" names a driver it does not know : "cloud".' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
+    }
+
     public function testTheCopiesOfAStorageAreMeasuredAndAreNoOrphans() :void
     {
         mkdir( $this->directory . '/copies' ) ;
@@ -304,9 +331,8 @@ final class MediaDoctorTest extends TestCase
         $doctor = new MediaDoctor
         (
             new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 ) ] ) ,
-            new Storages( [ 'disk' => new PlainStorage( new DiskStorage( $this->directory . '/storage' ) ) ] ) ,
-            $this->model ,
-            alertFreeBytes : PHP_INT_MAX
+            new Storages( [ 'disk' => new PlainStorage( new DiskStorage( $this->directory . '/storage' ) ) ] , alertFreeBytes : [ 'disk' => PHP_INT_MAX ] ) ,
+            $this->model
         ) ;
 
         $this->store( 'lost' ) ;

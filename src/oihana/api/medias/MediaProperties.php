@@ -15,6 +15,8 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaIsLabel ;
+
 /**
  * The properties of the types of resource that hold media ({@see MediaProperty}) : what the routes of the
  * administrator and the import ask of them before they write.
@@ -394,36 +396,6 @@ final readonly class MediaProperties
     }
 
     /**
-     * Tells whether a value is a label : a text, or a text by language.
-     *
-     * @param mixed $value The value.
-     *
-     * @return bool
-     */
-    private static function isLabel( mixed $value ) :bool
-    {
-        if ( is_string( $value ) )
-        {
-            return true ;
-        }
-
-        if ( !is_array( $value ) || $value === [] )
-        {
-            return false ;
-        }
-
-        foreach ( $value as $language => $text )
-        {
-            if ( !is_string( $language ) || preg_match( self::LANGUAGE_PATTERN , $language ) !== 1 || !is_string( $text ) )
-            {
-                return false ;
-            }
-        }
-
-        return true ;
-    }
-
-    /**
      * Keeps the shape of a property : one media, or a list. The code of a type shows a property as one or the other ;
      * its `max` cannot make it the other — a property of one media becomes another property.
      *
@@ -484,7 +456,7 @@ final readonly class MediaProperties
                 throw new InvalidArgumentException( sprintf( 'The field "%s" of a property is never empty.' , $name ) ) ;
             }
 
-            if ( $value !== null && in_array( $name , self::LABELS , true ) && !self::isLabel( $value ) )
+            if ( $value !== null && in_array( $name , self::LABELS , true ) && !mediaIsLabel( $value ) )
             {
                 throw new InvalidArgumentException( sprintf( 'The field "%s" of a property is a text, or a text by language.' , $name ) ) ;
             }

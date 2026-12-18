@@ -1472,7 +1472,8 @@ class MediasController extends DocumentsController
 
     /**
      * Returns the file of a media itself : the part of {@see content()} and {@see file()} that sends the original —
-     * its `ETag` (its SHA-256 hash), `304`, the partial reading, its name.
+     * its `ETag` (its SHA-256 hash), `304`, the partial reading, its name ; `503` while the document of its storage
+     * cannot be read ({@see Storages::isUnreadable()}).
      *
      * @param Request|null $request      The request.
      * @param Response     $response     The response.
@@ -1498,6 +1499,17 @@ class MediasController extends DocumentsController
         if ( $request !== null && isNotModified( $request , $etag ) )
         {
             return respondNotModified( $response , $etag )->withHeader( HttpHeader::CACHE_CONTROL , $cacheControl ) ;
+        }
+
+        if ( $storages->isUnreadable( $storageKey ) )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::SERVICE_UNAVAILABLE ,
+                sprintf( 'The storage "%s" of the media "%s" cannot be read for now.' , $storageKey , $key )
+            ) ;
         }
 
         $path = $storages->get( $storageKey )?->path( $sha256 ) ;

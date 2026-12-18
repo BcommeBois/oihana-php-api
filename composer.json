@@ -54,6 +54,7 @@
             "src/oihana/api/medias/helpers/mediaFolderFields.php" ,
             "src/oihana/api/medias/helpers/mediaFields.php" ,
             "src/oihana/api/medias/helpers/mediaHasPixels.php" ,
+            "src/oihana/api/medias/helpers/mediaIsLabel.php" ,
             "src/oihana/api/medias/helpers/mediaIsPublic.php" ,
             "src/oihana/api/medias/helpers/mediaKeptPhotoData.php" ,
             "src/oihana/api/medias/helpers/mediaManageCapability.php" ,

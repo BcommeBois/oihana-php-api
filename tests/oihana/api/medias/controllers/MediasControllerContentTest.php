@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias\controllers ;
 
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\Storages ;
 use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
@@ -136,5 +137,17 @@ final class MediasControllerContentTest extends MediasControllerTestCase
 
         $this->assertSame( 500 , $response->getStatusCode() ) ;
         $this->assertStringNotContainsString( $this->root , (string) $response->getBody() , 'the path of the storage never reaches the client' ) ;
+    }
+
+    public function testAFileWhoseStorageCannotBeReadIsUnavailable() :void
+    {
+        $key = $this->record( 'posters' , $this->png() ) ;
+
+        $this->storages = new Storages( unreadable : [ 'disk' => 'The storage "disk" names a driver it does not know : "cloud".' ] ) ;
+
+        $response = $this->content( [ 'catalogue.posters' ] , $key ) ;
+
+        $this->assertSame( 503 , $response->getStatusCode() ) ;
+        $this->assertStringNotContainsString( 'cloud' , (string) $response->getBody() , 'why stays in the diagnosis' ) ;
     }
 }

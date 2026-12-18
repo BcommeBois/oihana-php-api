@@ -51,7 +51,7 @@ use function oihana\files\formatFileSize ;
  * for the files no record holds, and measured.
  *
  * ```php
- * $doctor    = new MediaDoctor( $catalogues , $storages , $model , alertFreeBytes : 26843545600 ) ;
+ * $doctor    = new MediaDoctor( $catalogues , $storages , $model ) ;
  * $diagnosis = $doctor->diagnose() ;
  *
  * foreach ( $doctor->alerts( $diagnosis ) as $alert )
@@ -71,8 +71,6 @@ final class MediaDoctor
      * @param Catalogues                         $catalogues     The catalogues.
      * @param Storages                           $storages       The storages.
      * @param CountModel&ListModel&StreamModel   $model          The model of the collection of the records.
-     * @param int|null                           $alertFreeBytes The room left on a storage under which it alerts, in
-     *                                                           bytes ; null for no alert on the room.
      * @param int                                $pruneAfterDays How many days a file no record holds stays before
      *                                                           {@see prune()} may remove it ; at least one.
      * @param callable():int|null                $clock          Returns the current Unix time ; `time()` when null.
@@ -86,7 +84,6 @@ final class MediaDoctor
         private readonly Catalogues                       $catalogues ,
         private readonly Storages                         $storages   ,
         private readonly CountModel&ListModel&StreamModel $model      ,
-        public  readonly ?int                             $alertFreeBytes = null ,
         public  readonly int                              $pruneAfterDays = self::PRUNE_AFTER_DAYS ,
         ?callable                                         $clock          = null ,
         private readonly ?MediaAttacher                   $attacher       = null ,
@@ -173,7 +170,8 @@ final class MediaDoctor
     /**
      * Returns what goes wrong in a diagnosis, one sentence each — what an alert says. Empty when all is well.
      *
-     * - a storage with less room left than `alertFreeBytes` ;
+     * - a storage whose document cannot be read ({@see Storages::unreadable()}) : its media cannot be read ;
+     * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
      *
@@ -187,20 +185,24 @@ final class MediaDoctor
     {
         $alerts = [] ;
 
-        if ( $this->alertFreeBytes !== null )
+        foreach ( $this->storages->unreadable() as $key => $reason )
         {
-            foreach ( $diagnosis->storages as $key => $storage )
+            $alerts[] = sprintf( 'The storage "%s" cannot be read : %s' , $key , $reason ) ;
+        }
+
+        foreach ( $diagnosis->storages as $key => $storage )
+        {
+            $alertFreeBytes = $this->storages->alertFreeBytes( $key ) ;
+
+            if ( $alertFreeBytes !== null && $storage->free !== null && $storage->free < $alertFreeBytes )
             {
-                if ( $storage->free !== null && $storage->free < $this->alertFreeBytes )
-                {
-                    $alerts[] = sprintf
-                    (
-                        'The storage "%s" has %s left, under the %s of the alert.' ,
-                        $key ,
-                        formatFileSize( $storage->free ) ,
-                        formatFileSize( $this->alertFreeBytes )
-                    ) ;
-                }
+                $alerts[] = sprintf
+                (
+                    'The storage "%s" has %s left, under the %s of the alert.' ,
+                    $key ,
+                    formatFileSize( $storage->free ) ,
+                    formatFileSize( $alertFreeBytes )
+                ) ;
             }
         }
 
