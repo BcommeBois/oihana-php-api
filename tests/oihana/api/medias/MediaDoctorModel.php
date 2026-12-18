@@ -62,6 +62,15 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
      */
     public function list( array $init = [] ) :array
     {
+        if ( in_array( 'doc.purgeDate == null' , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
+        {
+            return array_values( array_map
+            (
+                static fn( array $record ) :object => (object) [ Schema::_KEY => $record[ Schema::_KEY ] ] ,
+                array_filter( $this->records , static fn( array $record ) :bool => ( $record[ MediaProp::TRASHED ] ?? null ) !== null && ( $record[ MediaProp::PURGE_DATE ] ?? null ) === null )
+            )) ;
+        }
+
         $groups = [] ;
 
         foreach ( $this->records as $record )

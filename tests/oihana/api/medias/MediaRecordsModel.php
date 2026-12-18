@@ -191,6 +191,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             return array_map( static fn( array $record ) :object => (object) $record , $this->ofCatalogue( $init ) ) ;
         }
 
+        if ( array_key_exists( MediaPurger::BIND_NOW , $binds ) )
+        {
+            return $this->dated( $binds[ MediaPurger::BIND_NOW ] , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ;
+        }
+
         if ( array_key_exists( MediaPurger::BIND_CUTOFF , $binds ) )
         {
             return $this->expired( $binds , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ;
@@ -240,7 +245,33 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     }
 
     /**
-     * The records of a catalogue thrown away at the cut-off date or before, with the fields asked.
+     * The records of the trash whose day of purge, written, is past, with the fields asked.
+     *
+     * @param mixed        $now
+     * @param array<mixed> $fields
+     *
+     * @return list<object>
+     */
+    private function dated( mixed $now , array $fields ) :array
+    {
+        $expired = [] ;
+
+        foreach ( $this->records as $record )
+        {
+            $purgeDate = $record[ MediaProp::PURGE_DATE ] ?? null ;
+
+            if ( is_string( $record[ MediaProp::TRASHED ] ?? null ) && is_string( $purgeDate ) && is_string( $now ) && $purgeDate <= $now )
+            {
+                $expired[] = (object) array_intersect_key( $record , $fields ) ;
+            }
+        }
+
+        return $expired ;
+    }
+
+    /**
+     * The records of a catalogue thrown away at the cut-off date or before, without a day of purge written, with the
+     * fields asked.
      *
      * @param array<mixed> $binds
      * @param array<mixed> $fields
@@ -260,6 +291,7 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             (
                 $record[ MediaProp::CATALOGUE ] === ( $binds[ MediaPurger::BIND_CATALOGUE ] ?? null )
                 && is_string( $trashed )
+                && ( $record[ MediaProp::PURGE_DATE ] ?? null ) === null
                 && is_string( $cutoff )
                 && $trashed <= $cutoff
             )

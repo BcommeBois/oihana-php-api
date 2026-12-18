@@ -80,6 +80,7 @@ use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
+use function oihana\api\medias\helpers\mediaPurgeDateOf ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
@@ -559,10 +560,11 @@ class MediasController extends DocumentsController
     /**
      * Puts a media in the trash : `DELETE /medias/{id}`.
      *
-     * The record keeps everything, plus the date it went to the trash (`trashed`) and who put it there (`trashedBy`) ;
-     * its file stays where it is. From then on, it is out of every reading but the trash. A media that does not exist,
-     * that is already in the trash, or of a catalogue the caller cannot read answers `404` ; without the capability
-     * {@see mediaManageCapability()} of its catalogue, `403`.
+     * The record keeps everything, plus the date it went to the trash (`trashed`), who put it there (`trashedBy`) and
+     * the day it will be purged (`purgeDate`), written once with the days its catalogue keeps it now : a later change
+     * of the catalogue never moves it ; its file stays where it is. From then on, it is out of every reading but the
+     * trash. A media that does not exist, that is already in the trash, or of a catalogue the caller cannot read
+     * answers `404` ; without the capability {@see mediaManageCapability()} of its catalogue, `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -585,12 +587,17 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
+        $now       = now() ;
+        $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
+        $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
+
         $trashed = $this->model->update
         ([
             Arango::DOC   =>
             [
-                MediaProp::TRASHED    => now() ,
+                MediaProp::TRASHED    => $now ,
                 MediaProp::TRASHED_BY => $request?->getAttribute( RequestAttribute::USER_ID ) ,
+                MediaProp::PURGE_DATE => $rules === null ? null : mediaPurgeDate( $now , $rules->trashDays ) ,
             ] ,
             Arango::VALUE => $this->keyOf( $args ) ,
         ]) ;
@@ -1162,7 +1169,7 @@ class MediasController extends DocumentsController
         }
 
         $key       = $this->keyOf( $args ) ;
-        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null ] ;
+        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null , MediaProp::PURGE_DATE => null ] ;
         $folder    = $media->{ Schema::IS_PART_OF } ?? null ;
         $catalogue = $media->{ MediaProp::CATALOGUE  } ?? null ;
 
@@ -1242,8 +1249,9 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day it went to the trash,
-     * plus the days its catalogue keeps it ({@see mediaPurgeDate()}).
+     * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day written when it went to
+     * the trash, or for a media thrown away before it was written, the day it went there plus the days its catalogue
+     * keeps it ({@see mediaPurgeDateOf()}).
      *
      * @param Request|null        $request The current request.
      * @param array<mixed>        $init    The init array given to the model (by reference).
@@ -1274,11 +1282,9 @@ class MediasController extends DocumentsController
                 continue ;
             }
 
-            $trashed   = $media->{ MediaProp::TRASHED   } ?? null ;
             $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
-            $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
 
-            $media->{ MediaProp::PURGE_DATE } = is_string( $trashed ) && $rules !== null ? mediaPurgeDate( $trashed , $rules->trashDays ) : null ;
+            $media->{ MediaProp::PURGE_DATE } = mediaPurgeDateOf( $media , is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ) ;
         }
     }
 

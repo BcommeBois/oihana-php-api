@@ -65,6 +65,7 @@
             "src/oihana/api/medias/helpers/mediaPropertyRelation.php" ,
             "src/oihana/api/medias/helpers/mediaPublishCapability.php" ,
             "src/oihana/api/medias/helpers/mediaPurgeDate.php" ,
+            "src/oihana/api/medias/helpers/mediaPurgeDateOf.php" ,
             "src/oihana/api/medias/helpers/mediaRelationFields.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnails.php" ,

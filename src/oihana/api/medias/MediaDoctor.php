@@ -327,7 +327,8 @@ final class MediaDoctor
             orphans    : $orphans ,
             verified   : $verify ,
             copies     : $this->copies() ,
-            links      : $this->attacher?->broken()
+            links      : $this->attacher?->broken() ,
+            undated    : $this->undated()
         ) ;
     }
 
@@ -696,5 +697,39 @@ final class MediaDoctor
         }
 
         return $rooms ;
+    }
+
+    /**
+     * The keys of the records of the trash whose day of purge, `purgeDate`, was never written.
+     *
+     * @return list<string>
+     *
+     * @throws BindException
+     */
+    private function undated() :array
+    {
+        $keys = [] ;
+
+        $records = $this->model->list
+        ([
+            Arango::CONDITIONS   =>
+            [
+                mediaTrashCondition( true ) ,
+                equal( key( MediaProp::PURGE_DATE , AQL::DOC ) , AQL::NULL ) ,
+            ] ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+        ]) ;
+
+        foreach ( $records as $record )
+        {
+            $key = is_object( $record ) ? ( $record->{ Schema::_KEY } ?? null ) : null ;
+
+            if ( is_string( $key ) )
+            {
+                $keys[] = $key ;
+            }
+        }
+
+        return $keys ;
     }
 }

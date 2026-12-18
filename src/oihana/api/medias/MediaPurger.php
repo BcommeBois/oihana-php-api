@@ -9,6 +9,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
+use oihana\core\date\DateFormat ;
 use oihana\exceptions\BindException;
 use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\CountModel ;
@@ -21,6 +22,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\lessThanOrEqual ;
+use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\date\formatDateTime ;
 use function oihana\core\date\now ;
 use function oihana\core\strings\key ;
@@ -54,7 +56,8 @@ final class MediaPurger
     /**
      * Creates the way out.
      *
-     * @param Catalogues                         $catalogues The catalogues, which say how long their trash keeps a media.
+     * @param Catalogues                         $catalogues The catalogues, which say how long their trash keeps a media
+     *                                                       thrown away before its day of purge was written.
      * @param Storages                           $storages   The storages of the catalogues.
      * @param CountModel&DeleteModel&ListModel   $model      The model of the collection of the records.
      * @param callable():string|null             $clock      Returns the current date, as `now()` writes it ; `now()` when null.
@@ -81,6 +84,11 @@ final class MediaPurger
      * The bind variable of the date before which a record in the trash has expired.
      */
     public const string BIND_CUTOFF = 'mediaPurgerCutoff' ;
+
+    /**
+     * The bind variable of the current day, against which the day written on a record of the trash is compared.
+     */
+    public const string BIND_NOW = 'mediaPurgerNow' ;
 
     /**
      * The bind variable of the hash, when the records that still hold a file are counted.
@@ -114,10 +122,15 @@ final class MediaPurger
     private $clock ;
 
     /**
-     * Returns the records whose time in the trash is over : thrown away for more days than their catalogue keeps
-     * them. A record of a catalogue no longer declared is never returned : nobody knows how long to keep it.
+     * Returns the records whose time in the trash is over.
      *
-     * @param int|null $limit The most records to return, for each catalogue ; null for all of them.
+     * 1. A record carries the day it will be purged, `purgeDate`, written when it went to the trash : it is returned
+     *    once that day is past, whatever its catalogue keeps today — one query, for every catalogue.
+     * 2. A record thrown away before that day was written has none : it is returned as before, thrown away for more
+     *    days than its catalogue keeps them today — one query for each catalogue of the register. A record of a
+     *    catalogue no longer declared is then never returned : nobody knows how long to keep it.
+     *
+     * @param int|null $limit The most records each query returns ; null for all of them.
      *
      * @return list<object> The records, with the fields of {@see self::FIELDS}.
      *
@@ -129,6 +142,23 @@ final class MediaPurger
     {
         $now     = $this->clock !== null ? ( $this->clock )() : now() ;
         $expired = [] ;
+        $binds   = [] ;
+
+        $this->collect
+        (
+            [
+                mediaTrashCondition( true ) ,
+                notEqual( key( MediaProp::PURGE_DATE , AQL::DOC ) , AQL::NULL ) ,
+                lessThanOrEqual
+                (
+                    key( MediaProp::PURGE_DATE , AQL::DOC ) ,
+                    aqlBind( formatDateTime( $now , format : DateFormat::ZULU ) , $binds , self::BIND_NOW )
+                ) ,
+            ] ,
+            $binds ,
+            $limit ,
+            $expired
+        ) ;
 
         foreach ( $this->catalogues->keys() as $key )
         {
@@ -141,34 +171,22 @@ final class MediaPurger
 
             $binds = [] ;
 
-            $init =
-            [
-                Arango::CONDITIONS =>
+            $this->collect
+            (
                 [
                     equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $key , $binds , self::BIND_CATALOGUE ) ) ,
                     mediaTrashCondition( true ) ,
+                    equal( key( MediaProp::PURGE_DATE , AQL::DOC ) , AQL::NULL ) ,
                     lessThanOrEqual
                     (
                         key( MediaProp::TRASHED , AQL::DOC ) ,
                         aqlBind( formatDateTime( $now . ' -' . $catalogue->trashDays . ' days' ) , $binds , self::BIND_CUTOFF )
                     ) ,
                 ] ,
-                Arango::BINDS        => $binds ,
-                Arango::QUERY_FIELDS => self::FIELDS ,
-            ] ;
-
-            if ( $limit !== null )
-            {
-                $init[ Arango::LIMIT ] = $limit ;
-            }
-
-            foreach ( $this->model->list( $init ) as $record )
-            {
-                if ( is_object( $record ) )
-                {
-                    $expired[] = $record ;
-                }
-            }
+                $binds ,
+                $limit ,
+                $expired
+            ) ;
         }
 
         return $expired ;
@@ -215,6 +233,39 @@ final class MediaPurger
         }
 
         return $storage->delete( $sha256 ) ;
+    }
+
+    /**
+     * Adds to a list the records a query of the trash finds.
+     *
+     * @param list<string>        $conditions The conditions of the query.
+     * @param array<string,mixed> $binds      Its bind variables.
+     * @param int|null            $limit      The most records it returns ; null for all of them.
+     * @param list<object>        $expired    The list, completed.
+     *
+     * @return void
+     */
+    private function collect( array $conditions , array $binds , ?int $limit , array &$expired ) :void
+    {
+        $init =
+        [
+            Arango::CONDITIONS   => $conditions ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ] ;
+
+        if ( $limit !== null )
+        {
+            $init[ Arango::LIMIT ] = $limit ;
+        }
+
+        foreach ( $this->model->list( $init ) as $record )
+        {
+            if ( is_object( $record ) )
+            {
+                $expired[] = $record ;
+            }
+        }
     }
 
     /**

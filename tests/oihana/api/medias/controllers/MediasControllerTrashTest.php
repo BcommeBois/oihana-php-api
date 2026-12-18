@@ -16,6 +16,7 @@ use ReflectionMethod ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\files\storage\hashPath ;
 
 /**
@@ -164,6 +165,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         $this->assertIsArray( $record ) ;
         $this->assertIsString( $record[ MediaProp::TRASHED ] ?? null ) ;
         $this->assertSame( 'u42' , $record[ MediaProp::TRASHED_BY ] ?? null ) ;
+        $this->assertSame( mediaPurgeDate( $record[ MediaProp::TRASHED ] , 30 ) , $record[ MediaProp::PURGE_DATE ] ?? null , 'written once, with the days of the catalogue now' ) ;
         $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
     }
 
@@ -191,6 +193,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
 
         $this->assertNull( $this->records->find( $key )[ MediaProp::TRASHED    ] ?? null ) ;
         $this->assertNull( $this->records->find( $key )[ MediaProp::TRASHED_BY ] ?? null ) ;
+        $this->assertNull( $this->records->find( $key )[ MediaProp::PURGE_DATE ] ?? null ) ;
         $this->assertSame( 200 , $this->ask( 'content' , self::MANAGER , $key )->getStatusCode() ) ;
     }
 
@@ -277,6 +280,16 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
 
         $this->assertSame( '2027-02-11T09:30:00Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } , 'the form of trashed, to the second' ) ;
         $this->assertNull( $result[ 1 ]->{ MediaProp::PURGE_DATE } , 'a catalogue no longer declared' ) ;
+    }
+
+    public function testTheDayWrittenIsTheDayOfThePurgeWhateverTheCatalogueKeepsToday() :void
+    {
+        $result = [ (object) [ MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' , MediaProp::PURGE_DATE => '2027-01-19T09:30:00Z' ] ] ;
+        $init   = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
+
+        new ReflectionMethod( MediasController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertSame( '2027-01-19T09:30:00Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } , 'not the 30 days posters keeps today' ) ;
     }
 
     public function testAListOutOfTheTrashGetsNoDayOfPurge() :void

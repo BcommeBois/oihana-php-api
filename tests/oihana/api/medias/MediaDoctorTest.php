@@ -438,6 +438,20 @@ final class MediaDoctorTest extends TestCase
         $this->assertNull( $doctor->pruneCopies( true ) ) ;
     }
 
+    public function testTheRecordsOfTheTrashWithoutTheirDayOfPurgeAreCountedAndNeverDisagree() :void
+    {
+        $this->record( '1' , 'posters' , $this->store( 'spring fair' ) , 11 , '2027-01-01T00:00:00Z' ) ;
+        $this->record( '2' , 'notes'   , $this->store( 'autumn' )      , 6  , '2027-01-01T00:00:00Z' ) ;
+        $this->record( '3' , 'notes'   , $this->store( 'winter' )      , 6  ) ;
+
+        $this->model->records[ 1 ][ MediaProp::PURGE_DATE ] = '2027-01-31T00:00:00Z' ;
+
+        $diagnosis = $this->doctor()->diagnose() ;
+
+        $this->assertSame( [ '1' ] , $diagnosis->undated ) ;
+        $this->assertTrue( $diagnosis->agrees() ) ;
+    }
+
     public function testTheBrokenLinksAreCountedAndNeverAlert() :void
     {
         $links = new MediaLinksModel() ;

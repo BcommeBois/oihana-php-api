@@ -249,6 +249,13 @@ class MediasDoctorCommand extends Kernel
             $this->links( $io , 'Broken links — their resource or their media is gone' , $diagnosis->links ) ;
         }
 
+        if ( $diagnosis->undated !== [] )
+        {
+            $io->section( sprintf( 'Records of the trash without their day of purge — kept the days of their catalogue today : %d' , count( $diagnosis->undated ) ) ) ;
+            $io->writeln( '  ' . implode( ' · ' , array_slice( $diagnosis->undated , 0 , self::LINES ) ) ) ;
+            $this->more( $io , count( $diagnosis->undated ) ) ;
+        }
+
         if ( $prune )
         {
             $this->prune( $io , $diagnosis , $yes , $targets , $type ) ;

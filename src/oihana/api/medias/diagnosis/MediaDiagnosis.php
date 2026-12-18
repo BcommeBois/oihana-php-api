@@ -32,6 +32,10 @@ final readonly class MediaDiagnosis
      * @param list<object>|null            $links      The broken links between the media and the resources — whose
      *                                                 resource or media is gone — ; null when they were not looked for.
      *                                                 Counted, never a disagreement : they hide nothing a reader sees.
+     * @param list<string>                 $undated    The keys of the records of the trash whose day of purge was never
+     *                                                 written — thrown away before it was. Counted, never a
+     *                                                 disagreement : they are purged on the days their catalogue keeps
+     *                                                 today ; a record of a catalogue no longer declared, never.
      */
     public function __construct
     (
@@ -43,7 +47,8 @@ final readonly class MediaDiagnosis
         public array $orphans    = [] ,
         public bool  $verified   = false ,
         public array $copies     = [] ,
-        public ?array $links     = null
+        public ?array $links     = null ,
+        public array $undated    = []
     )
     {
     }

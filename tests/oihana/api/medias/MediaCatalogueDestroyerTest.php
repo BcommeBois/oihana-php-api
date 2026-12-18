@@ -29,6 +29,7 @@ use PHPUnit\Framework\TestCase ;
 use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\files\deleteDirectory ;
 
 /**
@@ -180,6 +181,13 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
         $this->assertNotNull( $this->records->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
         $this->assertSame( 'cicd' , $this->records->find( 'm1' )[ MediaProp::TRASHED_BY ] ?? null ) ;
+        $this->assertSame
+        (
+            mediaPurgeDate( $this->records->find( 'm1' )[ MediaProp::TRASHED ] , 30 ) ,
+            $this->records->find( 'm1' )[ MediaProp::PURGE_DATE ] ?? null ,
+            'the day of its purge, written with the days the catalogue keeps now'
+        ) ;
+        $this->assertNull( $this->records->find( 'm2' )[ MediaProp::PURGE_DATE ] ?? null , 'already there : kept as it was' ) ;
         $this->assertSame( '2026-12-01T10:00:00+01:00' , $this->records->find( 'm2' )[ MediaProp::TRASHED ] ?? null , 'already there : kept as it was' ) ;
         $this->assertNull( $this->records->find( 'm3' )[ MediaProp::TRASHED ] ?? null , 'another catalogue' ) ;
         $this->assertFalse( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;

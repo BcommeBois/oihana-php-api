@@ -49,7 +49,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaManageCapability ;
-use function oihana\api\medias\helpers\mediaPurgeDate ;
+use function oihana\api\medias\helpers\mediaPurgeDateOf ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
@@ -824,14 +824,13 @@ class MediaAttachmentsController extends DocumentsController
         }
 
         $trashed = $media->{ MediaProp::TRASHED } ?? null ;
-        $rules   = $this->catalogues->get( $catalogue ) ;
 
         return (object)
         [
             Schema::_KEY          => $media->{ Schema::_KEY } ?? null ,
             Schema::NAME          => $media->{ Schema::NAME } ?? null ,
             MediaProp::TRASHED    => $trashed ,
-            MediaProp::PURGE_DATE => is_string( $trashed ) && $rules !== null ? mediaPurgeDate( $trashed , $rules->trashDays ) : null ,
+            MediaProp::PURGE_DATE => mediaPurgeDateOf( $media , $this->catalogues->get( $catalogue ) ) ,
         ] ;
     }
 }

@@ -59,7 +59,7 @@ final class MediaPurgerTest extends TestCase
     /**
      * Stores a file and writes a record that holds it.
      */
-    private function hosted( string $key , string $catalogue , string $content , ?string $trashed = null ) :string
+    private function hosted( string $key , string $catalogue , string $content , ?string $trashed = null , ?string $purgeDate = null ) :string
     {
         $file = $this->root . '/' . $key . '.tmp' ;
 
@@ -79,6 +79,7 @@ final class MediaPurgerTest extends TestCase
             MediaProp::NATURE    => MediaNature::HOSTED ,
             MediaProp::STORAGE   => 'disk' ,
             MediaProp::TRASHED   => $trashed ,
+            MediaProp::PURGE_DATE => $purgeDate ,
         ] ;
 
         return $this->root . '/' . hashPath( $sha256 ) ;
@@ -113,16 +114,35 @@ final class MediaPurgerTest extends TestCase
         $this->assertObjectHasProperty( MediaProp::STORAGE , $expired[ 0 ] ) ;
     }
 
+    public function testTheDayWrittenDecidesWhateverTheCatalogueKeepsToday() :void
+    {
+        $this->hosted( '1' , 'posters'  , 'a' , '2027-02-25T00:00:00.000Z' , '2027-02-27T00:00:00Z' ) ; // 2 days written, past
+        $this->hosted( '2' , 'posters'  , 'b' , '2027-01-01T00:00:00.000Z' , '2027-03-31T00:00:00Z' ) ; // 59 days, but kept until written
+        $this->hosted( '3' , 'archives' , 'c' , '2027-02-01T00:00:00.000Z' , '2027-02-02T00:00:00Z' ) ; // an undeclared catalogue, its day written
+
+        $expired = $this->purger()->expired() ;
+
+        $this->assertSame( [ '1' , '3' ] , array_map( fn( object $record ) :mixed => $record->{ Schema::_KEY } ?? null , $expired ) ) ;
+    }
+
+    public function testTheDayWrittenIsComparedToTheClockToTheSecond() :void
+    {
+        $this->purger()->expired( 10 ) ;
+
+        $this->assertSame( '2027-03-01T08:00:00Z' , ( (array) $this->model->lists[ 0 ][ Arango::BINDS ] )[ MediaPurger::BIND_NOW ] ) ;
+        $this->assertSame( 10 , $this->model->lists[ 0 ][ Arango::LIMIT ] ) ;
+    }
+
     public function testTheCutOffIsTheDayOfTheClockLessTheDaysOfTheCatalogue() :void
     {
         $this->purger()->expired( 10 ) ;
 
-        $binds = (array) $this->model->lists[ 0 ][ Arango::BINDS ] ;
+        $binds = (array) $this->model->lists[ 1 ][ Arango::BINDS ] ;
 
         $this->assertSame( 'posters'                  , $binds[ MediaPurger::BIND_CATALOGUE ] ) ;
         $this->assertSame( '2027-01-30T08:00:00.000Z' , $binds[ MediaPurger::BIND_CUTOFF ] ) ;
-        $this->assertSame( 10                         , $this->model->lists[ 0 ][ Arango::LIMIT ] ) ;
-        $this->assertSame( MediaPurger::FIELDS        , $this->model->lists[ 0 ][ Arango::QUERY_FIELDS ] ) ;
+        $this->assertSame( 10                         , $this->model->lists[ 1 ][ Arango::LIMIT ] ) ;
+        $this->assertSame( MediaPurger::FIELDS        , $this->model->lists[ 1 ][ Arango::QUERY_FIELDS ] ) ;
     }
 
     public function testAPurgeRemovesTheRecordThenItsFile() :void

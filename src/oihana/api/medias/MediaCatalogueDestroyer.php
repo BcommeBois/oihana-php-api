@@ -2,6 +2,8 @@
 
 namespace oihana\api\medias ;
 
+use DateInvalidTimeZoneException ;
+use DateMalformedStringException ;
 use InvalidArgumentException ;
 use JsonException ;
 
@@ -23,6 +25,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
@@ -232,7 +235,8 @@ final readonly class MediaCatalogueDestroyer
     }
 
     /**
-     * Sends every record of a catalogue out of the trash into it, then archives the catalogue.
+     * Sends every record of a catalogue out of the trash into it, then archives the catalogue. Each record gets the day
+     * it will be purged, `purgeDate`, with the days the catalogue keeps it now.
      *
      * @param string      $key   The key of the catalogue.
      * @param string|null $actor Who throws them away.
@@ -241,6 +245,8 @@ final readonly class MediaCatalogueDestroyer
      * @return int|null How many records go to the trash ; null when no catalogue has the key.
      *
      * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue.
+     * @throws DateInvalidTimeZoneException
+     * @throws DateMalformedStringException
      */
     public function trash( string $key , ?string $actor = null , bool $apply = false ) :?int
     {
@@ -266,13 +272,16 @@ final readonly class MediaCatalogueDestroyer
             return count( $keys ) ;
         }
 
-        $date = now() ;
+        $date      = now() ;
+        $document  = $this->catalogues->find( $key ) ;
+        $catalogue = $document === null ? null : Catalogues::fromDocuments( [ $document ] )->get( $key ) ;
+        $purgeDate = $catalogue === null ? null : mediaPurgeDate( $date , $catalogue->trashDays ) ;
 
         foreach ( $keys as $recordKey )
         {
             $this->medias->update
             ([
-                Arango::DOC   => [ MediaProp::TRASHED => $date , MediaProp::TRASHED_BY => $actor ] ,
+                Arango::DOC   => [ MediaProp::TRASHED => $date , MediaProp::TRASHED_BY => $actor , MediaProp::PURGE_DATE => $purgeDate ] ,
                 Arango::VALUE => $recordKey ,
             ]) ;
         }

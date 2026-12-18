@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mediaPurgeDateOf()`** — the day a media of the trash will be purged : the one written, or for a media thrown
+  away before it was, the day reckoned from its catalogue.
+- **`MediaDiagnosis::$undated`** — the records of the trash whose day of purge was never written, counted by
+  `medias:doctor` ; never a disagreement.
+- **`MediaPurger::BIND_NOW`** — the bind variable of the day against which the day written is compared.
 - **`MediaCataloguesController::ARCHIVE`, `::RESTORE`** — the methods the routes that archive and restore a catalogue
   call, named for their definitions.
 - **`medias:catalogues init`** — makes the catalogues of the instance the base does not hold yet, given by the
@@ -369,6 +374,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`purgeDate` is read on every media** (`mediaFields()`) — null out of the trash, like `trashed` and `trashedBy`.
 - **`PATCH /medias/catalogues/{id}`** — a change of the rules that a property of media would no longer hold answers
   `409`, `reason` : `properties`, the keys of the properties in `properties`.
 - **`MediaCatalogues`** — takes the properties of media that follow it (`MediaCatalogueProperties`, optional) : a
@@ -571,6 +577,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The day a media of the trash is purged no longer moves** (`MediasController::delete()`,
+  `MediaCatalogueDestroyer::trash()`, `MediaPurger::expired()`) — it was reckoned at each reading from the days its
+  catalogue keeps today : shortening them brought the purge of the media already in the trash forward, without a
+  word. The day, `purgeDate`, is now written on the record when it goes to the trash, with the days of its catalogue
+  at that moment ; restoring it clears the day. The purge takes the records whose day is past, in one query for every
+  catalogue ; a record thrown away before the day was written is still taken as before, catalogue by catalogue.
 - **`MediaCatalogueRights::grant()`** writes the capability that publishes for a public catalogue only : nothing is
   published in another one, and the right it gave opened nothing. A catalogue made public — by `PATCH
   /medias/catalogues/{id}` or `medias:catalogues change --public true` — is granted again, which writes the one
