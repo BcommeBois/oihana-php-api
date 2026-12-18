@@ -190,4 +190,28 @@ final class MediaCatalogueRightsTest extends TestCase
             $this->rights()->subjects( 'posters' )
         ) ;
     }
+
+    public function testRevokeRemovesTheCapabilitiesAndTheirEdges() :void
+    {
+        $removed = [] ;
+
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' ] )->getStub() ;
+
+        $edges->method( 'insertEdge' )->willReturn( (object) [] ) ;
+        $edges->method( 'deleteEdgeTo' )->willReturnCallback( function( string $to ) use ( &$removed ) :?object
+        {
+            $removed[] = $to ;
+            return null ;
+        }) ;
+
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $edges , $edges , '/medias' , 'medias' ) ;
+
+        $rights->grant( self::posters() ) ;
+        $this->permissions->insert( [ 'doc' => [ Oihana::SUBJECT => 'medias:catalogue.notes' ] ] ) ;
+
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , $rights->revoke( 'posters' ) ) ;
+        $this->assertSame( [ 'medias:catalogue.notes' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the other catalogues keep theirs' ) ;
+        $this->assertSame( [ 'p1' , 'p1' , 'p2' , 'p2' , 'p3' , 'p3' , 'p4' , 'p4' ] , $removed , 'the edges of the role and of the policies' ) ;
+        $this->assertSame( [] , $rights->revoke( 'posters' ) , 'twice : nothing left' ) ;
+    }
 }

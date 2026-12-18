@@ -11,6 +11,7 @@ use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -24,11 +25,13 @@ use oihana\models\interfaces\StreamModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaPropertyIssues ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
 
@@ -78,6 +81,9 @@ final class MediaDoctor
      * @param MediaCopier|null                   $copier         The copies, to remove those no original asks for.
      * @param MediaRoomAlerter|null              $alerter        Tells the room by email ({@see tellRoom()}) ; null :
      *                                                           the room is an alert as the rest.
+     * @param ListModel|null                     $properties     The model of the properties of media, to tell those
+     *                                                           whose catalogues no longer take a file ; null leaves
+     *                                                           them aside.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -90,7 +96,8 @@ final class MediaDoctor
         ?callable                                         $clock          = null ,
         private readonly ?MediaAttacher                   $attacher       = null ,
         private readonly ?MediaCopier                     $copier         = null ,
-        private readonly ?MediaRoomAlerter                $alerter        = null
+        private readonly ?MediaRoomAlerter                $alerter        = null ,
+        private readonly ?ListModel                       $properties     = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -176,6 +183,7 @@ final class MediaDoctor
      * - a storage whose document cannot be read ({@see Storages::unreadable()}) : its media cannot be read ;
      * - a catalogue whose document cannot be read ({@see Catalogues::unreadable()}) : it takes no media, its media are
      *   not served ;
+     * - a property of media whose catalogues no longer take a file, or are not declared ({@see mediaPropertyIssues()}) ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
@@ -202,6 +210,11 @@ final class MediaDoctor
         foreach ( $this->catalogues->unreadable() as $key => $reason )
         {
             $alerts[] = sprintf( 'The catalogue "%s" cannot be read : %s' , $key , $reason ) ;
+        }
+
+        foreach ( $this->propertyIssues() as $key => $issues )
+        {
+            $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
         }
 
         foreach ( $room ? $diagnosis->storages : [] as $key => $storage )
@@ -540,6 +553,40 @@ final class MediaDoctor
         }
 
         return [ $storages , $orphans ] ;
+    }
+
+    /**
+     * Returns what goes wrong with each property of media, by key : those whose catalogues no longer take a file, or
+     * are not declared.
+     *
+     * @return array<string, list<string>>
+     */
+    private function propertyIssues() :array
+    {
+        $issues = [] ;
+
+        foreach ( $this->properties?->list() ?? [] as $document )
+        {
+            $fields = is_array( $document ) || is_object( $document ) ? toAssociativeArray( $document ) : [] ;
+            $key    = $fields[ Schema::_KEY ] ?? null ;
+            $named  = $fields[ MediaPropertyField::CATALOGUES ] ?? null ;
+
+            if ( !is_string( $key ) || !is_array( $named ) )
+            {
+                continue ;
+            }
+
+            $found = mediaPropertyIssues( $named , $this->catalogues ) ;
+
+            if ( $found !== [] )
+            {
+                $issues[ $key ] = $found ;
+            }
+        }
+
+        ksort( $issues ) ;
+
+        return $issues ;
     }
 
     /**

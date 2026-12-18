@@ -19,6 +19,7 @@ use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\enums\Arango ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\GetModel ;
@@ -306,6 +307,39 @@ final class MediaDoctorTest extends TestCase
         ) ;
 
         $this->assertSame( [ 'The catalogue "posters" cannot be read : The catalogue "posters" takes images : it needs its maxPixels.' ] , $doctor->alerts( $doctor->diagnose() ) ) ;
+    }
+
+    public function testAPropertyWhoseCataloguesTakeNoFileAlerts() :void
+    {
+        $properties = new MediaPropertiesModel() ;
+
+        $properties->documents =
+        [
+            'shops.logo'  => [ Schema::_KEY => 'shops.logo'  , MediaPropertyField::CATALOGUES => [ 'drafts' ] ] ,
+            'shops.photo' => [ Schema::_KEY => 'shops.photo' , MediaPropertyField::CATALOGUES => [ 'notes' ] ] ,
+            'shops.sheet' => [ Schema::_KEY => 'shops.sheet' , MediaPropertyField::CATALOGUES => [ 'invoices' ] ] ,
+        ] ;
+
+        $doctor = new MediaDoctor
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'notes'  , 'Notes'  , [ 'text/plain' ] , 50 , storage : 'disk' ) ,
+                new Catalogue( 'drafts' , 'Drafts' , [ 'text/plain' ] , 50 , storage : 'disk' , active : false ) ,
+            ]) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            properties : $properties
+        ) ;
+
+        $this->assertSame
+        (
+            [
+                'The property of media "shops.logo" : archivedCatalogues.' ,
+                'The property of media "shops.sheet" : unknownCatalogue.' ,
+            ] ,
+            $doctor->alerts( $doctor->diagnose() )
+        ) ;
     }
 
     public function testTheCopiesOfAStorageAreMeasuredAndAreNoOrphans() :void

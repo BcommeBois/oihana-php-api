@@ -322,6 +322,63 @@ final readonly class MediaProperty
     }
 
     /**
+     * Returns the property narrowed to what its catalogues take, or null when it cannot be :
+     *
+     * - a type of file none of its catalogues takes is left out — null when none is left, for an empty list would take
+     *   every type of its catalogues : wider, not narrower ;
+     * - its largest file is brought down to the largest of its catalogues ;
+     * - a smallest width or height is left out when none of its catalogues takes images.
+     *
+     * A catalogue it names that is not declared is left aside : {@see check()} still refuses it ; null when none is.
+     *
+     * ```php
+     * $datasheet->mimeTypes ;                             // [ 'application/pdf' , 'image/svg+xml' ]
+     * $datasheet->narrowed( $catalogues )?->mimeTypes ;   // [ 'application/pdf' ] — the SVG is no longer taken
+     * ```
+     *
+     * @param Catalogues $catalogues The register of the catalogues.
+     *
+     * @return MediaProperty|null
+     */
+    public function narrowed( Catalogues $catalogues ) :?MediaProperty
+    {
+        $declared = array_values( array_filter( array_map( $catalogues->get( ... ) , $this->catalogues ) ) ) ;
+
+        if ( $declared === [] )
+        {
+            return null ;
+        }
+
+        $mimeTypes = array_values( array_filter
+        (
+            $this->mimeTypes ,
+            static fn( string $mimeType ) :bool => array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue , $mimeType ) )
+        )) ;
+
+        if ( $this->mimeTypes !== [] && $mimeTypes === [] )
+        {
+            return null ;
+        }
+
+        $largest = array_reduce( $declared , static fn( int $largest , Catalogue $catalogue ) :int => max( $largest , $catalogue->maxBytes ) , 0 ) ;
+        $images  = array_any( $declared , static fn( Catalogue $catalogue ) :bool => $catalogue->takesImages() ) ;
+
+        return new MediaProperty
+        (
+            $this->resource ,
+            $this->name ,
+            $this->max ,
+            $this->catalogues ,
+            $mimeTypes ,
+            $this->maxBytes !== null && $this->maxBytes > $largest ? $largest : $this->maxBytes ,
+            $images ? $this->minWidth  : null ,
+            $images ? $this->minHeight : null ,
+            $this->photoData ,
+            $this->active
+        ) ;
+    }
+
+    /**
      * Tells why the property does not take a media, or null when it takes it : its catalogue is one of the property,
      * its type one the property takes, its weight and its dimensions within the limits of the property.
      *

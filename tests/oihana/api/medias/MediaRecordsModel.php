@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
+use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
@@ -53,6 +54,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     public function count( array $init = [] ) :int
     {
         $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        if ( array_key_exists( MediaCatalogueDestroyer::BIND_CATALOGUE , $binds ) )
+        {
+            return count( $this->ofCatalogue( $init ) ) ;
+        }
 
         if ( array_key_exists( MediaFolders::BIND_PARENT , $binds ) )
         {
@@ -104,6 +110,14 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
      */
     public function delete( array $init = [] ) :?object
     {
+        $values = $init[ Arango::VALUE ] ?? null ;
+
+        if ( is_array( $values ) )
+        {
+            $this->records = array_values( array_filter( $this->records , fn( array $record ) :bool => !in_array( $record[ Schema::_KEY ] , $values , true ) ) ) ;
+            return null ;
+        }
+
         foreach ( $this->records as $index => $record )
         {
             if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
@@ -170,6 +184,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         if ( array_key_exists( Arango::COLLECT , $init ) && array_key_exists( MediaRecorder::BIND_CATALOGUE , $binds ) )
         {
             return [ (object) [ MediaRecorder::BYTES => $this->bytes( $binds[ MediaRecorder::BIND_CATALOGUE ] ) ] ] ;
+        }
+
+        if ( array_key_exists( MediaCatalogueDestroyer::BIND_CATALOGUE , $binds ) )
+        {
+            return array_map( static fn( array $record ) :object => (object) $record , $this->ofCatalogue( $init ) ) ;
         }
 
         if ( array_key_exists( MediaPurger::BIND_CUTOFF , $binds ) )
@@ -250,5 +269,26 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         }
 
         return $expired ;
+    }
+
+    /**
+     * The records — or the folders — of the catalogue the way out of the catalogues binds, out of the trash when it
+     * asks for it.
+     *
+     * @param array<mixed> $init
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function ofCatalogue( array $init ) :array
+    {
+        $binds      = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+        $outOfTrash = in_array( mediaTrashCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+
+        return array_values( array_filter
+        (
+            $this->records ,
+            fn( array $record ) :bool => ( $record[ MediaProp::CATALOGUE ] ?? null ) === $binds[ MediaCatalogueDestroyer::BIND_CATALOGUE ]
+                                       && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
+        )) ;
     }
 }

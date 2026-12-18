@@ -42,6 +42,9 @@ use function oihana\core\strings\key ;
  * and nothing is written. The storage it names must be declared and active. A field the catalogue does not take is
  * refused. The document written is the catalogue whole : every field, its default when it gives none.
  *
+ * A change of the rules that would break a property of media naming the catalogue ({@see MediaCatalogueProperties})
+ * is refused, the properties named ; the command may narrow them instead.
+ *
  * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}.
  *
  * ```php
@@ -65,12 +68,16 @@ final readonly class MediaCatalogues
      *                                                             what each catalogue holds.
      * @param Storages                                   $storages The register of the storages, to check the one a
      *                                                             catalogue names.
+     * @param MediaCatalogueProperties|null              $properties The properties of media that follow the catalogues :
+     *                                                               a change of the rules that would break one is
+     *                                                               refused ; null leaves them aside.
      */
     public function __construct
     (
         private GetModel&InsertModel&ListModel&UpdateModel $model    ,
         private ListModel                                  $medias   ,
-        private Storages                                   $storages
+        private Storages                                   $storages ,
+        private ?MediaCatalogueProperties                  $properties = null
     )
     {
     }
@@ -242,14 +249,20 @@ final readonly class MediaCatalogues
     /**
      * Changes the fields of a catalogue — the command : all but its key and its flags.
      *
-     * @param string               $key    The key of the catalogue.
-     * @param array<string, mixed> $fields The fields that change ; null empties a field of {@see self::NULLABLE}.
+     * @param string               $key      The key of the catalogue.
+     * @param array<string, mixed> $fields   The fields that change ; null empties a field of {@see self::NULLABLE}.
+     * @param bool                 $narrow   Whether to narrow the properties of media the change would break, rather
+     *                                       than refuse it.
+     * @param array<string, mixed> $narrowed The properties narrowed, by key : their rules before and after
+     *                                       ({@see MediaCatalogueProperties::narrow()}).
      *
      * @return object|null The document written ; null when no catalogue has the key.
      *
-     * @throws InvalidArgumentException When a field cannot be read, or the catalogue it makes cannot be used.
+     * @throws InvalidArgumentException       When a field cannot be read, the catalogue it makes cannot be used, or a
+     *                                        property cannot be narrowed.
+     * @throws MediaCatalogueRefusedException When the change would break properties of media, not narrowed.
      */
-    public function change( string $key , array $fields ) :?object
+    public function change( string $key , array $fields , bool $narrow = false , array &$narrowed = [] ) :?object
     {
         $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
         $current = $this->find( $key ) ;
@@ -260,6 +273,11 @@ final readonly class MediaCatalogues
         }
 
         $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , array_key_exists( MediaCatalogue::STORAGE , $fields ) ) ;
+
+        if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
+        {
+            $narrowed = $this->follow( $key , $catalogue , $narrow ) ;
+        }
 
         return $this->write( $key , self::document( $catalogue ) ) ;
     }
@@ -450,7 +468,7 @@ final readonly class MediaCatalogues
      *
      * @throws InvalidArgumentException       When a field is not one a route changes, or cannot be read.
      * @throws MediaCatalogueRefusedException When the rules or the storage change without their right, or on a
-     *                                        protected catalogue.
+     *                                        protected catalogue, or when the rules would break properties of media.
      */
     public function update( string $key , array $fields , bool $rules = false , bool $storage = false ) :?object
     {
@@ -481,6 +499,11 @@ final readonly class MediaCatalogues
         }
 
         $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage ) ;
+
+        if ( $changesRules )
+        {
+            $this->follow( $key , $catalogue , false ) ;
+        }
 
         return $this->write( $key , self::document( $catalogue ) ) ;
     }
@@ -655,6 +678,56 @@ final readonly class MediaCatalogues
         }
 
         return $fields ;
+    }
+
+    /**
+     * Checks the properties of media that name a catalogue against the catalogues once it changes : those it would
+     * break refuse the change, or are narrowed when asked.
+     *
+     * @param string    $key       The key of the catalogue.
+     * @param Catalogue $catalogue The catalogue once changed.
+     * @param bool      $narrow    Whether to narrow the properties broken.
+     *
+     * @return array<string, array{before: array<string, mixed>, after: array<string, mixed>}> The properties narrowed.
+     *
+     * @throws InvalidArgumentException       When a property cannot be narrowed.
+     * @throws MediaCatalogueRefusedException When properties would break, and are not narrowed.
+     */
+    private function follow( string $key , Catalogue $catalogue , bool $narrow ) :array
+    {
+        if ( $this->properties === null )
+        {
+            return [] ;
+        }
+
+        $documents = $this->documents() ;
+        $before    = Catalogues::fromDocuments( $documents ) ;
+        $after     = Catalogues::fromDocuments
+        ([
+            ...array_filter( $documents , static fn( array $document ) :bool => ( $document[ Schema::_KEY ] ?? null ) !== $key ) ,
+            [ Schema::_KEY => $key , ...self::document( $catalogue ) ] ,
+        ]) ;
+
+        $broken = $this->properties->broken( $key , $before , $after ) ;
+
+        if ( $broken === [] )
+        {
+            return [] ;
+        }
+
+        if ( !$narrow )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::PROPERTIES ,
+                $key ,
+                sprintf( 'The change of the catalogue "%s" would leave properties of media asking more than it takes : %s. Change them first.' , $key , implode( ', ' , array_keys( $broken ) ) ) ,
+                null ,
+                array_keys( $broken )
+            ) ;
+        }
+
+        return $this->properties->narrow( $broken , $after ) ;
     }
 
     /**

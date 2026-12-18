@@ -13,6 +13,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\auth\enums\PermissionEffect ;
 use oihana\enums\Char ;
 use oihana\exceptions\http\Error409 ;
+use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 
@@ -49,7 +50,12 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
  *
  * $rights->grant( $posters , [ 'library_readers' ] ) ;
  * // [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ]
+ *
+ * $rights->revoke( 'posters' ) ; // the same four, gone with their edges
  * ```
+ *
+ * {@see revoke()} removes them with a catalogue destroyed : the edges that give them first — Casbin follows —, then
+ * the permissions.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -59,7 +65,7 @@ final readonly class MediaCatalogueRights
     /**
      * Creates the rights.
      *
-     * @param GetModel&InsertModel $permissions          The model of the permissions.
+     * @param DeleteModel&GetModel&InsertModel $permissions The model of the permissions.
      * @param GetModel             $roles                The model of the roles.
      * @param GetModel             $policies             The model of the policies.
      * @param Edges                $roleHasPermissions   The edges from a role to its permissions.
@@ -71,7 +77,7 @@ final readonly class MediaCatalogueRights
      */
     public function __construct
     (
-        private GetModel&InsertModel $permissions          ,
+        private DeleteModel&GetModel&InsertModel $permissions ,
         private GetModel             $roles                ,
         private GetModel             $policies             ,
         private Edges                $roleHasPermissions   ,
@@ -203,6 +209,38 @@ final readonly class MediaCatalogueRights
         }
 
         return $written ;
+    }
+
+    /**
+     * Removes the four capabilities of a catalogue : the edges that give them to a role or to a policy, then the
+     * permissions. A capability that is not there is left aside.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return list<string> The subjects of the permissions removed.
+     */
+    public function revoke( string $key ) :array
+    {
+        $removed = [] ;
+
+        foreach ( $this->subjects( $key ) as $subject )
+        {
+            $current    = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
+            $permission = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+
+            if ( !is_string( $permission ) )
+            {
+                continue ;
+            }
+
+            $this->roleHasPermissions->deleteEdgeTo( $permission ) ;
+            $this->policyHasPermissions->deleteEdgeTo( $permission ) ;
+            $this->permissions->delete( [ Arango::VALUE => $permission ] ) ;
+
+            $removed[] = $subject ;
+        }
+
+        return $removed ;
     }
 
     /**

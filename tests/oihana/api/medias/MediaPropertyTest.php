@@ -197,4 +197,30 @@ final class MediaPropertyTest extends TestCase
 
         self::property( $fields )->check( self::resources() , self::catalogues() ) ;
     }
+
+    public function testNarrowedLeavesOutWhatItsCataloguesNoLongerTake() :void
+    {
+        $property = self::property( [ MediaPropertyField::MIME_TYPES => [ 'image/png' , 'application/pdf' ] , MediaPropertyField::MAX_BYTES => 3000000 , MediaPropertyField::MIN_WIDTH => 100 ] ) ;
+        $narrowed = $property->narrowed( self::catalogues() ) ;
+
+        $this->assertNotNull( $narrowed ) ;
+        $this->assertSame( [ 'image/png' ] , $narrowed->mimeTypes , 'the posters take no PDF' ) ;
+        $this->assertSame( 2097152 , $narrowed->maxBytes ) ;
+        $this->assertSame( 100 , $narrowed->minWidth ) ;
+        $this->assertSame( 'shops.photos' , $narrowed->key() ) ;
+    }
+
+    public function testNarrowedLeavesOutTheSmallestImageWithoutACatalogueOfImages() :void
+    {
+        $narrowed = self::property( [ MediaPropertyField::CATALOGUES => [ 'sheets' ] , MediaPropertyField::MIN_HEIGHT => 50 ] )->narrowed( self::catalogues() ) ;
+
+        $this->assertNull( $narrowed?->minHeight ) ;
+        $this->assertSame( [] , $narrowed?->mimeTypes , 'no type given : those of its catalogues, as before' ) ;
+    }
+
+    public function testNarrowedIsNullWhenNoTypeWouldBeLeft() :void
+    {
+        $this->assertNull( self::property( [ MediaPropertyField::MIME_TYPES => [ 'application/pdf' ] ] )->narrowed( self::catalogues() ) ) ;
+        $this->assertNull( self::property( [ MediaPropertyField::CATALOGUES => [ 'invoices' ] ] )->narrowed( self::catalogues() ) , 'no catalogue declared' ) ;
+    }
 }

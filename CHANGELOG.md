@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaCatalogueDestroyer`** — the way a catalogue goes, never through a route : `trash()` sends every record of
+  the catalogue out of the trash into it (`trashedBy` : who runs it), then archives the catalogue — a dry run tells
+  how many first ; `destroy()` removes a catalogue that holds no record, the trash included : its folders, its four
+  capabilities, its document ; `destroyNow()` writes the catalogue and all its records in a JSON file, purges every
+  record (`MediaPurger::purge()` : links, then the file no other record holds), then destroys it — nothing is purged
+  when the file cannot be written. A system or a protected catalogue is neither emptied nor destroyed, a catalogue a
+  property of media names is not destroyed (`MediaCatalogueRefusal::SYSTEM`, `PROTECTED`, `NOT_EMPTY`, `PROPERTIES`).
+- **`MediaCatalogueRights::revoke()`** — removes the four capabilities of a catalogue : the edges that give them to a
+  role or a policy first, then the permissions.
+- **`MediaCatalogueProperties`** — the properties of media follow their catalogues : `broken()` returns those a change
+  of the rules would break (they held before, no longer after ; one already broken is not the doing of the change),
+  `narrow()` narrows them, all checked before one is written, `naming()` those that name a catalogue.
+- **`MediaProperty::narrowed()`** — the property narrowed to what its catalogues take : a type no longer taken left
+  out, its largest file brought down to theirs, a smallest image left out without a catalogue of images ; null when no
+  type would be left — an empty list would take every type, wider, not narrower.
+- **`mediaPropertyIssues()`** and **`MediaPropertyIssue`** — what goes wrong with a property, worked out from the
+  catalogues it names : `archivedCatalogues` (all archived : no file can be sent through it), `unknownCatalogue` (one
+  not declared, or unreadable). Nothing is stored, nothing turns the property off.
 - **`MediaCataloguesController`** — the catalogues of the media library as an interface reads them, from the base :
   `list()` (`GET /medias/catalogues` : the active catalogues the caller reads, by `order` then key ; the archived ones
   with `?active=false`), `get()` (one catalogue, archived or not), `patch()` (its display with `manage.<key>` ; its
@@ -324,6 +342,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MediaCatalogues`** — takes the properties of media that follow it (`MediaCatalogueProperties`, optional) : a
+  change of the rules that would break one is refused (`MediaCatalogueRefusedException`, `PROPERTIES`, the keys in
+  `properties`) ; `change()` narrows them instead when asked (`$narrow`, what is narrowed in `$narrowed`). The display
+  and the storage change without looking at them.
+- **`MediaCatalogueRefusedException`** — carries the keys of the properties of media a refusal names (`properties`).
+- **`MediaCatalogueRights`** — the model of the permissions removes a document too (`DeleteModel`).
+- **`MediaDoctor`** — takes the model of the properties of media (optional) : a property whose catalogues are all
+  archived, or not declared, is an alert.
 - **`MediaRecorder`** — a file sent to an archived catalogue is refused (`MediaRejection::ARCHIVED_CATALOGUE`).
 - **`MediasController::listCatalogues()`** — an archived catalogue leaves the list, as one the caller does not read.
 - **`MediaDoctor::alerts()`** — a catalogue whose document cannot be read (`Catalogues::unreadable()`) is an alert,

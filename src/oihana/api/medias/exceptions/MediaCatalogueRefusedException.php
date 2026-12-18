@@ -35,13 +35,16 @@ class MediaCatalogueRefusedException extends RuntimeException
      * @param string         $catalogue The key of the catalogue.
      * @param string         $message   What the refusal says.
      * @param Throwable|null $previous  The cause.
+     * @param list<string>   $properties The keys of the properties of media the refusal names : those that name the
+     *                                   catalogue, or would no longer hold ({@see MediaCatalogueRefusal::PROPERTIES}).
      */
     public function __construct
     (
         public readonly string $reason    ,
         public readonly string $catalogue ,
         string                 $message   ,
-        ?Throwable             $previous  = null
+        ?Throwable             $previous  = null ,
+        public readonly array  $properties = []
     )
     {
         parent::__construct( $message , 0 , $previous ) ;

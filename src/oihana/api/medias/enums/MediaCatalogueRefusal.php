@@ -17,7 +17,18 @@ class MediaCatalogueRefusal
     use ConstantsTrait ;
 
     /**
-     * The catalogue is protected : its rules and its storage do not change through a route.
+     * The catalogue still holds records, in the trash or not : it is not destroyed.
+     */
+    public const string NOT_EMPTY = 'notEmpty' ;
+
+    /**
+     * Properties of media name the catalogue, or would no longer hold if it changed : they are named with the refusal.
+     */
+    public const string PROPERTIES = 'properties' ;
+
+    /**
+     * The catalogue is protected : its rules and its storage do not change through a route, and it is neither emptied
+     * nor destroyed while the flag is set.
      */
     public const string PROTECTED = 'protected' ;
 
@@ -32,7 +43,7 @@ class MediaCatalogueRefusal
     public const string STORAGE = 'storage' ;
 
     /**
-     * The catalogue is a system catalogue : it cannot be archived, nor destroyed, while the flag is set.
+     * The catalogue is a system catalogue : it is neither archived, nor emptied, nor destroyed while the flag is set.
      */
     public const string SYSTEM = 'system' ;
 }

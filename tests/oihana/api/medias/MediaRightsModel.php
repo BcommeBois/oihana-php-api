@@ -3,6 +3,7 @@
 namespace tests\oihana\api\medias ;
 
 use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 
@@ -10,9 +11,9 @@ use org\schema\constants\Schema ;
 
 /**
  * A model of the rights in memory — the permissions, the roles, the policies — : a document found by any of its fields,
- * a document written under a key it is given.
+ * a document written under a key it is given, a document removed by its key.
  */
-final class MediaRightsModel implements GetModel , InsertModel
+final class MediaRightsModel implements DeleteModel , GetModel , InsertModel
 {
     /**
      * Creates the model.
@@ -21,6 +22,34 @@ final class MediaRightsModel implements GetModel , InsertModel
      */
     public function __construct( public array $documents = [] )
     {
+    }
+
+    /**
+     * How many documents were written : the rank of the next key.
+     */
+    private int $inserted = 0 ;
+
+    /**
+     * Removes the document of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function delete( array $init = [] ) :?object
+    {
+        $key = $init[ Arango::VALUE ] ?? null ;
+
+        foreach ( $this->documents as $index => $document )
+        {
+            if ( ( $document[ Schema::_KEY ] ?? null ) === $key )
+            {
+                unset( $this->documents[ $index ] ) ;
+                $this->documents = array_values( $this->documents ) ;
+
+                return (object) $document ;
+            }
+        }
+
+        return null ;
     }
 
     /**
@@ -55,13 +84,13 @@ final class MediaRightsModel implements GetModel , InsertModel
     }
 
     /**
-     * Writes a document under the key `p` + its rank.
+     * Writes a document under the key `p` + the rank of its writing.
      *
      * @param array<mixed> $init
      */
     public function insert( array $init = [] ) :mixed
     {
-        $document = [ Schema::_KEY => 'p' . ( count( $this->documents ) + 1 ) ] ;
+        $document = [ Schema::_KEY => 'p' . ++$this->inserted ] ;
 
         foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
         {
