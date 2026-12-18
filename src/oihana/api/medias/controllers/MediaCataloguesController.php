@@ -15,7 +15,9 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
+use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\AQLType ;
@@ -25,6 +27,7 @@ use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
+use oihana\enums\Output ;
 
 use org\schema\constants\Schema ;
 
@@ -50,7 +53,11 @@ use function oihana\core\container\resolveDependency ;
  * - {@see get()} reads one catalogue ;
  * - {@see patch()} changes it, with the capability `manage.<key>` : its display ; its rules with the capability
  *   {@see MediaCapability::RULES_UPDATE}, its storage with {@see MediaCapability::STORAGE_UPDATE} — neither on a
- *   protected catalogue.
+ *   protected catalogue, nor when a property of media would no longer hold : `409`, the properties named ;
+ * - {@see post()} makes a catalogue, then its four capabilities ({@see MediaCatalogueRights}) — the right of the route
+ *   only ; never its flags ;
+ * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes only ;
+ *   a system catalogue is never archived.
  *
  * A caller reads a catalogue with its capability `catalogue.<key>`, checked on the object of the media controller
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
@@ -67,6 +74,7 @@ use function oihana\core\container\resolveDependency ;
  *         Arango::MODEL                          => 'medias:catalogues' ,
  *         MediaCataloguesController::CATALOGUES  => MediaCatalogues::class ,
  *         MediaCataloguesController::MEDIAS      => '/medias' ,
+ *         MediaCataloguesController::RIGHTS      => MediaCatalogueRights::class ,
  *         ControllerParam::CAPABILITIES          => [ Capability::OBJECT => '/medias/catalogues' ] ,
  *     ]
  * ) ;
@@ -81,8 +89,8 @@ class MediaCataloguesController extends DocumentsController
      * Creates the controller.
      *
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES} and
-     *                                       {@see self::MEDIAS}.
+     * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
+     *                                       {@see self::MEDIAS} and {@see self::RIGHTS}, to make a catalogue.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -109,8 +117,11 @@ class MediaCataloguesController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the catalogues needs the object of the media controller, where the capabilities of a catalogue are checked.' ) ;
         }
 
+        $rights = resolveDependency( $init[ self::RIGHTS ] ?? null , $container ) ;
+
         $this->catalogues = $catalogues ;
         $this->medias     = $medias ;
+        $this->rights     = $rights instanceof MediaCatalogueRights ? $rights : null ;
     }
 
     /**
@@ -127,6 +138,27 @@ class MediaCataloguesController extends DocumentsController
      * The option of the object of the media controller (`/medias`) : where the capabilities of a catalogue are checked.
      */
     public const string MEDIAS = 'medias' ;
+
+    /**
+     * The field of the body of a `POST` : the keys of the policies that receive the capabilities of the catalogue too.
+     */
+    public const string POLICIES = 'policies' ;
+
+    /**
+     * The field of a refusal that names the properties of media a change of the rules would break.
+     */
+    public const string PROPERTIES = 'properties' ;
+
+    /**
+     * The option of the rights of a catalogue : a {@see MediaCatalogueRights} instance, or its service in the
+     * container. Without it, a catalogue is not made by the routes.
+     */
+    public const string RIGHTS = 'rights' ;
+
+    /**
+     * The last segment of the route that archives a catalogue, the one its right names.
+     */
+    public const string ROUTE_ARCHIVE = 'archive' ;
 
     /**
      * What a field of a `PATCH` holds, by field : the type of its descriptor in `writes`.
@@ -161,6 +193,31 @@ class MediaCataloguesController extends DocumentsController
      * The object of the media controller, where the capabilities of a catalogue are checked.
      */
     protected string $medias ;
+
+    /**
+     * The rights of a catalogue, given to a catalogue made ; null when the routes make none.
+     */
+    protected ?MediaCatalogueRights $rights = null ;
+
+    /**
+     * Archives a catalogue : `POST /medias/catalogues/{id}/archive` — its media are still read, it takes no new one.
+     *
+     * A catalogue that does not exist, or that the caller cannot read, answers `404` ; a system catalogue `403`. A
+     * catalogue archived already is left as it is. The answer is the catalogue.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the catalogue.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogue without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function archive( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        return $this->state( $request , $response , $this->keyOf( $args ) , false ) ;
+    }
 
     /**
      * Reads a catalogue : `GET /medias/catalogues/{id}`, archived or not. A catalogue that does not exist, or that the
@@ -224,6 +281,8 @@ class MediaCataloguesController extends DocumentsController
      *    answers `422`, as a field that cannot be read, or a rule the catalogue cannot keep.
      * 3. Its rules change with the capability `FIELDS:` {@see MediaCapability::RULES_UPDATE}, its storage with `FIELDS:`
      *    {@see MediaCapability::STORAGE_UPDATE}, neither on a protected catalogue : else `403`.
+     * 4. A change of the rules that a property of media naming the catalogue would no longer hold answers `409`, the
+     *    reason `properties` and the keys of the properties in `properties` : they change first.
      *
      * The answer is the catalogue, changed.
      *
@@ -269,6 +328,18 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
+            if ( $exception->reason === MediaCatalogueRefusal::PROPERTIES )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    HttpStatusCode::CONFLICT ,
+                    $exception->getMessage() ,
+                    [ Output::REASON => $exception->reason , self::PROPERTIES => $exception->properties ]
+                ) ;
+            }
+
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() ) ;
         }
 
@@ -278,6 +349,113 @@ class MediaCataloguesController extends DocumentsController
         }
 
         return $this->success( $request , $response , $this->read( $request , $key ) ) ;
+    }
+
+    /**
+     * Makes a catalogue : `POST /medias/catalogues`, a JSON body — the right of the route only.
+     *
+     * 1. The body holds its key (`_key`), the fields of {@see MediaCatalogues::CREATE_FIELDS} — `mimeTypes` and
+     *    `maxBytes` at least — and, in {@see self::POLICIES}, the keys of the policies that receive its capabilities
+     *    too. Its flags are never given by a route.
+     * 2. The role and every policy are found before anything is written : one missing answers `422`, as a field that
+     *    cannot be read, a key that cannot be one, or a catalogue that cannot be used.
+     * 3. A key taken answers `409`.
+     *
+     * The catalogue is made, then its four capabilities, given to the role of the rights and to the policies. The
+     * answer is `201` and the catalogue.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogue without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        if ( $this->rights === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The routes of the catalogues make a catalogue with its rights : they are not given.' ) ;
+        }
+
+        $body     = $request?->getParsedBody() ;
+        $body     = is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+        $key      = $body[ Schema::_KEY ] ?? null ;
+        $policies = $body[ self::POLICIES ] ?? [] ;
+
+        if ( !is_string( $key ) || $key === Char::EMPTY )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'A catalogue is made with its key, "%s".' , Schema::_KEY ) ) ;
+        }
+
+        if ( !is_array( $policies ) || !array_is_list( $policies ) || array_filter( $policies , is_string( ... ) ) !== $policies )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The policies of a catalogue, "%s", are a list of keys.' , self::POLICIES ) ) ;
+        }
+
+        if ( $this->catalogues->find( $key ) !== null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
+        }
+
+        $fields = [] ;
+
+        foreach ( $body as $name => $value )
+        {
+            if ( is_string( $name ) && $name !== Schema::_KEY && $name !== self::POLICIES )
+            {
+                $fields[ $name ] = $value ;
+            }
+        }
+
+        $author = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+
+        try
+        {
+            $this->rights->check( $policies ) ;
+
+            $created = $this->catalogues->create( $key , $fields , is_string( $author ) ? $author : null ) ;
+
+            if ( $created === null )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
+            }
+
+            $catalogue = Catalogues::fromDocuments( [ $created ] )->get( $key ) ;
+
+            if ( $catalogue !== null )
+            {
+                $this->rights->grant( $catalogue , $policies ) ;
+            }
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+
+        return $this->success( $request , $response , $this->read( $request , $key , false ) , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
+    }
+
+    /**
+     * Opens an archived catalogue again : `POST /medias/catalogues/{id}/restore`.
+     *
+     * A catalogue that does not exist, or that the caller cannot read, answers `404`. A catalogue open already is left
+     * as it is. The answer is the catalogue.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the catalogue.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogue without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function restore( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        return $this->state( $request , $response , $this->keyOf( $args ) , true ) ;
     }
 
     /**
@@ -297,8 +475,12 @@ class MediaCataloguesController extends DocumentsController
         $update = $manage && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::PATCH ) ?? false ) ;
 
+        $archive = !$catalogue->system && is_string( $userId ) && $userId !== Char::EMPTY
+            && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ARCHIVE , HttpMethod::POST ) ?? false ) ;
+
         return
         [
+            MediaCatalogueCan::ARCHIVE => $archive ,
             MediaCatalogueCan::UPLOAD  => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
             MediaCatalogueCan::MANAGE  => $manage ,
             MediaCatalogueCan::PUBLISH => $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ,
@@ -417,22 +599,60 @@ class MediaCataloguesController extends DocumentsController
      *
      * @param Request|null $request The request.
      * @param string       $key     The key of the catalogue.
+     * @param bool         $check   Whether the caller must read it : not for the catalogue he has just made, whose
+     *                              capabilities the enforcer may not know yet.
      *
      * @return MediaCatalogue|null
      *
      * @throws CasbinException When a capability cannot be checked.
      */
-    protected function read( ?Request $request , string $key ) :?MediaCatalogue
+    protected function read( ?Request $request , string $key , bool $check = true ) :?MediaCatalogue
     {
         $documents = $this->documents() ;
         $catalogue = isset( $documents[ $key ] ) ? Catalogues::fromDocuments( [ $documents[ $key ] ] )->get( $key ) : null ;
 
-        if ( $catalogue === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        if ( $catalogue === null || ( $check && !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) ) )
         {
             return null ;
         }
 
         return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() ) ;
+    }
+
+    /**
+     * Archives a catalogue, or opens it again, and answers it.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     * @param string        $key      The key of the catalogue.
+     * @param bool          $active   Whether the catalogue is opened (restored), or closed (archived).
+     *
+     * @return mixed The response, or the catalogue without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    protected function state( ?Request $request , ?Response $response , string $key , bool $active ) :mixed
+    {
+        $current = $this->catalogues->find( $key ) ;
+
+        if ( $current === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( ( $current->{ Schema::ACTIVE } ?? true ) !== $active )
+        {
+            try
+            {
+                $active ? $this->catalogues->restore( $key ) : $this->catalogues->archive( $key ) ;
+            }
+            catch ( MediaCatalogueRefusedException $exception )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
+            }
+        }
+
+        return $this->success( $request , $response , $this->read( $request , $key ) ) ;
     }
 
     /**

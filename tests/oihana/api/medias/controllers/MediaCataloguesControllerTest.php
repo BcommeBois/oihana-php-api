@@ -5,8 +5,15 @@ namespace tests\oihana\api\medias\controllers ;
 use ReflectionClass ;
 
 use oihana\api\medias\controllers\MediaCataloguesController ;
+use oihana\api\medias\MediaCatalogueProperties ;
+use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\enums\RoleName ;
+use oihana\arango\models\Edges ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\HttpMethod ;
@@ -25,6 +32,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\MediaRightsModel ;
 
 use xyz\oihana\schema\constants\Write ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
@@ -33,7 +41,8 @@ use function oihana\files\deleteDirectory ;
 
 /**
  * Tests of {@see MediaCataloguesController} : the list and the reading under the capabilities of the catalogues,
- * `writes` and `can`, the change of the display, of the rules and of the storage.
+ * `writes` and `can`, the change of the display, of the rules and of the storage ; a catalogue made, archived, opened
+ * again ; a change refused for the properties of media it would break.
  *
  * The catalogues `posters` (images, public, order 2) and `notes` (texts, order 1) are active, `drafts` is archived ; all
  * keep their files in the storage `disk`.
@@ -55,7 +64,11 @@ final class MediaCataloguesControllerTest extends TestCase
 
     private MediaPropertiesModel $model ;
 
+    private MediaRightsModel $permissions ;
+
     private MediaCatalogueRecordsModel $records ;
+
+    private ?MediaCatalogueRights $rights = null ;
 
     protected function setUp() :void
     {
@@ -72,6 +85,8 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->catalogues->create( 'drafts'  , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
         $this->catalogues->archive( 'drafts' ) ;
 
+        $this->permissions = new MediaRightsModel() ;
+
         $this->records->counts = [ 'posters' => 3 ] ;
         $this->records->bytes  = [ 'posters' => 3000 ] ;
     }
@@ -84,8 +99,8 @@ final class MediaCataloguesControllerTest extends TestCase
     /**
      * Asks a method of the controller, and returns the status and the JSON of its response.
      *
-     * @param list<string>              $granted The route (`PATCH`) and the capabilities (`PARAM:…` on `/medias`,
-     *                                           `FIELDS:…` on `/medias/catalogues`) the caller holds.
+     * @param list<string>              $granted The routes (`PATCH`, `archive`) and the capabilities (`PARAM:…` on
+     *                                           `/medias`, `FIELDS:…` on `/medias/catalogues`) the caller holds.
      * @param array<string, mixed>|null $body    The body of the request.
      * @param array<string, string>     $query   The query of the request.
      *
@@ -132,7 +147,11 @@ final class MediaCataloguesControllerTest extends TestCase
         $enforcer->method( 'enforceObjectAction' )->willReturnCallback
         (
             fn( string $userId , string $object , string $action ) :bool =>
-                $userId === 'u42' && $object === '/medias/catalogues/:id' && in_array( $action , $granted , true )
+                $userId === 'u42'
+                && (
+                    ( $object === '/medias/catalogues/:id' && in_array( $action , $granted , true ) )
+                    || ( $object === '/medias/catalogues/:id/archive' && $action === HttpMethod::POST && in_array( 'archive' , $granted , true ) )
+                )
         ) ;
 
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
@@ -141,8 +160,30 @@ final class MediaCataloguesControllerTest extends TestCase
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'defaultLang'        )->setValue( $controller , 'fr' ) ;
         $reflection->getProperty( 'medias'             )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'rights'             )->setValue( $controller , $this->rights ) ;
 
         return $controller ;
+    }
+
+    /**
+     * Gives the controller the rights of a catalogue : the role `superadmin`, the policy `readers`.
+     */
+    private function rights() :void
+    {
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' ] )->getStub() ;
+
+        $edges->method( 'insertEdge' )->willReturn( (object) [] ) ;
+
+        $this->rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ) ,
+            new MediaRightsModel( [ [ Schema::_KEY => 'readers' ] ] ) ,
+            $edges ,
+            $edges ,
+            '/medias' ,
+            'medias'
+        ) ;
     }
 
     public function testListsTheActiveCataloguesTheCallerReadsInTheirOrder() :void
@@ -209,15 +250,16 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $read = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
 
-        $this->assertSame( [ 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
+        $this->assertSame( [ 'archive' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
 
-        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' ] ;
+        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' ] ;
 
-        $this->assertSame( [ 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ) ;
+        $this->assertSame( [ 'archive' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ) ;
 
         $this->catalogues->protect( 'posters' , true ) ;
+        $this->catalogues->system( 'posters' , true ) ;
 
-        $this->assertSame( [ 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ) ;
+        $this->assertSame( [ 'archive' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 
@@ -263,5 +305,96 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::STORAGE => 'cloud' ] )[ 0 ] ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , $manage , 'posters' , [] )[ 0 ] , 'a body that changes nothing' ) ;
         $this->assertTrue( $this->model->documents[ 'posters' ][ Schema::ACTIVE ] ) ;
+    }
+
+    public function testPostMakesACatalogueWithItsRights() :void
+    {
+        $this->rights() ;
+
+        [ $status , $sheets ] = $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'application/pdf' ] , MediaCatalogue::MAX_BYTES => 4096 , 'policies' => [ 'readers' ] ] ) ;
+
+        $this->assertSame( 201 , $status ) ;
+        $this->assertSame( 'sheets' , $sheets[ '_key' ] ?? null , 'read before the enforcer knows its capabilities' ) ;
+        $this->assertSame( 'u42' , $this->model->documents[ 'sheets' ][ Schema::AUTHOR ] ) ;
+        $this->assertCount( 4 , $this->permissions->documents ) ;
+    }
+
+    public function testPostRefusesAKeyTakenAFlagOrAPolicyMissing() :void
+    {
+        $this->rights() ;
+
+        $this->assertSame( 409 , $this->ask( 'post' , [] , body : [ '_key' => 'notes' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] , 'no key' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::SYSTEM => true ] )[ 0 ] , 'never its flags' ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => [ 'writers' ] ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => 'readers' ] )[ 0 ] ) ;
+        $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+    }
+
+    public function testPostWithoutTheRightsMakesNothing() :void
+    {
+        $this->assertSame( 500 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] ) ;
+        $this->assertArrayNotHasKey( 'sheets' , $this->model->documents ) ;
+    }
+
+    public function testArchivesAndRestoresACatalogue() :void
+    {
+        [ $status , $notes ] = $this->ask( 'archive' , key : 'notes' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertFalse( $notes[ Schema::ACTIVE ] ) ;
+        $this->assertSame( 200 , $this->ask( 'archive' , key : 'notes' )[ 0 ] , 'archived already : left as it is' ) ;
+
+        [ $status , $notes ] = $this->ask( 'restore' , key : 'notes' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertTrue( $notes[ Schema::ACTIVE ] ) ;
+        $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
+    }
+
+    public function testASystemCatalogueIsNotArchivedAndAnUnreadOneIsNotFound() :void
+    {
+        $this->catalogues->system( 'notes' , true ) ;
+
+        [ $status , $refusal ] = $this->ask( 'archive' , key : 'notes' ) ;
+
+        $this->assertSame( 403 , $status ) ;
+        $this->assertSame( 'system' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
+        $this->assertSame( 404 , $this->ask( 'archive' , [ 'PARAM:catalogue.posters' ] , 'notes' )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'restore' , key : 'invoices' )[ 0 ] ) ;
+    }
+
+    public function testAChangeThatWouldBreakAPropertyIsAConflictThatNamesIt() :void
+    {
+        $properties = new MediaPropertiesModel() ;
+
+        $properties->insert
+        ([
+            'doc' =>
+            [
+                Schema::_KEY                   => 'shops.note' ,
+                MediaPropertyField::RESOURCE   => 'shops' ,
+                MediaPropertyField::NAME       => 'note' ,
+                MediaPropertyField::CATALOGUES => [ 'notes' ] ,
+                MediaPropertyField::MAX_BYTES  => 100 ,
+            ] ,
+        ]) ;
+
+        $this->catalogues = new MediaCatalogues
+        (
+            $this->model ,
+            $this->records ,
+            new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ,
+            new MediaCatalogueProperties( $properties , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) )
+        ) ;
+
+        [ $status , $refusal ] = $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.notes' , 'FIELDS:rules.update' ] , 'notes' , [ MediaCatalogue::MAX_BYTES => 50 ] ) ;
+
+        $this->assertSame( 409 , $status ) ;
+        $this->assertSame( 'properties' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertSame( [ 'shops.note' ] , $refusal[ 'properties' ] ?? null ) ;
+        $this->assertSame( 100 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
     }
 }

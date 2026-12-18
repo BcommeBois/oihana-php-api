@@ -6,6 +6,7 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaPropertyChange ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaPropertyIssue ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\models\interfaces\GetModel ;
@@ -16,6 +17,7 @@ use oihana\models\interfaces\UpdateModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaIsLabel ;
+use function oihana\api\medias\helpers\mediaPropertyIssues ;
 
 /**
  * The properties of the types of resource that hold media ({@see MediaProperty}) : what the routes of the
@@ -243,6 +245,18 @@ final readonly class MediaProperties
         ]) ;
 
         return is_object( $document ) ? $document : null ;
+    }
+
+    /**
+     * Returns what goes wrong with a property, from the catalogues it names : {@see mediaPropertyIssues()}.
+     *
+     * @param array<mixed> $catalogues The keys of the catalogues the property names.
+     *
+     * @return list<string> One of {@see MediaPropertyIssue} each ; empty when nothing does.
+     */
+    public function issues( array $catalogues ) :array
+    {
+        return mediaPropertyIssues( $catalogues , $this->catalogues ) ;
     }
 
     /**

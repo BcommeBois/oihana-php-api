@@ -17,7 +17,8 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     "maxBytes"   : 5242880 ,
  *     "minWidth"   : 800 ,
  *     "photoData"  : { "location" : "drop" } ,
- *     "active"     : true
+ *     "active"     : true ,
+ *     "issues"     : []
  * }
  * ```
  *
@@ -47,6 +48,12 @@ class MediaPropertyField
      * What the property is for : a text, or a text by language.
      */
     public const string DESCRIPTION = 'description' ;
+
+    /**
+     * What goes wrong with the property, one of {@see MediaPropertyIssue} each : worked out from its catalogues when
+     * it is read, never stored, never written.
+     */
+    public const string ISSUES = 'issues' ;
 
     /**
      * The most media the property holds : 1, one media ; more, an ordered list.

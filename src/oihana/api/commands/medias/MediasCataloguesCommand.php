@@ -18,6 +18,8 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\api\medias\MediaCatalogueDestroyer ;
+use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
@@ -26,6 +28,7 @@ use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
 use oihana\files\exceptions\DirectoryException ;
 use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
 
 use org\schema\constants\Schema ;
 
@@ -56,13 +59,21 @@ use function oihana\files\writeFileAtomic ;
  * - `create <key> --types <type>… --max-bytes <bytes> [--storage <key>] [--max-pixels …] [--public true] [--policy <key>…] …`
  *   makes the catalogue, then its four capabilities ({@see MediaCatalogueRights}), given to the superadmin and to the
  *   policies named ;
- * - `change <key> [--name …] [--types …] [--storage …] …` changes any field but its key and its flags — an empty
- *   value empties a field that may be ;
+ * - `change <key> [--name …] [--types …] [--storage …] … [--narrow-properties]` changes any field but its key and its
+ *   flags — an empty value empties a field that may be. A change of the rules that a property of media naming the
+ *   catalogue would no longer hold is refused ; `--narrow-properties` narrows those properties instead
+ *   ({@see MediaCatalogueProperties}), each one told and traced ;
  * - `grant <key> [--policy <key>…]` writes the capabilities of a catalogue again — those missing —, and gives them to
  *   the superadmin and to the policies named ;
  * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
  * - `archive <key>` and `restore <key>` close it to new media, and open it again — a system catalogue is never
  *   archived ;
+ * - `trash <key> [--yes]` tells how many media of the catalogue would go to the trash ; `--yes` sends them, then
+ *   archives the catalogue ;
+ * - `destroy <key> [--now [--backup <file>]] [--yes]` tells what would go ; `--yes` destroys a catalogue that holds no
+ *   media, the trash included — its folders and its four capabilities with it. `--now` writes the catalogue and all
+ *   its media in a JSON file first — `--backup`, or a dated file in the directory of the backups —, then purges every
+ *   media, then destroys it. Neither on a system or a protected catalogue, nor while a property of media names it ;
  * - `export [file]` writes every catalogue in a JSON file — or prints it — ;
  * - `import <file> [--yes]` tells what each catalogue of a JSON file — or of the `[medias]` section of a TOML file,
  *   the seed — would become ; `--yes` writes them.
@@ -72,6 +83,8 @@ use function oihana\files\writeFileAtomic ;
  * the data of a photo `<data>=<rule>`, a list (`--types`, `--formats`) the option given again or its values separated
  * by commas.
  *
+ * `trash` and `destroy` ask for the key of the catalogue again, in a terminal.
+ *
  * Every action that writes leaves its trace in the audit : who ran it on the server, what, the catalogue before and
  * after.
  *
@@ -80,6 +93,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
  * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
  * bin/console.php command:medias:catalogues import seed.toml --yes
+ * bin/console.php command:medias:catalogues destroy drafts --now --yes
  * ```
  *
  * @package oihana\api\commands\medias
@@ -92,8 +106,9 @@ class MediasCataloguesCommand extends Kernel
      *
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS} and
-     *                                       the model of the audit.
+     * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
+     *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
+     *                                       catalogue, and the model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -119,7 +134,12 @@ class MediasCataloguesCommand extends Kernel
             throw new InvalidArgumentException( 'The command of the catalogues needs the rights of a catalogue, as an instance or a service of the container.' ) ;
         }
 
+        $backups   = $init[ self::BACKUPS ] ?? null ;
+        $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
+
+        $this->backups    = is_string( $backups ) && $backups !== '' ? $backups : null ;
         $this->catalogues = $catalogues ;
+        $this->destroyer  = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
         $this->rights     = $rights ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
@@ -141,6 +161,11 @@ class MediasCataloguesCommand extends Kernel
      * The action that makes a catalogue, and its rights.
      */
     public const string ACTION_CREATE = 'create' ;
+
+    /**
+     * The action that destroys a catalogue.
+     */
+    public const string ACTION_DESTROY = 'destroy' ;
 
     /**
      * The action that writes every catalogue in a file.
@@ -178,6 +203,11 @@ class MediasCataloguesCommand extends Kernel
     public const string ACTION_SYSTEM = 'system' ;
 
     /**
+     * The action that sends every media of a catalogue to the trash, then archives it.
+     */
+    public const string ACTION_TRASH = 'trash' ;
+
+    /**
      * The argument of the action.
      */
     public const string ARGUMENT_ACTION = 'action' ;
@@ -193,9 +223,20 @@ class MediasCataloguesCommand extends Kernel
     public const string ARGUMENT_VALUE = 'value' ;
 
     /**
+     * The option of the directory of the backups : where `destroy --now` writes its export without `--backup`.
+     */
+    public const string BACKUPS = 'backups' ;
+
+    /**
      * The option of the catalogues : a {@see MediaCatalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the way a catalogue goes : a {@see MediaCatalogueDestroyer} instance, or its service in the
+     * container. Without it, `trash` and `destroy` are refused.
+     */
+    public const string DESTROYER = 'destroyer' ;
 
     /**
      * The options of the JSON of the export : indented, slashes and accents as they are, an error thrown.
@@ -211,6 +252,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : its label.
      */
     public const string OPTION_ALTERNATE_NAME = 'alternate-name' ;
+
+    /**
+     * The option : the file `destroy --now` writes its export in.
+     */
+    public const string OPTION_BACKUP = 'backup' ;
 
     /**
      * The option : when its copies are made.
@@ -251,6 +297,16 @@ class MediasCataloguesCommand extends Kernel
      * The option : its name.
      */
     public const string OPTION_NAME = 'name' ;
+
+    /**
+     * The option : narrow the properties of media a change of the rules would break, rather than refuse it.
+     */
+    public const string OPTION_NARROW_PROPERTIES = 'narrow-properties' ;
+
+    /**
+     * The option : destroy a catalogue that still holds media, once they are exported and purged.
+     */
+    public const string OPTION_NOW = 'now' ;
 
     /**
      * The option : its rank among the catalogues.
@@ -298,7 +354,7 @@ class MediasCataloguesCommand extends Kernel
     public const string OPTION_TYPES = 'types' ;
 
     /**
-     * The option : write the catalogues of an import.
+     * The option : write the catalogues of an import ; send the media to the trash ; destroy a catalogue.
      */
     public const string OPTION_YES = 'yes' ;
 
@@ -328,9 +384,24 @@ class MediasCataloguesCommand extends Kernel
     private const string AUDIT_PERMISSIONS = 'permissions' ;
 
     /**
+     * The format of the date in the name of an export.
+     */
+    private const string BACKUP_DATE = 'Ymd-His' ;
+
+    /**
+     * The name of the export of a catalogue destroyed : its key, the date.
+     */
+    private const string BACKUP_FILE = 'medias-catalogue-%s-%s.json' ;
+
+    /**
      * What separates the values of a list given in one option.
      */
     private const string COMMA = ',' ;
+
+    /**
+     * The event of a property of media narrowed by a change of a catalogue.
+     */
+    private const string EVENT_NARROW = 'properties.narrow' ;
 
     /**
      * What a trace of the catalogues starts with.
@@ -405,9 +476,19 @@ class MediasCataloguesCommand extends Kernel
     private const string TOML_EXTENSION = 'toml' ;
 
     /**
+     * The directory of the backups, where `destroy --now` writes its export ; null when none is given.
+     */
+    protected ?string $backups = null ;
+
+    /**
      * The catalogues.
      */
     protected MediaCatalogues $catalogues ;
+
+    /**
+     * The way a catalogue goes ; null when the command neither empties nor destroys one.
+     */
+    protected ?MediaCatalogueDestroyer $destroyer = null ;
 
     /**
      * The rights of a catalogue.
@@ -424,7 +505,8 @@ class MediasCataloguesCommand extends Kernel
         $actions = implode( ', ' ,
         [
             self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
-            self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_EXPORT , self::ACTION_IMPORT ,
+            self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_TRASH , self::ACTION_DESTROY ,
+            self::ACTION_EXPORT , self::ACTION_IMPORT ,
         ]) ;
 
         $many = InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY ;
@@ -451,7 +533,10 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_QUALITY         , null , InputOption::VALUE_REQUIRED , 'The quality of its copies, from 1 to 100.' ) ;
         $this->addOption( self::OPTION_PHOTO_DATA      , null , $many                       , 'What it keeps of a data of a photo : <data>=<rule>.' ) ;
         $this->addOption( self::OPTION_POLICY          , null , $many                       , 'With create and grant, a policy that receives its capabilities too.' ) ;
-        $this->addOption( self::OPTION_YES             , 'y'  , InputOption::VALUE_NONE     , 'With import, write the catalogues.' ) ;
+        $this->addOption( self::OPTION_NARROW_PROPERTIES , null , InputOption::VALUE_NONE   , 'With change, narrow the properties of media the change would break, rather than refuse it.' ) ;
+        $this->addOption( self::OPTION_NOW             , null , InputOption::VALUE_NONE     , 'With destroy, export then purge the media of the catalogue first.' ) ;
+        $this->addOption( self::OPTION_BACKUP          , null , InputOption::VALUE_REQUIRED , 'With destroy --now, the file of the export ; a dated file in the directory of the backups by default.' ) ;
+        $this->addOption( self::OPTION_YES             , 'y'  , InputOption::VALUE_NONE     , 'With import, write the catalogues ; with trash and destroy, do it.' ) ;
     }
 
     /**
@@ -493,12 +578,14 @@ class MediasCataloguesCommand extends Kernel
                 self::ACTION_SYSTEM  => $this->flag( $io , $action , self::required( $key ) , $input->getArgument( self::ARGUMENT_VALUE ) ) ,
                 self::ACTION_ARCHIVE ,
                 self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run list, create, change, grant, protect, system, archive, restore, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                self::ACTION_TRASH   => $this->trash( $io , self::required( $key ) , $input ) ,
+                self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run list, create, change, grant, protect, system, archive, restore, trash, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
         }
-        catch ( DirectoryException | FileException | InvalidArgumentException | JsonException | MediaCatalogueRefusedException | TomlError $exception )
+        catch ( DirectoryException | FileException | InvalidArgumentException | JsonException | MediaCatalogueRefusedException | StorageException | TomlError $exception )
         {
             $io->error( $exception->getMessage() ) ;
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
@@ -523,6 +610,29 @@ class MediasCataloguesCommand extends Kernel
     }
 
     /**
+     * Returns the file the export of `destroy --now` is written in : `--backup`, or a dated file in the directory of
+     * the backups.
+     *
+     * @throws InvalidArgumentException When neither is given.
+     */
+    private function backup( string $key , InputInterface $input ) :string
+    {
+        $file = $input->getOption( self::OPTION_BACKUP ) ;
+
+        if ( is_string( $file ) && $file !== '' )
+        {
+            return $file ;
+        }
+
+        if ( $this->backups === null )
+        {
+            throw new InvalidArgumentException( sprintf( 'destroy --now writes the catalogue and its media first : give the file with --%s.' , self::OPTION_BACKUP ) ) ;
+        }
+
+        return rtrim( $this->backups , DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . sprintf( self::BACKUP_FILE , $key , date( self::BACKUP_DATE ) ) ;
+    }
+
+    /**
      * Returns the catalogue a document makes, or null when it cannot be read.
      */
     private static function catalogue( ?object $document , string $key ) :?Catalogue
@@ -531,9 +641,11 @@ class MediasCataloguesCommand extends Kernel
     }
 
     /**
-     * Changes the fields of a catalogue.
+     * Changes the fields of a catalogue ; narrows the properties of media it would break with `--narrow-properties`.
      *
-     * @throws InvalidArgumentException When a value cannot be read, or the catalogue cannot be used.
+     * @throws InvalidArgumentException       When a value cannot be read, the catalogue cannot be used, or a property
+     *                                        cannot be narrowed.
+     * @throws MediaCatalogueRefusedException When the change would break properties of media, not narrowed.
      */
     private function change( SymfonyStyle $io , string $key , InputInterface $input ) :bool
     {
@@ -547,12 +659,49 @@ class MediasCataloguesCommand extends Kernel
             return false ;
         }
 
-        $fields = $this->fields( $input ) ;
-        $after  = $this->catalogues->change( $key , $fields ) ;
+        $fields   = $this->fields( $input ) ;
+        $narrowed = [] ;
+        $after    = $this->catalogues->change( $key , $fields , (bool) $input->getOption( self::OPTION_NARROW_PROPERTIES ) , $narrowed ) ;
 
         $this->trace( self::ACTION_CHANGE , AuditActionType::UPDATE , $key , $before , $after ) ;
 
+        foreach ( $narrowed as $property => $rules )
+        {
+            $rules = is_array( $rules ) ? $rules : [] ;
+
+            $this->trace
+            (
+                self::EVENT_NARROW ,
+                AuditActionType::UPDATE ,
+                (string) $property ,
+                (object) ( $rules[ MediaCatalogueProperties::BEFORE ] ?? [] ) ,
+                (object) ( $rules[ MediaCatalogueProperties::AFTER ] ?? [] )
+            ) ;
+
+            $io->writeln( sprintf( 'The property of media "%s" is narrowed : %s.' , $property , json_encode( $rules[ MediaCatalogueProperties::AFTER ] ?? [] , self::JSON & ~JSON_PRETTY_PRINT ) ) ) ;
+        }
+
         $io->success( sprintf( 'The catalogue "%s" is changed : %s.' , $key , implode( ', ' , array_keys( $fields ) ) ) ) ;
+
+        return true ;
+    }
+
+    /**
+     * Whether the key of a catalogue is typed again, in a terminal.
+     */
+    private static function confirm( SymfonyStyle $io , InputInterface $input , string $key , string $what ) :bool
+    {
+        if ( !$input->isInteractive() )
+        {
+            $io->error( sprintf( 'To %s a catalogue asks for its key again : run it in a terminal.' , $what ) ) ;
+            return false ;
+        }
+
+        if ( $io->ask( sprintf( 'Type "%s" to %s the catalogue' , $key , $what ) ) !== $key )
+        {
+            $io->warning( 'The key typed is not the one of the catalogue : nothing is done.' ) ;
+            return false ;
+        }
 
         return true ;
     }
@@ -580,6 +729,97 @@ class MediasCataloguesCommand extends Kernel
         $io->success( sprintf( 'The catalogue "%s" is made.' , $key ) ) ;
 
         return $this->give( $io , $key , $after , $input ) ;
+    }
+
+    /**
+     * Destroys a catalogue : one that holds no media ; with `--now`, once its media are exported and purged. Without
+     * `--yes`, tells what would go.
+     *
+     * @throws DirectoryException             When the directory of the export cannot be used.
+     * @throws FileException                  When the export cannot be written.
+     * @throws InvalidArgumentException       When the command cannot destroy a catalogue, or has nowhere to write the
+     *                                        export.
+     * @throws JsonException                  When the export cannot be written as JSON.
+     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue, a property of
+     *                                        media names it, or it still holds media without `--now`.
+     * @throws StorageException               When a file cannot be erased.
+     */
+    private function destroy( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $now = (bool) $input->getOption( self::OPTION_NOW ) ;
+
+        $io->title( sprintf( 'Media library — the catalogue "%s" is destroyed%s' , $key , $now ? ', its media first' : '' ) ) ;
+
+        $destroyer = $this->destroyer() ;
+        $before    = $this->catalogues->find( $key ) ;
+
+        if ( $before === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $file  = $now ? $this->backup( $key , $input ) : null ;
+        $count = $this->catalogues->usage()[ $key ][ MediaCatalogues::COUNT ] ?? 0 ;
+
+        if ( !$input->getOption( self::OPTION_YES ) )
+        {
+            $io->writeln( sprintf( 'The catalogue "%s" holds %d media, the trash included.' , $key , $count ) ) ;
+
+            if ( $file !== null )
+            {
+                $io->writeln( sprintf( 'They would be written in %s, then purged — their links, their files no other media holds.' , $file ) ) ;
+            }
+            elseif ( $count > 0 )
+            {
+                $io->warning( 'A catalogue that holds media is not destroyed : send them to the trash and purge it, or run destroy --now.' ) ;
+            }
+
+            $io->note( 'Nothing is destroyed : run it again with --yes.' ) ;
+
+            return true ;
+        }
+
+        if ( !self::confirm( $io , $input , $key , self::ACTION_DESTROY ) )
+        {
+            return false ;
+        }
+
+        $purged    = $file !== null ? $destroyer->destroyNow( $key , $file ) : null ;
+        $destroyed = $file !== null ? $purged : $destroyer->destroy( $key ) ;
+
+        if ( $destroyed === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        $this->trace( self::ACTION_DESTROY , AuditActionType::DELETE , $key , $before , (object) $destroyed ) ;
+
+        if ( $purged !== null )
+        {
+            $io->writeln( sprintf( '%d media written in %s, then purged.' , $purged[ MediaCatalogueDestroyer::MEDIA ] , $purged[ MediaCatalogueDestroyer::FILE ] ) ) ;
+        }
+
+        $io->success( sprintf
+        (
+            'The catalogue "%s" is destroyed, with %d folders and %d capabilities.' ,
+            $key ,
+            $destroyed[ MediaCatalogueDestroyer::FOLDERS ] ,
+            count( $destroyed[ MediaCatalogueDestroyer::PERMISSIONS ] )
+        )) ;
+
+        return true ;
+    }
+
+    /**
+     * Returns the way a catalogue goes.
+     *
+     * @throws InvalidArgumentException When the command is not given one.
+     */
+    private function destroyer() :MediaCatalogueDestroyer
+    {
+        return $this->destroyer ?? throw new InvalidArgumentException( 'The command of the catalogues neither empties nor destroys one : it is not given the way a catalogue goes.' ) ;
     }
 
     /**
@@ -1105,6 +1345,47 @@ class MediasCataloguesCommand extends Kernel
         {
             // The trace failed : the change is done all the same.
         }
+    }
+
+    /**
+     * Sends every media of a catalogue to the trash, then archives it. Without `--yes`, tells how many.
+     *
+     * @throws InvalidArgumentException       When the command cannot empty a catalogue.
+     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue.
+     */
+    private function trash( SymfonyStyle $io , string $key , InputInterface $input ) :bool
+    {
+        $io->title( sprintf( 'Media library — the media of the catalogue "%s" go to the trash' , $key ) ) ;
+
+        $destroyer = $this->destroyer() ;
+        $before    = $this->catalogues->find( $key ) ;
+        $count     = $before === null ? null : $destroyer->trash( $key ) ;
+
+        if ( $before === null || $count === null )
+        {
+            $io->error( sprintf( 'No catalogue has the key "%s".' , $key ) ) ;
+            return false ;
+        }
+
+        if ( !$input->getOption( self::OPTION_YES ) )
+        {
+            $io->writeln( sprintf( '%d media of the catalogue "%s" would go to the trash, then the catalogue would be archived.' , $count , $key ) ) ;
+            $io->note( 'Nothing is sent : run it again with --yes.' ) ;
+            return true ;
+        }
+
+        if ( !self::confirm( $io , $input , $key , self::ACTION_TRASH ) )
+        {
+            return false ;
+        }
+
+        $count = $destroyer->trash( $key , self::actor() , true ) ;
+
+        $this->trace( self::ACTION_TRASH , AuditActionType::UPDATE , $key , $before , (object) [ MediaCatalogueDestroyer::CATALOGUE => $this->catalogues->find( $key ) , MediaCatalogueDestroyer::MEDIA => $count ] ) ;
+
+        $io->success( sprintf( '%d media of the catalogue "%s" are in the trash ; the catalogue is archived.' , $count ?? 0 , $key ) ) ;
+
+        return true ;
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
+use ReflectionMethod ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
@@ -27,7 +28,7 @@ use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 
 /**
- * Tests of {@see MediaPropertiesController} : make a property, change it, remove it.
+ * Tests of {@see MediaPropertiesController} : make a property, change it, remove it ; read it with its `issues`.
  *
  * The type of the test is `shops` ; its catalogue `posters` takes every image, 2 MiB at most. The property
  * `shops.photos` is there.
@@ -105,6 +106,10 @@ final class MediaPropertiesControllerTest extends TestCase
         $this->assertSame( 201 , $response->getStatusCode() ) ;
         $this->assertSame( 'u42' , $this->documents->documents[ 'shops.logo' ][ 'author' ] ?? null ) ;
         $this->assertSame( [ 'image/webp' ] , $this->documents->documents[ 'shops.logo' ][ 'mimeTypes' ] ?? null ) ;
+
+        $json = json_decode( (string) $response->getBody() , true ) ;
+
+        $this->assertSame( [] , $json[ 'result' ][ 'issues' ] ?? null , 'read with its issues : none' ) ;
     }
 
     public function testATypeNeverHasTwoPropertiesOfOneName() :void
@@ -158,5 +163,44 @@ final class MediaPropertiesControllerTest extends TestCase
         $this->links->edges = [] ;
 
         $this->assertSame( 204 , $this->ask( 'delete' , null , 'shops.photos' )->getStatusCode() ) ;
+    }
+
+    public function testEveryPropertyReadCarriesItsIssues() :void
+    {
+        $this->properties = new MediaProperties
+        (
+            $this->documents ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ,
+            new Catalogues
+            ([
+                new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 2097152 , maxPixels : 1000000 ) ,
+                new Catalogue( 'drafts'  , 'Drafts'  , [ 'image/*' ] , 2097152 , maxPixels : 1000000 , active : false ) ,
+            ])
+        ) ;
+
+        $result =
+        [
+            (object) [ '_key' => 'shops.photos' , 'catalogues' => [ 'posters' ] ] ,
+            (object) [ '_key' => 'shops.logo'   , 'catalogues' => [ 'drafts' ] ] ,
+            [ '_key' => 'shops.sheet' , 'catalogues' => [ 'sheets' ] ] ,
+            (object) [ '_key' => 'shops.cover' ] ,
+        ] ;
+        $init  = [] ;
+        $count = 4 ;
+
+        $after = new ReflectionMethod( MediaPropertiesController::class , 'afterModelCall' ) ;
+
+        $after->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+        $after->invokeArgs( $this->controller() , [ null , &$init , &$count ] ) ;
+
+        $this->assertIsObject( $result[ 0 ] ) ;
+        $this->assertIsObject( $result[ 1 ] ) ;
+        $this->assertIsArray( $result[ 2 ] ) ;
+        $this->assertIsObject( $result[ 3 ] ) ;
+        $this->assertSame( [] , $result[ 0 ]->issues ) ;
+        $this->assertSame( [ 'archivedCatalogues' ] , $result[ 1 ]->issues ) ;
+        $this->assertSame( [ 'unknownCatalogue' ] , $result[ 2 ][ 'issues' ] ) ;
+        $this->assertObjectNotHasProperty( 'issues' , $result[ 3 ] , 'read without its catalogues : left as it is' ) ;
+        $this->assertSame( 4 , $count ) ;
     }
 }

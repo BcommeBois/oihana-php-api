@@ -7,9 +7,17 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasCataloguesCommand ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\enums\RoleName ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaCatalogueDestroyer ;
+use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
@@ -27,6 +35,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaRightsModel ;
 
 use xyz\oihana\schema\constants\Oihana ;
@@ -36,7 +45,8 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 use function oihana\files\deleteDirectory ;
 
 /**
- * Tests of {@see MediasCataloguesCommand} : each action, the rights `create` gives, the trace it leaves.
+ * Tests of {@see MediasCataloguesCommand} : each action, the rights `create` gives, the trace it leaves ; a catalogue
+ * emptied, destroyed, destroyed now ; the properties of media narrowed by a change.
  *
  * @package tests\oihana\api\commands\medias
  * @author  Marc Alcaraz
@@ -51,6 +61,14 @@ final class MediasCataloguesCommandTest extends TestCase
     private MediaPropertiesModel $model ;
 
     private MediaRightsModel $permissions ;
+
+    private MediaPropertiesModel $properties ;
+
+    private MediaCatalogueRecordsModel $records ;
+
+    private MediaRecordsModel $media ;
+
+    private MediaRecordsModel $folders ;
 
     /**
      * The edges written from a policy.
@@ -81,7 +99,17 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->model       = new MediaPropertiesModel() ;
         $this->permissions = new MediaRightsModel() ;
-        $this->catalogues  = new MediaCatalogues( $this->model , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
+        $this->properties  = new MediaPropertiesModel() ;
+        $this->records     = new MediaCatalogueRecordsModel() ;
+        $this->media       = new MediaRecordsModel() ;
+        $this->folders     = new MediaRecordsModel() ;
+        $this->catalogues  = new MediaCatalogues
+        (
+            $this->model ,
+            $this->records ,
+            new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ,
+            new MediaCatalogueProperties( $this->properties , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) )
+        ) ;
         $this->traces      = [] ;
         $this->roleEdges   = [] ;
         $this->policyEdges = [] ;
@@ -99,7 +127,7 @@ final class MediasCataloguesCommandTest extends TestCase
      */
     private function edges( array &$written ) :Edges&Stub
     {
-        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' ] )->getStub() ;
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' ] )->getStub() ;
 
         $edges->method( 'insertEdge' )->willReturnCallback( function( string $from , string $to ) use ( &$written ) :?object
         {
@@ -121,9 +149,12 @@ final class MediasCataloguesCommandTest extends TestCase
     /**
      * Runs the command, its traces kept in {@see self::$traces}.
      *
-     * @param array<string, mixed> $input
+     * @param array<string, mixed> $input       The arguments and the options.
+     * @param list<string>         $answers     What is typed in the terminal.
+     * @param bool                 $interactive Whether the command runs in a terminal.
+     * @param array<string, mixed> $init        More options of the command.
      */
-    private function command( array $input ) :CommandTester
+    private function command( array $input , array $answers = [] , bool $interactive = true , array $init = [] ) :CommandTester
     {
         $audit = $this->createStub( Documents::class ) ;
 
@@ -154,11 +185,13 @@ final class MediasCataloguesCommandTest extends TestCase
                     MediasCataloguesCommand::CATALOGUES       => $this->catalogues ,
                     MediasCataloguesCommand::RIGHTS           => $rights ,
                     MediasCataloguesCommand::AUDIT_LOGS_MODEL => $audit ,
+                    ...$init ,
                 ]
             )
         ) ;
 
-        $tester->execute( $input ) ;
+        $tester->setInputs( $answers ) ;
+        $tester->execute( $input , [ 'interactive' => $interactive ] ) ;
 
         return $tester ;
     }
@@ -310,7 +343,7 @@ final class MediasCataloguesCommandTest extends TestCase
 
     public function testAnUnknownActionFails() :void
     {
-        $this->assertSame( 1 , $this->command( [ 'action' => 'destroy' , 'key' => 'posters' ] )->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'explode' , 'key' => 'posters' ] )->getStatusCode() ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'change' ] )->getStatusCode() ) ;
     }
 
@@ -319,5 +352,164 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         new MediasCataloguesCommand( 'command:medias:catalogues' , ControllerContainer::create() , [] ) ;
+    }
+
+    /**
+     * The options that empty and destroy a catalogue : the destroyer, the directory of the backups.
+     *
+     * @return array<string, mixed>
+     */
+    private function destroying() :array
+    {
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ) ,
+            new MediaRightsModel() ,
+            $this->edges( $this->roleEdges ) ,
+            $this->edges( $this->policyEdges ) ,
+            '/medias' ,
+            'medias'
+        ) ;
+
+        return
+        [
+            MediasCataloguesCommand::BACKUPS   => $this->directory . '/backups' ,
+            MediasCataloguesCommand::DESTROYER => new MediaCatalogueDestroyer
+            (
+                $this->catalogues ,
+                $this->model ,
+                $this->media ,
+                $this->folders ,
+                $rights ,
+                null ,
+                new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->media )
+            ) ,
+        ] ;
+    }
+
+    /**
+     * Makes the catalogue `notes`, holding two media, one of them in the trash.
+     */
+    private function notes() :void
+    {
+        $this->catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $this->media->records =
+        [
+            [ Schema::_KEY => 'm1' , MediaProp::CATALOGUE => 'notes' , Schema::NAME => 'a.txt' ] ,
+            [ Schema::_KEY => 'm2' , MediaProp::CATALOGUE => 'notes' , Schema::NAME => 'b.txt' , MediaProp::TRASHED => '2026-12-01T10:00:00+01:00' ] ,
+        ] ;
+
+        $this->records->counts = [ 'notes' => 2 ] ;
+    }
+
+    public function testTrashTellsThenSendsTheMediaOnceTheKeyIsTypedAgain() :void
+    {
+        $this->notes() ;
+
+        $tester = $this->command( [ 'action' => 'trash' , 'key' => 'notes' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 media of the catalogue "notes" would go to the trash' , $tester->getDisplay() ) ;
+        $this->assertArrayNotHasKey( MediaProp::TRASHED , $this->media->find( 'm1' ) ?? [] ) ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' , '--yes' => true ] , [ 'posters' ] , init : $this->destroying() )->getStatusCode() , 'another key typed' ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' , '--yes' => true ] , interactive : false , init : $this->destroying() )->getStatusCode() , 'no terminal' ) ;
+        $this->assertArrayNotHasKey( MediaProp::TRASHED , $this->media->find( 'm1' ) ?? [] ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() )->getStatusCode() ) ;
+        $this->assertNotNull( $this->media->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertFalse( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
+        $this->assertSame( [ 'medias.catalogues.trash' ] , array_column( $this->traces , 'event' ) ) ;
+        $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->media ) ;
+    }
+
+    public function testDestroyRemovesAnEmptyCatalogueOnly() :void
+    {
+        $this->notes() ;
+
+        $tester = $this->command( [ 'action' => 'destroy' , 'key' => 'notes' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'holds 2 media' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'is not destroyed' , $tester->getDisplay() ) ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() )->getStatusCode() , 'it holds media' ) ;
+        $this->assertArrayHasKey( 'notes' , $this->model->documents ) ;
+
+        $this->media->records = [] ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() )->getStatusCode() ) ;
+        $this->assertArrayNotHasKey( 'notes' , $this->model->documents ) ;
+        $this->assertSame( [ 'medias.catalogues.destroy' ] , array_column( $this->traces , 'event' ) ) ;
+        $this->assertSame( AuditActionType::DELETE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
+    }
+
+    public function testDestroyNowExportsInTheBackupsThenPurges() :void
+    {
+        $this->notes() ;
+
+        $tester = $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--now' => true , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertArrayNotHasKey( 'notes' , $this->model->documents ) ;
+        $this->assertSame( [] , $this->media->records ) ;
+
+        $files = glob( $this->directory . '/backups/medias-catalogue-notes-*.json' ) ;
+
+        $this->assertCount( 1 , (array) $files ) ;
+        $this->assertSame( 2 , $this->traces[ 0 ][ Schema::RESULT ]->media ) ;
+    }
+
+    public function testDestroyNowNeedsAFileToWriteIn() :void
+    {
+        $this->notes() ;
+
+        $init = [ ...$this->destroying() , MediasCataloguesCommand::BACKUPS => null ] ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--now' => true , '--yes' => true ] , [ 'notes' ] , init : $init )->getStatusCode() ) ;
+        $this->assertArrayHasKey( 'notes' , $this->model->documents ) ;
+
+        $file = $this->directory . '/notes.json' ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' , '--now' => true , '--backup' => $file , '--yes' => true ] , [ 'notes' ] , init : $init )->getStatusCode() ) ;
+        $this->assertFileExists( $file ) ;
+    }
+
+    public function testTrashAndDestroyNeedTheDestroyer() :void
+    {
+        $this->notes() ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' ] )->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'destroy' , 'key' => 'notes' ] )->getStatusCode() ) ;
+    }
+
+    public function testChangeNarrowsThePropertiesWhenAsked() :void
+    {
+        $this->notes() ;
+
+        $this->properties->insert
+        ([
+            'doc' =>
+            [
+                Schema::_KEY                   => 'shops.note' ,
+                MediaPropertyField::RESOURCE   => 'shops' ,
+                MediaPropertyField::NAME       => 'note' ,
+                MediaPropertyField::CATALOGUES => [ 'notes' ] ,
+                MediaPropertyField::MAX_BYTES  => 100 ,
+            ] ,
+        ]) ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'notes' , '--max-bytes' => '50' ] )->getStatusCode() , 'refused' ) ;
+        $this->assertSame( 100 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'notes' , '--max-bytes' => '50' , '--narrow-properties' => true ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '"shops.note" is narrowed' , $tester->getDisplay() ) ;
+        $this->assertSame( 50 , $this->properties->documents[ 'shops.note' ][ MediaPropertyField::MAX_BYTES ] ) ;
+        $this->assertSame( [ 'medias.catalogues.change' , 'medias.catalogues.properties.narrow' ] , array_column( $this->traces , 'event' ) ) ;
+        $this->assertSame( 'shops.note' , $this->traces[ 1 ][ Oihana::RESOURCE_ID ] ) ;
     }
 }

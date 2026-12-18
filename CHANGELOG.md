@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`POST /medias/catalogues`** (`MediaCataloguesController::post()`) — makes a catalogue, then its four capabilities,
+  given to the role of the rights and to the policies of `policies` : `_key`, the display, the rules and the storage in
+  the body, never the flags. The role and every policy are found before anything is written. `201` and the catalogue ;
+  `409` a key taken ; `422` a field that cannot be read, a catalogue that cannot be used, a policy missing. The
+  controller takes the rights (`MediaCataloguesController::RIGHTS`) ; without them, nothing is made.
+- **`POST /medias/catalogues/{id}/archive`** and **`…/restore`** (`archive()`, `restore()`) — close a catalogue to new
+  media and open it again, the right of the routes only ; a system catalogue `403` (`reason` : `system`) ; a catalogue
+  in the state asked already is left as it is. `can.archive` (`MediaCatalogueCan::ARCHIVE`) : the route, on a catalogue
+  that is not a system catalogue.
+- **`issues`** on a property of media read (`MediaPropertiesController`, `MediaPropertyField::ISSUES`,
+  `MediaProperties::issues()`) — listed, read alone or written, worked out from its catalogues : `archivedCatalogues`,
+  `unknownCatalogue` ; an empty list when nothing goes wrong.
+- **`medias:catalogues trash <key>`** — tells how many media would go to the trash ; `--yes`, the key typed again in a
+  terminal, sends them (`trashedBy` : who runs it), then archives the catalogue.
+- **`medias:catalogues destroy <key> [--now [--backup <file>]]`** — tells what would go ; `--yes`, the key typed again,
+  destroys a catalogue that holds no media, with its folders and its capabilities. `--now` writes the catalogue and its
+  media in `--backup`, or in `medias-catalogue-<key>-<date>.json` in the directory of the option `BACKUPS` — neither :
+  refused —, then purges them, then destroys it. The command takes the destroyer (`DESTROYER`).
+- **`medias:catalogues change --narrow-properties`** — narrows the properties of media the change would break rather
+  than refuse it : each told, each traced (`medias.catalogues.properties.narrow`).
+- **`MediaCatalogueRights::check()`** — finds the role and every policy before a catalogue is written.
 - **`MediaCatalogueDestroyer`** — the way a catalogue goes, never through a route : `trash()` sends every record of
   the catalogue out of the trash into it (`trashedBy` : who runs it), then archives the catalogue — a dry run tells
   how many first ; `destroy()` removes a catalogue that holds no record, the trash included : its folders, its four
@@ -342,6 +363,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`PATCH /medias/catalogues/{id}`** — a change of the rules that a property of media would no longer hold answers
+  `409`, `reason` : `properties`, the keys of the properties in `properties`.
 - **`MediaCatalogues`** — takes the properties of media that follow it (`MediaCatalogueProperties`, optional) : a
   change of the rules that would break one is refused (`MediaCatalogueRefusedException`, `PROPERTIES`, the keys in
   `properties`) ; `change()` narrows them instead when asked (`$narrow`, what is narrowed in `$narrowed`). The display

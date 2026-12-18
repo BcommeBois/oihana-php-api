@@ -4,6 +4,7 @@ namespace oihana\api\medias\controllers ;
 
 use InvalidArgumentException ;
 use ReflectionException ;
+use stdClass ;
 
 use DI\Container ;
 use DI\DependencyException ;
@@ -12,6 +13,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
+use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
@@ -44,6 +46,10 @@ use function oihana\core\container\resolveDependency ;
  *
  * A property never asks more than its catalogues allow ({@see \oihana\api\medias\MediaProperty::check()}) : `422`.
  * Two properties of a type never share a name : `409`.
+ *
+ * A property read — listed, read alone, written — carries its `issues` : what goes wrong with it, worked out from its
+ * catalogues ({@see MediaProperties::issues()}) — all archived, one not declared ; an empty list when nothing does.
+ * Nothing turns it off.
  *
  * ```php
  * new MediaPropertiesController
@@ -232,6 +238,26 @@ class MediaPropertiesController extends DocumentsController
     }
 
     /**
+     * Adds its `issues` to every property the model returns.
+     *
+     * @param Request|null           $request The request.
+     * @param array<array-key,mixed> $init    The options given to the model.
+     * @param mixed                  $result  What the model returns : a property, a list of them, or a count.
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
+    {
+        parent::afterModelCall( $request , $init , $result ) ;
+
+        if ( is_array( $result ) && array_is_list( $result ) )
+        {
+            $result = array_map( $this->withIssues( ... ) , $result ) ;
+            return ;
+        }
+
+        $result = $this->withIssues( $result ) ;
+    }
+
+    /**
      * Returns the body of a request, as a table.
      *
      * @param Request|null $request The request.
@@ -278,6 +304,32 @@ class MediaPropertiesController extends DocumentsController
 
         $this->beforeModelCall( $request , $init ) ;
 
-        return $this->model->get( $init ) ;
+        $property = $this->model->get( $init ) ;
+
+        $this->afterModelCall( $request , $init , $property ) ;
+
+        return $property ;
+    }
+
+    /**
+     * Returns a property with its `issues` ; anything else — a count, a property without its catalogues — as it is.
+     * The model returns a property as a plain object, or a table.
+     *
+     * @param mixed $property The property, as the model returns it.
+     *
+     * @return mixed
+     */
+    private function withIssues( mixed $property ) :mixed
+    {
+        if ( $property instanceof stdClass && is_array( $property->{ MediaPropertyField::CATALOGUES } ?? null ) )
+        {
+            $property->{ MediaPropertyField::ISSUES } = $this->properties->issues( $property->{ MediaPropertyField::CATALOGUES } ) ;
+        }
+        elseif ( is_array( $property ) && is_array( $property[ MediaPropertyField::CATALOGUES ] ?? null ) )
+        {
+            $property[ MediaPropertyField::ISSUES ] = $this->properties->issues( $property[ MediaPropertyField::CATALOGUES ] ) ;
+        }
+
+        return $property ;
     }
 }

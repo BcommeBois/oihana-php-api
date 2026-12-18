@@ -140,17 +140,16 @@ final readonly class MediaCatalogueRights
     }
 
     /**
-     * Writes the four capabilities of a catalogue, and gives them to the role and to the policies named. The role and
-     * every policy are found before anything is written.
+     * Finds the role and every policy the capabilities of a catalogue would be given to — before anything is written,
+     * a catalogue included.
      *
-     * @param Catalogue    $catalogue The catalogue.
-     * @param list<string> $policies  The keys of the policies that receive them too.
+     * @param list<string> $policies The keys of the policies.
      *
-     * @return list<string> The subjects of the permissions written ; those already there are not named.
+     * @return string The key of the role.
      *
      * @throws InvalidArgumentException When the role, or a policy, is not in the base.
      */
-    public function grant( Catalogue $catalogue , array $policies = [] ) :array
+    public function check( array $policies = [] ) :string
     {
         $role = $this->roles->get( [ Arango::KEY => Schema::NAME , Arango::VALUE => $this->role ] ) ;
         $role = is_object( $role ) ? ( $role->{ Schema::_KEY } ?? null ) : null ;
@@ -168,6 +167,23 @@ final readonly class MediaCatalogueRights
             }
         }
 
+        return $role ;
+    }
+
+    /**
+     * Writes the four capabilities of a catalogue, and gives them to the role and to the policies named. The role and
+     * every policy are found before anything is written.
+     *
+     * @param Catalogue    $catalogue The catalogue.
+     * @param list<string> $policies  The keys of the policies that receive them too.
+     *
+     * @return list<string> The subjects of the permissions written ; those already there are not named.
+     *
+     * @throws InvalidArgumentException When the role, or a policy, is not in the base.
+     */
+    public function grant( Catalogue $catalogue , array $policies = [] ) :array
+    {
+        $role    = $this->check( $policies ) ;
         $written = [] ;
 
         foreach ( $this->capabilities( $catalogue->key ) as $kind => $capability )
