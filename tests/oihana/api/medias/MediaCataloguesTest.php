@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
@@ -377,5 +378,22 @@ final class MediaCataloguesTest extends TestCase
         $this->records->bytes  = [ 'posters' => 4096 ] ;
 
         $this->assertSame( [ 'posters' => [ MediaCatalogues::COUNT => 3 , MediaCatalogues::BYTES => 4096 ] ] , $this->catalogues()->usage() ) ;
+    }
+
+    public function testCountsTheMediaEachCatalogueNoLongerTakesOutOfTheTrash() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $this->records->formats =
+        [
+            [ 'posters' , 'image/webp' , false , 30 ] ,
+            [ 'posters' , 'text/plain' , false , 2  ] ,
+            [ 'posters' , 'video/mp4'  , false , 1  ] ,
+            [ 'posters' , 'video/mp4'  , true  , 5  ] ,
+        ] ;
+
+        $this->assertSame( [ 'posters' => 3 ] , $catalogues->unadmitted( Catalogues::fromDocuments( $catalogues->all() ) ) ) ;
     }
 }

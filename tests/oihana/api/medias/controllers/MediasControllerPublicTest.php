@@ -232,6 +232,28 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertSame( 200 , $this->patch( $key , [ 'published' => false ] )->getStatusCode() , 'unpublishing is always possible' ) ;
     }
 
+    public function testAMediaItsCatalogueNoLongerTakesIsNotPublishedForTheFirstTime() :void
+    {
+        $unpublished = $this->record( 'gallery' , $this->png( 'red'  ) ) ;
+        $published   = $this->record( 'gallery' , $this->png( 'blue' ) , true ) ;
+
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue( 'gallery' , 'Gallery' , [ 'image/webp' ] , 1048576 , public : true , maxPixels : 1000000 , sizes : [ new MediaSize( 'thumb' , 8 , 8 ) ] ) ,
+        ]) ;
+
+        $response = $this->patch( $unpublished , [ 'published' => true ] ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( 'notAdmitted' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( Schema::DATE_PUBLISHED , $this->stored( $unpublished ) ) ;
+
+        $this->assertSame( 200 , $this->patch( $published , [ 'published' => true ] )->getStatusCode() , 'a media already published stays so' ) ;
+        $this->assertSame( '2026-01-02T10:00:00Z' , $this->stored( $published )[ Schema::DATE_PUBLISHED ] ) ;
+        $this->assertSame( 200 , $this->patch( $published , [ 'published' => false ] )->getStatusCode() , 'unpublishing is always possible' ) ;
+        $this->assertSame( 200 , $this->patch( $unpublished , [ Schema::CAPTION => 'A red square' ] )->getStatusCode() , 'its record still changes' ) ;
+    }
+
     public function testPublishedIsTrueOrFalse() :void
     {
         $key = $this->record( 'leaflets' , $this->pdf() ) ;

@@ -63,7 +63,8 @@ use function oihana\core\container\resolveDependency ;
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
  * a {@see MediaCatalogue} : its display — `alternateName` always by language, its name when it gives none —, its
  * storage, its rules — `photoData` with every data of a catalogue of images —, its flags ; what its records hold
- * (`mediaCount`, `usedBytes`, the trash included) ; `writes`, what a `PATCH` takes, the same for everyone, and `can`,
+ * (`mediaCount`, `usedBytes`, the trash included), and how many of them it no longer takes (`unadmittedCount`, out of the
+ * trash : their type was removed from its rules) ; `writes`, what a `PATCH` takes, the same for everyone, and `can`,
  * what the caller may do ({@see MediaCatalogueCan}).
  *
  * ```php
@@ -269,13 +270,14 @@ class MediaCataloguesController extends DocumentsController
         $documents  = $this->documents() ;
         $register   = Catalogues::fromDocuments( $documents ) ;
         $usage      = $this->catalogues->usage() ;
+        $unadmitted = $this->catalogues->unadmitted( $register ) ;
         $catalogues = [] ;
 
         foreach ( $register->values() as $catalogue )
         {
             if ( $catalogue->active === $active && $this->holds( $request , $this->medias , mediaCatalogueCapability( $catalogue->key ) ) )
             {
-                $catalogues[] = $this->present( $request , $catalogue , $documents[ $catalogue->key ] ?? [] , $usage ) ;
+                $catalogues[] = $this->present( $request , $catalogue , $documents[ $catalogue->key ] ?? [] , $usage , $unadmitted ) ;
             }
         }
 
@@ -577,13 +579,15 @@ class MediaCataloguesController extends DocumentsController
      * @param Request|null                                  $request   The request.
      * @param Catalogue                                     $catalogue The catalogue, as the register reads it.
      * @param array<string, mixed>                          $document  Its document.
-     * @param array<string, array{count: int, bytes: int}> $usage     What the records hold, by catalogue.
+     * @param array<string, array{count: int, bytes: int}> $usage      What the records hold, by catalogue.
+     * @param array<string, int>                           $unadmitted The media each catalogue no longer takes, out of
+     *                                                                 the trash, by catalogue.
      *
      * @return MediaCatalogue
      *
      * @throws CasbinException When a capability cannot be checked.
      */
-    protected function present( ?Request $request , Catalogue $catalogue , array $document , array $usage ) :MediaCatalogue
+    protected function present( ?Request $request , Catalogue $catalogue , array $document , array $usage , array $unadmitted = [] ) :MediaCatalogue
     {
         $fields = $document ;
 
@@ -607,10 +611,11 @@ class MediaCataloguesController extends DocumentsController
         return new MediaCatalogue
         ([
             ...$fields ,
-            MediaCatalogue::MEDIA_COUNT => $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ,
-            MediaCatalogue::USED_BYTES  => $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ,
-            MediaCatalogue::WRITES      => self::writes( $catalogue ) ,
-            MediaCatalogue::CAN         => $this->can( $request , $catalogue ) ,
+            MediaCatalogue::MEDIA_COUNT      => $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ,
+            MediaCatalogue::UNADMITTED_COUNT => $unadmitted[ $catalogue->key ] ?? 0 ,
+            MediaCatalogue::USED_BYTES       => $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ,
+            MediaCatalogue::WRITES           => self::writes( $catalogue ) ,
+            MediaCatalogue::CAN              => $this->can( $request , $catalogue ) ,
         ]) ;
     }
 
@@ -630,14 +635,15 @@ class MediaCataloguesController extends DocumentsController
     protected function read( ?Request $request , string $key , bool $check = true ) :?MediaCatalogue
     {
         $documents = $this->documents() ;
-        $catalogue = isset( $documents[ $key ] ) ? Catalogues::fromDocuments( [ $documents[ $key ] ] )->get( $key ) : null ;
+        $register  = Catalogues::fromDocuments( isset( $documents[ $key ] ) ? [ $documents[ $key ] ] : [] ) ;
+        $catalogue = $register->get( $key ) ;
 
         if ( $catalogue === null || ( $check && !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) ) )
         {
             return null ;
         }
 
-        return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() ) ;
+        return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() , $this->catalogues->unadmitted( $register ) ) ;
     }
 
     /**

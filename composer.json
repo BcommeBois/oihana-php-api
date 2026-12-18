@@ -45,6 +45,7 @@
         } ,
         "files" : [
             "src/oihana/api/medias/helpers/mediaAdditionalType.php" ,
+            "src/oihana/api/medias/helpers/mediaAdmissionCondition.php" ,
             "src/oihana/api/medias/helpers/mediaBrokenLinkCondition.php" ,
             "src/oihana/api/medias/helpers/mediaCatalogueCapability.php" ,
             "src/oihana/api/medias/helpers/mediaCatalogueFields.php" ,
@@ -70,6 +71,7 @@
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnails.php" ,
             "src/oihana/api/medias/helpers/mediaTrashCondition.php" ,
+            "src/oihana/api/medias/helpers/mediaUnadmittedFormats.php" ,
             "src/oihana/api/medias/helpers/mediaUploadCapability.php" ,
             "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,
             "src/oihana/api/helpers/emails/resolveSupportEmail.php" ,

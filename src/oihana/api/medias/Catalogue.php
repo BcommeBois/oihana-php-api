@@ -19,6 +19,7 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsLabel ;
+use function oihana\files\matchesMimeType ;
 
 /**
  * A catalogue of the media library : the rules a set of media shares, and the line that decides who reads them.
@@ -493,6 +494,24 @@ final readonly class Catalogue
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected
         ) ;
+    }
+
+    /**
+     * Tells whether the catalogue takes a type of file, by its rules ({@see matchesMimeType()}) : a media whose type it
+     * no longer takes stays in it, but is not admitted — it is neither published for the first time nor linked again.
+     *
+     * ```php
+     * $posters->admits( 'image/webp' ) ;    // true  : image/*
+     * $posters->admits( 'image/svg+xml' ) ; // false : SVG is never taken by a wildcard
+     * ```
+     *
+     * @param string $mimeType The type of the file.
+     *
+     * @return bool
+     */
+    public function admits( string $mimeType ) :bool
+    {
+        return matchesMimeType( $mimeType , $this->mimeTypes ) ;
     }
 
     /**

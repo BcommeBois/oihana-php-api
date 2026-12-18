@@ -44,6 +44,17 @@ final class CatalogueTest extends TestCase
         ] ;
     }
 
+    public function testAdmitsTheTypesItsRulesTake() :void
+    {
+        $catalogue = Catalogue::fromArray( self::posters() ) ;
+
+        $this->assertTrue ( $catalogue->admits( 'image/webp'      ) ) ;
+        $this->assertTrue ( $catalogue->admits( 'application/pdf' ) ) ;
+        $this->assertFalse( $catalogue->admits( 'image/svg+xml'   ) ) ;
+        $this->assertFalse( $catalogue->admits( 'video/mp4'       ) ) ;
+        $this->assertFalse( $catalogue->admits( ''                ) ) ;
+    }
+
     public function testReadsEveryRule() :void
     {
         $catalogue = Catalogue::fromArray( self::posters() ) ;

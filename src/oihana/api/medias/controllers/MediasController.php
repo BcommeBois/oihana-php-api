@@ -71,6 +71,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaAdmissionCondition ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaCatalogueFields ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
@@ -84,6 +85,7 @@ use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaPurgeDateOf ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
+use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\arango\db\functions\length ;
 use function oihana\core\container\resolveDependency ;
@@ -115,6 +117,10 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * - a filter of the client on the catalogue only narrows the list : it is added to the rule, never put in its place.
  *
  * A media in the trash is out of every reading but the trash : the rule adds `FILTER doc.trashed == null`.
+ *
+ * A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) stays in it, read and linked as before ;
+ * a list or a count finds them with `?admitted=false` — the others with `?admitted=true` ({@see self::ADMITTED}). It
+ * is not published for the first time, nor linked again.
  *
  * The position of a photo, `contentLocation`, is read only by a caller who holds `FIELDS:`
  * {@see MediaCapability::LOCATION_READ} : any other reads the record without it — every reading, the record a sending
@@ -239,6 +245,17 @@ class MediasController extends DocumentsController
         RangeTrait ;
 
     /**
+     * The parameter of a list or a count that keeps the media their catalogue no longer takes (`?admitted=false`), or
+     * only those it takes (`?admitted=true`) — {@see Catalogue::admits()}.
+     */
+    public const string ADMITTED = 'admitted' ;
+
+    /**
+     * The values {@see self::ADMITTED} takes : the media their catalogue takes, then the others.
+     */
+    public const array ADMITTED_VALUES = [ 'true' , 'false' ] ;
+
+    /**
      * The option of the links between the media and the resources : a {@see MediaAttacher} instance, or its service in
      * the container — needed by {@see usages()}.
      */
@@ -248,6 +265,12 @@ class MediasController extends DocumentsController
      * The name of the bind variable that holds the catalogues the caller may read.
      */
     public const string BIND = 'mediasCatalogues' ;
+
+    /**
+     * The name of the bind variable that holds the pairs of a catalogue and a type it no longer takes, for
+     * {@see self::ADMITTED}.
+     */
+    public const string BIND_ADMISSION = 'mediasAdmission' ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -358,8 +381,9 @@ class MediasController extends DocumentsController
     public const array MANAGED_FIELDS =
     [
         ...MediaPurger::FIELDS ,
-        Schema::IS_PART_OF     => Filter::DEFAULT ,
-        Schema::DATE_PUBLISHED => Filter::DEFAULT ,
+        Schema::IS_PART_OF      => Filter::DEFAULT ,
+        Schema::DATE_PUBLISHED  => Filter::DEFAULT ,
+        Schema::ENCODING_FORMAT => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -1027,9 +1051,10 @@ class MediasController extends DocumentsController
      * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`.
      * 5. The publication, `published` : `true` or `false` — anything else answers `422`. It asks for the capability
      *    {@see mediaPublishCapability()} of the catalogue — without it, `403` —, and to publish, a public catalogue —
-     *    else `422`, `reason` = `notPublic`. Publishing writes `datePublished` and `publishedBy` — a media already
-     *    published keeps them —, unpublishing removes them. Neither is ever written by hand ; the trash does not
-     *    unpublish.
+     *    else `422`, `reason` = `notPublic`. A media whose type its catalogue no longer takes
+     *    ({@see Catalogue::admits()}) is not published for the first time — `409`, `reason` = `notAdmitted` — ; one
+     *    already published stays so. Publishing writes `datePublished` and `publishedBy` — a media already published
+     *    keeps them —, unpublishing removes them. Neither is ever written by hand ; the trash does not unpublish.
      *
      * The answer is the record, changed.
      *
@@ -1124,6 +1149,18 @@ class MediasController extends DocumentsController
                     self::REJECTION_STATUS[ MediaRejection::NOT_PUBLIC ] ,
                     'The media of a catalogue that is not public cannot be published.' ,
                     [ Output::REASON => MediaRejection::NOT_PUBLIC ]
+                ) ;
+            }
+
+            if ( $published && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null && $this->catalogues->get( $catalogue )?->admits( self::text( $media , Schema::ENCODING_FORMAT ) ) !== true )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    self::REJECTION_STATUS[ MediaRejection::NOT_ADMITTED ] ,
+                    'A media whose type its catalogue no longer takes is not published for the first time.' ,
+                    [ Output::REASON => MediaRejection::NOT_ADMITTED ]
                 ) ;
             }
 
@@ -1391,18 +1428,53 @@ class MediasController extends DocumentsController
      * Adds the rule of the catalogues to every query of the model, after the authorizer of the projection, and keeps
      * the media of the trash out — unless the query asks for the trash ({@see trash()}).
      *
+     * A list or a count that asks {@see self::ADMITTED} keeps only the media their catalogue no longer takes
+     * (`false`), or only those it takes (`true`) : the types are judged by the rules of each catalogue
+     * ({@see mediaUnadmittedFormats()}), the trash included. Any other value answers `400`.
+     *
      * @param Request|null        $request The current request.
      * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
      *
      * @return void
      *
-     * @throws BindException If the bind variable of the rule is already bound to another value.
+     * @throws BindException            If the bind variable of the rule is already bound to another value.
+     * @throws InvalidArgumentException When {@see self::ADMITTED} is neither `true` nor `false` — a `400`.
      */
     protected function beforeModelCall( ?Request $request , array &$init ) : void
     {
         parent::beforeModelCall( $request , $init ) ;
 
         $this->addMediaRule( $request , $init , self::BIND ) ;
+
+        $operation = $init[ Arango::OPERATION ] ?? null ;
+        $admitted  = $request?->getQueryParams()[ self::ADMITTED ] ?? null ;
+
+        if ( $admitted === null || !in_array( $operation , [ ModelOperation::LIST , ModelOperation::COUNT ] , true ) )
+        {
+            return ;
+        }
+
+        if ( !in_array( $admitted , self::ADMITTED_VALUES , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The parameter "%s" must be true or false.' , self::ADMITTED ) , HttpStatusCode::BAD_REQUEST ) ;
+        }
+
+        $binds      = $init[ Arango::BINDS      ] ?? [] ;
+        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
+
+        $binds      = is_array( $binds ) ? $binds : [] ;
+        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
+
+        $conditions[] = mediaAdmissionCondition
+        (
+            mediaUnadmittedFormats( $this->model , $this->catalogues , true ) ,
+            $binds ,
+            $admitted === self::ADMITTED_VALUES[ 0 ] ,
+            self::BIND_ADMISSION
+        ) ;
+
+        $init[ Arango::BINDS      ] = $binds ;
+        $init[ Arango::CONDITIONS ] = $conditions ;
     }
 
     /**

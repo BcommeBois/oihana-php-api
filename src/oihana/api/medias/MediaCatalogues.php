@@ -21,6 +21,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\core\objects\toAssociativeArray ;
@@ -37,6 +38,7 @@ use function oihana\core\strings\key ;
  * - {@see find()} returns the document of a key, {@see all()} every document — the export ;
  * - {@see import()} writes a list of documents, all of them read before one is written ;
  * - {@see usage()} tells how many media each catalogue holds, and their bytes.
+ * - {@see unadmitted()} tells how many of them it no longer takes.
  *
  * Every writing builds the whole catalogue first ({@see Catalogue::fromArray()}) : a rule it cannot keep is refused,
  * and nothing is written. The storage it names must be declared and active. A field the catalogue does not take is
@@ -453,6 +455,23 @@ final readonly class MediaCatalogues
     public function system( string $key , bool $value ) :?object
     {
         return $this->find( $key ) === null ? null : $this->write( $key , [ MediaCatalogue::SYSTEM => $value ] ) ;
+    }
+
+    /**
+     * Returns how many media each catalogue holds whose type it no longer takes, out of the trash
+     * ({@see mediaUnadmittedFormats()}). A catalogue that holds none is not named.
+     *
+     * ```php
+     * $catalogues->unadmitted( Catalogues::fromDocuments( $catalogues->all() ) ) ; // [ 'posters' => 3 ]
+     * ```
+     *
+     * @param Catalogues $register The register of the catalogues, whose rules judge the types.
+     *
+     * @return array<string, int>
+     */
+    public function unadmitted( Catalogues $register ) :array
+    {
+        return array_map( array_sum( ... ) , mediaUnadmittedFormats( $this->medias , $register ) ) ;
     }
 
     /**

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The media a catalogue no longer takes** — a type removed from the rules of a catalogue leaves its media there,
+  read and linked as before, but not admitted : `Catalogue::admits()` tells whether its rules take a type
+  (`matchesMimeType()`, aliases and SVG included). `mediaUnadmittedFormats()` finds, in one reading, the types each
+  catalogue holds and no longer takes, out of the trash or with it ; `mediaAdmissionCondition()` keeps their media in a
+  query, or the others (`[doc.catalogue, doc.encodingFormat] IN @…`).
+  - **`GET /medias?admitted=false`**, and `/medias/count` — the media their catalogue no longer takes ; `true`, those
+    it takes ; any other value answers `400` (`MediasController::ADMITTED`).
+  - **`unadmittedCount`** in a catalogue (`GET /medias/catalogues`, `/{id}`, the answer of a `PATCH`) — how many, out of
+    the trash ; `MediaCatalogues::unadmitted()` counts them, and `medias:catalogues list` shows them (`Unadmitted`).
+  - **Not published for the first time** — `PATCH /medias/{id}` `published: true` on such a media answers `409`,
+    `reason` = `notAdmitted` ; one already published stays so.
+  - **Not linked again** — `MediaAttacher` refuses it (`notAdmitted`, `422` on the routes) before the rules of the
+    property, when it receives the register of the catalogues (its new last argument, `catalogues`) ; its links stay.
 - **`MediaMover`** — moves a media to another catalogue : the same record, the same key, the same file, which stays on
   its storage. `check()` writes nothing and refuses as a sending would, with the reason of a sending : the media out of
   the trash (`unknownMedia`), the target declared and open, never the catalogue it is in (`sameCatalogue`), its types,

@@ -206,6 +206,30 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 'ask' , $posters[ MediaCatalogue::PHOTO_DATA ][ 'location' ] , 'every data of a photo, with its rule' ) ;
     }
 
+    public function testCountsTheMediaItsTypesNoLongerTakeAndTheChangeOfItsRulesSaysSo() :void
+    {
+        $this->records->formats =
+        [
+            [ 'posters' , 'image/webp' , false , 2 ] ,
+            [ 'posters' , 'image/gif'  , false , 3 ] ,
+            [ 'posters' , 'image/gif'  , true  , 1 ] ,
+        ] ;
+
+        $this->assertSame( 0 , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::UNADMITTED_COUNT ] ) ;
+
+        [ $status , $posters ] = $this->ask
+        (
+            'patch' ,
+            [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ,
+            'posters' ,
+            [ MediaCatalogue::MIME_TYPES => [ 'image/webp' ] ]
+        ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertSame( 3 , $posters[ MediaCatalogue::UNADMITTED_COUNT ] , 'the GIF out of the trash, still in the catalogue' ) ;
+        $this->assertSame( 3 , array_column( $this->ask( 'list' )[ 1 ] , MediaCatalogue::UNADMITTED_COUNT , '_key' )[ 'posters' ] ) ;
+    }
+
     public function testACatalogueTheCallerDoesNotReadIsNeverNamed() :void
     {
         $this->assertSame( [ 'posters' ] , array_column( $this->ask( 'list' , [ 'PARAM:catalogue.posters' ] )[ 1 ] , '_key' ) ) ;

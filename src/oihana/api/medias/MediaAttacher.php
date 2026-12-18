@@ -54,6 +54,9 @@ use function oihana\core\strings\key ;
  * {@see MediaRejection::INACTIVE_PROPERTY}, {@see MediaRejection::UNKNOWN_MEDIA}, {@see MediaRejection::NOT_ADMITTED},
  * {@see MediaRejection::ALREADY_ATTACHED}, {@see MediaRejection::PROPERTY_FULL}, {@see MediaRejection::MANAGED_BY_SOURCE}.
  *
+ * A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) keeps the links it has, but is not linked
+ * again : {@see MediaRejection::NOT_ADMITTED}, before the rules of the property.
+ *
  * Whether the resource exists, and whether the caller may read the media, are asked before : a link holds only keys.
  *
  * @author  Marc Alcaraz
@@ -68,13 +71,18 @@ final readonly class MediaAttacher
      * @param GetModel                                                   $medias     The model of the records of the media.
      * @param MediaProperties                                            $properties The properties of the types of resource.
      * @param string                                                     $collection The collection of the records, for the end of an edge.
+     * @param Catalogues|null                                            $catalogues The register of the catalogues : a media
+     *                                                                               whose type its catalogue no longer takes
+     *                                                                               is not linked again ; null leaves it to
+     *                                                                               the rules of the property.
      */
     public function __construct
     (
         private CountModel&DeleteModel&InsertModel&ListModel&UpdateModel $links ,
         private GetModel                                                 $medias ,
         private MediaProperties                                          $properties ,
-        private string                                                   $collection
+        private string                                                   $collection ,
+        private ?Catalogues                                              $catalogues = null
     )
     {
     }
@@ -597,12 +605,23 @@ final readonly class MediaAttacher
             throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'No media "%s" can be linked.' , $media ) ) ;
         }
 
-        $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
+        $catalogue = self::text( $record->{ MediaProp::CATALOGUE       } ?? null ) ;
+        $mimeType  = self::text( $record->{ Schema::ENCODING_FORMAT } ?? null ) ;
+
+        if ( $this->catalogues?->get( $catalogue )?->admits( $mimeType ) === false )
+        {
+            throw self::reject
+            (
+                MediaRejection::NOT_ADMITTED ,
+                sprintf( 'The catalogue "%s" no longer takes the type "%s" : its media is not linked again.' , $catalogue , $mimeType ) ,
+                $catalogue
+            ) ;
+        }
 
         $refusal = $rules->refusal
         (
             $catalogue ,
-            self::text( $record->{ Schema::ENCODING_FORMAT } ?? null ) ,
+            $mimeType ,
             self::integer( $record->{ Schema::CONTENT_SIZE } ?? null ) ,
             self::integer( $record->{ Schema::WIDTH } ?? null ) ,
             self::integer( $record->{ Schema::HEIGHT } ?? null )

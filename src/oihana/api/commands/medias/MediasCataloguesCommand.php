@@ -1277,7 +1277,8 @@ class MediasCataloguesCommand extends Kernel
     }
 
     /**
-     * Shows each catalogue : its state and its flags, its storage, what its records hold, its room, its types.
+     * Shows each catalogue : its state and its flags, its storage, what its records hold and how many of them its types
+     * no longer take (out of the trash), its room, its types.
      */
     private function list( SymfonyStyle $io ) :bool
     {
@@ -1292,8 +1293,9 @@ class MediasCataloguesCommand extends Kernel
         }
 
         $register = Catalogues::fromDocuments( $documents ) ;
-        $usage    = $this->catalogues->usage() ;
-        $rows     = [] ;
+        $usage      = $this->catalogues->usage() ;
+        $unadmitted = $this->catalogues->unadmitted( $register ) ;
+        $rows       = [] ;
 
         foreach ( $register->values() as $catalogue )
         {
@@ -1315,13 +1317,14 @@ class MediasCataloguesCommand extends Kernel
                 implode( ', ' , $state ) ,
                 $catalogue->storage ?? '—' ,
                 (string) ( $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ) ,
+                (string) ( $unadmitted[ $catalogue->key ] ?? 0 ) ,
                 formatFileSize( $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ) ,
                 $catalogue->maxTotalBytes === null ? '—' : formatFileSize( $catalogue->maxTotalBytes ) ,
                 implode( ', ' , $catalogue->mimeTypes ) ,
             ] ;
         }
 
-        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Records' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
+        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Records' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
 
         foreach ( $register->unreadable() as $key => $reason )
         {

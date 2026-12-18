@@ -24,7 +24,8 @@ use PHPUnit\Framework\TestCase ;
  *
  * The type `shops` (collection `places`) has a `logo` (one media, from `posters`), a gallery `photos` (3 media at most,
  * from `posters`, 400 pixels wide at least) and a `notice` that no longer takes media. The media : 1, 2, 3, 4 are images
- * of `posters`, 800 pixels wide ; 5 is a small one, 200 pixels wide ; 6 is a PDF of `sheets` ; 9 is in the trash.
+ * of `posters`, 800 pixels wide ; 5 is a small one, 200 pixels wide ; 6 is a PDF of `sheets` ; 7 is an SVG of `posters`,
+ * a type it does not take ; 9 is in the trash.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -34,7 +35,13 @@ final class MediaAttacherTest extends TestCase
 {
     private MediaAttacher $attacher ;
 
+    private Catalogues $catalogues ;
+
+    private GetModel $medias ;
+
     private MediaLinksModel $links ;
+
+    private MediaProperties $properties ;
 
     private MediaResource $shops ;
 
@@ -43,16 +50,13 @@ final class MediaAttacherTest extends TestCase
         $this->links = new MediaLinksModel() ;
         $this->shops = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
 
-        $properties = new MediaProperties
-        (
-            new MediaPropertiesModel() ,
-            new MediaResources( [ $this->shops ] ) ,
-            new Catalogues
-            ([
-                new Catalogue( 'posters' , 'Posters' , [ 'image/*' ]         , 2097152 , maxPixels : 4000000 ) ,
-                new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 2097152 ) ,
-            ])
-        ) ;
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters' , 'Posters' , [ 'image/*' ]         , 2097152 , maxPixels : 4000000 ) ,
+            new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 2097152 ) ,
+        ]) ;
+
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ $this->shops ] ) , $this->catalogues ) ;
 
         $properties->create( [ 'resource' => 'shops' , 'name' => 'logo'   , 'catalogues' => [ 'posters' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 3 , 'minWidth' => 400 ] ) ;
@@ -66,6 +70,7 @@ final class MediaAttacherTest extends TestCase
             '4' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
             '5' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 200 , 'height' => 150 , 'contentSize' => 512  ] ,
             '6' => [ 'catalogue' => 'sheets'  , 'encodingFormat' => 'application/pdf' , 'contentSize' => 2048 ] ,
+            '7' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/svg+xml' , 'contentSize' => 512 ] ,
             '9' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'trashed' => '2027-01-02T10:00:00+01:00' ] ,
         ] ;
 
@@ -81,7 +86,9 @@ final class MediaAttacherTest extends TestCase
             }
         ) ;
 
-        $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+        $this->medias     = $medias ;
+        $this->properties = $properties ;
+        $this->attacher   = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
     }
 
     /**
@@ -105,6 +112,19 @@ final class MediaAttacherTest extends TestCase
         {
             $this->assertSame( $reason , $rejection->reason ) ;
         }
+    }
+
+    public function testAMediaItsCatalogueNoLongerTakesIsNotLinkedAgainButKeepsItsLinks() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'logo' , '7' ) ;
+
+        $attacher = new MediaAttacher( $this->links , $this->medias , $this->properties , 'medias' , $this->catalogues ) ;
+
+        $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->attach( $this->shops , '13' , 'logo' , '7' ) ) ;
+        $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->replace( $this->shops , '14' , 'logo' , '7' ) ) ;
+
+        $this->assertCount( 1 , $attacher->links( $this->shops , '12' , 'logo' ) , 'the link it had stays' ) ;
+        $this->assertSame( 'medias/1' , self::field( $attacher->attach( $this->shops , '13' , 'logo' , '1' ) , '_to' ) , 'a media it takes is linked' ) ;
     }
 
     public function testLinksAMediaAtTheEndOfAProperty() :void

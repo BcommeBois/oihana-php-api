@@ -328,6 +328,22 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertStringContainsString( 'archived' , $tester->getDisplay() ) ;
     }
 
+    public function testListCountsTheMediaItsTypesNoLongerTake() :void
+    {
+        $this->posters() ;
+
+        $this->records->formats =
+        [
+            [ 'posters' , 'image/webp' , false , 2 ] ,
+            [ 'posters' , 'video/mp4'  , false , 7 ] ,
+        ] ;
+
+        $display = $this->command( [ 'action' => 'list' ] )->getDisplay() ;
+
+        $this->assertStringContainsString( 'Unadmitted' , $display ) ;
+        $this->assertMatchesRegularExpression( '/posters .*\s7\s/' , $display ) ;
+    }
+
     public function testExportThenImport() :void
     {
         $this->posters() ;
