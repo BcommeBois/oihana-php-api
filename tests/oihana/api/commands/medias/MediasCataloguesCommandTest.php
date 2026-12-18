@@ -257,7 +257,11 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->posters() ;
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
-        $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
+
+        $again = $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] ) ;
+
+        $this->assertSame( 0 , $again->getStatusCode() ) ;
+        $this->assertStringNotContainsString( 'medias:publish.posters' , $again->getDisplay() , 'the rights it holds, not those it could' ) ;
         $this->assertCount( 3 , $this->permissions->documents , 'not public : no capability to publish' ) ;
         $this->assertCount( 3 , $this->roleEdges ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'grant' , 'key' => 'notes' ] )->getStatusCode() ) ;

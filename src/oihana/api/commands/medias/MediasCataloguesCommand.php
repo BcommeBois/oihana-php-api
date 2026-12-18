@@ -1045,7 +1045,7 @@ class MediasCataloguesCommand extends Kernel
             (
                 'Its capabilities %s : %s%s.' ,
                 $written === [] ? 'were there' : 'are written' ,
-                implode( ', ' , $written === [] ? array_values( $this->rights->subjects( $key ) ) : $written ) ,
+                implode( ', ' , $written === [] ? array_values( $this->rights->given( $catalogue ) ) : $written ) ,
                 $policies === [] ? '' : sprintf( ' — given to the policies %s too' , implode( ', ' , $policies ) )
             )
         ) ;

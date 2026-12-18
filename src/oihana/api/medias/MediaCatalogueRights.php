@@ -172,6 +172,28 @@ final readonly class MediaCatalogueRights
     }
 
     /**
+     * Returns the subjects of the capabilities a catalogue receives, by what they open : those of {@see subjects()},
+     * but the one that publishes for a public catalogue only — what {@see grant()} writes.
+     *
+     * ```php
+     * $rights->given( $notes ) ; // [ 'catalogue' => 'medias:catalogue.notes' , 'upload' => … , 'manage' => … ]
+     * ```
+     *
+     * @param Catalogue $catalogue The catalogue.
+     *
+     * @return array<string, string>
+     */
+    public function given( Catalogue $catalogue ) :array
+    {
+        return array_filter
+        (
+            $this->subjects( $catalogue->key ) ,
+            fn( string $kind ) :bool => self::receives( $catalogue , $kind ) ,
+            ARRAY_FILTER_USE_KEY
+        ) ;
+    }
+
+    /**
      * Writes the capabilities of a catalogue, and gives them to the role and to the policies named. The role and every
      * policy are found before anything is written. The capability that publishes is written for a public catalogue
      * only : nothing is published in another one, and a right that opens nothing is not given. Granted again once the
@@ -191,7 +213,7 @@ final readonly class MediaCatalogueRights
 
         foreach ( $this->capabilities( $catalogue->key ) as $kind => $capability )
         {
-            if ( $kind === MediaCapability::PUBLISH && !$catalogue->public )
+            if ( !self::receives( $catalogue , $kind ) )
             {
                 continue ;
             }
@@ -316,5 +338,14 @@ final readonly class MediaCatalogueRights
         {
             // already given
         }
+    }
+
+    /**
+     * Whether a catalogue receives a capability : the one that publishes goes to a public catalogue only — nothing is
+     * published in another one.
+     */
+    private static function receives( Catalogue $catalogue , string $kind ) :bool
+    {
+        return $kind !== MediaCapability::PUBLISH || $catalogue->public ;
     }
 }

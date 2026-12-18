@@ -98,6 +98,18 @@ final class MediaCatalogueRightsTest extends TestCase
         return new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , public : true , maxPixels : 1000000 , alternateName : [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ) ;
     }
 
+    public function testTheSubjectsACatalogueIsGivenLeaveOutPublishingWhenItIsNotPublic() :void
+    {
+        $rights = $this->rights() ;
+
+        $this->assertSame( $rights->subjects( 'posters' ) , $rights->given( self::posters() ) ) ;
+        $this->assertSame
+        (
+            [ 'catalogue' => 'medias:catalogue.notes' , 'upload' => 'medias:upload.notes' , 'manage' => 'medias:manage.notes' ] ,
+            $rights->given( new Catalogue( 'notes' , 'notes' , [ 'text/plain' ] , 100 ) )
+        ) ;
+    }
+
     public function testACatalogueThatIsNotPublicGetsNoCapabilityToPublishUntilItIs() :void
     {
         $rights = $this->rights() ;
