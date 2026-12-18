@@ -5,13 +5,16 @@ namespace tests\oihana\api\commands\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\commands\medias\MediasDoctorCommand ;
+use oihana\api\enums\Config ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaRoomAlerter ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -28,8 +31,10 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaDoctorModel ;
+use tests\oihana\api\medias\MediaHistoryModel ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\MediaRoomMailer ;
 use tests\oihana\api\medias\RoomStorage ;
 
 use function oihana\files\deleteDirectory ;
@@ -83,6 +88,17 @@ final class MediasDoctorCommandTest extends TestCase
         return $links ;
     }
 
+    private function alerter( MediaRoomMailer $mailer ) :MediaRoomAlerter
+    {
+        return new MediaRoomAlerter
+        (
+            new MediaHistory( new MediaHistoryModel() ) ,
+            $mailer ,
+            alerts : [ Config::ENABLED => true , Config::ENVIRONMENT => 'test' , Config::EMAILS => [ 'team@example.com' ] ] ,
+            sender : [ Config::FROM => 'api@example.com' ]
+        ) ;
+    }
+
     private function attacher( MediaLinksModel $links ) :MediaAttacher
     {
         $resources = new MediaResources
@@ -124,7 +140,7 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null ) :CommandTester
     {
         $doctor = new MediaDoctor
         (
@@ -132,7 +148,8 @@ final class MediasDoctorCommandTest extends TestCase
             new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
             $this->model ,
             clock          : fn() :int => 1_800_000_000 ,
-            attacher       : $attacher
+            attacher       : $attacher ,
+            alerter        : $alerter
         ) ;
 
         return new CommandTester
@@ -170,6 +187,28 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 1 , $tester->execute( [] ) ) ;
         $this->assertStringContainsString( 'The storage "disk" has 20 GB left, under the 25 GB of the alert.' , preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ?? '' ) ;
+    }
+
+    public function testWithAnAlerterTheRoomGoesByItsEmailAndIsNoFailure() :void
+    {
+        $this->storage->free = 20 * 1024 ** 3 ;
+
+        $mailer = new MediaRoomMailer() ;
+        $tester = $this->tester( alerter : $this->alerter( $mailer ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Told by the email of the media library.' , $tester->getDisplay() ) ;
+        $this->assertSame( [ '[TEST] Médiathèque : le stockage « disk » n\'a plus que 20 GB libres' ] , $mailer->subjects ) ;
+    }
+
+    public function testTheRoomIsAFailureAgainWhenItsEmailCannotLeave() :void
+    {
+        $this->storage->free = 20 * 1024 ** 3 ;
+
+        $tester = $this->tester( alerter : $this->alerter( new MediaRoomMailer( failing : true ) ) ) ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'The storage "disk" has 20 GB left' , preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ?? '' ) ;
     }
 
     public function testARecordWithoutItsFileEndsOnAFailure() :void

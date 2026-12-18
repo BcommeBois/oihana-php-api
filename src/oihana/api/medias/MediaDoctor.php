@@ -76,6 +76,8 @@ final class MediaDoctor
      * @param callable():int|null                $clock          Returns the current Unix time ; `time()` when null.
      * @param MediaAttacher|null                 $attacher       The links to the resources, to find the broken ones.
      * @param MediaCopier|null                   $copier         The copies, to remove those no original asks for.
+     * @param MediaRoomAlerter|null              $alerter        Tells the room by email ({@see tellRoom()}) ; null :
+     *                                                           the room is an alert as the rest.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -87,7 +89,8 @@ final class MediaDoctor
         public  readonly int                              $pruneAfterDays = self::PRUNE_AFTER_DAYS ,
         ?callable                                         $clock          = null ,
         private readonly ?MediaAttacher                   $attacher       = null ,
-        private readonly ?MediaCopier                     $copier         = null
+        private readonly ?MediaCopier                     $copier         = null ,
+        private readonly ?MediaRoomAlerter                $alerter        = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -177,11 +180,15 @@ final class MediaDoctor
      *
      * A file no record holds is not an alert.
      *
+     * The room — a storage under its `alertFreeBytes`, a catalogue near its room — is left out when `$room` is false :
+     * a {@see MediaRoomAlerter} tells it by its own email.
+     *
      * @param MediaDiagnosis $diagnosis The diagnosis.
+     * @param bool           $room      Whether the room is an alert.
      *
      * @return list<string>
      */
-    public function alerts( MediaDiagnosis $diagnosis ) :array
+    public function alerts( MediaDiagnosis $diagnosis , bool $room = true ) :array
     {
         $alerts = [] ;
 
@@ -190,7 +197,7 @@ final class MediaDoctor
             $alerts[] = sprintf( 'The storage "%s" cannot be read : %s' , $key , $reason ) ;
         }
 
-        foreach ( $diagnosis->storages as $key => $storage )
+        foreach ( $room ? $diagnosis->storages : [] as $key => $storage )
         {
             $alertFreeBytes = $this->storages->alertFreeBytes( $key ) ;
 
@@ -221,7 +228,7 @@ final class MediaDoctor
             $alerts[] = sprintf( '%d file(s) that no longer give their hash.' , count( $diagnosis->corrupt ) ) ;
         }
 
-        foreach ( $diagnosis->catalogues as $key => $catalogue )
+        foreach ( $room ? $diagnosis->catalogues : [] as $key => $catalogue )
         {
             $share = $catalogue->share() ;
 
@@ -389,6 +396,19 @@ final class MediaDoctor
         }
 
         return $links ;
+    }
+
+    /**
+     * Tells the room a diagnosis found by the email of the media library ({@see MediaRoomAlerter::diagnosed()}) : an
+     * alert for what runs short, a return to normal for what had alerted ; each measure is written in its journal.
+     *
+     * @param MediaDiagnosis $diagnosis The diagnosis.
+     *
+     * @return bool|null Whether every email that had to leave left ; null when the diagnosis has no alerter.
+     */
+    public function tellRoom( MediaDiagnosis $diagnosis ) :?bool
+    {
+        return $this->alerter?->diagnosed( $diagnosis , $this->storages ) ;
     }
 
     /**

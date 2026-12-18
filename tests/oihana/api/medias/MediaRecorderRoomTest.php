@@ -6,7 +6,10 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\enums\Config ;
+use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\MediaRoomAlerter ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
@@ -57,7 +60,7 @@ final class MediaRecorderRoomTest extends TestCase
     /**
      * The way in, with one catalogue of notes that has room for 100 bytes in all, 60 for one file.
      */
-    private function recorder( ?int $minFreeBytes = null , string $duplicates = MediaDuplicates::ALLOW , ?int $maxTotalBytes = 100 ) :MediaRecorder
+    private function recorder( ?int $minFreeBytes = null , string $duplicates = MediaDuplicates::ALLOW , ?int $maxTotalBytes = 100 , ?MediaRoomAlerter $alerter = null ) :MediaRecorder
     {
         return new MediaRecorder
         (
@@ -66,7 +69,8 @@ final class MediaRecorderRoomTest extends TestCase
                 new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 60 , duplicates : $duplicates , maxTotalBytes : $maxTotalBytes ) ,
             ]) ,
             new Storages( [ 'disk' => $this->storage ] , minFreeBytes : $minFreeBytes === null ? [] : [ 'disk' => $minFreeBytes ] ) ,
-            $this->model
+            $this->model ,
+            alerter : $alerter
         ) ;
     }
 
@@ -176,6 +180,39 @@ final class MediaRecorderRoomTest extends TestCase
 
         $this->assertSame( MediaRejection::STORAGE_FULL , $this->reason( $recorder , $this->note( 41 , 'b' ) ) ) ;
         $this->assertCount( 1 , $this->model->records ) ;
+    }
+
+    public function testARefusalForWantOfRoomIsToldToTheAlerter() :void
+    {
+        $mailer  = new MediaRoomMailer() ;
+        $alerter = new MediaRoomAlerter
+        (
+            new MediaHistory( new MediaHistoryModel() ) ,
+            $mailer ,
+            alerts : [ Config::ENABLED => true , Config::ENVIRONMENT => 'test' , Config::EMAILS => [ 'team@example.com' ] ] ,
+            sender : [ Config::FROM => 'api@example.com' ]
+        ) ;
+
+        $recorder = $this->recorder( minFreeBytes : 960 , maxTotalBytes : 60 , alerter : $alerter ) ;
+
+        $this->storage->free = 970 ;
+
+        $this->assertSame( MediaRejection::STORAGE_FULL , $this->reason( $recorder , $this->note( 15 , 'b' ) ) ) ;
+
+        $this->storage->free = 1_000_000 ;
+
+        $recorder->record( 'notes' , $this->note( 40 , 'a' ) , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( MediaRejection::CATALOGUE_FULL , $this->reason( $recorder , $this->note( 21 , 'c' ) ) ) ;
+
+        $this->assertSame
+        (
+            [
+                '[TEST] Médiathèque : le stockage « disk » refuse les fichiers : 970 B libres' ,
+                '[TEST] Médiathèque : le catalogue « notes » est plein : envoi refusé' ,
+            ] ,
+            $mailer->subjects
+        ) ;
     }
 
     public function testAFileTheStorageAlreadyHoldsTakesNoRoomOnIt() :void

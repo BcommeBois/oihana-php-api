@@ -101,6 +101,8 @@ final class MediaRecorder
      * @param string|null            $timezone   The timezone a photo is taken in when its camera writes no offset
      *                                           (`Europe/Paris`) : the date of the shot is read there ; the timezone
      *                                           of PHP when null.
+     * @param MediaRoomAlerter|null  $alerter    Told when a file is refused for want of room, to email the team ;
+     *                                           null : only the caller knows.
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
@@ -110,7 +112,8 @@ final class MediaRecorder
         private readonly Storages              $storages   ,
         private readonly InsertModel&ListModel $model      ,
         ?callable                              $clock      = null ,
-        ?string                                $timezone   = null
+        ?string                                $timezone   = null ,
+        private readonly ?MediaRoomAlerter     $alerter    = null
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -362,6 +365,8 @@ final class MediaRecorder
 
             if ( $used + $size > $rules->maxTotalBytes )
             {
+                $this->alerter?->refusedCatalogue( $rules->key , $used , $rules->maxTotalBytes ) ;
+
                 throw new MediaRejectedException
                 (
                     MediaRejection::CATALOGUE_FULL ,
@@ -389,6 +394,8 @@ final class MediaRecorder
 
         if ( $free !== null && $free - $size < $minFreeBytes )
         {
+            $this->alerter?->refusedStorage( $storageKey , $free , $minFreeBytes ) ;
+
             throw new MediaRejectedException
             (
                 MediaRejection::STORAGE_FULL ,

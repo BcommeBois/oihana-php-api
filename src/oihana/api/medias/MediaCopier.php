@@ -82,15 +82,18 @@ final class MediaCopier
      *                                {@see prune()}.
      * @param string|null $temporary  The directory of the files a copy is written to before it is stored ; the
      *                                temporary directory of the system when null.
+     * @param MediaRoomAlerter|null $alerter Told when a copy is refused for want of room, to email the team ; null :
+     *                                       only the caller knows.
      *
      * @throws InvalidArgumentException When a catalogue makes copies, and the storage of its originals keeps none.
      */
     public function __construct
     (
-        private readonly Catalogues  $catalogues ,
-        private readonly Storages    $storages   ,
-        private readonly StreamModel $model      ,
-        ?string                      $temporary  = null
+        private readonly Catalogues        $catalogues ,
+        private readonly Storages          $storages   ,
+        private readonly StreamModel       $model      ,
+        ?string                            $temporary  = null ,
+        private readonly ?MediaRoomAlerter $alerter    = null
     )
     {
         foreach ( $catalogues->keys() as $key )
@@ -197,7 +200,7 @@ final class MediaCopier
 
         if ( !$copies->has( $key ) )
         {
-            $this->make( $catalogue->key , $originals , $copies , $minFreeBytes , $sha256 , $box , $format , $catalogue->quality , $key ) ;
+            $this->make( $catalogue->key , $storage , $originals , $copies , $minFreeBytes , $sha256 , $box , $format , $catalogue->quality , $key ) ;
         }
 
         return new MediaCopy( $storage , $key , $format , Catalogue::COPY_FORMATS[ $format ] , $copies->path( $key ) ) ;
@@ -269,7 +272,7 @@ final class MediaCopier
                             continue ;
                         }
 
-                        $this->make( $catalogueKey , $originals , $copies , $minFreeBytes , $sha256 , $size , $format , $rules->quality , $copyKey ) ;
+                        $this->make( $catalogueKey , $storage , $originals , $copies , $minFreeBytes , $sha256 , $size , $format , $rules->quality , $copyKey ) ;
                         $made++ ;
                     }
                     catch ( Throwable $exception )
@@ -433,7 +436,7 @@ final class MediaCopier
      * @throws LogicException         When no temporary file can be made.
      * @throws StorageException       When the original is missing, or the copy cannot be stored.
      */
-    private function make( string $catalogue , Storage $originals , Storage $copies , ?int $minFreeBytes , string $sha256 , MediaSize $size , string $format , int $quality , string $key ) :void
+    private function make( string $catalogue , string $storage , Storage $originals , Storage $copies , ?int $minFreeBytes , string $sha256 , MediaSize $size , string $format , int $quality , string $key ) :void
     {
         $temporary = tempnam( $this->temporary , self::TEMPORARY_PREFIX ) ;
 
@@ -463,7 +466,7 @@ final class MediaCopier
 
             clearstatcache( true , $temporary ) ;
 
-            $this->guardRoom( $catalogue , $copies , $minFreeBytes , (int) filesize( $temporary ) ) ;
+            $this->guardRoom( $catalogue , $storage , $copies , $minFreeBytes , (int) filesize( $temporary ) ) ;
 
             $copies->put( $key , $temporary ) ;
         }
@@ -483,7 +486,7 @@ final class MediaCopier
      *
      * @throws MediaRejectedException When there is no room left.
      */
-    private function guardRoom( string $catalogue , Storage $copies , ?int $minFreeBytes , int $size ) :void
+    private function guardRoom( string $catalogue , string $storage , Storage $copies , ?int $minFreeBytes , int $size ) :void
     {
         if ( $minFreeBytes === null || !$copies instanceof StorageInventory )
         {
@@ -494,6 +497,8 @@ final class MediaCopier
 
         if ( $free !== null && $free - $size < $minFreeBytes )
         {
+            $this->alerter?->refusedStorage( $storage , $free , $minFreeBytes , copies : true ) ;
+
             throw new MediaRejectedException
             (
                 MediaRejection::STORAGE_FULL ,

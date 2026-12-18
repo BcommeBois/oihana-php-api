@@ -37,7 +37,7 @@ use function oihana\files\formatFileSize ;
  * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage, of its copies, and of each catalogue, the records
  * without their file, the files that changed, the files no record holds, the broken links to the resources.
  *
- * - it reads, and writes nothing ;
+ * - it reads, and writes nothing — but the journal of the media library, when its doctor has an alerter ;
  * - `--verify` reads every file again and compares its hash : as long as reading the whole storage ;
  * - `--prune` lists what may go — the files no record holds that are old enough, the copies no original asks for, the
  *   links whose resource or media is gone ({@see MediaPruneTarget}) — ; `--prune --yes` removes it. `--only` and
@@ -46,6 +46,10 @@ use function oihana\files\formatFileSize ;
  * It ends on a failure when something must be looked at — a storage short of room, a record without its file, a file
  * that changed, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds, and
  * a broken link, are reported, and are no failure.
+ *
+ * When its doctor has a {@see \oihana\api\medias\MediaRoomAlerter}, the room goes by the email of the media library
+ * instead — readable, with its trend — and is no failure : one email a problem. It is a failure again when that email
+ * cannot leave.
  *
  * ```shell
  * bin/console.php command:medias:doctor
@@ -250,7 +254,18 @@ class MediasDoctorCommand extends Kernel
             $this->prune( $io , $diagnosis , $yes , $targets , $type ) ;
         }
 
-        $alerts = $this->doctor->alerts( $diagnosis ) ;
+        $told   = $this->doctor->tellRoom( $diagnosis ) ;
+        $alerts = $this->doctor->alerts( $diagnosis , room : $told !== true ) ;
+
+        if ( $told === true )
+        {
+            $room = array_values( array_diff( $this->doctor->alerts( $diagnosis ) , $alerts ) ) ;
+
+            if ( $room !== [] )
+            {
+                $io->warning( [ ...$room , 'Told by the email of the media library.' ] ) ;
+            }
+        }
 
         if ( $alerts !== [] )
         {

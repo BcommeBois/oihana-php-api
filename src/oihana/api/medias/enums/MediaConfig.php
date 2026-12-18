@@ -56,6 +56,12 @@ class MediaConfig
     use ConstantsTrait ;
 
     /**
+     * The section of the alerts of the room (`[medias.alerts]`) : `emails`, the recipients, when they are not those of
+     * the alerts of the scheduled jobs.
+     */
+    public const string ALERTS = 'alerts' ;
+
+    /**
      * The room left on a storage under which the diagnosis alerts, in bytes, in the `[medias]` section.
      */
     public const string ALERT_FREE_BYTES = 'alertFreeBytes' ;
@@ -114,6 +120,11 @@ class MediaConfig
      * The height of a size of a catalogue, in pixels ; the width alone limits the copy when absent.
      */
     public const string HEIGHT = 'height' ;
+
+    /**
+     * How many days a line of the journal of the media library is kept.
+     */
+    public const string HISTORY_DAYS = 'historyDays' ;
 
     /**
      * The identifier of a catalogue or of a storage : lowercase letters, digits and underscores, starting with a letter.

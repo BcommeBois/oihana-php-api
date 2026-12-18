@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaRoomAlerter`** — tells the team by email when the media library runs short of room : in French, in plain
+  text, the origin first (`alertOrigin()`), one email a problem, for a storage, the copies of a storage or a
+  catalogue. Three cases (`MediaRoomCase`) : **refused** — a file or a copy refused for want of room (`507`) emails at
+  once, then not again for the same thing during `REFUSAL_DELAY` (an hour) ; **alert** — the diagnosis finds a storage
+  under its `alertFreeBytes`, or a catalogue at `MediaDoctor::ALERT_RATIO` of its room : an email each run while it
+  lasts, with the trend since the last measure (`−4 GB depuis le …`, `sans changement`) and since when it lasts ;
+  **normal** — what had alerted or refused is back above its threshold : one email. The recipients are the `emails` it
+  is given (`[medias.alerts]`), else those of the alerts of the scheduled jobs ; `enabled`, the environment and the
+  machine are those of the alerts. It never throws : an email that cannot leave, or a journal that cannot be written,
+  goes to the log, and the `507` is answered all the same.
+- **`MediaHistory`** — the journal of the media library, a collection of its own : one line added at a time, never
+  changed, kept `keepDays` (two years by default, `[medias] historyDays`) through `purgeAt` and an index TTL. A line is
+  a `CheckAction` : `room` for a measure of a storage, of its copies or of a catalogue, `roomAlert` for an email about
+  the room, its case in `result.case` (`MediaHistoryType`, `MediaRoomField`, `MediaRoomSubject`). `lastMeasure()` and
+  `lastAlert()` read the last line of a kind — the model sorts on `startTime` (`MediaHistory::SORTABLE`).
+- **`MediaDoctor::tellRoom()`** — gives the room a diagnosis found to its alerter, which writes each measure in the
+  journal and sends the emails it calls for ; `null` without an alerter.
+- **`MediaConfig::ALERTS`**, **`MediaConfig::HISTORY_DAYS`** — `[medias.alerts]` (its `emails`) and `[medias]
+  historyDays`.
 - **`MediasStoragesCommand init`** — makes the storage of an instance when the base does not hold it yet, and changes
   nothing when it is there : its fields come from the option `MediasStoragesCommand::DEFAULT_STORAGE` the instance
   gives (`_key`, `driver`, `root`, `cache`…), its directories are made as `create` makes them, its trace is
@@ -268,6 +287,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
+
+- **`MediaRecorder`**, **`MediaCopier`** — an optional `alerter` is told when a file, or a copy, is refused for want of
+  room, just before the refusal goes on its way.
+- **`MediaDoctor::alerts()`** — leaves the room out with `room : false`. **`MediasDoctorCommand`** : when its doctor has
+  an alerter, the room goes by the email of the media library and is no failure — one email a problem — ; it is a
+  failure again when that email cannot leave. Without an alerter, nothing changes.
 
 - ⚠️ **Breaking** — the room of the storages is read from the register `Storages`, storage by storage : the argument
   `minFreeBytes` of `MediaRecorder` and `MediaCopier` and the argument `alertFreeBytes` of `MediaDoctor` are removed.
