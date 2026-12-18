@@ -80,6 +80,29 @@ final class MediaHistoryTest extends TestCase
         $this->assertSame( 1 , $call[ Arango::LIMIT ] ) ;
     }
 
+    public function testTheLastLineIsAskedInAqlTheBaseCanRead() :void
+    {
+        $this->history()->lastAlert( MediaRoomSubject::STORAGE , 'disk' ) ;
+
+        $call = $this->model->calls[ 0 ] ;
+
+        $this->assertSame
+        (
+            [
+                'doc.object.id == @' . MediaHistory::BIND_KEY ,
+                'doc.additionalType == @' . MediaHistory::BIND_KIND ,
+                'doc.object.`@type` == @' . MediaHistory::BIND_SUBJECT ,
+            ] ,
+            $call[ Arango::CONDITIONS ] ,
+            'a bare @type is a bind parameter AQL refuses'
+        ) ;
+        $this->assertSame
+        (
+            [ MediaHistory::BIND_KEY , MediaHistory::BIND_KIND , MediaHistory::BIND_SUBJECT ] ,
+            array_keys( $call[ Arango::BINDS ] )
+        ) ;
+    }
+
     public function testTheTimeOfALine() :void
     {
         $this->assertSame( self::NOW , MediaHistory::timeOf( (object) [ Schema::START_TIME => '2026-12-18T08:00:00Z' ] ) ) ;

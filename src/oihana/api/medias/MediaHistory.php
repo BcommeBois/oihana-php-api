@@ -202,13 +202,16 @@ final class MediaHistory
     {
         $binds = [] ;
 
+        // `@type` between grave accents : bare, AQL reads it as a bind parameter.
+        $type = Schema::OBJECT . Char::DOT . Char::GRAVE_ACCENT . Schema::AT_TYPE . Char::GRAVE_ACCENT ;
+
         $lines = $this->model->list
         ([
             Arango::CONDITIONS =>
             [
-                equal( key( Schema::OBJECT . Char::DOT . Schema::ID      , AQL::DOC ) , aqlBind( $key     , $binds , self::BIND_KEY     ) ) ,
-                equal( key( Schema::ADDITIONAL_TYPE                      , AQL::DOC ) , aqlBind( $kind    , $binds , self::BIND_KIND    ) ) ,
-                equal( key( Schema::OBJECT . Char::DOT . Schema::AT_TYPE , AQL::DOC ) , aqlBind( $subject , $binds , self::BIND_SUBJECT ) ) ,
+                equal( key( Schema::OBJECT . Char::DOT . Schema::ID , AQL::DOC ) , aqlBind( $key     , $binds , self::BIND_KEY     ) ) ,
+                equal( key( Schema::ADDITIONAL_TYPE                 , AQL::DOC ) , aqlBind( $kind    , $binds , self::BIND_KIND    ) ) ,
+                equal( key( $type                                   , AQL::DOC ) , aqlBind( $subject , $binds , self::BIND_SUBJECT ) ) ,
             ] ,
             Arango::BINDS => $binds ,
             Arango::SORT  => Char::HYPHEN . Schema::START_TIME ,

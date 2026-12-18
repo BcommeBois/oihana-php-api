@@ -467,6 +467,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`MediaHistory`** — `lastMeasure()` and `lastAlert()` failed on every call : the condition on `object.@type`
+  was written `doc.object.@type`, and AQL reads a bare `@type` as a bind parameter it was not given. The alerter, which
+  never throws, read an empty journal : no return to normal was ever sent, a second refusal within the hour was
+  emailed again, the trend always said « première mesure ». The attribute is now written between grave accents.
 - **Comments that named a removed mechanism.** The integration tests of the users, the roles and the policies said
   their cascade was wired by `CASCADE_EDGES` on the controller, a mechanism the application no longer has : the edges
   declared under `AQL::EDGES` in the model definition connect their `OnDeleteVertex` listener to the `afterDelete`
