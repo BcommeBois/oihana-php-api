@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaCataloguesController::ARCHIVE`, `::RESTORE`** — the methods the routes that archive and restore a catalogue
+  call, named for their definitions.
 - **`medias:catalogues init`** — makes the catalogues of the instance the base does not hold yet, given by the
   definition of the command (`MediasCataloguesCommand::DEFAULT_CATALOGUES` : each with its key, its fields, its
   flags) : all read and checked before one is written, then each given its rights. A catalogue already there is never

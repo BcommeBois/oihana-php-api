@@ -397,4 +397,10 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [ 'shops.note' ] , $refusal[ 'properties' ] ?? null ) ;
         $this->assertSame( 100 , $this->model->documents[ 'notes' ][ MediaCatalogue::MAX_BYTES ] ) ;
     }
+
+    public function testTheMethodsOfTheRoutesAreNamed() :void
+    {
+        $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::ARCHIVE ) ) ;
+        $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::RESTORE ) ) ;
+    }
 }

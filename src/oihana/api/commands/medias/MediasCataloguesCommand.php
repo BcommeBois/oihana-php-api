@@ -141,11 +141,11 @@ class MediasCataloguesCommand extends Kernel
         $backups   = $init[ self::BACKUPS ] ?? null ;
         $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
 
-        $this->backups    = is_string( $backups ) && $backups !== '' ? $backups : null ;
+        $this->backups           = is_string( $backups ) && $backups !== '' ? $backups : null ;
         $this->catalogues        = $catalogues ;
         $this->defaultCatalogues = self::defaultCatalogues( $init[ self::DEFAULT_CATALOGUES ] ?? null ) ;
         $this->destroyer         = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
-        $this->rights     = $rights ;
+        $this->rights            = $rights ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
     }

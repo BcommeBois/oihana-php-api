@@ -125,6 +125,11 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * The method that archives a catalogue, the one its route calls.
+     */
+    public const string ARCHIVE = 'archive' ;
+
+    /**
      * The values of `?active=` that list the archived catalogues.
      */
     public const array ARCHIVED = [ 'false' , '0' ] ;
@@ -154,6 +159,11 @@ class MediaCataloguesController extends DocumentsController
      * container. Without it, a catalogue is not made by the routes.
      */
     public const string RIGHTS = 'rights' ;
+
+    /**
+     * The method that restores an archived catalogue, the one its route calls.
+     */
+    public const string RESTORE = 'restore' ;
 
     /**
      * The last segment of the route that archives a catalogue, the one its right names.
