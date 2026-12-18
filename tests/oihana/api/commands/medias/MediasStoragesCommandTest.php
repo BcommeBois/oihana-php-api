@@ -401,6 +401,19 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 10   , $this->model->documents[ 'archive' ][ MediaStorage::MIN_FREE_BYTES ] ) ;
     }
 
+    public function testASeedThatCannotBeReadEndsOnAFailure() :void
+    {
+        $file = $this->directory . '/config.toml' ;
+
+        file_put_contents( $file , "[medias\nminFreeBytes = " ) ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'import' , 'key' => $file ] ) ) ;
+        $this->assertStringContainsString( '[ERROR]' , $tester->getDisplay() ) ;
+        $this->assertSame( [] , $this->model->documents ) ;
+    }
+
     public function testAnUnknownActionEndsOnAFailure() :void
     {
         $tester = $this->tester() ;

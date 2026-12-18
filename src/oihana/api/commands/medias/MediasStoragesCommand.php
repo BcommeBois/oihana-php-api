@@ -2,10 +2,11 @@
 
 namespace oihana\api\commands\medias ;
 
-use Devium\Toml\TomlError;
 use InvalidArgumentException ;
 use JsonException ;
 use Throwable ;
+
+use Devium\Toml\TomlError ;
 
 use DI\Container ;
 use DI\DependencyException ;
@@ -397,13 +398,13 @@ class MediasStoragesCommand extends Kernel
     /**
      * Runs an action.
      *
-     * @param InputInterface $input The input.
+     * @param InputInterface  $input  The input.
      * @param OutputInterface $output The output.
      *
      * @return int {@see ExitCode::SUCCESS}, or {@see ExitCode::FAILURE} when the action is unknown or refused, a value
-     *             cannot be read, or a file or a directory cannot be read or written.
+     *             cannot be read, or a file or a directory cannot be read or written — a TOML file too.
      *
-     * @throws TomlError
+     * @throws JsonException When the storages cannot be printed.
      */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
@@ -438,7 +439,7 @@ class MediasStoragesCommand extends Kernel
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
         }
-        catch ( DirectoryException | FileException | InvalidArgumentException | JsonException | MediaStorageRefusedException $exception )
+        catch ( DirectoryException | FileException | InvalidArgumentException | JsonException | MediaStorageRefusedException | TomlError $exception )
         {
             $io->error( $exception->getMessage() ) ;
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
