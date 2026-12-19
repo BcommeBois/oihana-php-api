@@ -18,6 +18,7 @@ use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
@@ -322,6 +323,32 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 1 , $this->command( [ 'action' => 'protect' , 'key' => 'posters' , 'value' => 'yes' ] )->getStatusCode() ) ;
 
         $this->assertSame( [ 'medias.catalogues.protect' , 'medias.catalogues.archive' , 'medias.catalogues.restore' , 'medias.catalogues.system' ] , array_column( $this->traces , 'event' ) ) ;
+    }
+
+    public function testTypesShowsTheTypesOfFileAndWhatTheInstanceKeeps() :void
+    {
+        $tester = $this->command( [ 'action' => 'types' ] , init :
+        [
+            MediasCataloguesCommand::TYPES => MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'image/*' , 'text/html' ] ] , [ 'JPEG' ] ) ,
+        ]) ;
+
+        $display = preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertMatchesRegularExpression( '# image/jpeg image jpeg, jpg yes yes yes #' , $display ) ;
+        $this->assertMatchesRegularExpression( '# image/heic image heic yes NO yes #' , $display ) ;
+        $this->assertMatchesRegularExpression( '# application/pdf document pdf no yes no #' , $display ) ;
+        $this->assertStringContainsString( 'image/* covers' , $display ) ;
+        $this->assertStringContainsString( 'text/html' , $display , 'what the configuration could not give' ) ;
+    }
+
+    public function testCreateRefusesATypeTheMediaLibraryDoesNotTake() :void
+    {
+        $tester = $this->command( [ 'action' => 'create' , 'key' => 'notes' , '--types' => [ 'text/html' ] , '--max-bytes' => '100' ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'text/html' , $tester->getDisplay() ) ;
+        $this->assertNull( $this->catalogues->find( 'notes' ) ) ;
     }
 
     public function testListShowsEachCatalogue() :void

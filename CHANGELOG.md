@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The types of file the media library takes** (2026-12-19) — `MediaTypes`, the white list every catalogue chooses
+  from : a type outside it is refused, whatever the catalogue says.
+  - **The repertoire** — `MediaTypes::REPERTOIRE`, the same on every instance, by family (`MediaFamily` : image,
+    document, audio, video, archive) : 33 types, each with its extensions (`MediaType`).
+  - **The configuration** — `[[medias.extraTypes]]` adds types (`mimeType`, `family`, `extensions`) ; `[medias] types`
+    narrows the list to the types and wildcards named, and never adds ; absent, every type is kept. A type of
+    `MediaTypes::DENIED` (pages, scripts, programs, installers, documents with macros) is never added. An entry that
+    cannot be read is left out and said in `MediaTypes::$issues`.
+  - **The wildcards** — only `image/*` (never SVG), `audio/*` and `video/*`, each covering the types of the list.
+  - **What the server reads** — `MediaTypes::readable()` : for an image made of pixels, whether its ImageMagick opens
+    the format (`Imagick::queryFormats()`) ; true for the other types.
+  - **The refusal of a catalogue** — `create`, `change`, `import` and the routes refuse a catalogue that names a type
+    the list does not hold : `MediaCatalogueRefusal::MIME_TYPES`, with the types refused in
+    `MediaCatalogueRefusedException::$mimeTypes` ; a route answers `422` with `reason: "mimeTypes"` and `mimeTypes`.
+    Only the types sent are checked.
+  - **The refusal of a file** — `MediaRecorder` refuses a file whose type the list does not hold
+    (`MediaRejection::TYPE_NOT_ALLOWED`), even when its catalogue still names it.
+  - **The route** — `MediaTypesController::list()` gives the list of the instance : by family, each opened by its
+    wildcard and the types it covers ; each type with its `extensions`, `pixels` and `readable`.
+  - **The console** — the action `types` of `medias:catalogues` shows every type known, its family, extensions,
+    pixels, whether the server reads it and whether the instance keeps it ; then the wildcards and the issues.
+  - **The diagnosis** — `MediaDoctor::alerts()` tells the issues of the configuration, and each catalogue naming a
+    type the list does not hold.
+  - `MediaCatalogues`, `MediaRecorder` and `MediaDoctor` take the `MediaTypes` as their last argument ; every type
+    of the repertoire when omitted.
+
 - **The color of a catalogue and of a storage** (2026-12-19) — `color`, already on `MediaCatalogue` and
   `MediaStorage` through `HasProtectedResource`, is now read, written and given : `#RRGGBB`, in capitals or not, kept
   as written (`Catalogue::COLOR_PATTERN`) ; any other form is refused (`InvalidArgumentException`, `422` through a

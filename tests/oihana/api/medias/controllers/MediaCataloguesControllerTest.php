@@ -377,6 +377,27 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [] , $this->permissions->documents ) ;
     }
 
+    public function testACatalogueNamingATypeTheMediaLibraryDoesNotTakeIsRefusedWithTheTypes() :void
+    {
+        $this->rights() ;
+
+        [ $status , $refusal ] = $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' , 'text/html' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( 'mimeTypes' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertSame( [ 'text/html' ] , $refusal[ MediaCatalogue::MIME_TYPES ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.notes' , 'FIELDS:rules.update' ] ;
+
+        [ $status , $refusal ] = $this->ask( 'patch' , $manage , 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'application/*' ] ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( [ 'application/*' ] , $refusal[ MediaCatalogue::MIME_TYPES ] ?? null ) ;
+        $this->assertSame( [ 'text/plain' ] , $this->model->documents[ 'notes' ][ MediaCatalogue::MIME_TYPES ] , 'its types are kept' ) ;
+    }
+
     public function testACatalogueOfImagesWithoutTheSizesOfItsCopiesIsRefused() :void
     {
         $this->rights() ;

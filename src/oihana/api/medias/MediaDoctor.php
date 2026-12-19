@@ -84,6 +84,9 @@ final class MediaDoctor
      * @param ListModel|null                     $properties     The model of the properties of media, to tell those
      *                                                           whose catalogues no longer take a file ; null leaves
      *                                                           them aside.
+     * @param MediaTypes                         $types          The types of file the media library takes : what the
+     *                                                           configuration could not give, and the catalogues that
+     *                                                           name another, are alerts.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -97,7 +100,8 @@ final class MediaDoctor
         private readonly ?MediaAttacher                   $attacher       = null ,
         private readonly ?MediaCopier                     $copier         = null ,
         private readonly ?MediaRoomAlerter                $alerter        = null ,
-        private readonly ?ListModel                       $properties     = null
+        private readonly ?ListModel                       $properties     = null ,
+        private readonly MediaTypes                       $types          = new MediaTypes()
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -184,6 +188,8 @@ final class MediaDoctor
      * - a catalogue whose document cannot be read ({@see Catalogues::unreadable()}) : it takes no media, its media are
      *   not served ;
      * - a property of media whose catalogues no longer take a file, or are not declared ({@see mediaPropertyIssues()}) ;
+     * - an entry of `[medias] types` or `[[medias.extraTypes]]` left out ({@see MediaTypes::$issues}), and a catalogue
+     *   that names a type of file the media library does not take — it admits no file of that type ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
@@ -215,6 +221,18 @@ final class MediaDoctor
         foreach ( $this->propertyIssues() as $key => $issues )
         {
             $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
+        }
+
+        array_push( $alerts , ...$this->types->issues ) ;
+
+        foreach ( $this->catalogues->values() as $catalogue )
+        {
+            $unknown = $this->types->unknown( $catalogue->mimeTypes ) ;
+
+            if ( $unknown !== [] )
+            {
+                $alerts[] = sprintf( 'The catalogue "%s" names types of file the media library does not take : %s — it admits no file of them.' , $catalogue->key , implode( ', ' , $unknown ) ) ;
+            }
         }
 
         foreach ( $room ? $diagnosis->storages : [] as $key => $storage )

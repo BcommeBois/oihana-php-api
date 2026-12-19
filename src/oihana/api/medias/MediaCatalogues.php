@@ -89,13 +89,16 @@ final readonly class MediaCatalogues
      * @param MediaCatalogueProperties|null              $properties The properties of media that follow the catalogues :
      *                                                               a change of the rules that would break one is
      *                                                               refused ; null leaves them aside.
+     * @param MediaTypes                                 $types      The types of file the media library takes : a
+     *                                                               catalogue names none other.
      */
     public function __construct
     (
         private GetModel&InsertModel&ListModel&UpdateModel $model    ,
         private ListModel                                  $medias   ,
         private Storages                                   $storages ,
-        private ?MediaCatalogueProperties                  $properties = null
+        private ?MediaCatalogueProperties                  $properties = null ,
+        private MediaTypes                                 $types      = new MediaTypes()
     )
     {
     }
@@ -319,7 +322,8 @@ final readonly class MediaCatalogues
             $key ,
             [ ...self::fields( $current ) , ...$fields ] ,
             array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
-            self::changesCopies( $fields )
+            self::changesCopies( $fields ) ,
+            $fields[ MediaCatalogue::MIME_TYPES ] ?? []
         ) ;
 
         if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
@@ -344,7 +348,8 @@ final readonly class MediaCatalogues
      */
     public function create( string $key , array $fields , ?string $author = null ) :?object
     {
-        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$this->read( $fields , self::CREATE_FIELDS ) ] , true , true ) ;
+        $fields    = $this->read( $fields , self::CREATE_FIELDS ) ;
+        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
 
         if ( $this->find( $key ) !== null )
         {
@@ -424,7 +429,7 @@ final readonly class MediaCatalogues
 
             $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
 
-            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true ) ) ;
+            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ) ;
         }
 
         $changes = [] ;
@@ -563,7 +568,7 @@ final readonly class MediaCatalogues
             throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
         }
 
-        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) ) ;
+        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
 
         if ( $changesRules )
         {
@@ -649,13 +654,17 @@ final readonly class MediaCatalogues
      * @param bool                 $storage Whether to check its storage : declared, and active.
      * @param bool                 $copies  Whether to hold it to the rule of the copies : a catalogue that takes images
      *                                      names their sizes, or makes none.
+     * @param mixed                $sent    The types of file the writing sends : each must be one the media library
+     *                                      takes ({@see MediaTypes::knows()}) ; those it names already are left as
+     *                                      they are.
      *
      * @return Catalogue
      *
      * @throws InvalidArgumentException       When the catalogue cannot be used.
-     * @throws MediaCatalogueRefusedException When it takes images, names no size, and does not say it makes no copy.
+     * @throws MediaCatalogueRefusedException When it names a type of file the media library does not take, or takes
+     *                                        images, names no size, and does not say it makes no copy.
      */
-    private function check( string $key , array $fields , bool $storage , bool $copies = false ) :Catalogue
+    private function check( string $key , array $fields , bool $storage , bool $copies = false , mixed $sent = [] ) :Catalogue
     {
         $definition = array_filter
         (
@@ -664,6 +673,18 @@ final readonly class MediaCatalogues
         ) ;
 
         $catalogue = Catalogue::fromArray( [ ...$definition , MediaConfig::KEY => $key ] ) ;
+        $unknown   = $this->types->unknown( is_array( $sent ) ? $sent : [] ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::MIME_TYPES ,
+                $key ,
+                sprintf( 'The catalogue "%s" names types of file the media library does not take : %s.' , $key , implode( ', ' , $unknown ) ) ,
+                mimeTypes : $unknown
+            ) ;
+        }
 
         if ( $storage )
         {

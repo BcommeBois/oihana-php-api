@@ -346,6 +346,11 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
+            if ( $exception->reason === MediaCatalogueRefusal::MIME_TYPES )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedTypes( $exception ) ) ;
+            }
+
             if ( $exception->reason === MediaCatalogueRefusal::SIZES )
             {
                 return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
@@ -471,7 +476,7 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedTypes( $exception ) ) ;
         }
 
         return $this->success( $request , $response , $this->read( $request , $key , false ) , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
@@ -662,6 +667,21 @@ class MediaCataloguesController extends DocumentsController
         }
 
         return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() , $this->catalogues->unadmitted( $register ) ) ;
+    }
+
+    /**
+     * Returns what the body of a refused creation or change of a catalogue holds besides its message : the reason, and
+     * the types of file refused when there are ({@see MediaCatalogueRefusal::MIME_TYPES}).
+     *
+     * @param MediaCatalogueRefusedException $exception The refusal.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function refusedTypes( MediaCatalogueRefusedException $exception ) :array
+    {
+        return $exception->mimeTypes === []
+            ? [ Output::REASON => $exception->reason ]
+            : [ Output::REASON => $exception->reason , MediaCatalogue::MIME_TYPES => $exception->mimeTypes ] ;
     }
 
     /**

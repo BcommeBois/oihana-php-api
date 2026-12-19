@@ -11,12 +11,14 @@ use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\diagnosis\CatalogueRoom ;
 use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
@@ -118,6 +120,28 @@ final class MediaDoctorTest extends TestCase
             MediaProp::STORAGE    => $storage ,
             MediaProp::TRASHED    => $trashed ,
         ] ;
+    }
+
+    public function testTheTypesOfFileTheMediaLibraryDoesNotTakeAreAlerts() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 50 ) ,
+                new Catalogue( 'notes'   , 'Notes'   , [ 'text/plain' , 'application/pdf' , 'text/*' ] , 50 ) ,
+            ]) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            clock : fn() :int => self::NOW ,
+            types : MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'text/plain' , 'text/html' ] ] , [] )
+        ) ;
+
+        $alerts = $doctor->alerts( $doctor->diagnose() ) ;
+
+        $this->assertCount( 2 , $alerts ) ;
+        $this->assertStringContainsString( '"text/html"' , $alerts[ 0 ] ) ;
+        $this->assertSame( 'The catalogue "notes" names types of file the media library does not take : application/pdf, text/* — it admits no file of them.' , $alerts[ 1 ] ) ;
     }
 
     public function testRecordsAndFilesThatAgreeRaiseNothing() :void

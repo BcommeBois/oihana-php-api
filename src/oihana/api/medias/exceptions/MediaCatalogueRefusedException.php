@@ -37,6 +37,8 @@ class MediaCatalogueRefusedException extends RuntimeException
      * @param Throwable|null $previous  The cause.
      * @param list<string>   $properties The keys of the properties of media the refusal names : those that name the
      *                                   catalogue, or would no longer hold ({@see MediaCatalogueRefusal::PROPERTIES}).
+     * @param list<string>   $mimeTypes  The types of file the refusal names : those the media library does not take
+     *                                   ({@see MediaCatalogueRefusal::MIME_TYPES}).
      */
     public function __construct
     (
@@ -44,7 +46,8 @@ class MediaCatalogueRefusedException extends RuntimeException
         public readonly string $catalogue ,
         string                 $message   ,
         ?Throwable             $previous  = null ,
-        public readonly array  $properties = []
+        public readonly array  $properties = [] ,
+        public readonly array  $mimeTypes  = []
     )
     {
         parent::__construct( $message , 0 , $previous ) ;

@@ -25,6 +25,7 @@ use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaMover ;
+use oihana\api\medias\MediaTypes ;
 use oihana\exceptions\BindException ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
@@ -87,7 +88,13 @@ use function oihana\files\writeFileAtomic ;
  *   refused stays where it is ;
  * - `export [file]` writes every catalogue in a JSON file — or prints it — ;
  * - `import <file> [--yes]` tells what each catalogue of a JSON file — or of the `[medias]` section of a TOML file,
- *   the seed — would become ; `--yes` writes them.
+ *   the seed — would become ; `--yes` writes them ;
+ * - `types` shows the types of file the media library knows ({@see MediaTypes}) : the family of each, its extensions,
+ *   whether it is an image made of pixels, whether the ImageMagick of the server reads it, whether the instance keeps
+ *   it ; then the wildcards, and what the configuration could not give.
+ *
+ * A catalogue names only the types the instance keeps, or the wildcards `image/*`, `audio/*`, `video/*` : `create`,
+ * `change` and `import` refuse any other.
  *
  * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
  * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
@@ -107,6 +114,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:catalogues import seed.toml --yes
  * bin/console.php command:medias:catalogues move drafts --to posters --types image/* --yes
  * bin/console.php command:medias:catalogues destroy drafts --now --yes
+ * bin/console.php command:medias:catalogues types
  * ```
  *
  * @package oihana\api\commands\medias
@@ -122,7 +130,7 @@ class MediasCataloguesCommand extends Kernel
      * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
      *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
      *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, {@see self::MOVER}
-     *                                       for `move`, and the model of the audit.
+     *                                       for `move`, {@see self::TYPES} for `types`, and the model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -151,6 +159,7 @@ class MediasCataloguesCommand extends Kernel
         $backups   = $init[ self::BACKUPS ] ?? null ;
         $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
         $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
+        $types     = resolveDependency( $init[ self::TYPES     ] ?? null , $container ) ;
 
         $this->backups           = is_string( $backups ) && $backups !== '' ? $backups : null ;
         $this->catalogues        = $catalogues ;
@@ -158,6 +167,7 @@ class MediasCataloguesCommand extends Kernel
         $this->destroyer         = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
         $this->mover             = $mover     instanceof MediaMover              ? $mover     : null ;
         $this->rights            = $rights ;
+        $this->types             = $types instanceof MediaTypes ? $types : new MediaTypes() ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
     }
@@ -233,6 +243,11 @@ class MediasCataloguesCommand extends Kernel
      * The action that sends every media of a catalogue to the trash, then archives it.
      */
     public const string ACTION_TRASH = 'trash' ;
+
+    /**
+     * The action that shows the types of file the media library knows.
+     */
+    public const string ACTION_TYPES = 'types' ;
 
     /**
      * The argument of the action.
@@ -424,6 +439,12 @@ class MediasCataloguesCommand extends Kernel
     public const string RIGHTS = 'rights' ;
 
     /**
+     * The option of the types of file of the instance, for `types` : a {@see MediaTypes} instance, or its service in
+     * the container ; every type the media library knows when absent.
+     */
+    public const string TYPES = 'types' ;
+
+    /**
      * The actor of a trace : who ran the command.
      */
     private const string AUDIT_ACTOR = 'actor' ;
@@ -569,6 +590,11 @@ class MediasCataloguesCommand extends Kernel
     protected MediaCatalogueRights $rights ;
 
     /**
+     * The types of file of the instance.
+     */
+    protected MediaTypes $types ;
+
+    /**
      * Declares the arguments and the options.
      *
      * @return void
@@ -579,7 +605,7 @@ class MediasCataloguesCommand extends Kernel
         [
             self::ACTION_INIT , self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_GRANT , self::ACTION_PROTECT ,
             self::ACTION_SYSTEM , self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_TRASH , self::ACTION_DESTROY ,
-            self::ACTION_MOVE , self::ACTION_EXPORT , self::ACTION_IMPORT ,
+            self::ACTION_MOVE , self::ACTION_EXPORT , self::ACTION_IMPORT , self::ACTION_TYPES ,
         ]) ;
 
         $many = InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY ;
@@ -658,7 +684,8 @@ class MediasCataloguesCommand extends Kernel
                 self::ACTION_TRASH   => $this->trash( $io , self::required( $key ) , $input ) ,
                 self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
                 self::ACTION_MOVE    => $this->move( $io , self::required( $key ) , $input ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, grant, protect, system, archive, restore, trash, destroy, move, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                self::ACTION_TYPES   => $this->listTypes( $io ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, grant, protect, system, archive, restore, trash, destroy, move, export, import or types.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
@@ -1363,6 +1390,51 @@ class MediasCataloguesCommand extends Kernel
         foreach ( $register->unreadable() as $key => $reason )
         {
             $io->warning( sprintf( '%s : %s' , $key , $reason ) ) ;
+        }
+
+        return true ;
+    }
+
+    /**
+     * Shows the types of file the media library knows : each with its family, its extensions, whether it is an image
+     * made of pixels, whether the ImageMagick of the server reads it, and whether the instance keeps it ; then the
+     * wildcards and the types each covers, and what the configuration could not give.
+     *
+     * @param SymfonyStyle $io The output.
+     *
+     * @return bool
+     */
+    private function listTypes( SymfonyStyle $io ) :bool
+    {
+        $io->title( 'Media library — the types of file' ) ;
+
+        $rows = [] ;
+
+        foreach ( $this->types->known() as $type )
+        {
+            $kept = $this->types->admits( $type->mimeType ) ;
+
+            $rows[] =
+            [
+                $type->mimeType ,
+                $type->family ,
+                implode( ', ' , $type->extensions ) ,
+                $type->pixels ? 'yes' : 'no' ,
+                $this->types->readable( $type->mimeType ) ? 'yes' : 'NO' ,
+                $kept ? 'yes' : 'no' ,
+            ] ;
+        }
+
+        $io->table( [ 'Type' , 'Family' , 'Extensions' , 'Pixels' , 'Readable' , 'Kept' ] , $rows ) ;
+
+        foreach ( $this->types->wildcards() as $wildcard => $covered )
+        {
+            $io->writeln( sprintf( '  %s covers %d type(s) : %s' , $wildcard , count( $covered ) , implode( ', ' , $covered ) ) ) ;
+        }
+
+        foreach ( $this->types->issues as $issue )
+        {
+            $io->warning( $issue ) ;
         }
 
         return true ;

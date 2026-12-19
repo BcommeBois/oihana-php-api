@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
@@ -327,6 +328,74 @@ final class MediaCataloguesTest extends TestCase
         $this->assertSame( 3 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
         $this->assertSame( '#F59E0B' , $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ) ;
         $this->assertTrue( $this->model->documents[ 'posters' ][ MediaCatalogue::PROTECTED ] ) ;
+    }
+
+    /**
+     * Returns the refusal of a writing of the catalogues for types of file, or fails.
+     */
+    private function typesRefusal( callable $write ) :MediaCatalogueRefusedException
+    {
+        try
+        {
+            $write() ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::MIME_TYPES , $exception->reason ) ;
+            return $exception ;
+        }
+
+        $this->fail( 'the writing names types of file the media library does not take' ) ;
+    }
+
+    public function testACatalogueNamesOnlyTheTypesTheMediaLibraryTakes() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $refusal = $this->typesRefusal( fn() => $catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' , 'text/plian' , 'text/*' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ) ;
+
+        $this->assertSame( [ 'text/plian' , 'text/*' ] , $refusal->mimeTypes ) ;
+        $this->assertStringContainsString( 'text/plian' , $refusal->getMessage() ) ;
+        $this->assertNull( $catalogues->find( 'notes' ) , 'nothing is written' ) ;
+
+        $catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $refusal = $this->typesRefusal( fn() => $catalogues->update( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'application/*' ] ] , rules : true ) ) ;
+
+        $this->assertSame( [ 'application/*' ] , $refusal->mimeTypes ) ;
+        $this->assertSame( [ 'application/x-php' ] , $this->typesRefusal( fn() => $catalogues->change( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'application/x-php' ] ] ) )->mimeTypes ) ;
+        $this->assertSame( [ 'text/plain' ] , $this->model->documents[ 'notes' ][ MediaCatalogue::MIME_TYPES ] ) ;
+    }
+
+    public function testATypeTheInstanceDoesNotKeepIsRefused() :void
+    {
+        $catalogues = new MediaCatalogues
+        (
+            $this->model ,
+            $this->records ,
+            new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ,
+            types : MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'image/*' , 'application/pdf' ] ] , [] )
+        ) ;
+
+        $this->assertSame( [ 'audio/mpeg' ] , $this->typesRefusal( fn() => $catalogues->create( 'sounds' , [ MediaCatalogue::MIME_TYPES => [ 'audio/mpeg' ] , MediaCatalogue::MAX_BYTES => 100 ] ) )->mimeTypes ) ;
+
+        $catalogues->create( 'files' , [ MediaCatalogue::MIME_TYPES => [ 'application/pdf' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $this->assertNotNull( $catalogues->find( 'files' ) ) ;
+    }
+
+    public function testOnlyTheTypesSentAreChecked() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'notes' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $this->model->documents[ 'notes' ][ MediaCatalogue::MIME_TYPES ] = [ 'text/plain' , 'text/x-old' ] ;
+
+        $catalogues->update( 'notes' , [ Schema::NAME => 'Notes' ] ) ;
+
+        $this->assertSame( 'Notes' , $this->model->documents[ 'notes' ][ Schema::NAME ] , 'a change that sends no type is not held to the list' ) ;
+        $this->assertSame( [ 'text/plain' , 'text/x-old' ] , $this->model->documents[ 'notes' ][ MediaCatalogue::MIME_TYPES ] ) ;
     }
 
     public function testARouteErasesTheColorAndRefusesOneItCannotRead() :void

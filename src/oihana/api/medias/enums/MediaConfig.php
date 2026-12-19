@@ -104,6 +104,13 @@ class MediaConfig
      */
     public const string DUPLICATES = 'duplicates' ;
 
+    /**
+     * The types of file an instance adds to those the media library knows, in the `[medias]` section : a list of
+     * tables `mimeType`, `family`, `extensions` ({@see \oihana\api\medias\MediaTypes}). A type of
+     * {@see \oihana\api\medias\MediaTypes::DENIED} is never added.
+     */
+    public const string EXTRA_TYPES = 'extraTypes' ;
+
 
     /**
      * How an image is fitted into a size of a catalogue, one of {@see \oihana\files\enums\ImageFit} ; `contain` when
@@ -240,6 +247,12 @@ class MediaConfig
      * How long a signed link lives when its maker does not say, in seconds.
      */
     public const string TTL = 'ttl' ;
+
+    /**
+     * The types of file an instance takes, in the `[medias]` section : some of those the media library knows, named or
+     * by `image/*`, `audio/*`, `video/*` ({@see \oihana\api\medias\MediaTypes}). Every type it knows when absent.
+     */
+    public const string TYPES = 'types' ;
 
     /**
      * The width of a size of a catalogue, in pixels.

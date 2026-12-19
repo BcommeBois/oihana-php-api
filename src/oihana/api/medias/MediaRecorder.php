@@ -52,7 +52,8 @@ use function oihana\files\normalizeMimeType ;
  *
  * 1. the catalogue exists ;
  * 2. the file holds something, and weighs no more than the catalogue takes — checked before the file is read ;
- * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes ;
+ * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes, and one
+ *    the media library takes ({@see MediaTypes}) — a catalogue that still names a type no longer taken admits none ;
  * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
@@ -103,6 +104,8 @@ final class MediaRecorder
      *                                           of PHP when null.
      * @param MediaRoomAlerter|null  $alerter    Told when a file is refused for want of room, to email the team ;
      *                                           null : only the caller knows.
+     * @param MediaTypes             $types      The types of file the media library takes : a file of any other is
+     *                                           refused, whatever its catalogue says.
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
@@ -113,7 +116,8 @@ final class MediaRecorder
         private readonly InsertModel&ListModel $model      ,
         ?callable                              $clock      = null ,
         ?string                                $timezone   = null ,
-        private readonly ?MediaRoomAlerter     $alerter    = null
+        private readonly ?MediaRoomAlerter     $alerter    = null ,
+        private readonly MediaTypes            $types      = new MediaTypes()
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -289,6 +293,16 @@ final class MediaRecorder
                 MediaRejection::TYPE_NOT_ALLOWED ,
                 $catalogue ,
                 sprintf( 'The catalogue "%s" does not take the type "%s".' , $catalogue , $mimeType )
+            ) ;
+        }
+
+        if ( !$this->types->admits( $mimeType ) )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TYPE_NOT_ALLOWED ,
+                $catalogue ,
+                sprintf( 'The media library does not take the type "%s".' , $mimeType )
             ) ;
         }
 

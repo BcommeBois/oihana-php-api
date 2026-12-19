@@ -9,7 +9,9 @@ use InvalidArgumentException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -278,6 +280,30 @@ final class MediaRecorderTest extends TestCase
             'html named as a png'         => [ 'posters'    , '<!DOCTYPE html><html><body>hi</body></html>'                                   , 'poster.png' ] ,
             'an svg in a catalogue image/*' => [ 'posters'  , '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>'           , 'poster.svg' ] ,
         ] ;
+    }
+
+    public function testATypeTheMediaLibraryNoLongerTakesIsRefusedWhateverTheCatalogueSays() :void
+    {
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' , 'text/plain' ] , 4096 ) ] ) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            types : MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'application/pdf' ] ] , [] )
+        ) ;
+
+        try
+        {
+            $recorder->record( 'datasheets' , $this->file( 'just some text' , 'notes.txt' ) , MediaProvenance::UPLOADED ) ;
+            $this->fail( 'The file was not refused.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::TYPE_NOT_ALLOWED , $exception->reason ) ;
+            $this->assertStringContainsString( 'media library' , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( 'application/pdf' , $recorder->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED )->{ Schema::ENCODING_FORMAT } ) ;
     }
 
     #[DataProvider( 'typesNotAllowed' )]
