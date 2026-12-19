@@ -38,6 +38,12 @@ class MediaCatalogueRefusal
     public const string RULES = 'rules' ;
 
     /**
+     * The catalogue takes images, names no size for their copies and does not say it makes none (`copies` on `none`) :
+     * its images would have no copy to be shown by. A route answers `422`.
+     */
+    public const string SIZES = 'sizes' ;
+
+    /**
      * The caller may not change the storage of a catalogue.
      */
     public const string STORAGE = 'storage' ;

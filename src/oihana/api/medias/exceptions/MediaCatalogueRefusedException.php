@@ -8,8 +8,8 @@ use Throwable ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 
 /**
- * A change of a catalogue refused, though its fields can be read : what a route answers `403` or `409` for, and a
- * command prints.
+ * A change of a catalogue refused, though its fields can be read : what a route answers `403`, `409` or `422` for,
+ * and a command prints.
  *
  * ```php
  * try

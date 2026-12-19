@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\Storages ;
@@ -76,7 +77,7 @@ final class MediaCataloguesTest extends TestCase
      */
     private static function posters( array $fields = [] ) :array
     {
-        return [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , ...$fields ] ;
+        return [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] , ...$fields ] ;
     }
 
     public function testACatalogueIsMadeWholeWithItsDefaultsAndItsFlags() :void
@@ -92,7 +93,7 @@ final class MediaCataloguesTest extends TestCase
         $this->assertSame( MediaDuplicates::ALLOW  , $document[ MediaCatalogue::DUPLICATES ] ) ;
         $this->assertSame( MediaCopies::DEMAND     , $document[ MediaCatalogue::COPIES ] ) ;
         $this->assertSame( 30                      , $document[ MediaCatalogue::TRASH_DAYS ] ) ;
-        $this->assertSame( []                      , $document[ MediaCatalogue::SIZES ] ) ;
+        $this->assertSame( 'thumb'                 , $document[ MediaCatalogue::SIZES ][ 0 ][ MediaConfig::NAME ] ) ;
         $this->assertNull( $document[ MediaCatalogue::STORAGE ] ) ;
         $this->assertNull( $document[ Schema::ALTERNATE_NAME ] ) ;
         $this->assertTrue( $document[ Schema::ACTIVE ] ) ;
@@ -185,6 +186,133 @@ final class MediaCataloguesTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $catalogues->change( 'posters' , [ MediaCatalogue::MAX_BYTES => 8192 ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function cataloguesWithoutSizes() :array
+    {
+        return
+        [
+            'images without sizes'            => [ [ MediaCatalogue::SIZES => [] ] ] ,
+            'images and documents, no sizes'  => [ [ MediaCatalogue::SIZES => [] , MediaCatalogue::MIME_TYPES => [ 'application/pdf' , 'image/png' ] ] ] ,
+            'images copied on upload, no size' => [ [ MediaCatalogue::SIZES => [] , MediaCatalogue::COPIES => MediaCopies::UPLOAD ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'cataloguesWithoutSizes' )]
+    public function testACatalogueOfImagesIsNotMadeWithoutTheSizesOfItsCopies( array $fields ) :void
+    {
+        try
+        {
+            $this->catalogues()->create( 'posters' , self::posters( $fields ) ) ;
+            $this->fail( 'The catalogue should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::SIZES , $exception->reason ) ;
+            $this->assertSame( 'posters' , $exception->catalogue ) ;
+            $this->assertStringContainsString( 'copies : none' , $exception->getMessage() ) ;
+            $this->assertSame( [] , $this->model->documents ) ;
+        }
+    }
+
+    public function testACatalogueOfImagesThatMakesNoCopyNeedsNoSize() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'logos' , self::posters( [ MediaCatalogue::SIZES => [] , MediaCatalogue::COPIES => MediaCopies::NONE ] ) ) ;
+        $catalogues->create( 'icons' , [ MediaCatalogue::MIME_TYPES => [ 'image/svg+xml' ] , MediaCatalogue::MAX_BYTES => 1024 ] ) ;
+
+        $this->assertSame( MediaCopies::NONE , $this->model->documents[ 'logos' ][ MediaCatalogue::COPIES ] ) ;
+        $this->assertSame( [] , $this->model->documents[ 'icons' ][ MediaCatalogue::SIZES ] , 'an SVG has no pixels to copy' ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function changesThatLeaveNoCopy() :array
+    {
+        return
+        [
+            'its sizes removed'      => [ [ MediaCatalogue::SIZES => [] ] ] ,
+            'its copies made again'  => [ [ MediaCatalogue::COPIES => MediaCopies::DEMAND ] ] ,
+            'an image type added'    => [ [ MediaCatalogue::MIME_TYPES => [ 'application/pdf' , 'image/png' ] ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'changesThatLeaveNoCopy' )]
+    public function testAChangeThatLeavesACatalogueOfImagesWithoutSizesIsRefused( array $fields ) :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->create( 'logos'   , self::posters( [ MediaCatalogue::SIZES => [] , MediaCatalogue::COPIES => MediaCopies::NONE ] ) ) ;
+        $catalogues->create( 'sheets'  , [ MediaCatalogue::MIME_TYPES => [ 'application/pdf' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 ] ) ;
+
+        $key = match ( array_key_first( $fields ) )
+        {
+            MediaCatalogue::SIZES      => 'posters' ,
+            MediaCatalogue::COPIES     => 'logos'   ,
+            default                    => 'sheets'  ,
+        } ;
+
+        $writes = $this->model->writes ;
+
+        foreach ( [ 'command' , 'route' ] as $way )
+        {
+            try
+            {
+                $way === 'command' ? $catalogues->change( $key , $fields ) : $catalogues->update( $key , $fields , rules : true ) ;
+                $this->fail( sprintf( 'The change by the %s should be refused.' , $way ) ) ;
+            }
+            catch ( MediaCatalogueRefusedException $exception )
+            {
+                $this->assertSame( MediaCatalogueRefusal::SIZES , $exception->reason , $way ) ;
+                $this->assertSame( $writes , $this->model->writes , $way ) ;
+            }
+        }
+    }
+
+    public function testACatalogueMadeWithoutSizesBeforeTheRuleKeepsItsOtherChanges() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters( [ MediaCatalogue::SIZES => [] , MediaCatalogue::COPIES => MediaCopies::NONE ] ) ) ;
+
+        $this->model->documents[ 'posters' ][ MediaCatalogue::COPIES ] = MediaCopies::DEMAND ;
+
+        $catalogues->change( 'posters' , [ Schema::ALTERNATE_NAME => 'Posters' , MediaCatalogue::MAX_BYTES => 2048 ] ) ;
+        $catalogues->update( 'posters' , [ MediaCatalogue::ORDER => 3 ] ) ;
+
+        $this->assertSame( 'Posters' , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
+        $this->assertSame( 2048 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
+        $this->assertSame( 3 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
+
+        $catalogues->change( 'posters' , [ MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] ) ;
+
+        $this->assertSame( 'thumb' , $this->model->documents[ 'posters' ][ MediaCatalogue::SIZES ][ 0 ][ MediaConfig::NAME ] , 'its sizes put it right' ) ;
+    }
+
+    public function testAnImportRefusesACatalogueOfImagesWithoutSizes() :void
+    {
+        try
+        {
+            $this->catalogues()->import( [ [ Schema::_KEY => 'posters' , ...self::posters( [ MediaCatalogue::SIZES => [] ] ) ] ] , true ) ;
+            $this->fail( 'The import should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::SIZES , $exception->reason ) ;
+            $this->assertSame( [] , $this->model->documents ) ;
+        }
     }
 
     public function testARouteChangesTheDisplayOfAProtectedCatalogue() :void

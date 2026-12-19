@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasCataloguesCommand ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\enums\RoleName ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
@@ -205,7 +206,7 @@ final class MediasCataloguesCommandTest extends TestCase
      */
     private function posters() :void
     {
-        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 ] ) ;
+        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] ) ;
     }
 
     public function testCreateMakesTheCatalogueAndGivesItsRights() :void
@@ -342,6 +343,39 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertStringContainsString( 'Unadmitted' , $display ) ;
         $this->assertMatchesRegularExpression( '/posters .*\s7\s/' , $display ) ;
+    }
+
+    public function testListNamesACatalogueOfImagesWithoutTheSizesOfItsCopies() :void
+    {
+        $this->posters() ;
+
+        $display = $this->command( [ 'action' => 'list' ] )->getDisplay() ;
+
+        $this->assertStringNotContainsString( MediasCataloguesCommand::NO_COPIES , $display , 'posters names its sizes' ) ;
+
+        $this->model->documents[ 'posters' ][ MediaCatalogue::SIZES ] = [] ;
+
+        $display = preg_replace( '/\s+/' , ' ' , $this->command( [ 'action' => 'list' ] )->getDisplay() ) ;
+
+        $this->assertStringContainsString( MediasCataloguesCommand::NO_COPIES , $display ) ;
+        $this->assertStringContainsString( 'posters takes images without the sizes of their copies' , $display ) ;
+        $this->assertStringContainsString( '--copies none' , $display ) ;
+    }
+
+    public function testCreateRefusesACatalogueOfImagesWithoutTheSizesOfItsCopies() :void
+    {
+        $tester = $this->command
+        ([
+            'action'       => 'create' ,
+            'key'          => 'logos' ,
+            '--types'      => [ 'image/png' ] ,
+            '--max-bytes'  => '1024' ,
+            '--max-pixels' => '1000000' ,
+        ]) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'sizes of their copies' , preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
+        $this->assertArrayNotHasKey( 'logos' , $this->model->documents ) ;
     }
 
     public function testExportThenImport() :void
@@ -608,7 +642,7 @@ final class MediasCataloguesCommandTest extends TestCase
             MediasCataloguesCommand::DEFAULT_CATALOGUES =>
             [
                 [ Schema::_KEY => 'notes'   , Schema::ALTERNATE_NAME => [ 'fr' => 'Notes' , 'en' => 'Notes' ] , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::SYSTEM => true ] ,
-                [ Schema::_KEY => 'posters' , MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 ] ,
+                [ Schema::_KEY => 'posters' , MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] ,
             ] ,
         ] ;
     }

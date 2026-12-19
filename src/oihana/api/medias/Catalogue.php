@@ -65,7 +65,9 @@ use function oihana\files\matchesMimeType ;
  * ]) ;
  * ```
  *
- * A catalogue with sizes takes images ; it makes copies unless `copies` is `none` ({@see self::hasCopies()}).
+ * A catalogue with sizes takes images ; it makes copies unless `copies` is `none` ({@see self::hasCopies()}). A
+ * catalogue that takes images and names no size, without saying it makes none, lacks them ({@see self::lacksSizes()}) :
+ * it is still read, but no longer made so.
  *
  * `name` is the handle of the catalogue — its key when it gives none —, `alternateName` the label a reader sees, a text
  * or a text by language ({@see self::labels()}), `description` a text of the same kind, `order` its rank among the
@@ -545,6 +547,17 @@ final readonly class Catalogue
         }
 
         return [ $language => $this->alternateName ?? $this->name ] ;
+    }
+
+    /**
+     * Tells whether the catalogue takes images without naming the sizes of their copies, nor saying it makes none
+     * (`copies` on `none`) : its images have no copy to be shown by.
+     *
+     * @return bool
+     */
+    public function lacksSizes() :bool
+    {
+        return $this->takesImages() && $this->sizes === [] && $this->copies !== MediaCopies::NONE ;
     }
 
     /**

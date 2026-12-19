@@ -44,6 +44,11 @@ use function oihana\core\strings\key ;
  * and nothing is written. The storage it names must be declared and active. A field the catalogue does not take is
  * refused. The document written is the catalogue whole : every field, its default when it gives none.
  *
+ * A catalogue that takes images names the sizes of their copies, or says it makes none (`copies` on `none`) : else
+ * its images would have no copy to be shown by, and the writing is refused ({@see MediaCatalogueRefusal::SIZES}).
+ * The rule is held when a catalogue is made or imported, and when a writing changes one of {@see self::COPY_RULES} :
+ * a catalogue made before it keeps its other changes.
+ *
  * A change of the rules that would break a property of media naming the catalogue ({@see MediaCatalogueProperties})
  * is refused, the properties named ; the command may narrow them instead.
  *
@@ -52,7 +57,17 @@ use function oihana\core\strings\key ;
  * ```php
  * $catalogues = new MediaCatalogues( $model , $medias , $storages ) ;
  *
- * $catalogues->create( 'posters' , [ 'mimeTypes' => [ 'image/*' ] , 'maxBytes' => 20971520 , 'maxPixels' => 50000000 ] , 'u42' ) ;
+ * $catalogues->create
+ * (
+ *     'posters' ,
+ *     [
+ *         'mimeTypes' => [ 'image/*' ] ,
+ *         'maxBytes'  => 20971520 ,
+ *         'maxPixels' => 50000000 ,
+ *         'sizes'     => [ [ 'name' => 'thumb' , 'width' => 320 , 'height' => 320 ] ] ,
+ *     ] ,
+ *     'u42'
+ * ) ;
  * $catalogues->update( 'posters' , [ 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
  * $catalogues->update( 'posters' , [ 'maxBytes' => 10485760 ] , rules : true ) ;
  * ```
@@ -97,6 +112,17 @@ final readonly class MediaCatalogues
         ...self::DISPLAY ,
         ...self::RULES   ,
         MediaCatalogue::STORAGE ,
+    ] ;
+
+    /**
+     * The rules that say whether the images of a catalogue have copies : a writing that changes one of them holds the
+     * catalogue to the rule of the copies ({@see MediaCatalogueRefusal::SIZES}).
+     */
+    public const array COPY_RULES =
+    [
+        MediaCatalogue::COPIES     ,
+        MediaCatalogue::MIME_TYPES ,
+        MediaCatalogue::SIZES      ,
     ] ;
 
     /**
@@ -274,7 +300,13 @@ final readonly class MediaCatalogues
             return null ;
         }
 
-        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , array_key_exists( MediaCatalogue::STORAGE , $fields ) ) ;
+        $catalogue = $this->check
+        (
+            $key ,
+            [ ...self::fields( $current ) , ...$fields ] ,
+            array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
+            self::changesCopies( $fields )
+        ) ;
 
         if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
         {
@@ -298,7 +330,7 @@ final readonly class MediaCatalogues
      */
     public function create( string $key , array $fields , ?string $author = null ) :?object
     {
-        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$this->read( $fields , self::CREATE_FIELDS ) ] , true ) ;
+        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$this->read( $fields , self::CREATE_FIELDS ) ] , true , true ) ;
 
         if ( $this->find( $key ) !== null )
         {
@@ -378,7 +410,7 @@ final readonly class MediaCatalogues
 
             $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
 
-            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true ) ) ;
+            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true ) ) ;
         }
 
         $changes = [] ;
@@ -517,7 +549,7 @@ final readonly class MediaCatalogues
             throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
         }
 
-        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage ) ;
+        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) ) ;
 
         if ( $changesRules )
         {
@@ -575,17 +607,33 @@ final readonly class MediaCatalogues
     }
 
     /**
-     * Builds the catalogue its fields make, before it is written : its rules, and the storage it names when asked.
+     * Tells whether a writing changes one of the rules that say whether the images of a catalogue have copies.
+     *
+     * @param array<string, mixed> $fields The fields that change.
+     *
+     * @return bool
+     */
+    private static function changesCopies( array $fields ) :bool
+    {
+        return array_intersect_key( $fields , array_flip( self::COPY_RULES ) ) !== [] ;
+    }
+
+    /**
+     * Builds the catalogue its fields make, before it is written : its rules, the storage it names, and the copies of
+     * its images, when asked.
      *
      * @param string               $key     The key of the catalogue.
      * @param array<string, mixed> $fields  Its fields, whole.
      * @param bool                 $storage Whether to check its storage : declared, and active.
+     * @param bool                 $copies  Whether to hold it to the rule of the copies : a catalogue that takes images
+     *                                      names their sizes, or makes none.
      *
      * @return Catalogue
      *
-     * @throws InvalidArgumentException When the catalogue cannot be used.
+     * @throws InvalidArgumentException       When the catalogue cannot be used.
+     * @throws MediaCatalogueRefusedException When it takes images, names no size, and does not say it makes no copy.
      */
-    private function check( string $key , array $fields , bool $storage ) :Catalogue
+    private function check( string $key , array $fields , bool $storage , bool $copies = false ) :Catalogue
     {
         $definition = array_filter
         (
@@ -603,6 +651,16 @@ final readonly class MediaCatalogues
             {
                 throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names the storage "%s", which is archived.' , $key , $name ) ) ;
             }
+        }
+
+        if ( $copies && $catalogue->lacksSizes() )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::SIZES ,
+                $key ,
+                sprintf( 'The catalogue "%s" takes images : it must name the sizes of their copies (sizes), or say it makes none (copies : none).' , $key )
+            ) ;
         }
 
         return $catalogue ;

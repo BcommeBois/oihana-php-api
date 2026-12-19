@@ -17,6 +17,7 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
@@ -284,6 +285,12 @@ class MediasCataloguesCommand extends Kernel
      * The largest file an import reads, in bytes.
      */
     public const int MAX_BYTES = 1048576 ;
+
+    /**
+     * The state {@see list()} gives a catalogue that takes images without the sizes of their copies, nor saying it
+     * makes none ({@see Catalogue::lacksSizes()}).
+     */
+    public const string NO_COPIES = 'no copies' ;
 
     /**
      * The option : its label.
@@ -1278,7 +1285,8 @@ class MediasCataloguesCommand extends Kernel
 
     /**
      * Shows each catalogue : its state and its flags, its storage, what its records hold and how many of them its types
-     * no longer take (out of the trash), its room, its types.
+     * no longer take (out of the trash), its room, its types. A catalogue of images without the sizes of their copies
+     * is named apart, with what to do.
      */
     private function list( SymfonyStyle $io ) :bool
     {
@@ -1308,6 +1316,7 @@ class MediasCataloguesCommand extends Kernel
                 MediaCatalogue::SYSTEM    => $catalogue->system ,
                 MediaCatalogue::PROTECTED => $catalogue->protected ,
                 MediaCatalogue::PUBLIC    => $catalogue->public ,
+                self::NO_COPIES           => $catalogue->lacksSizes() ,
             ])) ;
 
             $rows[] =
@@ -1325,6 +1334,21 @@ class MediasCataloguesCommand extends Kernel
         }
 
         $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Records' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
+
+        foreach ( $register->values() as $catalogue )
+        {
+            if ( $catalogue->lacksSizes() )
+            {
+                $io->warning( sprintf
+                (
+                    '%1$s takes images without the sizes of their copies : its images have no thumbnail. Name them (change %1$s --%2$s <name>:<width>[x<height>]), or say it makes none (--%3$s %4$s).' ,
+                    $catalogue->key ,
+                    self::OPTION_SIZE ,
+                    self::OPTION_COPIES ,
+                    MediaCopies::NONE
+                )) ;
+            }
+        }
 
         foreach ( $register->unreadable() as $key => $reason )
         {

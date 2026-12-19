@@ -405,6 +405,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A catalogue of images names the sizes of its copies** — or says it makes none (`copies` on `none`) : else its
+  images would have no copy, and no `thumbnail`, to be shown by. `MediaCatalogues` refuses it with
+  `MediaCatalogueRefusedException`, the new reason `MediaCatalogueRefusal::SIZES` (`sizes`), when a catalogue is made or
+  imported, and when a writing changes its types, its sizes or its copies (`MediaCatalogues::COPY_RULES`) : a catalogue
+  made before keeps its other changes. An SVG has no pixels to copy : a catalogue of SVG only needs no size.
+  - **`POST /medias/catalogues`** and **`PATCH /medias/catalogues/{id}`** answer `422`, `reason` : `sizes`.
+  - **`Catalogue::lacksSizes()`** — whether a catalogue takes images without the sizes of their copies, nor says it
+    makes none ; such a catalogue is still read.
+  - **`medias:catalogues list`** gives it the state `no copies` (`MediasCataloguesCommand::NO_COPIES`), and a warning
+    that says how to set it right.
 - **`purgeDate` is read on every media** (`mediaFields()`) — null out of the trash, like `trashed` and `trashedBy`.
 - **`PATCH /medias/catalogues/{id}`** — a change of the rules that a property of media would no longer hold answers
   `409`, `reason` : `properties`, the keys of the properties in `properties`.

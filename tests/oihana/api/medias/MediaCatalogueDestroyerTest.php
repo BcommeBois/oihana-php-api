@@ -5,6 +5,7 @@ namespace tests\oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\enums\RoleName ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
@@ -106,7 +107,7 @@ final class MediaCatalogueDestroyerTest extends TestCase
             $this->catalogues->create( $key , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
         }
 
-        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 ] ) ;
+        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] ) ;
 
         $this->records->records =
         [

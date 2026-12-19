@@ -56,6 +56,8 @@ use function oihana\core\container\resolveDependency ;
  *   protected catalogue, nor when a property of media would no longer hold : `409`, the properties named ;
  * - {@see post()} makes a catalogue, then its capabilities ({@see MediaCatalogueRights}) — the right of the route
  *   only ; never its flags ;
+ * - a catalogue of images is never made, nor left by a `PATCH`, without the sizes of its copies, unless it says it
+ *   makes none (`copies` on `none`) : `422`, the reason `sizes` ({@see MediaCatalogueRefusal::SIZES}) ;
  * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes only ;
  *   a system catalogue is never archived.
  *
@@ -295,7 +297,9 @@ class MediaCataloguesController extends DocumentsController
      *    {@see MediaCapability::STORAGE_UPDATE}, neither on a protected catalogue : else `403`.
      * 4. A change of the rules that a property of media naming the catalogue would no longer hold answers `409`, the
      *    reason `properties` and the keys of the properties in `properties` : they change first.
-     * 5. A catalogue made public receives the capability that publishes in it, given to the role of the rights.
+     * 5. A change of its types, its sizes or its copies that leaves a catalogue of images with no size, without saying
+     *    it makes none (`copies` on `none`), answers `422`, the reason `sizes`.
+     * 6. A catalogue made public receives the capability that publishes in it, given to the role of the rights.
      *
      * The answer is the catalogue, changed.
      *
@@ -341,6 +345,11 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
+            if ( $exception->reason === MediaCatalogueRefusal::SIZES )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
+            }
+
             if ( $exception->reason === MediaCatalogueRefusal::PROPERTIES )
             {
                 return $this->fail
@@ -383,6 +392,8 @@ class MediaCataloguesController extends DocumentsController
      * 2. The role and every policy are found before anything is written : one missing answers `422`, as a field that
      *    cannot be read, a key that cannot be one, or a catalogue that cannot be used.
      * 3. A key taken answers `409`.
+     * 4. A catalogue that takes images, names no size for their copies and does not say it makes none (`copies` on
+     *    `none`) answers `422`, the reason `sizes`.
      *
      * The catalogue is made, then its capabilities, given to the role of the rights and to the policies. The
      * answer is `201` and the catalogue.
@@ -456,6 +467,10 @@ class MediaCataloguesController extends DocumentsController
         catch ( InvalidArgumentException $exception )
         {
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
         }
 
         return $this->success( $request , $response , $this->read( $request , $key , false ) , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;

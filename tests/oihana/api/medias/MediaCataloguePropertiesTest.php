@@ -10,6 +10,7 @@ use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\files\storage\DiskStorage ;
@@ -61,7 +62,7 @@ final class MediaCataloguePropertiesTest extends TestCase
             new MediaCatalogueProperties( $this->properties , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) )
         ) ;
 
-        $this->catalogues->create( 'sheets' , [ MediaCatalogue::MIME_TYPES => [ 'application/pdf' , 'image/png' ] , MediaCatalogue::MAX_BYTES => 4096 , MediaCatalogue::MAX_PIXELS => 1000000 ] ) ;
+        $this->catalogues->create( 'sheets' , [ MediaCatalogue::MIME_TYPES => [ 'application/pdf' , 'image/png' ] , MediaCatalogue::MAX_BYTES => 4096 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::COPIES => MediaCopies::NONE ] ) ;
 
         $this->property( 'sheet' , [ MediaPropertyField::MIME_TYPES => [ 'application/pdf' , 'image/png' ] , MediaPropertyField::MAX_BYTES => 4096 , MediaPropertyField::MIN_WIDTH => 100 ] ) ;
         $this->property( 'logo'  , [ MediaPropertyField::MIME_TYPES => [ 'image/png' ] ] ) ;

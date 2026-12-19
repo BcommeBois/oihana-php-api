@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
 
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\controllers\MediaCataloguesController ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
@@ -81,7 +82,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->records    = new MediaCatalogueRecordsModel() ;
         $this->catalogues = new MediaCatalogues( $this->model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
 
-        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::PUBLIC => true , MediaCatalogue::ORDER => 2 , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
+        $this->catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/*' ] , MediaCatalogue::MAX_BYTES => 1024 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] , MediaCatalogue::PUBLIC => true , MediaCatalogue::ORDER => 2 , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
         $this->catalogues->create( 'notes'   , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::ORDER => 1 ] ) ;
         $this->catalogues->create( 'drafts'  , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
         $this->catalogues->archive( 'drafts' ) ;
@@ -368,6 +369,28 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => 'readers' ] )[ 0 ] ) ;
         $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
         $this->assertSame( [] , $this->permissions->documents ) ;
+    }
+
+    public function testACatalogueOfImagesWithoutTheSizesOfItsCopiesIsRefused() :void
+    {
+        $this->rights() ;
+
+        [ $status , $refusal ] = $this->ask( 'post' , [] , body : [ '_key' => 'logos' , MediaCatalogue::MIME_TYPES => [ 'image/png' ] , MediaCatalogue::MAX_BYTES => 4096 , MediaCatalogue::MAX_PIXELS => 1000000 ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( 'sizes' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'logos' , $this->model->documents , 'nothing is written' ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
+
+        [ $status , $refusal ] = $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::SIZES => [] ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( 'sizes' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertNotSame( [] , $this->model->documents[ 'posters' ][ MediaCatalogue::SIZES ] , 'its sizes are kept' ) ;
+
+        $this->assertSame( 201 , $this->ask( 'post' , [] , body : [ '_key' => 'logos' , MediaCatalogue::MIME_TYPES => [ 'image/png' ] , MediaCatalogue::MAX_BYTES => 4096 , MediaCatalogue::MAX_PIXELS => 1000000 , MediaCatalogue::COPIES => 'none' ] )[ 0 ] , 'no copy, said' ) ;
     }
 
     public function testPostWithoutTheRightsMakesNothing() :void

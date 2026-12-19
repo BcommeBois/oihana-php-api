@@ -164,6 +164,40 @@ final class CatalogueTest extends TestCase
         $this->assertSame( $expected , $catalogue->takesImages() ) ;
     }
 
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: bool}>
+     */
+    public static function catalogueSizes() :array
+    {
+        return
+        [
+            'images and their sizes'     => [ [ MediaConfig::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 320 ] ] ] , false ] ,
+            'images without sizes'       => [ [] , true ] ,
+            'images copied on upload'    => [ [ MediaConfig::COPIES => 'upload' ] , true ] ,
+            'images that make no copy'   => [ [ MediaConfig::COPIES => 'none' ] , false ] ,
+            'svg only'                   => [ [ MediaConfig::MIME_TYPES => [ 'image/svg+xml' ] , MediaConfig::MAX_PIXELS => null ] , false ] ,
+            'documents only'             => [ [ MediaConfig::MIME_TYPES => [ 'application/pdf' ] , MediaConfig::MAX_PIXELS => null ] , false ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $definition
+     */
+    #[DataProvider( 'catalogueSizes' )]
+    public function testTellsWhetherItLacksTheSizesOfTheCopiesOfItsImages( array $definition , bool $expected ) :void
+    {
+        $catalogue = Catalogue::fromArray
+        ([
+            MediaConfig::KEY        => 'posters' ,
+            MediaConfig::MIME_TYPES => [ 'image/*' ] ,
+            MediaConfig::MAX_BYTES  => 1024 ,
+            MediaConfig::MAX_PIXELS => 1000000 ,
+            ...$definition ,
+        ]) ;
+
+        $this->assertSame( $expected , $catalogue->lacksSizes() ) ;
+    }
+
     public function testACatalogueWithoutImagesNeedsNoLargestImage() :void
     {
         $catalogue = Catalogue::fromArray
