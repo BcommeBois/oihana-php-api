@@ -156,6 +156,7 @@ final class MediaCataloguesControllerTest extends TestCase
                 && (
                     ( $object === '/medias/catalogues/:id' && in_array( $action , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/archive' && $action === HttpMethod::POST && in_array( 'archive' , $granted , true ) )
+                    || ( $object === '/medias/catalogues/:id/restore' && $action === HttpMethod::POST && in_array( 'restore' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/access' && $action === HttpMethod::GET && in_array( 'access' , $granted , true ) )
                 )
                 || ( $object === '/medias' && $action === HttpMethod::GET && in_array( 'reads:' . $userId , $granted , true ) )
@@ -295,17 +296,36 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [ Schema::ALTERNATE_NAME , MediaCatalogue::COLOR , Schema::DESCRIPTION , Schema::NAME , MediaCatalogue::ORDER ] , array_keys( $patch ) , 'a protected catalogue : its display only' ) ;
     }
 
+    /**
+     * Archiving and restoring are two rights : each key of `can` follows its own route.
+     */
+    public function testCanSaysArchiveAndRestoreApart() :void
+    {
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' ] ;
+
+        $can = $this->ask( 'get' , [ ...$manage , 'restore' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
+
+        $this->assertFalse( $can[ 'archive' ] , 'the restore without the archive' ) ;
+        $this->assertTrue ( $can[ 'restore' ] ) ;
+
+        $can = $this->ask( 'get' , [ ...$manage , 'archive' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
+
+        $this->assertTrue ( $can[ 'archive' ] , 'the archive without the restore' ) ;
+        $this->assertFalse( $can[ 'restore' ] ) ;
+    }
+
     public function testCanSaysWhatTheCallerMayDo() :void
     {
         $read = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => false , 'restore' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
 
         $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'archive' , 'access' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'archive' ] , 'the route of the archive, without managing it' ) ;
+        $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'restore' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'restore' ] , 'the route of the restore, without managing it' ) ;
 
-        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' , 'access' ] ;
+        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' , 'restore' , 'access' ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => true , 'restore' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
 
         $this->rights() ;
 
@@ -314,7 +334,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->catalogues->protect( 'posters' , true ) ;
         $this->catalogues->system( 'posters' , true ) ;
 
-        $this->assertSame( [ 'access' => true , 'archive' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
+        $this->assertSame( [ 'access' => true , 'archive' => false , 'restore' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The permissions of the `superadmin` role are not taken away through the API** (2026-12-19) —
+  `AuthEdgesController::PROTECT_SUPERADMIN_ROLE` (`false` by default) : set, `DELETE` refuses an edge whose source
+  is the `superadmin` role, `403` with the reason `superadmin_immutable_via_api`, whatever the permissions of the
+  caller. Casbin grants that role nothing by itself : a permission removed through the API was really lost, and could
+  not always be given back — giving a permission asks to hold it, so a removed `roles.permissions:create` was beyond
+  the reach of the API. The console puts them back. Meant for the edges role → permission only : the same class serves
+  the edges of the policies, the users and the services. Giving a permission to the role, and removing one from any
+  other role, are unchanged. A source that cannot be read answers an error, as the guard of the role does.
 - **The versions of Slim that close the advisories of December 2026 are required** (2026-12-19) — `slim/slim`
   `^4.16.2` (XML entity expansion in `BodyParsingMiddleware`, GHSA-jjw6-p6v3-7mc7, and the `_METHOD` override that
   skipped the CSRF check, GHSA-w62v-rcw8-mxvw), `slim/psr7` `^1.9.0` (header spoofing through `_` or a leading `http-`,
@@ -19,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`can.restore` of a catalogue** (2026-12-19) — `MediaCatalogueCan::RESTORE` : the capability `manage.<key>`, the
+  route `POST /medias/catalogues/{id}/restore` (`MediaCataloguesController::ROUTE_RESTORE`), on a catalogue that is not
+  a system catalogue. `can.archive` now says the archive only, as it always checked the route `…/archive` alone : a
+  caller who holds one route without the other is described as he is. Neither looks at whether the catalogue is
+  archived — `active` says it.
 - **The Cross-Origin-Resource-Policy by path** (2026-12-19) — `SecurityHeaders::CORP_PATHS` maps the beginning of a
   path to its own value ; the longest beginning that matches wins, every other path keeps `CORP_POLICY`. A route that
   serves public files, read without a token, may take `cross-origin` — shown on any site — while the rest of the API

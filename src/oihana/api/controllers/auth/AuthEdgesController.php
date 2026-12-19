@@ -22,6 +22,7 @@ use oihana\enums\http\RequestAttribute;
 use oihana\arango\controllers\EdgesController;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
+use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
@@ -57,6 +58,10 @@ use function oihana\core\container\resolveDependency;
  * a user with permission to manage roles or policies must still own every
  * underlying permission being granted.
  *
+ * Two hard rules protect the `superadmin` role, whatever the permissions of the caller : in the `'role_level'` mode,
+ * the role is never removed from a user ; with {@see self::PROTECT_SUPERADMIN_ROLE}, no edge leaves that role through
+ * the API — its permissions stay. Both answer `403` with the reason {@see ApiReason::SUPERADMIN_IMMUTABLE_VIA_API}.
+ *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
  */
@@ -75,6 +80,7 @@ class AuthEdgesController extends EdgesController
      *                             - {@see self::DOMAIN}: API domain for Casbin queries
      *                             - {@see self::VALIDATION_MODE}: 'permission', 'policy' or 'role_level'
      *                             - {@see self::POLICY_PERMISSIONS_EDGES}: POLICY_HAS_PERMISSIONS Edges service (required for MODE_POLICY)
+     *                             - {@see self::PROTECT_SUPERADMIN_ROLE}: `true` to refuse the removal of an edge whose source is the `superadmin` role
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -88,6 +94,8 @@ class AuthEdgesController extends EdgesController
 
         $this->domain         = $init[ self::DOMAIN          ] ?? '' ;
         $this->validationMode = $init[ self::VALIDATION_MODE ] ?? self::MODE_PERMISSION ;
+
+        $this->protectSuperadminRole = ( $init[ self::PROTECT_SUPERADMIN_ROLE ] ?? false ) === true ;
 
         $this->initializeEnforcer   ( $init , $container )
              ->initializeUsersModel ( $init , $container ) ;
@@ -113,6 +121,13 @@ class AuthEdgesController extends EdgesController
     public const string POLICY_PERMISSIONS_EDGES = 'policyPermissionsEdges' ;
 
     /**
+     * Initialization key : `true` refuses, through the API, the removal of an edge whose **source** is the `superadmin`
+     * role — the permissions of that role. `false` by default : the same class serves the edges of the policies, the
+     * users and the services, whose source is not a role. Only the definition of the edges role → permission sets it.
+     */
+    public const string PROTECT_SUPERADMIN_ROLE = 'protectSuperadminRole' ;
+
+    /**
      * Validation mode: check that the user possesses the permission being assigned.
      */
     public const string MODE_PERMISSION = 'permission' ;
@@ -136,6 +151,11 @@ class AuthEdgesController extends EdgesController
      * The POLICY_HAS_PERMISSIONS Edges model for traversing a policy's permissions.
      */
     protected ?Edges $policyPermissionsEdges = null ;
+
+    /**
+     * Whether the removal of an edge whose source is the `superadmin` role is refused ({@see self::PROTECT_SUPERADMIN_ROLE}).
+     */
+    protected bool $protectSuperadminRole = false ;
 
     /**
      * The validation mode ('permission', 'policy' or 'role_level').
@@ -167,7 +187,29 @@ class AuthEdgesController extends EdgesController
     {
         try
         {
+            $sourceKey = $args[ Arango::ID      ] ?? null ;
             $targetKey = $args[ self::TARGET_ID ] ?? null ;
+
+            // The permissions of the `superadmin` role are not taken away through the API : Casbin grants that
+            // role nothing by itself, and a permission removed could not always be given back — giving one asks
+            // to hold it. The console only (`auth:import`, a catalogue's `grant`) puts them back.
+            if
+            (
+                   $this->protectSuperadminRole
+                && is_string( $sourceKey )
+                && $sourceKey !== ''
+                && $this->isSuperadminRoleKey( $sourceKey , $this->from )
+            )
+            {
+                return $this->fail
+                (
+                    request  : $request ,
+                    response : $response ,
+                    code     : HttpStatusCode::FORBIDDEN ,
+                    details  : 'The permissions of the superadmin role cannot be removed via the API.' ,
+                    options  : [ Output::REASON => ApiReason::SUPERADMIN_IMMUTABLE_VIA_API ]
+                ) ;
+            }
 
             // Superadmin immutability guard (mode `role_level` only):
             // refuse to remove the `superadmin` role from any user via
@@ -181,7 +223,7 @@ class AuthEdgesController extends EdgesController
                    $this->validationMode === self::MODE_ROLE_LEVEL
                 && is_string( $targetKey )
                 && $targetKey !== ''
-                && $this->isSuperadminRoleKey( $targetKey )
+                && $this->isSuperadminRoleKey( $targetKey , $this->to )
             )
             {
                 return $this->fail
@@ -222,14 +264,16 @@ class AuthEdgesController extends EdgesController
     }
 
     /**
-     * Returns `true` when the given role `_key` resolves to the
-     * bootstrap `superadmin` role. Used by the immutability guard on
-     * `DELETE /users/{id}/roles/{targetId}` to refuse any role-removal
-     * that would detach `superadmin` from a user. The role is seeded
-     * as `protected: true` so its name is immutable, which makes it a
-     * stable anchor.
+     * Returns `true` when the given role `_key`, read in the given model,
+     * resolves to the bootstrap `superadmin` role. Used by the immutability
+     * guards : on `DELETE /users/{id}/roles/{targetId}` (the role is the
+     * target, read in `to`) to refuse any role-removal that would detach
+     * `superadmin` from a user, and on `DELETE /roles/{id}/permissions/{targetId}`
+     * (the role is the source, read in `from`) to keep its permissions. The
+     * role is seeded as `protected: true` so its name is immutable, which
+     * makes it a stable anchor.
      *
-     * Returns `false` when the `to` model is missing, when the role
+     * Returns `false` when the model is missing, when the role
      * does not exist (the parent's `exist` check will surface the 404
      * in that case) or when its name is not `superadmin`.
      *
@@ -237,7 +281,8 @@ class AuthEdgesController extends EdgesController
      * travels, and the removal it guards answers an error instead of
      * going on.
      *
-     * @param string $roleKey The role `_key` carried by the route.
+     * @param string         $roleKey The role `_key` carried by the route.
+     * @param Documents|null $roles   The model the role is read in.
      *
      * @return bool
      *
@@ -245,14 +290,14 @@ class AuthEdgesController extends EdgesController
      * @throws NotFoundExceptionInterface
      * @throws Throwable
      */
-    private function isSuperadminRoleKey( string $roleKey ) :bool
+    private function isSuperadminRoleKey( string $roleKey , ?Documents $roles ) :bool
     {
-        if( !$this->to )
+        if( !$roles )
         {
             return false ;
         }
 
-        $role = $this->to->get([ Arango::VALUE => $roleKey ]) ;
+        $role = $roles->get([ Arango::VALUE => $roleKey ]) ;
 
         if
         (

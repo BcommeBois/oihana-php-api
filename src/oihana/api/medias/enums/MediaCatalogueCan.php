@@ -8,7 +8,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * What the caller may do with a catalogue : the keys of its `can` map, as the routes of the catalogues serve it.
  *
  * ```json
- * "can" : { "access" : false , "archive" : false , "upload" : true , "manage" : true , "publish" : false , "update" : true , "rules" : false , "storage" : false }
+ * "can" : { "access" : false , "archive" : false , "restore" : false , "upload" : true , "manage" : true , "publish" : false , "update" : true , "rules" : false , "storage" : false }
  * ```
  *
  * @author  Marc Alcaraz
@@ -25,8 +25,8 @@ class MediaCatalogueCan
     public const string ACCESS = 'access' ;
 
     /**
-     * Whether the caller may archive the catalogue, or open it again : the routes `…/archive` and `…/restore`, and the
-     * capability `manage.<key>`, on a catalogue that is not a system catalogue.
+     * Whether the caller may archive the catalogue : the route `…/archive`, and the capability `manage.<key>`, on a
+     * catalogue that is not a system catalogue. Opening it again is {@see self::RESTORE}.
      */
     public const string ARCHIVE = 'archive' ;
 
@@ -39,6 +39,13 @@ class MediaCatalogueCan
      * Whether the caller may publish its media : the capability `publish.<key>`, on a public catalogue.
      */
     public const string PUBLISH = MediaCapability::PUBLISH ;
+
+    /**
+     * Whether the caller may open the catalogue again once archived : the route `…/restore`, and the capability
+     * `manage.<key>`, on a catalogue that is not a system catalogue. It does not look at whether the catalogue is
+     * archived : the field `active` says it.
+     */
+    public const string RESTORE = 'restore' ;
 
     /**
      * Whether the caller may change its rules : a change of the catalogue, the capability

@@ -426,6 +426,151 @@ class AuthEdgesControllerTest extends TestCase
     }
 
     // =========================================================================
+    // PROTECT_SUPERADMIN_ROLE — the permissions of the superadmin role
+    // =========================================================================
+
+    /**
+     * Wires the `from` model — the roles, source of the edges — so its `get()`
+     * resolves each `_key` to the given role, and sets the protection.
+     *
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    private function createRolePermissionsController( array $rolesByKey , bool $protect = true ) :AuthEdgesController
+    {
+        $controller = $this->createController( mode: AuthEdgesController::MODE_PERMISSION ) ;
+
+        $from = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' , 'exist' ])
+            ->getMock() ;
+
+        $from->method( 'get' )->willReturnCallback
+        (
+            fn( array $init ) => $rolesByKey[ $init[ \oihana\arango\enums\Arango::VALUE ] ?? null ] ?? null
+        ) ;
+
+        $ref = new ReflectionClass( AuthEdgesController::class ) ;
+
+        $this->setProperty( $ref->getParentClass() , $controller , 'from' , $from ) ;
+        $this->setProperty( $ref , $controller , 'protectSuperadminRole' , $protect ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * Removes the permission `perm-key` from the role `$roleKey`.
+     */
+    private function removePermissionFromRole( AuthEdgesController $controller , string $roleKey ) :mixed
+    {
+        $request = ( new ServerRequestFactory() )->createServerRequest( 'DELETE' , '/roles/' . $roleKey . '/permissions/perm-key' )
+            ->withAttribute( RequestAttribute::USER_ID , self::USER_ID ) ;
+
+        return $controller->delete
+        (
+            $request ,
+            new \Slim\Psr7\Response() ,
+            [ \oihana\arango\enums\Arango::ID => $roleKey , AuthEdgesController::TARGET_ID => 'perm-key' ]
+        ) ;
+    }
+
+    /**
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    public function testDeleteRefusesToRemoveAPermissionFromTheSuperadminRole() :void
+    {
+        $controller = $this->createRolePermissionsController
+        ([
+            'sa-key' => (object) [ '_key' => 'sa-key' , 'name' => 'superadmin' , 'level' => 1000 ] ,
+        ]) ;
+
+        $result = $this->removePermissionFromRole( $controller , 'sa-key' ) ;
+
+        $this->assertEquals( 403 , $result->getStatusCode() ) ;
+
+        $body = json_decode( (string) $result->getBody() , true ) ;
+
+        $this->assertEquals( 'superadmin_immutable_via_api' , $body[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'The permissions of the superadmin role cannot be removed via the API.' , $body[ 'details' ] ?? null ) ;
+    }
+
+    /**
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    public function testDeleteLetsAPermissionBeRemovedFromAnotherRole() :void
+    {
+        $controller = $this->createRolePermissionsController
+        ([
+            'admin-key' => (object) [ '_key' => 'admin-key' , 'name' => 'admin' , 'level' => 900 ] ,
+        ]) ;
+
+        $body = json_decode( (string) $this->removePermissionFromRole( $controller , 'admin-key' )->getBody() , true ) ;
+
+        $this->assertNotEquals( 'superadmin_immutable_via_api' , $body[ 'reason' ] ?? null ) ;
+    }
+
+    /**
+     * Off by default : the same class serves the edges of the policies, the users and the services.
+     *
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    public function testDeleteDoesNotProtectTheSuperadminRoleWhenTheOptionIsOff() :void
+    {
+        $controller = $this->createRolePermissionsController
+        (
+            [ 'sa-key' => (object) [ '_key' => 'sa-key' , 'name' => 'superadmin' , 'level' => 1000 ] ] ,
+            false
+        ) ;
+
+        $body = json_decode( (string) $this->removePermissionFromRole( $controller , 'sa-key' )->getBody() , true ) ;
+
+        $this->assertNotEquals( 'superadmin_immutable_via_api' , $body[ 'reason' ] ?? null ) ;
+    }
+
+    /**
+     * A source that does not resolve to a role is left to the rest of the pipeline.
+     *
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    public function testDeleteLeavesAnUnknownSourceToTheRestOfThePipeline() :void
+    {
+        $controller = $this->createRolePermissionsController( [] ) ;
+
+        $body = json_decode( (string) $this->removePermissionFromRole( $controller , 'unknown-key' )->getBody() , true ) ;
+
+        $this->assertNotEquals( 'superadmin_immutable_via_api' , $body[ 'reason' ] ?? null ) ;
+    }
+
+    /**
+     * 🚨 A source that cannot be read is not a source that is not `superadmin` : the removal answers an error.
+     *
+     * @throws Exception
+     * @throws ReflectionException
+     */
+    public function testDeleteDoesNotGoOnWhenTheSourceRoleCannotBeRead() :void
+    {
+        $controller = $this->createRolePermissionsController( [] ) ;
+
+        $from = $this->getMockBuilder( Documents::class )
+            ->disableOriginalConstructor()
+            ->onlyMethods([ 'get' , 'exist' ])
+            ->getMock() ;
+
+        $from->method( 'get' )->willThrowException( new \RuntimeException( 'the base is down' ) ) ;
+
+        $this->setProperty( new ReflectionClass( AuthEdgesController::class )->getParentClass() , $controller , 'from' , $from ) ;
+
+        $result = $this->removePermissionFromRole( $controller , 'sa-key' ) ;
+
+        $this->assertEquals( 500 , $result->getStatusCode() ) ;
+        $this->assertSame( 'the base is down' , json_decode( (string) $result->getBody() , true )[ 'details' ] ?? null ) ;
+    }
+
+    // =========================================================================
     // Constructor
     // =========================================================================
 
@@ -452,6 +597,7 @@ class AuthEdgesControllerTest extends TestCase
                 AuthEdgesController::ENFORCER                 => Enforcer::class ,
                 AuthEdgesController::USERS_MODEL              => 'users' ,
                 AuthEdgesController::POLICY_PERMISSIONS_EDGES => 'policyEdges' ,
+                AuthEdgesController::PROTECT_SUPERADMIN_ROLE  => true ,
             ]
         ) ;
 
@@ -462,6 +608,7 @@ class AuthEdgesControllerTest extends TestCase
         $this->assertSame( $enforcer                          , $properties->getProperty( 'enforcer'               )->getValue( $controller ) ) ;
         $this->assertSame( $usersModel                        , $properties->getProperty( 'usersModel'             )->getValue( $controller ) ) ;
         $this->assertSame( $policyPermissionsEdges            , $properties->getProperty( 'policyPermissionsEdges' )->getValue( $controller ) ) ;
+        $this->assertTrue( $properties->getProperty( 'protectSuperadminRole' )->getValue( $controller ) ) ;
     }
 
     public function testTheConstructorDefaultsToThePermissionMode() :void
@@ -472,6 +619,7 @@ class AuthEdgesControllerTest extends TestCase
         $this->assertSame( AuthEdgesController::MODE_PERMISSION , $properties->getProperty( 'validationMode' )->getValue( $controller ) ) ;
         $this->assertSame( '' , $properties->getProperty( 'domain' )->getValue( $controller ) ) ;
         $this->assertNull( $properties->getProperty( 'policyPermissionsEdges' )->getValue( $controller ) ) ;
+        $this->assertFalse( $properties->getProperty( 'protectSuperadminRole' )->getValue( $controller ) ) ;
     }
 
     // =========================================================================

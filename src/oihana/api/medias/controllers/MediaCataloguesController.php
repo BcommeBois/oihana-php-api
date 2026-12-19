@@ -194,6 +194,11 @@ class MediaCataloguesController extends DocumentsController
     public const string ROUTE_ARCHIVE = 'archive' ;
 
     /**
+     * The last segment of the route that restores a catalogue, the one its right names.
+     */
+    public const string ROUTE_RESTORE = 'restore' ;
+
+    /**
      * What a field of a `PATCH` holds, by field : the type of its descriptor in `writes`.
      */
     public const array TYPES =
@@ -639,6 +644,9 @@ class MediaCataloguesController extends DocumentsController
         $archive = $manage && !$catalogue->system && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ARCHIVE , HttpMethod::POST ) ?? false ) ;
 
+        $restore = $manage && !$catalogue->system && is_string( $userId ) && $userId !== Char::EMPTY
+            && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_RESTORE , HttpMethod::POST ) ?? false ) ;
+
         $access = $manage && $this->rights !== null && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ACCESS , HttpMethod::GET ) ?? false ) ;
 
@@ -646,6 +654,7 @@ class MediaCataloguesController extends DocumentsController
         [
             MediaCatalogueCan::ACCESS  => $access ,
             MediaCatalogueCan::ARCHIVE => $archive ,
+            MediaCatalogueCan::RESTORE => $restore ,
             MediaCatalogueCan::UPLOAD  => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
             MediaCatalogueCan::MANAGE  => $manage ,
             MediaCatalogueCan::PUBLISH => $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ,
