@@ -293,6 +293,12 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--order' => '' ] )->getStatusCode() ) ;
         $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ?? null ) ;
 
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--color' => '#F59E0B' ] )->getStatusCode() ) ;
+        $this->assertSame( '#F59E0B' , $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--color' => 'orange' ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--color' => '' ] )->getStatusCode() ) ;
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ?? null ) ;
+
         $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--max-bytes' => 'big' ] )->getStatusCode() ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--size' => [ 'thumb' ] ] )->getStatusCode() ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'notes' , '--order' => '1' ] )->getStatusCode() ) ;

@@ -180,6 +180,7 @@ class MediaCataloguesController extends DocumentsController
     [
         Schema::NAME                    => AQLType::STRING ,
         Schema::ALTERNATE_NAME          => AQLType::I18N   ,
+        MediaCatalogue::COLOR           => AQLType::STRING ,
         Schema::DESCRIPTION             => AQLType::I18N   ,
         MediaCatalogue::ORDER           => AQLType::INT    ,
         MediaCatalogue::STORAGE         => AQLType::STRING ,

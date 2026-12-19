@@ -115,6 +115,7 @@ class MediaStoragesController extends DocumentsController
     [
         Schema::NAME                   => AQLType::STRING ,
         Schema::ALTERNATE_NAME         => AQLType::I18N   ,
+        MediaStorage::COLOR            => AQLType::STRING ,
         Schema::DESCRIPTION            => AQLType::I18N   ,
         MediaStorage::MIN_FREE_BYTES   => AQLType::INT    ,
         MediaStorage::ALERT_FREE_BYTES => AQLType::INT    ,

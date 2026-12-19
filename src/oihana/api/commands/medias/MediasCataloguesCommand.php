@@ -92,7 +92,7 @@ use function oihana\files\writeFileAtomic ;
  * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
  * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
  * the data of a photo `<data>=<rule>`, a list (`--types`, `--formats`) the option given again or its values separated
- * by commas.
+ * by commas. A color (`--color`) is `#RRGGBB` ; empty, it is erased.
  *
  * `trash` and `destroy` ask for the key of the catalogue again, in a terminal.
  *
@@ -302,6 +302,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : the file `destroy --now` writes its export in.
      */
     public const string OPTION_BACKUP = 'backup' ;
+
+    /**
+     * The option : its color, `#RRGGBB`.
+     */
+    public const string OPTION_COLOR = 'color' ;
 
     /**
      * The option : when its copies are made.
@@ -519,6 +524,7 @@ class MediasCataloguesCommand extends Kernel
      */
     private const array TEXTS =
     [
+        self::OPTION_COLOR      => MediaCatalogue::COLOR      ,
         self::OPTION_COPIES     => MediaCatalogue::COPIES     ,
         self::OPTION_DUPLICATES => MediaCatalogue::DUPLICATES ,
         self::OPTION_NAME       => Schema::NAME               ,
@@ -586,6 +592,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_ALTERNATE_NAME  , null , $many                       , 'Its label : a text, or <language>=<text> once a language ; empty for none.' ) ;
         $this->addOption( self::OPTION_DESCRIPTION     , null , $many                       , 'Its description : a text, or <language>=<text> once a language ; empty for none.' ) ;
         $this->addOption( self::OPTION_ORDER           , null , InputOption::VALUE_REQUIRED , 'Its rank among the catalogues ; empty for none.' ) ;
+        $this->addOption( self::OPTION_COLOR           , null , InputOption::VALUE_REQUIRED , 'Its color, #RRGGBB ; empty for none.' ) ;
         $this->addOption( self::OPTION_STORAGE         , null , InputOption::VALUE_REQUIRED , 'The key of its storage ; empty for the only one.' ) ;
         $this->addOption( self::OPTION_TYPES           , null , $many                       , 'The types of file it takes : image/*, application/pdf… ; with move, the types of the media moved, all by default.' ) ;
         $this->addOption( self::OPTION_MAX_BYTES       , null , InputOption::VALUE_REQUIRED , 'The largest file it takes, in bytes.' ) ;

@@ -275,9 +275,38 @@ final class MediaStoragesTest extends TestCase
 
         $this->assertSame( MediaStorageRefusal::PROTECTED , self::refusal( fn() => $storages->update( 'disk' , [ MediaStorage::ALERT_FREE_BYTES => 1000 ] , rules : true ) ) ) ;
 
-        $storages->update( 'disk' , [ Schema::NAME => 'Protected disk' ] ) ;
+        $storages->update( 'disk' , [ Schema::NAME => 'Protected disk' , MediaStorage::COLOR => '#10B981' ] ) ;
 
         $this->assertSame( 'Protected disk' , $this->model->documents[ 'disk' ][ Schema::NAME ] , 'its labels still change' ) ;
+        $this->assertSame( '#10B981' , $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] , 'and its color' ) ;
+    }
+
+    public function testARouteErasesTheColorAndRefusesOneItCannotRead() :void
+    {
+        $storages = $this->storages() ;
+
+        $storages->create( 'disk' , [ ...$this->disk() , MediaStorage::COLOR => '#10b981' ] ) ;
+
+        $this->assertSame( '#10b981' , $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] ) ;
+
+        foreach ( [ '#FFF' , 'green' , 'A1B2C3' , 42 ] as $color )
+        {
+            try
+            {
+                $storages->update( 'disk' , [ MediaStorage::COLOR => $color ] ) ;
+                $this->fail( 'a color that is not #RRGGBB is refused' ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                $this->assertStringContainsString( '#RRGGBB' , $exception->getMessage() ) ;
+            }
+        }
+
+        $this->assertSame( '#10b981' , $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] , 'nothing is written' ) ;
+
+        $storages->update( 'disk' , [ MediaStorage::COLOR => null ] ) ;
+
+        $this->assertNull( $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] ?? null ) ;
     }
 
     public function testAStorageACatalogueNamesIsNotArchived() :void

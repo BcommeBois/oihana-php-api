@@ -321,11 +321,37 @@ final class MediaCataloguesTest extends TestCase
 
         $catalogues->create( 'posters' , self::posters() ) ;
         $catalogues->protect( 'posters' , true ) ;
-        $catalogues->update( 'posters' , [ Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , MediaCatalogue::ORDER => 3 ] ) ;
+        $catalogues->update( 'posters' , [ Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , MediaCatalogue::ORDER => 3 , MediaCatalogue::COLOR => '#F59E0B' ] ) ;
 
         $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
         $this->assertSame( 3 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
+        $this->assertSame( '#F59E0B' , $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ) ;
         $this->assertTrue( $this->model->documents[ 'posters' ][ MediaCatalogue::PROTECTED ] ) ;
+    }
+
+    public function testARouteErasesTheColorAndRefusesOneItCannotRead() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , [ ...self::posters() , MediaCatalogue::COLOR => '#F59E0B' ] ) ;
+
+        $this->assertSame( '#F59E0B' , $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ) ;
+
+        try
+        {
+            $catalogues->update( 'posters' , [ MediaCatalogue::COLOR => 'orange' ] ) ;
+            $this->fail( 'a color that is not #RRGGBB is refused' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( '#RRGGBB' , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( '#F59E0B' , $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] , 'nothing is written' ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::COLOR => null ] ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::COLOR ] ?? null ) ;
     }
 
     /**

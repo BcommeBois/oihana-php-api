@@ -268,13 +268,14 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [ Write::TYPE => 'i18n' , Write::ERASABLE => true ] , $patch[ Schema::ALTERNATE_NAME ] ) ;
         $this->assertSame( [ Write::TYPE => 'int' ] , $patch[ MediaCatalogue::MAX_BYTES ] ) ;
         $this->assertSame( [ Write::TYPE => 'string' , Write::ERASABLE => true ] , $patch[ MediaCatalogue::STORAGE ] ) ;
+        $this->assertSame( [ Write::TYPE => 'string' , Write::ERASABLE => true ] , $patch[ MediaCatalogue::COLOR ] ) ;
         $this->assertArrayNotHasKey( Schema::ACTIVE , $patch ) ;
 
         $this->catalogues->protect( 'posters' , true ) ;
 
         $patch = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::WRITES ][ 'patch' ] ;
 
-        $this->assertSame( [ Schema::ALTERNATE_NAME , Schema::DESCRIPTION , Schema::NAME , MediaCatalogue::ORDER ] , array_keys( $patch ) , 'a protected catalogue : its display only' ) ;
+        $this->assertSame( [ Schema::ALTERNATE_NAME , MediaCatalogue::COLOR , Schema::DESCRIPTION , Schema::NAME , MediaCatalogue::ORDER ] , array_keys( $patch ) , 'a protected catalogue : its display only' ) ;
     }
 
     public function testCanSaysWhatTheCallerMayDo() :void

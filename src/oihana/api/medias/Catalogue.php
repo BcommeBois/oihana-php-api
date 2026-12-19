@@ -71,8 +71,9 @@ use function oihana\files\matchesMimeType ;
  *
  * `name` is the handle of the catalogue — its key when it gives none —, `alternateName` the label a reader sees, a text
  * or a text by language ({@see self::labels()}), `description` a text of the same kind, `order` its rank among the
- * others. `active` is false for an archived catalogue : its media are still read, it takes no new one. `system` keeps
- * it from being archived or destroyed, `protected` freezes its rules through a route.
+ * others, `color` the color a reader sees it in (`#RRGGBB`, {@see self::COLOR_PATTERN}). `active` is false for an archived
+ * catalogue : its media are still read, it takes no new one. `system` keeps it from being archived or destroyed,
+ * `protected` freezes its rules through a route.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -105,6 +106,7 @@ final readonly class Catalogue
      * @param bool            $active    Whether it takes new media ; false for an archived catalogue.
      * @param bool            $system    Whether it is a catalogue of the system : it is never archived nor destroyed.
      * @param bool            $protected Whether its rules are frozen through a route.
+     * @param string|null     $color     The color a reader sees it in, `#RRGGBB` ; null for none.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -130,7 +132,8 @@ final readonly class Catalogue
         public ?int    $order         = null ,
         public bool    $active        = true ,
         public bool    $system        = false ,
-        public bool    $protected     = false
+        public bool    $protected     = false ,
+        public ?string $color         = null
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -141,6 +144,11 @@ final readonly class Catalogue
         if ( trim( $name ) === '' )
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" has an empty name.' , $key ) ) ;
+        }
+
+        if ( $color !== null && preg_match( self::COLOR_PATTERN , $color ) !== 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The color of the catalogue "%s" must be written #RRGGBB, "%s" given.' , $key , $color ) ) ;
         }
 
         if ( $mimeTypes === [] )
@@ -262,6 +270,11 @@ final readonly class Catalogue
     public const string AUDIO_FAMILY = 'audio/' ;
 
     /**
+     * The pattern of a color : `#RRGGBB`, in capitals or not.
+     */
+    public const string COLOR_PATTERN = '/^#[a-fA-F0-9]{6}$/' ;
+
+    /**
      * The formats a copy may be written in, and the type of each.
      */
     public const array COPY_FORMATS =
@@ -293,6 +306,7 @@ final readonly class Catalogue
     [
         Schema::ACTIVE               ,
         Schema::ALTERNATE_NAME       ,
+        MediaCatalogue::COLOR        ,
         MediaConfig::COPIES          ,
         Schema::DESCRIPTION          ,
         MediaConfig::DUPLICATES      ,
@@ -348,8 +362,8 @@ final readonly class Catalogue
      *
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
      * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
-     * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description` and `order` on
-     * nothing, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on nothing — but it
+     * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description`, `order` and
+     * `color` on nothing, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on nothing — but it
      * is required when the catalogue takes images ; every other key is required, and a key the catalogue does not know
      * is refused — a misspelled rule would otherwise be dropped in silence.
      *
@@ -392,6 +406,7 @@ final readonly class Catalogue
         $alternate  = $definition[ Schema::ALTERNATE_NAME  ] ?? null ;
         $describe   = $definition[ Schema::DESCRIPTION     ] ?? null ;
         $order      = $definition[ MediaCatalogue::ORDER   ] ?? null ;
+        $color      = $definition[ MediaCatalogue::COLOR   ] ?? null ;
         $active     = $definition[ Schema::ACTIVE          ] ?? true ;
         $system     = $definition[ MediaCatalogue::SYSTEM  ] ?? false ;
         $protected  = $definition[ MediaCatalogue::PROTECTED ] ?? false ;
@@ -479,6 +494,11 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The order of the catalogue "%s" must be a number.' , $key ) ) ;
         }
 
+        if ( $color !== null && !is_string( $color ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The color of the catalogue "%s" must be written #RRGGBB.' , $key ) ) ;
+        }
+
         if ( !is_bool( $active ) || !is_bool( $system ) || !is_bool( $protected ) )
         {
             throw new InvalidArgumentException( sprintf( 'The flags "%s", "%s" and "%s" of the catalogue "%s" must be true or false.' , Schema::ACTIVE , MediaCatalogue::SYSTEM , MediaCatalogue::PROTECTED , $key ) ) ;
@@ -494,7 +514,8 @@ final readonly class Catalogue
         return new Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
-            $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected
+            $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
+            $color
         ) ;
     }
 

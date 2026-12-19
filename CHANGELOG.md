@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The color of a catalogue and of a storage** (2026-12-19) — `color`, already on `MediaCatalogue` and
+  `MediaStorage` through `HasProtectedResource`, is now read, written and given : `#RRGGBB`, in capitals or not, kept
+  as written (`Catalogue::COLOR_PATTERN`) ; any other form is refused (`InvalidArgumentException`, `422` through a
+  route), and `null` erases it. No color by default.
+  - **A catalogue** — `color` belongs to its display (`MediaCatalogues::DISPLAY`) : a route changes it with the right of
+    the display, on a protected catalogue too, and `writes.patch` names it, erasable. `Catalogue` takes it as its last
+    argument, and a block of the configuration may declare it.
+  - **A storage** — `color` changes with its labels (`MediaStorages::UPDATE_FIELDS`), on a protected storage too.
+  - **The console** — `--color` on `create` and `change` of `medias:catalogues` and `medias:storages` ; empty, it
+    erases the color. `export` and `import` carry it.
+
 - **The trash of a catalogue and of a storage, counted apart** (2026-12-19) — `trashCount` and `trashBytes` on the
   catalogues of `GET /medias/catalogues` and the storages of `GET /medias/storages` (`oihana/php-schema` ≥ `74f62e05`) :
   the media in the trash, and the bytes of their files — what purging the trash would free. `MediaCatalogues::usage()`

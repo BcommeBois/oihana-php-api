@@ -97,6 +97,7 @@ final readonly class MediaStorages
         MediaStorage::ALERT_FREE_BYTES ,
         Schema::ALTERNATE_NAME         ,
         MediaStorage::CACHE            ,
+        MediaStorage::COLOR            ,
         Schema::DESCRIPTION            ,
         MediaStorage::DRIVER           ,
         MediaStorage::MIN_FREE_BYTES   ,
@@ -124,6 +125,7 @@ final readonly class MediaStorages
         Schema::NAME                   => Filter::DEFAULT ,
         Schema::ALTERNATE_NAME         => Filter::DEFAULT ,
         Schema::DESCRIPTION            => Filter::DEFAULT ,
+        MediaStorage::COLOR            => Filter::DEFAULT ,
         MediaStorage::DRIVER           => Filter::DEFAULT ,
         MediaStorage::ROOT             => Filter::DEFAULT ,
         MediaStorage::CACHE            => Filter::DEFAULT ,
@@ -183,6 +185,7 @@ final readonly class MediaStorages
         MediaStorage::ALERT_FREE_BYTES ,
         Schema::ALTERNATE_NAME         ,
         MediaStorage::CACHE            ,
+        MediaStorage::COLOR            ,
         Schema::DESCRIPTION            ,
         MediaStorage::MIN_FREE_BYTES   ,
         MediaStorage::SECRET           ,
@@ -215,12 +218,13 @@ final readonly class MediaStorages
     public const string TRASH_BYTES = 'trashBytes' ;
 
     /**
-     * The fields a route changes : the labels, and the rules.
+     * The fields a route changes : the labels and the color, and the rules.
      */
     public const array UPDATE_FIELDS =
     [
         MediaStorage::ALERT_FREE_BYTES ,
         Schema::ALTERNATE_NAME         ,
+        MediaStorage::COLOR            ,
         Schema::DESCRIPTION            ,
         MediaStorage::MIN_FREE_BYTES   ,
         Schema::NAME                   ,
@@ -751,6 +755,13 @@ final readonly class MediaStorages
             {
                 throw new InvalidArgumentException( sprintf( 'The field "%s" of a storage is a text, or a text by language.' , $label ) ) ;
             }
+        }
+
+        $color = $fields[ MediaStorage::COLOR ] ?? null ;
+
+        if ( $color !== null && ( !is_string( $color ) || preg_match( Catalogue::COLOR_PATTERN , $color ) !== 1 ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The color of the storage "%s" must be written #RRGGBB.' , $key ) ) ;
         }
 
         $driver = $fields[ MediaStorage::DRIVER ] ?? null ;

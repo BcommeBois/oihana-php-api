@@ -68,7 +68,8 @@ use function oihana\files\writeFileAtomic ;
  *   makes its directories when they are missing — the mode and the owner of {@see self::CHMOD} and {@see self::CHOWN}
  *   —, then the storage ;
  * - `change <key> [--root <dir>] [--cache <dir>] [--name …] …` changes any field but its key — an empty value empties
- *   a field that may be — ; a new directory is made as by `create` ; no record is written again ;
+ *   a field that may be — ; a new directory is made as by `create` ; no record is written again ; `--color` is
+ *   `#RRGGBB` ;
  * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
  * - `archive <key>` and `restore <key>` close it to the catalogues, and open it again ;
  * - `move <key> --to <key> [--catalogue <key>]… [--keep] [--yes]` tells what moving the files of the records of a
@@ -308,6 +309,11 @@ class MediasStoragesCommand extends Kernel
     public const string OPTION_CATALOGUE = 'catalogue' ;
 
     /**
+     * The option of the color, `#RRGGBB`.
+     */
+    public const string OPTION_COLOR = 'color' ;
+
+    /**
      * The option of the description.
      */
     public const string OPTION_DESCRIPTION = 'description' ;
@@ -400,6 +406,7 @@ class MediasStoragesCommand extends Kernel
         self::OPTION_ALERT_FREE     => MediaStorage::ALERT_FREE_BYTES ,
         self::OPTION_ALTERNATE_NAME => Schema::ALTERNATE_NAME         ,
         self::OPTION_CACHE          => MediaStorage::CACHE            ,
+        self::OPTION_COLOR          => MediaStorage::COLOR            ,
         self::OPTION_DESCRIPTION    => Schema::DESCRIPTION            ,
         self::OPTION_DRIVER         => MediaStorage::DRIVER           ,
         self::OPTION_MIN_FREE       => MediaStorage::MIN_FREE_BYTES   ,
@@ -513,6 +520,7 @@ class MediasStoragesCommand extends Kernel
         $this->addOption( self::OPTION_NAME           , null , InputOption::VALUE_REQUIRED , 'The name of the storage.' ) ;
         $this->addOption( self::OPTION_ALTERNATE_NAME , null , InputOption::VALUE_REQUIRED , 'Its other name ; empty for none.' ) ;
         $this->addOption( self::OPTION_DESCRIPTION    , null , InputOption::VALUE_REQUIRED , 'Its description ; empty for none.' ) ;
+        $this->addOption( self::OPTION_COLOR          , null , InputOption::VALUE_REQUIRED , 'Its color, #RRGGBB ; empty for none.' ) ;
         $this->addOption( self::OPTION_SECRET         , null , InputOption::VALUE_REQUIRED , 'The name of the setting of its credentials ; empty for none.' ) ;
         $this->addOption( self::OPTION_MIN_FREE       , null , InputOption::VALUE_REQUIRED , 'The room it keeps free, in bytes : no file enters below ; empty for no guard.' ) ;
         $this->addOption( self::OPTION_ALERT_FREE     , null , InputOption::VALUE_REQUIRED , 'The room under which the diagnosis alerts, in bytes ; empty for no alert.' ) ;

@@ -242,6 +242,12 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertNull( $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ) ;
 
         $this->assertSame( 1 , $this->tester( $storages )->execute( [ 'action' => 'change' , 'key' => 'archive' , '--name' => 'Archive' ] ) ) ;
+
+        $this->assertSame( 0 , $this->tester( $storages )->execute( [ 'action' => 'change' , 'key' => 'disk' , '--color' => '#10B981' ] ) ) ;
+        $this->assertSame( '#10B981' , $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] ) ;
+        $this->assertSame( 1 , $this->tester( $storages )->execute( [ 'action' => 'change' , 'key' => 'disk' , '--color' => 'green' ] ) ) ;
+        $this->assertSame( 0 , $this->tester( $storages )->execute( [ 'action' => 'change' , 'key' => 'disk' , '--color' => '' ] ) ) ;
+        $this->assertNull( $this->model->documents[ 'disk' ][ MediaStorage::COLOR ] ) ;
     }
 
     public function testSetsAndClearsTheFlags() :void

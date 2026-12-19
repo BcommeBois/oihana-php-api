@@ -277,6 +277,10 @@ final class CatalogueTest extends TestCase
             'a label by no language'  => [ [ ...$posters , Schema::ALTERNATE_NAME => [ 'french' => 'Affiches' ] ] ] ,
             'an empty label'          => [ [ ...$posters , Schema::DESCRIPTION => [] ] ] ,
             'an order as text'        => [ [ ...$posters , MediaCatalogue::ORDER => '2' ] ] ,
+            'a color without its hash' => [ [ ...$posters , MediaCatalogue::COLOR => 'F59E0B' ] ] ,
+            'a short color'           => [ [ ...$posters , MediaCatalogue::COLOR => '#FFF' ] ] ,
+            'a color by its name'     => [ [ ...$posters , MediaCatalogue::COLOR => 'orange' ] ] ,
+            'a color as a number'     => [ [ ...$posters , MediaCatalogue::COLOR => 42 ] ] ,
             'an active flag as text'  => [ [ ...$posters , Schema::ACTIVE => 'yes' ] ] ,
             'a system flag as number' => [ [ ...$posters , MediaCatalogue::SYSTEM => 1 ] ] ,
             'a protected flag text'  => [ [ ...$posters , MediaCatalogue::PROTECTED => 'no' ] ] ,
@@ -310,6 +314,7 @@ final class CatalogueTest extends TestCase
             Schema::ALTERNATE_NAME    => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ,
             Schema::DESCRIPTION       => 'The posters of the shows' ,
             MediaCatalogue::ORDER     => 2 ,
+            MediaCatalogue::COLOR     => '#f59e0b' ,
             Schema::ACTIVE            => false ,
             MediaCatalogue::SYSTEM    => true ,
             MediaCatalogue::PROTECTED => true ,
@@ -318,6 +323,7 @@ final class CatalogueTest extends TestCase
         $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $catalogue->alternateName ) ;
         $this->assertSame( 'The posters of the shows' , $catalogue->description ) ;
         $this->assertSame( 2 , $catalogue->order ) ;
+        $this->assertSame( '#f59e0b' , $catalogue->color , 'kept as written' ) ;
         $this->assertFalse( $catalogue->active ) ;
         $this->assertTrue( $catalogue->system ) ;
         $this->assertTrue( $catalogue->protected ) ;
@@ -330,6 +336,7 @@ final class CatalogueTest extends TestCase
         $this->assertNull( $catalogue->alternateName ) ;
         $this->assertNull( $catalogue->description ) ;
         $this->assertNull( $catalogue->order ) ;
+        $this->assertNull( $catalogue->color ) ;
         $this->assertTrue( $catalogue->active ) ;
         $this->assertFalse( $catalogue->system ) ;
         $this->assertFalse( $catalogue->protected ) ;

@@ -142,6 +142,7 @@ final readonly class MediaCatalogues
     public const array DISPLAY =
     [
         Schema::ALTERNATE_NAME ,
+        MediaCatalogue::COLOR  ,
         Schema::DESCRIPTION    ,
         Schema::NAME           ,
         MediaCatalogue::ORDER  ,
@@ -157,6 +158,7 @@ final readonly class MediaCatalogues
         Schema::ALTERNATE_NAME          => Filter::DEFAULT ,
         Schema::DESCRIPTION             => Filter::DEFAULT ,
         MediaCatalogue::ORDER           => Filter::DEFAULT ,
+        MediaCatalogue::COLOR           => Filter::DEFAULT ,
         MediaCatalogue::STORAGE         => Filter::DEFAULT ,
         MediaCatalogue::MIME_TYPES      => Filter::DEFAULT ,
         MediaCatalogue::MAX_BYTES       => Filter::DEFAULT ,
@@ -202,6 +204,7 @@ final readonly class MediaCatalogues
     public const array NULLABLE =
     [
         Schema::ALTERNATE_NAME          ,
+        MediaCatalogue::COLOR           ,
         Schema::DESCRIPTION             ,
         MediaCatalogue::MAX_PIXELS      ,
         MediaCatalogue::MAX_TOTAL_BYTES ,
@@ -716,6 +719,7 @@ final readonly class MediaCatalogues
             Schema::ALTERNATE_NAME          => $catalogue->alternateName ,
             Schema::DESCRIPTION             => $catalogue->description   ,
             MediaCatalogue::ORDER           => $catalogue->order         ,
+            MediaCatalogue::COLOR           => $catalogue->color         ,
             MediaCatalogue::STORAGE         => $catalogue->storage       ,
             MediaCatalogue::MIME_TYPES      => $catalogue->mimeTypes     ,
             MediaCatalogue::MAX_BYTES       => $catalogue->maxBytes      ,

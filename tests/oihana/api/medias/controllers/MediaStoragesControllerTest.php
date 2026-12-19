@@ -207,6 +207,7 @@ final class MediaStoragesControllerTest extends TestCase
         $this->assertArrayNotHasKey( MediaStorage::MIN_FREE_BYTES   , $patch , 'a protected storage keeps its room' ) ;
         $this->assertArrayNotHasKey( MediaStorage::ALERT_FREE_BYTES , $patch ) ;
         $this->assertArrayHasKey( Schema::NAME , $patch ) ;
+        $this->assertSame( [ Write::TYPE => 'string' , Write::ERASABLE => true ] , $patch[ MediaStorage::COLOR ] , 'and its color' ) ;
     }
 
     public function testCanSaysWhatTheCallerMayDo() :void
