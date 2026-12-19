@@ -151,6 +151,11 @@ class MediaCataloguesController extends DocumentsController
     public const string MEDIAS = 'medias' ;
 
     /**
+     * The method that orders the active catalogues, the one its route calls.
+     */
+    public const string ORDER = 'order' ;
+
+    /**
      * The field of the body of a `POST` : the keys of the policies that receive the capabilities of the catalogue too.
      */
     public const string POLICIES = 'policies' ;

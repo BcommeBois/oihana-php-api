@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     those of the active catalogues `409`, `reason: "catalogues"`, with `unknown`, `archived` and `missing`.
   - **The answer** — the active catalogues in their new order, as `GET /medias/catalogues` gives them.
   - **An archived catalogue** is not ordered, and keeps its `order`.
+  - **The route** names the method by `MediaCataloguesController::ORDER`, as it does `ARCHIVE` and `RESTORE`.
 - **A catalogue opened again comes last** (2026-12-19) — `MediaCatalogues::restore()` gives it the greatest `order`
   of the active catalogues plus one : its former rank may have been given to another since. A catalogue open already
   keeps its rank. It holds for the route `/restore` and for the command.
