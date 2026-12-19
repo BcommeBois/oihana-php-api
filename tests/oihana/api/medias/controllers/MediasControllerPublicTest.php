@@ -408,20 +408,4 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertInstanceOf( Response::class , $response ) ;
         $this->assertSame( 404 , $response->getStatusCode() ) ;
     }
-
-    // ------------------------------------------------------------------ the catalogues
-
-    public function testTheCataloguesSayWhoMayPublish() :void
-    {
-        $request  = $this->request( 'GET' , '/medias/catalogues' ) ;
-        $response = $this->publicController( [ ...self::PUBLISHER , 'catalogue.posters' ] )->listCatalogues( $request , $this->response() ) ;
-
-        $this->assertInstanceOf( Response::class , $response ) ;
-
-        $can = array_column( (array) ( self::json( $response )[ 'result' ] ?? [] ) , 'can' , 'key' ) ;
-
-        $this->assertFalse( $can[ 'posters'  ][ 'publish' ] ?? null , 'a catalogue that is not public' ) ;
-        $this->assertTrue( $can[ 'leaflets' ][ 'publish' ] ?? null ) ;
-        $this->assertTrue( $can[ 'gallery'  ][ 'publish' ] ?? null ) ;
-    }
 }

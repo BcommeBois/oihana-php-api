@@ -712,6 +712,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **The former reading of the catalogues** (2026-12-19) — `MediasController::listCatalogues()` and
+  `MediasController::LIST_CATALOGUES`, with what served it only : the function `mediaCatalogueFields()` and the
+  enumeration `MediaCatalogueField` (`can`, `total`). It answered `GET /medias/catalogues` while the catalogues were
+  declared in the configuration ; `MediaCataloguesController` serves that route since they live in the base, with the
+  whole record of a catalogue. The method was mounted on no route any more, and described an answer — `key`, `name`
+  holding the label, `total` — no client receives. **Breaking** for a project that still calls it : mount
+  `MediaCataloguesController` on `GET /medias/catalogues`. Its case « a catalogue that is not public publishes
+  nothing » now lives in the tests of `MediaCataloguesController`.
 - **The « last superadmin » guard of `UsersController::delete()`**, with `ApiReason::LAST_SUPERADMIN` and
   `SuperadminGuardTrait::countSuperadminUsers()`, which only served it. The guard could never answer : the superadmin
   guard before it already refuses, in `403` `superadmin_immutable_via_api`, the deletion of any superadmin — the last

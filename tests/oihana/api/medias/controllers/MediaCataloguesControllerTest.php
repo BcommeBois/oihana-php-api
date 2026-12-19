@@ -319,6 +319,10 @@ final class MediaCataloguesControllerTest extends TestCase
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 
         $this->assertFalse( $this->ask( 'get' , $all , 'drafts' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] , 'an archived catalogue takes no file' ) ;
+
+        $all = [ ...self::READ_ALL , 'PARAM:publish.notes' ] ;
+
+        $this->assertFalse( $this->ask( 'get' , $all , 'notes' )[ 1 ][ MediaCatalogue::CAN ][ 'publish' ] , 'a catalogue that is not public publishes nothing' ) ;
     }
 
     public function testChangesTheDisplayWithTheCapabilityThatManagesIt() :void

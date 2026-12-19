@@ -22,7 +22,6 @@ use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\enums\MediaCapability ;
-use oihana\api\medias\enums\MediaCatalogueField ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
@@ -73,7 +72,6 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaAdmissionCondition ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
-use function oihana\api\medias\helpers\mediaCatalogueFields ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
@@ -87,11 +85,9 @@ use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
-use function oihana\arango\db\functions\length ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\formatDateTime ;
 use function oihana\core\date\now ;
-use function oihana\core\strings\key ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -142,8 +138,6 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  *   catalogue, and `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
  *   of it, {@see purge()} removes it for good ({@see MediaPurger}) ;
- * - {@see listCatalogues()} lists the catalogues the caller reads, their rules, what he may do in them and how many
- *   media they hold ;
  * - {@see file()} returns a file without a token — a published media of a public catalogue, or any media through a
  *   signed link — and {@see link()} makes a signed link ({@see MediaLinks}).
  *
@@ -360,20 +354,6 @@ class MediasController extends DocumentsController
      * without a secret, no link is made ({@see link()} answers `503`) and none opens.
      */
     public const string LINKS = 'links' ;
-
-    /**
-     * The method that lists the catalogues the caller reads, {@see listCatalogues()} : the method of its route.
-     *
-     * ```php
-     * new GetRoute( $container ,
-     * [
-     *     Route::CONTROLLER_ID => 'medias' ,
-     *     Route::METHOD        => MediasController::LIST_CATALOGUES ,
-     *     Route::ROUTE         => '/medias/catalogues' ,
-     * ]) ;
-     * ```
-     */
-    public const string LIST_CATALOGUES = 'listCatalogues' ;
 
     /**
      * The fields of a record read before it is managed : those of the purge, its folder and the date it was published.
@@ -884,81 +864,6 @@ class MediasController extends DocumentsController
         ] ;
 
         return $this->success( $request , $response , $link , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
-    }
-
-    /**
-     * Lists the catalogues the caller reads : `GET /medias/catalogues` — each with the rules a screen needs, what the
-     * caller may do in it, and how many media it holds out of the trash ({@see mediaCatalogueFields()}), in the order of
-     * the configuration.
-     *
-     * ```json
-     * [ { "key" : "posters" , "name" : "Posters" , "mimeTypes" : [ "image/*" ] , … , "can" : { "upload" : true , "manage" : false , "publish" : false } , "total" : 128 } ]
-     * ```
-     *
-     * A catalogue the caller cannot read is left out, as in every reading, and an archived catalogue too ; a caller who
-     * reads none gets an empty list.
-     * The numbers are counted in one query, under the rule of reading.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed The response, or the catalogues without a response.
-     *
-     * @throws BindException   If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException When a capability cannot be checked.
-     */
-    public function listCatalogues( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $readable = $this->readableCatalogues( $request ) ;
-
-        if ( $readable === [] )
-        {
-            return $this->success( $request , $response , [] ) ;
-        }
-
-        $query = [ Arango::COLLECT =>
-        [
-            AQL::ASSIGN    => [ MediaProp::CATALOGUE => key( MediaProp::CATALOGUE , AQL::DOC ) ] ,
-            AQL::AGGREGATE => [ MediaCatalogueField::TOTAL => length( 1 ) ] ,
-        ]] ;
-
-        $this->addMediaRule( $request , $query , self::BIND ) ;
-
-        $totals = [] ;
-
-        foreach ( $this->model->list( $query ) as $row )
-        {
-            $catalogue = is_object( $row ) ? ( $row->{ MediaProp::CATALOGUE } ?? null ) : null ;
-            $total     = is_object( $row ) ? ( $row->{ MediaCatalogueField::TOTAL } ?? null ) : null ;
-
-            if ( is_string( $catalogue ) && is_numeric( $total ) )
-            {
-                $totals[ $catalogue ] = (int) $total ;
-            }
-        }
-
-        $catalogues = [] ;
-
-        foreach ( $this->catalogues->values() as $catalogue )
-        {
-            if ( !$catalogue->active || !in_array( $catalogue->key , $readable , true ) )
-            {
-                continue ;
-            }
-
-            $can =
-            [
-                MediaCapability::UPLOAD  => $this->granted( $request , mediaUploadCapability( $catalogue->key ) ) ,
-                MediaCapability::MANAGE  => $this->granted( $request , mediaManageCapability( $catalogue->key ) ) ,
-                MediaCapability::PUBLISH => $catalogue->public && $this->granted( $request , mediaPublishCapability( $catalogue->key ) ) ,
-            ] ;
-
-            $catalogues[] = mediaCatalogueFields( $catalogue , $can , $totals[ $catalogue->key ] ?? 0 ) ;
-        }
-
-        return $this->success( $request , $response , $catalogues ) ;
     }
 
     /**
