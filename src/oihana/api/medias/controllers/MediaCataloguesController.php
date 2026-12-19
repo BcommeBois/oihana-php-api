@@ -15,7 +15,10 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
+use oihana\api\medias\enums\MediaCatalogueOrder ;
+use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
@@ -285,6 +288,67 @@ class MediaCataloguesController extends DocumentsController
         }
 
         return $this->success( $request , $response , $catalogues ) ;
+    }
+
+    /**
+     * Orders the active catalogues : `PUT /medias/catalogues/order`, a JSON body `{ "catalogues" : [ keys… ] }` — their
+     * `order` becomes 1, 2, 3… in the order given, all of them in one writing, or none.
+     *
+     * 1. A caller who does not manage every active catalogue — the capability `manage.<key>` — answers `403`, the reason
+     *    `manage` : it names no key, so that it shows no catalogue he does not read.
+     * 2. An order that cannot be read — not a list, an empty one, a value that is not a key, a key sent twice — answers
+     *    `422`, the reason `invalid`, the keys sent twice in `duplicates`.
+     * 3. Keys that are not exactly those of the active catalogues answer `409`, the reason `catalogues`, and the keys at
+     *    fault in `unknown` (no catalogue), `archived` (not ordered) and `missing` (an active catalogue left out).
+     *
+     * Nothing is written on a refusal. The answer is the active catalogues, in their new order, as the list gives them.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogues without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function order( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        foreach ( Catalogues::fromDocuments( $this->documents() )->active() as $catalogue )
+        {
+            if ( !$this->holds( $request , $this->medias , mediaManageCapability( $catalogue->key ) ) )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    HttpStatusCode::FORBIDDEN ,
+                    'The catalogues are ordered by who manages every active one.' ,
+                    [ Output::REASON => MediaCatalogueOrderRefusal::MANAGE ]
+                ) ;
+            }
+        }
+
+        $body = $request?->getParsedBody() ;
+        $body = is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+
+        try
+        {
+            $this->catalogues->order( $body[ MediaCatalogueOrder::CATALOGUES ] ?? null ) ;
+        }
+        catch ( MediaCatalogueOrderRefusedException $exception )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                $exception->reason === MediaCatalogueOrderRefusal::CATALOGUES ? HttpStatusCode::CONFLICT : HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                $exception->getMessage() ,
+                [ Output::REASON => $exception->reason , ...$exception->keys() ]
+            ) ;
+        }
+
+        return $this->list( $request , $response ) ;
     }
 
     /**

@@ -491,4 +491,56 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::ARCHIVE ) ) ;
         $this->assertTrue( method_exists( MediaCataloguesController::class , MediaCataloguesController::RESTORE ) ) ;
     }
+
+    public function testOrdersTheActiveCataloguesInOneCallAndAnswersTheList() :void
+    {
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'PARAM:manage.notes' ] ;
+
+        [ $status , $catalogues ] = $this->ask( 'order' , $manage , body : [ 'catalogues' => [ 'posters' , 'notes' ] ] ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertSame( [ 'posters' , 'notes' ] , array_column( $catalogues , '_key' ) ) ;
+        $this->assertSame( [ 1 , 2 ] , array_column( $catalogues , MediaCatalogue::ORDER ) ) ;
+        $this->assertNull( $this->model->documents[ 'drafts' ][ MediaCatalogue::ORDER ] , 'an archived catalogue is not ordered' ) ;
+    }
+
+    public function testAnOrderByWhoDoesNotManageEveryActiveCatalogueIsForbiddenAndNamesNone() :void
+    {
+        [ $status , $refusal ] = $this->ask( 'order' , [ ...self::READ_ALL , 'PARAM:manage.posters' ] , body : [ 'catalogues' => [ 'posters' , 'notes' ] ] ) ;
+
+        $this->assertSame( 403 , $status ) ;
+        $this->assertSame( 'manage' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'missing' , $refusal ) ;
+        $this->assertSame( 2 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
+    }
+
+    public function testAnOrderThatCannotBeReadOrIsNotTheActiveCataloguesIsRefusedWithItsKeys() :void
+    {
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'PARAM:manage.notes' ] ;
+
+        [ $status , $refusal ] = $this->ask( 'order' , $manage , body : [ 'catalogues' => [ 'posters' , 'posters' , 'notes' ] ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( 'invalid' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertSame( [ 'posters' ] , $refusal[ 'duplicates' ] ?? null ) ;
+        $this->assertSame( 422 , $this->ask( 'order' , $manage , body : [] )[ 0 ] ) ;
+
+        [ $status , $refusal ] = $this->ask( 'order' , $manage , body : [ 'catalogues' => [ 'posters' , 'drafts' , 'videos' ] ] ) ;
+
+        $this->assertSame( 409 , $status ) ;
+        $this->assertSame( 'catalogues' , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertSame( [ 'videos' ] , $refusal[ 'unknown'  ] ?? null ) ;
+        $this->assertSame( [ 'drafts' ] , $refusal[ 'archived' ] ?? null ) ;
+        $this->assertSame( [ 'notes'  ] , $refusal[ 'missing'  ] ?? null ) ;
+        $this->assertSame( [ 2 , 1 ] , [ $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] , $this->model->documents[ 'notes' ][ MediaCatalogue::ORDER ] ] ) ;
+    }
+
+    public function testARestoredCatalogueComesLastInTheList() :void
+    {
+        [ $status , $drafts ] = $this->ask( 'restore' , key : 'drafts' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertSame( 3 , $drafts[ MediaCatalogue::ORDER ] ) ;
+        $this->assertSame( [ 'notes' , 'posters' , 'drafts' ] , array_column( $this->ask( 'list' )[ 1 ] , '_key' ) ) ;
+    }
 }

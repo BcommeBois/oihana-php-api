@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The order of the catalogues, in one call** (2026-12-19) — `MediaCatalogues::order()` and
+  `MediaCataloguesController::order()`, for a route `PUT /medias/catalogues/order` and its body
+  `{ "catalogues" : [ keys… ] }`. The `order` of the active catalogues becomes 1, 2, 3… in the order given, **all of
+  them in one writing, or none** : the model of the catalogues is now an `UpdateManyModel` too (`oihana/php-models`),
+  whose `updateMany()` (`oihana/php-arango`) updates them in one AQL query. Before, a client changed the order with one
+  `PATCH` per catalogue, and a failure midway left it half written.
+  - **The refusals** — nothing is written on one, and `MediaCatalogueOrderRefusedException` names the keys at fault
+    (`MediaCatalogueOrder`). A caller who does not manage every active catalogue (`manage.<key>`) answers `403`,
+    `reason: "manage"`, naming no key. An order that cannot be read — not a list, an empty one, a value that is not a
+    key, a key sent twice — `422`, `reason: "invalid"`, the keys sent twice in `duplicates`. Keys that are not exactly
+    those of the active catalogues `409`, `reason: "catalogues"`, with `unknown`, `archived` and `missing`.
+  - **The answer** — the active catalogues in their new order, as `GET /medias/catalogues` gives them.
+  - **An archived catalogue** is not ordered, and keeps its `order`.
+- **A catalogue opened again comes last** (2026-12-19) — `MediaCatalogues::restore()` gives it the greatest `order`
+  of the active catalogues plus one : its former rank may have been given to another since. A catalogue open already
+  keeps its rank. It holds for the route `/restore` and for the command.
 - **The types of file the media library takes** (2026-12-19) — `MediaTypes`, the white list every catalogue chooses
   from : a type outside it is refused, whatever the catalogue says.
   - **The repertoire** — `MediaTypes::REPERTOIRE`, the same on every instance, by family (`MediaFamily` : image,

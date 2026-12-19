@@ -7,14 +7,18 @@ use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use RuntimeException ;
+
 /**
- * The model of the properties, in memory : its documents by key, and the count of its writings.
+ * The model of the properties, in memory : its documents by key, and the count of its writings. Its `updateMany()`
+ * writes all the documents or none, as the base does.
  */
-final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateModel
+final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
     /**
      * The documents, by key.
@@ -131,5 +135,43 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
         $this->writes++ ;
 
         return (object) $this->documents[ $key ] ;
+    }
+
+    /**
+     * Changes the fields of several documents, by key : all of them, or none when a key names no document.
+     *
+     * @param array<mixed> $init
+     *
+     * @return list<object>
+     *
+     * @throws RuntimeException When a key names no document — nothing is written.
+     */
+    public function updateMany( array $init = [] ) :array
+    {
+        $documents = (array) ( $init[ Arango::DOCUMENTS ] ?? [] ) ;
+
+        foreach ( array_keys( $documents ) as $key )
+        {
+            if ( !isset( $this->documents[ (string) $key ] ) )
+            {
+                throw new RuntimeException( sprintf( 'document not found : %s' , $key ) ) ;
+            }
+        }
+
+        $written = [] ;
+
+        foreach ( $documents as $key => $fields )
+        {
+            foreach ( (array) $fields as $name => $value )
+            {
+                $this->documents[ (string) $key ][ (string) $name ] = $value ;
+            }
+
+            $written[] = (object) $this->documents[ (string) $key ] ;
+        }
+
+        $this->writes++ ;
+
+        return $written ;
     }
 }

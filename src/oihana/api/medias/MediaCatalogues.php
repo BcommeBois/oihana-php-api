@@ -5,16 +5,21 @@ namespace oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaCatalogueChange ;
+use oihana\api\medias\enums\MediaCatalogueOrder ;
+use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
+use oihana\enums\Char ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
@@ -35,7 +40,9 @@ use function oihana\core\strings\key ;
  * - {@see create()} makes a catalogue — its key never changes —, {@see change()} changes any of its fields (the
  *   command), {@see update()} those a route may change : its display, its rules behind the right of the rules, its
  *   storage behind the right of the storage — neither on a protected catalogue ;
- * - {@see archive()} and {@see restore()} close and open it ; {@see protect()} and {@see system()} set its flags ;
+ * - {@see archive()} and {@see restore()} close and open it — a catalogue opened again comes last ; {@see protect()}
+ *   and {@see system()} set its flags ;
+ * - {@see order()} orders the active catalogues, all of them in one writing, or none ;
  * - {@see find()} returns the document of a key, {@see all()} every document — the export ;
  * - {@see import()} writes a list of documents, all of them read before one is written ;
  * - {@see usage()} tells how many media each catalogue holds, and their bytes.
@@ -81,7 +88,7 @@ final readonly class MediaCatalogues
     /**
      * Creates the catalogues.
      *
-     * @param GetModel&InsertModel&ListModel&UpdateModel $model    The model of the catalogues.
+     * @param GetModel&InsertModel&ListModel&UpdateManyModel&UpdateModel $model The model of the catalogues.
      * @param ListModel                                  $medias   The model of the records of the media, to measure
      *                                                             what each catalogue holds.
      * @param Storages                                   $storages The register of the storages, to check the one a
@@ -94,7 +101,7 @@ final readonly class MediaCatalogues
      */
     public function __construct
     (
-        private GetModel&InsertModel&ListModel&UpdateModel $model    ,
+        private GetModel&InsertModel&ListModel&UpdateManyModel&UpdateModel $model ,
         private ListModel                                  $medias   ,
         private Storages                                   $storages ,
         private ?MediaCatalogueProperties                  $properties = null ,
@@ -471,6 +478,89 @@ final readonly class MediaCatalogues
     }
 
     /**
+     * Orders the active catalogues : their `order` becomes 1, 2, 3… in the order of the keys given, all of them in one
+     * writing, or none ({@see UpdateManyModel}).
+     *
+     * The keys are exactly those of the active catalogues : an archived catalogue is not ordered — it keeps its
+     * `order` —, and an active one left out would take the rank of another.
+     *
+     * ```php
+     * $catalogues->order( [ 'logos' , 'photos' , 'documents' ] ) ;
+     * ```
+     *
+     * @param mixed $keys The keys of the active catalogues, in their new order.
+     *
+     * @return array<mixed> The documents written.
+     *
+     * @throws MediaCatalogueOrderRefusedException When the order cannot be read ({@see MediaCatalogueOrderRefusal::INVALID}),
+     *                                             or its keys are not exactly those of the active catalogues
+     *                                             ({@see MediaCatalogueOrderRefusal::CATALOGUES}) — nothing is written.
+     */
+    public function order( mixed $keys ) :array
+    {
+        if ( !is_array( $keys ) || $keys === [] || !array_is_list( $keys ) )
+        {
+            throw new MediaCatalogueOrderRefusedException
+            (
+                MediaCatalogueOrderRefusal::INVALID ,
+                sprintf( 'The order of the catalogues is the list of their keys, in "%s".' , MediaCatalogueOrder::CATALOGUES )
+            ) ;
+        }
+
+        $sent = [] ;
+
+        foreach ( $keys as $key )
+        {
+            if ( !is_string( $key ) || $key === Char::EMPTY )
+            {
+                throw new MediaCatalogueOrderRefusedException( MediaCatalogueOrderRefusal::INVALID , 'The order of the catalogues holds a value that is not a key.' ) ;
+            }
+
+            $sent[] = $key ;
+        }
+
+        $duplicates = array_values( array_unique( array_diff_assoc( $sent , array_unique( $sent ) ) ) ) ;
+
+        if ( $duplicates !== [] )
+        {
+            throw new MediaCatalogueOrderRefusedException
+            (
+                MediaCatalogueOrderRefusal::INVALID ,
+                sprintf( 'The order of the catalogues names a catalogue more than once : %s.' , implode( ', ' , $duplicates ) ) ,
+                duplicates : $duplicates
+            ) ;
+        }
+
+        $register = Catalogues::fromDocuments( $this->documents() ) ;
+        $all      = $register->keys() ;
+        $active   = array_map( static fn( Catalogue $catalogue ) :string => $catalogue->key , $register->active() ) ;
+        $unknown  = array_values( array_diff( $sent , $all ) ) ;
+        $archived = array_values( array_diff( array_intersect( $sent , $all ) , $active ) ) ;
+        $missing  = array_values( array_diff( $active , $sent ) ) ;
+
+        if ( $unknown !== [] || $archived !== [] || $missing !== [] )
+        {
+            throw new MediaCatalogueOrderRefusedException
+            (
+                MediaCatalogueOrderRefusal::CATALOGUES ,
+                'The order of the catalogues names exactly the active catalogues, each once.' ,
+                unknown  : $unknown  ,
+                archived : $archived ,
+                missing  : $missing
+            ) ;
+        }
+
+        $documents = [] ;
+
+        foreach ( $sent as $rank => $key )
+        {
+            $documents[ $key ] = [ MediaCatalogue::ORDER => $rank + 1 ] ;
+        }
+
+        return $this->model->updateMany( [ Arango::DOCUMENTS => $documents ] ) ;
+    }
+
+    /**
      * Sets or clears the flag that freezes the rules and the storage of a catalogue through a route.
      *
      * @param string $key   The key of the catalogue.
@@ -484,7 +574,8 @@ final readonly class MediaCatalogues
     }
 
     /**
-     * Opens an archived catalogue again.
+     * Opens an archived catalogue again : it comes after the active catalogues, its `order` one more than the
+     * greatest of theirs — its former rank may be taken. A catalogue open already keeps its rank.
      *
      * @param string $key The key of the catalogue.
      *
@@ -492,7 +583,19 @@ final readonly class MediaCatalogues
      */
     public function restore( string $key ) :?object
     {
-        return $this->find( $key ) === null ? null : $this->write( $key , [ Schema::ACTIVE => true ] ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        if ( ( self::fields( $current )[ Schema::ACTIVE ] ?? true ) !== false )
+        {
+            return $this->write( $key , [ Schema::ACTIVE => true ] ) ;
+        }
+
+        return $this->write( $key , [ Schema::ACTIVE => true , MediaCatalogue::ORDER => $this->last() + 1 ] ) ;
     }
 
     /**
@@ -849,6 +952,26 @@ final readonly class MediaCatalogues
         }
 
         return $this->properties->narrow( $broken , $after ) ;
+    }
+
+    /**
+     * Returns the greatest `order` of the active catalogues ; 0 when none has one.
+     */
+    private function last() :int
+    {
+        $last = 0 ;
+
+        foreach ( $this->documents() as $document )
+        {
+            $order = $document[ MediaCatalogue::ORDER ] ?? null ;
+
+            if ( ( $document[ Schema::ACTIVE ] ?? true ) !== false && is_int( $order ) && $order > $last )
+            {
+                $last = $order ;
+            }
+        }
+
+        return $last ;
     }
 
     /**

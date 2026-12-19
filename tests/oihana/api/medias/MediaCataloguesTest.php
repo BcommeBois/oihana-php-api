@@ -10,9 +10,11 @@ use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
+use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\files\storage\DiskStorage ;
 
@@ -640,5 +642,156 @@ final class MediaCataloguesTest extends TestCase
         ] ;
 
         $this->assertSame( [ 'posters' => 3 ] , $catalogues->unadmitted( Catalogues::fromDocuments( $catalogues->all() ) ) ) ;
+    }
+
+    /**
+     * Three catalogues ranked 1, 2, 3 — `photos`, `documents`, `logos` —, and `archives`, archived, ranked 4.
+     */
+    private function ranked() :MediaCatalogues
+    {
+        $catalogues = $this->catalogues() ;
+
+        foreach ( [ 'photos' => 1 , 'documents' => 2 , 'logos' => 3 , 'archives' => 4 ] as $key => $order )
+        {
+            $catalogues->create( $key , self::posters( [ MediaCatalogue::ORDER => $order ] ) ) ;
+        }
+
+        $catalogues->archive( 'archives' ) ;
+
+        return $catalogues ;
+    }
+
+    /**
+     * @return array<string, mixed> The order of each catalogue, by key.
+     */
+    private function orders() :array
+    {
+        return array_map( static fn( array $document ) :mixed => $document[ MediaCatalogue::ORDER ] ?? null , $this->model->documents ) ;
+    }
+
+    public function testTheActiveCataloguesAreOrderedInOneWriting() :void
+    {
+        $catalogues = $this->ranked() ;
+        $writes     = $this->model->writes ;
+
+        $written = $catalogues->order( [ 'logos' , 'photos' , 'documents' ] ) ;
+
+        $this->assertCount( 3 , $written ) ;
+        $this->assertSame( $writes + 1 , $this->model->writes ) ;
+        $this->assertSame( [ 'photos' => 2 , 'documents' => 3 , 'logos' => 1 , 'archives' => 4 ] , $this->orders() ) ;
+        $this->assertSame( [ 'logos' , 'photos' , 'documents' ] , array_map( static fn( $catalogue ) :string => $catalogue->key , Catalogues::fromDocuments( $catalogues->all() )->active() ) ) ;
+    }
+
+    /**
+     * @return array<string, array{mixed, list<string>}>
+     */
+    public static function unreadableOrders() :array
+    {
+        return
+        [
+            'absent'      => [ null                                   , [] ] ,
+            'not a list'  => [ [ 'a' => 'logos' ]                     , [] ] ,
+            'empty'       => [ []                                     , [] ] ,
+            'not a key'   => [ [ 'logos' , 7 , 'documents' ]          , [] ] ,
+            'empty key'   => [ [ 'logos' , '' , 'documents' ]         , [] ] ,
+            'sent twice'  => [ [ 'logos' , 'photos' , 'logos' , 'documents' ] , [ 'logos' ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string> $duplicates
+     */
+    #[DataProvider( 'unreadableOrders' )]
+    public function testAnOrderThatCannotBeReadIsRefusedAndWritesNothing( mixed $keys , array $duplicates ) :void
+    {
+        $catalogues = $this->ranked() ;
+        $before     = $this->orders() ;
+
+        try
+        {
+            $catalogues->order( $keys ) ;
+            $this->fail( 'The order must be refused.' ) ;
+        }
+        catch ( MediaCatalogueOrderRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueOrderRefusal::INVALID , $exception->reason ) ;
+            $this->assertSame( $duplicates , $exception->duplicates ) ;
+        }
+
+        $this->assertSame( $before , $this->orders() ) ;
+    }
+
+    /**
+     * @return array<string, array{list<string>, array<string, list<string>>}>
+     */
+    public static function mismatchedOrders() :array
+    {
+        return
+        [
+            'unknown'  => [ [ 'logos' , 'photos' , 'documents' , 'videos' ]   , [ 'unknown'  => [ 'videos' ] ] ] ,
+            'archived' => [ [ 'logos' , 'photos' , 'documents' , 'archives' ] , [ 'archived' => [ 'archives' ] ] ] ,
+            'missing'  => [ [ 'logos' , 'photos' ]                            , [ 'missing'  => [ 'documents' ] ] ] ,
+            'all'      => [ [ 'logos' , 'videos' , 'archives' ]               , [ 'unknown' => [ 'videos' ] , 'archived' => [ 'archives' ] , 'missing' => [ 'photos' , 'documents' ] ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string>                $keys
+     * @param array<string, list<string>> $named
+     */
+    #[DataProvider( 'mismatchedOrders' )]
+    public function testAnOrderThatIsNotExactlyTheActiveCataloguesIsRefusedAndWritesNothing( array $keys , array $named ) :void
+    {
+        $catalogues = $this->ranked() ;
+        $before     = $this->orders() ;
+
+        try
+        {
+            $catalogues->order( $keys ) ;
+            $this->fail( 'The order must be refused.' ) ;
+        }
+        catch ( MediaCatalogueOrderRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueOrderRefusal::CATALOGUES , $exception->reason ) ;
+            $this->assertSame( $named , $exception->keys() ) ;
+        }
+
+        $this->assertSame( $before , $this->orders() ) ;
+    }
+
+    public function testARestoredCatalogueComesAfterTheActiveOnes() :void
+    {
+        $catalogues = $this->ranked() ;
+
+        $catalogues->order( [ 'logos' , 'photos' , 'documents' ] ) ;
+        $catalogues->archive( 'logos' ) ;
+        $catalogues->restore( 'archives' ) ;
+
+        $this->assertSame( 4 , $this->model->documents[ 'archives' ][ MediaCatalogue::ORDER ] ) ;
+
+        $catalogues->restore( 'logos' ) ;
+
+        $this->assertSame( 5 , $this->model->documents[ 'logos' ][ MediaCatalogue::ORDER ] , 'Its former rank, 1, is no longer its.' ) ;
+        $this->assertTrue( $this->model->documents[ 'logos' ][ Schema::ACTIVE ] ) ;
+    }
+
+    public function testAnOpenCatalogueRestoredKeepsItsRank() :void
+    {
+        $catalogues = $this->ranked() ;
+
+        $catalogues->restore( 'photos' ) ;
+
+        $this->assertSame( 1 , $this->model->documents[ 'photos' ][ MediaCatalogue::ORDER ] ) ;
+    }
+
+    public function testACatalogueRestoredWhenNoActiveOneHasARankComesFirst() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+        $catalogues->archive( 'posters' ) ;
+        $catalogues->restore( 'posters' ) ;
+
+        $this->assertSame( 1 , $this->model->documents[ 'posters' ][ MediaCatalogue::ORDER ] ) ;
     }
 }
