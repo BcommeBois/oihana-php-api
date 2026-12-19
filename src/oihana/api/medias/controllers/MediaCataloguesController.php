@@ -61,8 +61,10 @@ use function oihana\core\container\resolveDependency ;
  *   only ; never its flags ;
  * - a catalogue of images is never made, nor left by a `PATCH`, without the sizes of its copies, unless it says it
  *   makes none (`copies` on `none`) : `422`, the reason `sizes` ({@see MediaCatalogueRefusal::SIZES}) ;
- * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes only ;
- *   a system catalogue is never archived.
+ * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes, and the
+ *   capability `manage.<key>` ; a system catalogue is never archived ;
+ * - {@see access()} reads who holds the capabilities of the catalogue ({@see MediaCatalogueRights::holders()}) — the
+ *   right of the route, and the capability `manage.<key>`.
  *
  * A caller reads a catalogue with its capability `catalogue.<key>`, checked on the object of the media controller
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
@@ -131,6 +133,11 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * The method that reads who holds the capabilities of a catalogue, the one its route calls.
+     */
+    public const string ACCESS = 'access' ;
+
+    /**
      * The method that archives a catalogue, the one its route calls.
      */
     public const string ARCHIVE = 'archive' ;
@@ -175,6 +182,11 @@ class MediaCataloguesController extends DocumentsController
      * The method that restores an archived catalogue, the one its route calls.
      */
     public const string RESTORE = 'restore' ;
+
+    /**
+     * The last segment of the route that reads who holds the capabilities of a catalogue, the one its right names.
+     */
+    public const string ROUTE_ACCESS = 'access' ;
 
     /**
      * The last segment of the route that archives a catalogue, the one its right names.
@@ -222,10 +234,46 @@ class MediaCataloguesController extends DocumentsController
     protected ?MediaCatalogueRights $rights = null ;
 
     /**
+     * Reads who holds the capabilities of a catalogue : `GET /medias/catalogues/{id}/access` — the key of each
+     * permission, the roles, the policies with the services that carry them, the users and the services that hold one
+     * directly ({@see MediaCatalogueRights::holders()}). A role that holds one but cannot read the media library — the
+     * route that lists the media, on the object of the media controller — is `blocked`.
+     *
+     * A catalogue that does not exist, or that the caller cannot read, answers `404`, as without the rights ; without
+     * the capability `manage.<key>`, `403`. An archived catalogue is read : its rights stay.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the catalogue.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the holders without a response.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function access( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $key = $this->keyOf( $args ) ;
+
+        if ( $this->rights === null || $this->catalogues->find( $key ) === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The access of the catalogue "%s" is read with the capability that manages it.' , $key ) ) ;
+        }
+
+        return $this->success( $request , $response , $this->rights->holders( $key , fn( object $role ) :bool => $this->reads( $role ) ) ) ;
+    }
+
+    /**
      * Archives a catalogue : `POST /medias/catalogues/{id}/archive` — its media are still read, it takes no new one.
      *
-     * A catalogue that does not exist, or that the caller cannot read, answers `404` ; a system catalogue `403`. A
-     * catalogue archived already is left as it is. The answer is the catalogue.
+     * A catalogue that does not exist, or that the caller cannot read, answers `404` ; without the capability
+     * `manage.<key>`, or a system catalogue, `403`. A catalogue archived already is left as it is. The answer is the
+     * catalogue.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -554,8 +602,8 @@ class MediaCataloguesController extends DocumentsController
     /**
      * Opens an archived catalogue again : `POST /medias/catalogues/{id}/restore`.
      *
-     * A catalogue that does not exist, or that the caller cannot read, answers `404`. A catalogue open already is left
-     * as it is. The answer is the catalogue.
+     * A catalogue that does not exist, or that the caller cannot read, answers `404` ; without the capability
+     * `manage.<key>`, `403`. A catalogue open already is left as it is. The answer is the catalogue.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -588,11 +636,15 @@ class MediaCataloguesController extends DocumentsController
         $update = $manage && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::PATCH ) ?? false ) ;
 
-        $archive = !$catalogue->system && is_string( $userId ) && $userId !== Char::EMPTY
+        $archive = $manage && !$catalogue->system && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ARCHIVE , HttpMethod::POST ) ?? false ) ;
+
+        $access = $manage && $this->rights !== null && is_string( $userId ) && $userId !== Char::EMPTY
+            && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ACCESS , HttpMethod::GET ) ?? false ) ;
 
         return
         [
+            MediaCatalogueCan::ACCESS  => $access ,
             MediaCatalogueCan::ARCHIVE => $archive ,
             MediaCatalogueCan::UPLOAD  => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
             MediaCatalogueCan::MANAGE  => $manage ,
@@ -739,6 +791,28 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * Whether a role reads the media library : the route that lists the media, on the object of the media controller —
+     * asked of Casbin for the subject of the role, its `identifier`, or its name for a role that has none.
+     *
+     * @param object $role The role, as its document reads.
+     *
+     * @return bool False without a capability enforcer, or a subject.
+     *
+     * @throws CasbinException When the right cannot be checked.
+     */
+    protected function reads( object $role ) :bool
+    {
+        $subject = $role->{ Schema::IDENTIFIER } ?? $role->{ Schema::NAME } ?? null ;
+
+        if ( !is_string( $subject ) || $subject === Char::EMPTY )
+        {
+            return false ;
+        }
+
+        return $this->capabilityEnforcer?->enforceObjectAction( $subject , $this->medias , HttpMethod::GET ) ?? false ;
+    }
+
+    /**
      * Returns what the body of a refused creation or change of a catalogue holds besides its message : the reason, and
      * the types of file refused when there are ({@see MediaCatalogueRefusal::MIME_TYPES}).
      *
@@ -772,6 +846,11 @@ class MediaCataloguesController extends DocumentsController
         if ( $current === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" is archived and restored with the capability that manages it.' , $key ) ) ;
         }
 
         if ( ( $current->{ Schema::ACTIVE } ?? true ) !== $active )

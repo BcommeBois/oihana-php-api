@@ -5,6 +5,7 @@ namespace tests\oihana\api\medias\controllers ;
 use ReflectionClass ;
 
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\controllers\MediaCataloguesController ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
@@ -155,7 +156,9 @@ final class MediaCataloguesControllerTest extends TestCase
                 && (
                     ( $object === '/medias/catalogues/:id' && in_array( $action , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/archive' && $action === HttpMethod::POST && in_array( 'archive' , $granted , true ) )
+                    || ( $object === '/medias/catalogues/:id/access' && $action === HttpMethod::GET && in_array( 'access' , $granted , true ) )
                 )
+                || ( $object === '/medias' && $action === HttpMethod::GET && in_array( 'reads:' . $userId , $granted , true ) )
         ) ;
 
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
@@ -174,14 +177,28 @@ final class MediaCataloguesControllerTest extends TestCase
      */
     private function rights() :void
     {
-        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' ] )->getStub() ;
+        $roles  = [ 'r1' => [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ;
+        $linked = [] ;
+        $edges  = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'getInboundVertices' ] )->getStub() ;
 
-        $edges->method( 'insertEdge' )->willReturn( (object) [] ) ;
+        $edges->method( 'insertEdge' )->willReturnCallback( function( string $from , string $to ) use ( &$linked ) :object
+        {
+            $linked[ $to ][] = $from ;
+            return (object) [] ;
+        }) ;
+
+        $edges->method( 'getInboundVertices' )->willReturnCallback
+        (
+            function( string $to ) use ( &$linked , $roles ) :array
+            {
+                return array_values( array_map( fn( string $from ) :object => (object) ( $roles[ $from ] ?? [] ) , array_filter( $linked[ $to ] ?? [] , fn( string $from ) :bool => isset( $roles[ $from ] ) ) ) ) ;
+            }
+        ) ;
 
         $this->rights = new MediaCatalogueRights
         (
             $this->permissions ,
-            new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ) ,
+            new MediaRightsModel( array_values( $roles ) ) ,
             new MediaRightsModel( [ [ Schema::_KEY => 'readers' ] ] ) ,
             $edges ,
             $edges ,
@@ -282,16 +299,22 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $read = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
 
-        $this->assertSame( [ 'archive' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
 
-        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' ] ;
+        $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'archive' , 'access' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'archive' ] , 'the route of the archive, without managing it' ) ;
 
-        $this->assertSame( [ 'archive' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] ) ;
+        $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' , 'access' ] ;
+
+        $this->assertSame( [ 'access' => false , 'archive' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
+
+        $this->rights() ;
+
+        $this->assertTrue( $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'access' ] ) ;
 
         $this->catalogues->protect( 'posters' , true ) ;
         $this->catalogues->system( 'posters' , true ) ;
 
-        $this->assertSame( [ 'archive' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
+        $this->assertSame( [ 'access' => true , 'archive' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 
@@ -428,13 +451,15 @@ final class MediaCataloguesControllerTest extends TestCase
 
     public function testArchivesAndRestoresACatalogue() :void
     {
-        [ $status , $notes ] = $this->ask( 'archive' , key : 'notes' ) ;
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.notes' ] ;
+
+        [ $status , $notes ] = $this->ask( 'archive' , $manage , 'notes' ) ;
 
         $this->assertSame( 200 , $status ) ;
         $this->assertFalse( $notes[ Schema::ACTIVE ] ) ;
-        $this->assertSame( 200 , $this->ask( 'archive' , key : 'notes' )[ 0 ] , 'archived already : left as it is' ) ;
+        $this->assertSame( 200 , $this->ask( 'archive' , $manage , 'notes' )[ 0 ] , 'archived already : left as it is' ) ;
 
-        [ $status , $notes ] = $this->ask( 'restore' , key : 'notes' ) ;
+        [ $status , $notes ] = $this->ask( 'restore' , $manage , 'notes' ) ;
 
         $this->assertSame( 200 , $status ) ;
         $this->assertTrue( $notes[ Schema::ACTIVE ] ) ;
@@ -445,13 +470,53 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $this->catalogues->system( 'notes' , true ) ;
 
-        [ $status , $refusal ] = $this->ask( 'archive' , key : 'notes' ) ;
+        [ $status , $refusal ] = $this->ask( 'archive' , [ ...self::READ_ALL , 'PARAM:manage.notes' ] , 'notes' ) ;
 
         $this->assertSame( 403 , $status ) ;
         $this->assertSame( 'system' , $refusal[ 'reason' ] ?? null ) ;
         $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
         $this->assertSame( 404 , $this->ask( 'archive' , [ 'PARAM:catalogue.posters' ] , 'notes' )[ 0 ] ) ;
         $this->assertSame( 404 , $this->ask( 'restore' , key : 'invoices' )[ 0 ] ) ;
+    }
+
+    public function testACatalogueTheCallerDoesNotManageIsNeitherArchivedNorRestored() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'archive' , key : 'notes' )[ 0 ] ) ;
+        $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
+        $this->assertSame( 403 , $this->ask( 'restore' , key : 'drafts' )[ 0 ] ) ;
+        $this->assertFalse( $this->model->documents[ 'drafts' ][ Schema::ACTIVE ] ) ;
+    }
+
+    public function testAccessReadsWhoHoldsTheCapabilitiesOfACatalogue() :void
+    {
+        $this->rights() ;
+
+        $this->rights?->grant( new Catalogue( 'posters' , 'posters' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000000 ) ) ;
+
+        [ $status , $access ] = $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.posters' , 'reads:superadmin' ] , 'posters' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertSame( 'posters' , $access[ 'catalogue' ] ) ;
+        $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => 'p4' ] , $access[ 'permissions' ] ) ;
+        $this->assertSame( [ [ '_key' => 'r1' , 'name' => 'superadmin' , 'rights' => [ 'catalogue' , 'upload' , 'manage' , 'publish' ] , 'blocked' => false ] ] , $access[ 'roles' ] ) ;
+        $this->assertSame( [] , $access[ 'users' ] ) ;
+        $this->assertSame( [] , $access[ 'services' ] ) ;
+
+        $this->assertTrue( $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.posters' ] , 'posters' )[ 1 ][ 'roles' ][ 0 ][ 'blocked' ] , 'a role that cannot read the media library' ) ;
+    }
+
+    public function testAccessNeedsTheRightsAndTheCapabilityThatManagesTheCatalogue() :void
+    {
+        $manage = [ ...self::READ_ALL , 'PARAM:manage.posters' ] ;
+
+        $this->assertSame( 404 , $this->ask( 'access' , $manage , 'posters' )[ 0 ] , 'without the rights' ) ;
+
+        $this->rights() ;
+
+        $this->assertSame( 404 , $this->ask( 'access' , $manage , 'videos' )[ 0 ] , 'a catalogue that is not there' ) ;
+        $this->assertSame( 404 , $this->ask( 'access' , [ 'PARAM:manage.posters' ] , 'posters' )[ 0 ] , 'a catalogue the caller cannot read' ) ;
+        $this->assertSame( 403 , $this->ask( 'access' , key : 'posters' )[ 0 ] , 'a catalogue the caller does not manage' ) ;
+        $this->assertSame( 200 , $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.drafts' ] , 'drafts' )[ 0 ] , 'an archived catalogue is read' ) ;
     }
 
     public function testAChangeThatWouldBreakAPropertyIsAConflictThatNamesIt() :void
@@ -537,7 +602,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
     public function testARestoredCatalogueComesLastInTheList() :void
     {
-        [ $status , $drafts ] = $this->ask( 'restore' , key : 'drafts' ) ;
+        [ $status , $drafts ] = $this->ask( 'restore' , [ ...self::READ_ALL , 'PARAM:manage.drafts' ] , 'drafts' ) ;
 
         $this->assertSame( 200 , $status ) ;
         $this->assertSame( 3 , $drafts[ MediaCatalogue::ORDER ] ) ;

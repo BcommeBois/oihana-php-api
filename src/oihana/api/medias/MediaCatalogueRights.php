@@ -2,10 +2,12 @@
 
 namespace oihana\api\medias ;
 
+use Closure ;
 use InvalidArgumentException ;
 
 use oihana\api\enums\RoleName ;
 use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaCatalogueAccess ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Edges ;
@@ -29,8 +31,8 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
 
 /**
  * The rights a catalogue is born with : its capabilities — read its media, send files to it, manage its media,
- * publish them, this one for a public catalogue only —, written as permissions and given to a role — the superadmin —
- * and to the policies named.
+ * publish them, this one for a public catalogue only —, written as permissions and given to the roles every new
+ * catalogue goes to — the superadmin by default — and to the policies named.
  *
  * Casbin compares strictly : no right reaches every catalogue. A catalogue made after the seeds has no right until
  * its capabilities are written ; {@see grant()} writes them, the same as a seed would :
@@ -55,6 +57,9 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
  * $rights->revoke( 'posters' ) ; // the same four, gone with their edges
  * ```
  *
+ * {@see holders()} reads who holds them : the roles, the policies — with the services that carry them —, the users and
+ * the services they are given to directly.
+ *
  * {@see revoke()} removes them with a catalogue destroyed : the edges that give them first — Casbin follows —, then
  * the permissions.
  *
@@ -74,7 +79,12 @@ final readonly class MediaCatalogueRights
      * @param string               $object               The object of the capabilities : the path of the media
      *                                                   controller (`/medias`).
      * @param string               $resource             What the subject of a capability starts with (`medias`).
-     * @param string               $role                 The name of the role every new catalogue is given to.
+     * @param list<string>         $givenTo              The names of the roles every new catalogue is given to.
+     * @param Edges|null           $userHasPermissions    The edges from a user to its permissions : without them, no
+     *                                                    user is read as a holder, nor freed of a catalogue destroyed.
+     * @param Edges|null           $serviceHasPermissions The edges from a service to its permissions, the same.
+     * @param Edges|null           $serviceHasPolicies    The edges from a service to its policies : the services a
+     *                                                    policy holder is carried by.
      */
     public function __construct
     (
@@ -85,7 +95,10 @@ final readonly class MediaCatalogueRights
         private Edges                $policyHasPermissions ,
         private string               $object               ,
         private string               $resource             ,
-        private string               $role                 = RoleName::SUPERADMIN
+        private array                $givenTo               = [ RoleName::SUPERADMIN ] ,
+        private ?Edges               $userHasPermissions    = null ,
+        private ?Edges               $serviceHasPermissions = null ,
+        private ?Edges               $serviceHasPolicies    = null
     )
     {
     }
@@ -118,6 +131,11 @@ final readonly class MediaCatalogueRights
     ] ;
 
     /**
+     * The field a holder keeps the vertex it was read from in, until its list is sorted.
+     */
+    private const string VERTEX = '#vertex' ;
+
+    /**
      * Returns the capabilities of a catalogue, by what they open : `catalogue`, `upload`, `manage`, `publish`.
      *
      * ```php
@@ -141,23 +159,30 @@ final readonly class MediaCatalogueRights
     }
 
     /**
-     * Finds the role and every policy the capabilities of a catalogue would be given to — before anything is written,
-     * a catalogue included.
+     * Finds the roles and every policy the capabilities of a catalogue would be given to — before anything is
+     * written, a catalogue included.
      *
      * @param list<string> $policies The keys of the policies.
      *
-     * @return string The key of the role.
+     * @return list<string> The keys of the roles.
      *
-     * @throws InvalidArgumentException When the role, or a policy, is not in the base.
+     * @throws InvalidArgumentException When a role, or a policy, is not in the base.
      */
-    public function check( array $policies = [] ) :string
+    public function check( array $policies = [] ) :array
     {
-        $role = $this->roles->get( [ Arango::KEY => Schema::NAME , Arango::VALUE => $this->role ] ) ;
-        $role = is_object( $role ) ? ( $role->{ Schema::_KEY } ?? null ) : null ;
+        $roles = [] ;
 
-        if ( !is_string( $role ) )
+        foreach ( $this->givenTo as $name )
         {
-            throw new InvalidArgumentException( sprintf( 'The role "%s" is not in the base : import the seeds first.' , $this->role ) ) ;
+            $role = $this->roles->get( [ Arango::KEY => Schema::NAME , Arango::VALUE => $name ] ) ;
+            $role = is_object( $role ) ? ( $role->{ Schema::_KEY } ?? null ) : null ;
+
+            if ( !is_string( $role ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The role "%s" is not in the base : import the seeds first.' , $name ) ) ;
+            }
+
+            $roles[] = $role ;
         }
 
         foreach ( $policies as $policy )
@@ -168,7 +193,7 @@ final readonly class MediaCatalogueRights
             }
         }
 
-        return $role ;
+        return $roles ;
     }
 
     /**
@@ -194,8 +219,8 @@ final readonly class MediaCatalogueRights
     }
 
     /**
-     * Writes the capabilities of a catalogue, and gives them to the role and to the policies named. The role and every
-     * policy are found before anything is written. The capability that publishes is written for a public catalogue
+     * Writes the capabilities of a catalogue, and gives them to the roles and to the policies named. The roles and
+     * every policy are found before anything is written. The capability that publishes is written for a public catalogue
      * only : nothing is published in another one, and a right that opens nothing is not given. Granted again once the
      * catalogue is public, it writes the one missing.
      *
@@ -204,11 +229,11 @@ final readonly class MediaCatalogueRights
      *
      * @return list<string> The subjects of the permissions written ; those already there are not named.
      *
-     * @throws InvalidArgumentException When the role, or a policy, is not in the base.
+     * @throws InvalidArgumentException When a role, or a policy, is not in the base.
      */
     public function grant( Catalogue $catalogue , array $policies = [] ) :array
     {
-        $role    = $this->check( $policies ) ;
+        $roles   = $this->check( $policies ) ;
         $written = [] ;
 
         foreach ( $this->capabilities( $catalogue->key ) as $kind => $capability )
@@ -246,7 +271,10 @@ final readonly class MediaCatalogueRights
                 $written[] = $subject ;
             }
 
-            self::link( $this->roleHasPermissions , $role , $key ) ;
+            foreach ( $roles as $role )
+            {
+                self::link( $this->roleHasPermissions , $role , $key ) ;
+            }
 
             foreach ( $policies as $policy )
             {
@@ -258,8 +286,83 @@ final readonly class MediaCatalogueRights
     }
 
     /**
-     * Removes the four capabilities of a catalogue : the edges that give them to a role or to a policy, then the
-     * permissions. A capability that is not there is left aside.
+     * Returns who holds the capabilities of a catalogue, each with the capabilities he holds, by what they open :
+     *
+     * - `permissions` : the key of the permission of each capability — null for one not written, the one that
+     *   publishes of a catalogue that is not public ;
+     * - `roles` : each role, and `blocked` when it holds a capability but cannot read the media library — the question
+     *   is asked to `$reads`, never when it is null ;
+     * - `policies` : each policy, with the services that carry it (`services`) ;
+     * - `users` and `services` : those that hold a capability directly — a user who holds one through a role is the
+     *   role's line, a service that holds one through a policy is the policy's.
+     *
+     * A list is sorted by name — a user by family name, given name, then email.
+     *
+     * ```php
+     * $rights->holders( 'posters' , fn( object $role ) :bool => $role->name !== 'seller' ) ;
+     * // [ 'catalogue' => 'posters' , 'permissions' => [ 'catalogue' => '40210' , … ] ,
+     * //   'roles' => [ [ '_key' => '7' , 'name' => 'seller' , 'rights' => [ 'catalogue' ] , 'blocked' => true ] , … ] , … ]
+     * ```
+     *
+     * @param string       $key   The key of the catalogue.
+     * @param Closure|null $reads Whether a role reads the media library : `fn( object $role ) :bool`.
+     *
+     * @return array<string, mixed>
+     */
+    public function holders( string $key , ?Closure $reads = null ) :array
+    {
+        $permissions = [] ;
+        $roles       = [] ;
+        $policies    = [] ;
+        $users       = [] ;
+        $services    = [] ;
+
+        foreach ( $this->subjects( $key ) as $kind => $subject )
+        {
+            $current    = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
+            $permission = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+
+            $permissions[ $kind ] = is_string( $permission ) ? $permission : null ;
+
+            if ( !is_string( $permission ) )
+            {
+                continue ;
+            }
+
+            self::collect( $roles    , $this->roleHasPermissions    , $permission , $kind , [ Schema::NAME ] ) ;
+            self::collect( $policies , $this->policyHasPermissions  , $permission , $kind , [ Schema::NAME ] ) ;
+            self::collect( $users    , $this->userHasPermissions    , $permission , $kind , [ Oihana::GIVEN_NAME , Oihana::FAMILY_NAME , Oihana::EMAIL ] ) ;
+            self::collect( $services , $this->serviceHasPermissions , $permission , $kind , [ Schema::NAME ] ) ;
+        }
+
+        foreach ( $roles as $roleKey => $role )
+        {
+            $roles[ $roleKey ][ MediaCatalogueAccess::BLOCKED ] = $reads !== null && $reads( (object) $role[ self::VERTEX ] ) !== true ;
+        }
+
+        foreach ( $policies as $policyKey => $policy )
+        {
+            $carriers = [] ;
+
+            self::collect( $carriers , $this->serviceHasPolicies , (string) $policyKey , null , [ Schema::NAME ] ) ;
+
+            $policies[ $policyKey ][ Oihana::SERVICES ] = self::sorted( $carriers , [ Schema::NAME ] ) ;
+        }
+
+        return
+        [
+            MediaProp::CATALOGUE => $key ,
+            Oihana::PERMISSIONS  => $permissions ,
+            Oihana::ROLES        => self::sorted( $roles    , [ Schema::NAME ] ) ,
+            Oihana::POLICIES     => self::sorted( $policies , [ Schema::NAME ] ) ,
+            Oihana::USERS        => self::sorted( $users    , [ Oihana::FAMILY_NAME , Oihana::GIVEN_NAME , Oihana::EMAIL ] ) ,
+            Oihana::SERVICES     => self::sorted( $services , [ Schema::NAME ] ) ,
+        ] ;
+    }
+
+    /**
+     * Removes the four capabilities of a catalogue : the edges that give them to a role, a policy, a user or a service,
+     * then the permissions. A capability that is not there is left aside.
      *
      * @param string $key The key of the catalogue.
      *
@@ -281,6 +384,8 @@ final readonly class MediaCatalogueRights
 
             $this->roleHasPermissions->deleteEdgeTo( $permission ) ;
             $this->policyHasPermissions->deleteEdgeTo( $permission ) ;
+            $this->userHasPermissions?->deleteEdgeTo( $permission ) ;
+            $this->serviceHasPermissions?->deleteEdgeTo( $permission ) ;
             $this->permissions->delete( [ Arango::VALUE => $permission ] ) ;
 
             $removed[] = $subject ;
@@ -303,6 +408,60 @@ final readonly class MediaCatalogueRights
     public function subjects( string $key ) :array
     {
         return array_map( fn( string $capability ) :string => $this->resource . Char::COLON . $capability , $this->capabilities( $key ) ) ;
+    }
+
+    /**
+     * Adds to a list of holders the vertices an edge collection leads from to a vertex : each holder once, by key, with
+     * the fields named and the capability it holds — none when `$kind` is null.
+     *
+     * @param array<string, array<string, mixed>> $holders The holders, by key.
+     * @param Edges|null                          $edges   The edges ; null : nothing to add.
+     * @param string                              $to      The key of the vertex the edges lead to.
+     * @param string|null                         $kind    What the capability opens, or null.
+     * @param list<string>                        $fields  The fields of a holder kept.
+     */
+    private static function collect( array &$holders , ?Edges $edges , string $to , ?string $kind , array $fields ) :void
+    {
+        $vertices = $edges?->getInboundVertices( $to ) ;
+
+        foreach ( is_array( $vertices ) ? $vertices : [] as $vertex )
+        {
+            $vertex = is_object( $vertex ) ? $vertex : (object) ( is_array( $vertex ) ? $vertex : [] ) ;
+            $key    = $vertex->{ Schema::_KEY } ?? null ;
+
+            if ( !is_string( $key ) && !is_int( $key ) )
+            {
+                continue ;
+            }
+
+            $key = (string) $key ;
+
+            if ( !isset( $holders[ $key ] ) )
+            {
+                $holders[ $key ] = [ Schema::_KEY => $key ] ;
+
+                foreach ( $fields as $field )
+                {
+                    $holders[ $key ][ $field ] = $vertex->{ $field } ?? null ;
+                }
+
+                if ( $kind !== null )
+                {
+                    $holders[ $key ][ MediaCatalogueAccess::RIGHTS ] = [] ;
+                }
+
+                $holders[ $key ][ self::VERTEX ] = $vertex ;
+            }
+
+            if ( $kind !== null )
+            {
+                $rights   = $holders[ $key ][ MediaCatalogueAccess::RIGHTS ] ?? [] ;
+                $rights   = is_array( $rights ) ? $rights : [] ;
+                $rights[] = $kind ;
+
+                $holders[ $key ][ MediaCatalogueAccess::RIGHTS ] = $rights ;
+            }
+        }
     }
 
     /**
@@ -347,5 +506,52 @@ final readonly class MediaCatalogueRights
     private static function receives( Catalogue $catalogue , string $kind ) :bool
     {
         return $kind !== MediaCapability::PUBLISH || $catalogue->public ;
+    }
+
+    /**
+     * Returns holders as a list, sorted on the fields named, one after the other, without the vertex each was read
+     * from.
+     *
+     * @param array<string, array<string, mixed>> $holders The holders, by key.
+     * @param list<string>                        $fields  The fields to sort on.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function sorted( array $holders , array $fields ) :array
+    {
+        $holders = array_map
+        (
+            static function( array $holder ) :array
+            {
+                unset( $holder[ self::VERTEX ] ) ;
+                return $holder ;
+            } ,
+            array_values( $holders )
+        ) ;
+
+        usort( $holders , static function( array $a , array $b ) use ( $fields ) :int
+        {
+            foreach ( $fields as $field )
+            {
+                $order = strcasecmp( self::text( $a[ $field ] ?? null ) , self::text( $b[ $field ] ?? null ) ) ;
+
+                if ( $order !== 0 )
+                {
+                    return $order ;
+                }
+            }
+
+            return strcmp( self::text( $a[ Schema::_KEY ] ?? null ) , self::text( $b[ Schema::_KEY ] ?? null ) ) ;
+        }) ;
+
+        return $holders ;
+    }
+
+    /**
+     * Returns a value as a text to sort on : an empty one for what is not a scalar.
+     */
+    private static function text( mixed $value ) :string
+    {
+        return is_scalar( $value ) ? (string) $value : Char::EMPTY ;
     }
 }

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Who holds the capabilities of a catalogue** (2026-12-19) — `MediaCatalogueRights::holders()` and
+  `MediaCataloguesController::access()`, for a route `GET /medias/catalogues/{id}/access`. Its answer gives the key of
+  the permission of each capability (`permissions`, null for one not written — `publish` of a catalogue that is not
+  public), then who holds them, each with the capabilities he holds (`rights`) : the `roles`, the `policies` with the
+  services that carry them (`services`), the `users` and the `services` that hold one directly. A client gives or takes
+  back a capability with the routes of the roles, the policies, the users and the services, with that key.
+  - **`blocked`** — a role that holds a capability of the catalogue but cannot read the media library (the route that
+    lists the media) is `blocked : true` : its capabilities open nothing.
+  - **The rights** — the route, and the capability `manage.<key>` of the catalogue : `404` for a catalogue the caller
+    cannot read, `403` for one he does not manage. An archived catalogue is read. `can.access` says it of each
+    catalogue (`MediaCatalogueCan::ACCESS`).
+  - `MediaCatalogueAccess` names the fields of its own (`blocked`, `rights`) ; the others are those of the schema.
+- **`RoleName::ADMIN`** (2026-12-19) — the name of the role of the administrators, `admin`.
+
 - **The order of the catalogues, in one call** (2026-12-19) — `MediaCatalogues::order()` and
   `MediaCataloguesController::order()`, for a route `PUT /medias/catalogues/order` and its body
   `{ "catalogues" : [ keys… ] }`. The `order` of the active catalogues becomes 1, 2, 3… in the order given, **all of
@@ -487,6 +501,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
+
+- **A new catalogue goes to several roles** (2026-12-19) — `MediaCatalogueRights` takes `$givenTo`, the names of the
+  roles every new catalogue is given to (`[ RoleName::SUPERADMIN ]` by default), in place of `$role`, one name. Its
+  `check()` returns the keys of those roles. **Breaking** for a caller that named `$role`.
+- **`MediaCatalogueRights` reads the users and the services** (2026-12-19) — three optional edges more,
+  `userHasPermissions`, `serviceHasPermissions` and `serviceHasPolicies` : `holders()` reads them, and `revoke()`
+  removes the edges of the users and of the services too — before, a catalogue destroyed left them pointing to its
+  permissions.
+- **Archiving and restoring a catalogue ask for the capability that manages it** (2026-12-19) — `/archive` and
+  `/restore` answer `403` without `manage.<key>`, as a change of the catalogue does ; before, reading it was enough.
+  `can.archive` says it the same way.
 
 - **`mediaCount` no longer counts the trash** (2026-12-19) — on a catalogue and on a storage, `mediaCount` is the
   count of the media a listing shows, out of the trash, as `unadmittedCount` already was ; the trash is in

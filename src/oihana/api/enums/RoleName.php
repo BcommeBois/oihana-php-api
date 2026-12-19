@@ -17,6 +17,12 @@ class RoleName
     use ConstantsTrait ;
 
     /**
+     * The role of the administrators of the application, below the superadmin : what they may do is what the seed
+     * gives them.
+     */
+    public const string ADMIN = 'admin' ;
+
+    /**
      * The role given to a new user, and whose permissions a new role starts from.
      */
     public const string GUEST = 'guest' ;

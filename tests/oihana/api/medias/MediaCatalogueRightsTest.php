@@ -79,6 +79,20 @@ final class MediaCatalogueRightsTest extends TestCase
         return $edges ;
     }
 
+    /**
+     * Edges that lead to a vertex from the vertices given for it.
+     *
+     * @param array<string, list<object>> $vertices The vertices, by the key they lead to.
+     */
+    private function inbound( array $vertices ) :Edges&Stub
+    {
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'getInboundVertices' ] )->getStub() ;
+
+        $edges->method( 'getInboundVertices' )->willReturnCallback( fn( string $to ) :array => $vertices[ $to ] ?? [] ) ;
+
+        return $edges ;
+    }
+
     private function rights() :MediaCatalogueRights
     {
         return new MediaCatalogueRights
@@ -137,6 +151,113 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( 'Lire les médias du catalogue « Affiches »' , $permission[ Oihana::DESCRIPTION ][ 'fr' ] ) ;
         $this->assertSame( 'Read the media of the catalogue "Posters"' , $permission[ Oihana::DESCRIPTION ][ 'en' ] ) ;
         $this->assertSame( 'PARAM:publish.posters'     , $this->permissions->documents[ 3 ][ Oihana::ACTION ] ) ;
+    }
+
+    public function testANewCatalogueGoesToEveryRoleNamed() :void
+    {
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->edges( $this->roleEdges ) ,
+            $this->edges( $this->policyEdges ) ,
+            '/medias' ,
+            'medias' ,
+            [ RoleName::SUPERADMIN , RoleName::ADMIN ]
+        ) ;
+
+        $this->assertSame( [ 'r1' , 'r2' ] , $rights->check() ) ;
+
+        $rights->grant( self::posters() ) ;
+
+        $this->assertSame( [ 'r1 → p1' , 'r2 → p1' , 'r1 → p2' , 'r2 → p2' , 'r1 → p3' , 'r2 → p3' , 'r1 → p4' , 'r2 → p4' ] , $this->roleEdges ) ;
+    }
+
+    public function testNothingIsWrittenWhenARoleNamedIsMissing() :void
+    {
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $this->edges( $this->roleEdges ) , $this->edges( $this->policyEdges ) , '/medias' , 'medias' , [ RoleName::SUPERADMIN , 'editor' ] ) ;
+
+        try
+        {
+            $rights->grant( self::posters() ) ;
+            $this->fail( 'The grant should be refused.' ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( '"editor"' , $exception->getMessage() ) ;
+            $this->assertSame( [] , $this->permissions->documents ) ;
+            $this->assertSame( [] , $this->roleEdges ) ;
+        }
+    }
+
+    public function testHoldersReadsWhoHoldsTheCapabilitiesOfACatalogue() :void
+    {
+        $this->permissions = new MediaRightsModel
+        ([
+            [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ,
+            [ Schema::_KEY => 'p2' , Oihana::SUBJECT => 'medias:upload.posters'    ] ,
+            [ Schema::_KEY => 'p3' , Oihana::SUBJECT => 'medias:manage.posters'    ] ,
+        ]) ;
+
+        $superadmin = (object) [ Schema::_KEY => 'r1' , Schema::NAME => 'superadmin' , Schema::IDENTIFIER => 'role_r1' ] ;
+        $seller     = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
+        $readers    = (object) [ Schema::_KEY => 'library_readers' , Schema::NAME => 'Library readers' ] ;
+        $alice      = (object) [ Schema::_KEY => 'u9' , Oihana::GIVEN_NAME => 'Alice' , Oihana::FAMILY_NAME => 'Martin' , Oihana::EMAIL => 'alice@example.org' , 'password' => 'never read' ] ;
+        $kiosk      = (object) [ Schema::_KEY => 's3' , Schema::NAME => 'Kiosk' ] ;
+        $scanner    = (object) [ Schema::_KEY => 's4' , Schema::NAME => 'Scanner' ] ;
+
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->inbound( [ 'p1' => [ $superadmin , $seller ] , 'p2' => [ $superadmin , $seller ] , 'p3' => [ $superadmin ] ] ) ,
+            $this->inbound( [ 'p1' => [ $readers ] ] ) ,
+            '/medias' ,
+            'medias' ,
+            userHasPermissions    : $this->inbound( [ 'p3' => [ $alice ] ] ) ,
+            serviceHasPermissions : $this->inbound( [ 'p2' => [ $scanner ] ] ) ,
+            serviceHasPolicies    : $this->inbound( [ 'library_readers' => [ $kiosk ] ] ) ,
+        ) ;
+
+        $holders = $rights->holders( 'posters' , fn( object $role ) :bool => ( $role->{ Schema::IDENTIFIER } ?? null ) === 'role_r1' ) ;
+
+        $this->assertSame
+        (
+            [
+                'catalogue'   => 'posters' ,
+                'permissions' => [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => null ] ,
+                'roles'       =>
+                [
+                    [ '_key' => 'r7' , 'name' => 'seller'     , 'rights' => [ 'catalogue' , 'upload' ]           , 'blocked' => true  ] ,
+                    [ '_key' => 'r1' , 'name' => 'superadmin' , 'rights' => [ 'catalogue' , 'upload' , 'manage' ] , 'blocked' => false ] ,
+                ] ,
+                'policies'    =>
+                [
+                    [ '_key' => 'library_readers' , 'name' => 'Library readers' , 'rights' => [ 'catalogue' ] , 'services' => [ [ '_key' => 's3' , 'name' => 'Kiosk' ] ] ] ,
+                ] ,
+                'users'       => [ [ '_key' => 'u9' , 'givenName' => 'Alice' , 'familyName' => 'Martin' , 'email' => 'alice@example.org' , 'rights' => [ 'manage' ] ] ] ,
+                'services'    => [ [ '_key' => 's4' , 'name' => 'Scanner' , 'rights' => [ 'upload' ] ] ] ,
+            ] ,
+            $holders
+        ) ;
+    }
+
+    public function testHoldersWithoutTheEdgesOfUsersAndServicesNorTheQuestionOfTheLibrary() :void
+    {
+        $this->permissions = new MediaRightsModel( [ [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ] ) ;
+
+        $seller = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $this->inbound( [ 'p1' => [ $seller ] ] ) , $this->inbound( [] ) , '/medias' , 'medias' ) ;
+
+        $holders = $rights->holders( 'posters' ) ;
+
+        $this->assertSame( [ [ '_key' => 'r7' , 'name' => 'seller' , 'rights' => [ 'catalogue' ] , 'blocked' => false ] ] , $holders[ 'roles' ] , 'never blocked when nobody asks' ) ;
+        $this->assertSame( [] , $holders[ 'policies' ] ) ;
+        $this->assertSame( [] , $holders[ 'users' ] ) ;
+        $this->assertSame( [] , $holders[ 'services' ] ) ;
+        $this->assertSame( [ 'catalogue' => null , 'upload' => null , 'manage' => null , 'publish' => null ] , $rights->holders( 'videos' )[ 'permissions' ] , 'a catalogue without rights' ) ;
     }
 
     public function testTheyAreGivenToTheSuperadminAndToThePoliciesNamed() :void
@@ -228,14 +349,14 @@ final class MediaCatalogueRightsTest extends TestCase
             return null ;
         }) ;
 
-        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $edges , $edges , '/medias' , 'medias' ) ;
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $edges , $edges , '/medias' , 'medias' , userHasPermissions : $edges , serviceHasPermissions : $edges ) ;
 
         $rights->grant( self::posters() ) ;
         $this->permissions->insert( [ 'doc' => [ Oihana::SUBJECT => 'medias:catalogue.notes' ] ] ) ;
 
         $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , $rights->revoke( 'posters' ) ) ;
         $this->assertSame( [ 'medias:catalogue.notes' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the other catalogues keep theirs' ) ;
-        $this->assertSame( [ 'p1' , 'p1' , 'p2' , 'p2' , 'p3' , 'p3' , 'p4' , 'p4' ] , $removed , 'the edges of the role and of the policies' ) ;
+        $this->assertSame( [ 'p1' , 'p1' , 'p1' , 'p1' , 'p2' , 'p2' , 'p2' , 'p2' , 'p3' , 'p3' , 'p3' , 'p3' , 'p4' , 'p4' , 'p4' , 'p4' ] , $removed , 'the edges of the role, the policies, the users and the services' ) ;
         $this->assertSame( [] , $rights->revoke( 'posters' ) , 'twice : nothing left' ) ;
     }
 }
