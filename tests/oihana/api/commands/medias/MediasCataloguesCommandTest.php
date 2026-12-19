@@ -48,6 +48,7 @@ use xyz\oihana\schema\enumerations\AuditActionType ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\files\deleteDirectory ;
+use function oihana\files\formatFileSize ;
 
 /**
  * Tests of {@see MediasCataloguesCommand} : each action, the rights `create` gives, the trace it leaves ; a catalogue
@@ -329,6 +330,23 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertStringContainsString( 'archived' , $tester->getDisplay() ) ;
     }
 
+    public function testListCountsTheMediaApartFromTheTrash() :void
+    {
+        $this->posters() ;
+
+        $this->records->counts     = [ 'posters' => 7 ] ;
+        $this->records->trash      = [ 'posters' => 3 ] ;
+        $this->records->bytes      = [ 'posters' => 31457280 ] ;
+        $this->records->trashBytes = [ 'posters' => 9437184 ] ;
+
+        $display = $this->command( [ 'action' => 'list' ] )->getDisplay() ;
+
+        $this->assertStringContainsString( 'Media' , $display ) ;
+        $this->assertStringContainsString( 'Trash' , $display ) ;
+        $this->assertStringNotContainsString( 'Records' , $display ) ;
+        $this->assertMatchesRegularExpression( '/posters .*\s7\s+.*\s3 \(' . preg_quote( formatFileSize( 9437184 ) , '/' ) . '\)/' , $display ) ;
+    }
+
     public function testListCountsTheMediaItsTypesNoLongerTake() :void
     {
         $this->posters() ;
@@ -469,7 +487,8 @@ final class MediasCataloguesCommandTest extends TestCase
             [ Schema::_KEY => 'm2' , MediaProp::CATALOGUE => 'notes' , Schema::NAME => 'b.txt' , MediaProp::TRASHED => '2026-12-01T10:00:00+01:00' ] ,
         ] ;
 
-        $this->records->counts = [ 'notes' => 2 ] ;
+        $this->records->counts = [ 'notes' => 1 ] ;
+        $this->records->trash  = [ 'notes' => 1 ] ;
     }
 
     public function testTrashTellsThenSendsTheMediaOnceTheKeyIsTypedAgain() :void

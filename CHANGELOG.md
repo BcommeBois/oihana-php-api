@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The trash of a catalogue and of a storage, counted apart** (2026-12-19) — `trashCount` and `trashBytes` on the
+  catalogues of `GET /medias/catalogues` and the storages of `GET /medias/storages` (`oihana/php-schema` ≥ `74f62e05`) :
+  the media in the trash, and the bytes of their files — what purging the trash would free. `MediaCatalogues::usage()`
+  and `MediaStorages::usage()` give them in the same reading, by sums on `trashed` (`TRASH`, `TRASH_BYTES`).
+  - **`medias:catalogues list`** and **`medias:storages list`** — the column `Records` becomes `Media` and `Trash`,
+    the latter with the bytes of the trash when it holds media (`mediaTrashLabel()`).
+
 - **`MediaStorageMover`** (2026-12-19) — moves the files of the records of a storage to another one : each file copied
   in the target — unless it holds it already —, its hash read again, then the records changed, then the file of the
   source erased when no record holds it there any more. A record changes its `storage` and nothing else : its key, its
@@ -426,6 +433,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
+
+- **`mediaCount` no longer counts the trash** (2026-12-19) — on a catalogue and on a storage, `mediaCount` is the
+  count of the media a listing shows, out of the trash, as `unadmittedCount` already was ; the trash is in
+  `trashCount`. `usedBytes` keeps the trash : the room the files take until they are purged, as the guard of
+  `maxTotalBytes` counts it. `MediaCatalogues::COUNT` and `MediaStorages::COUNT` count out of the trash ;
+  `MediaStorages::mediaCount()`, which keeps a storage from being destroyed, still counts the trash, and the message of
+  `medias:catalogues destroy` adds both.
 
 - **A catalogue of images names the sizes of its copies** — or says it makes none (`copies` on `none`) : else its
   images would have no copy, and no `thumbnail`, to be shown by. `MediaCatalogues` refuses it with

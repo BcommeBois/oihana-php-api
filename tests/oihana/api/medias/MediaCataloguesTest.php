@@ -502,10 +502,32 @@ final class MediaCataloguesTest extends TestCase
 
     public function testTheUsageCountsTheRecordsAndTheirBytesByCatalogue() :void
     {
-        $this->records->counts = [ 'posters' => 3 ] ;
-        $this->records->bytes  = [ 'posters' => 4096 ] ;
+        $this->records->counts     = [ 'posters' => 3 ] ;
+        $this->records->trash      = [ 'posters' => 1 ] ;
+        $this->records->bytes      = [ 'posters' => 4096 ] ;
+        $this->records->trashBytes = [ 'posters' => 1024 ] ;
 
-        $this->assertSame( [ 'posters' => [ MediaCatalogues::COUNT => 3 , MediaCatalogues::BYTES => 4096 ] ] , $this->catalogues()->usage() ) ;
+        $this->assertSame
+        (
+            [ 'posters' => [ MediaCatalogues::COUNT => 3 , MediaCatalogues::TRASH => 1 , MediaCatalogues::BYTES => 4096 , MediaCatalogues::TRASH_BYTES => 1024 ] ] ,
+            $this->catalogues()->usage()
+        ) ;
+    }
+
+    public function testTheUsageCountsOutOfTheTrashAndTheTrashApartInOneReading() :void
+    {
+        $this->catalogues()->usage() ;
+
+        $this->assertSame
+        (
+            [
+                MediaCatalogues::BYTES       => 'SUM(doc.contentSize)' ,
+                MediaCatalogues::COUNT       => 'SUM(doc.trashed == null ? 1 : 0)' ,
+                MediaCatalogues::TRASH       => 'SUM(doc.trashed != null ? 1 : 0)' ,
+                MediaCatalogues::TRASH_BYTES => 'SUM(doc.trashed != null ? doc.contentSize : 0)' ,
+            ] ,
+            $this->records->aggregate
+        ) ;
     }
 
     public function testCountsTheMediaEachCatalogueNoLongerTakesOutOfTheTrash() :void

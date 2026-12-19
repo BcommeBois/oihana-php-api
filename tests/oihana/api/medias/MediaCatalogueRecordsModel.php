@@ -17,6 +17,13 @@ use org\schema\constants\Schema ;
 final class MediaCatalogueRecordsModel implements ListModel
 {
     /**
+     * The aggregate of the last grouping by catalogue, as {@see MediaCatalogues::usage()} asks it.
+     *
+     * @var array<mixed>
+     */
+    public array $aggregate = [] ;
+
+    /**
      * The bytes of the records, by key of catalogue.
      *
      * @var array<string, int>
@@ -38,7 +45,21 @@ final class MediaCatalogueRecordsModel implements ListModel
     public array $formats = [] ;
 
     /**
-     * Returns a row by catalogue : its key, its count and its bytes ; or, when the query groups by type, a row by
+     * The count of the records in the trash, by key of catalogue.
+     *
+     * @var array<string, int>
+     */
+    public array $trash = [] ;
+
+    /**
+     * The bytes of the records in the trash, by key of catalogue.
+     *
+     * @var array<string, int>
+     */
+    public array $trashBytes = [] ;
+
+    /**
+     * Returns a row by catalogue : its key, its counts and its bytes, out of the trash and in it ; or, when the query groups by type, a row by
      * catalogue, type and trash.
      *
      * @param array<mixed> $init
@@ -65,15 +86,20 @@ final class MediaCatalogueRecordsModel implements ListModel
             ) ;
         }
 
+        $aggregate       = is_array( $collect ) ? ( $collect[ AQL::AGGREGATE ] ?? [] ) : [] ;
+        $this->aggregate = is_array( $aggregate ) ? $aggregate : [] ;
+
         $rows = [] ;
 
         foreach ( $this->counts as $key => $count )
         {
             $rows[] = (object)
             [
-                MediaProp::CATALOGUE   => $key ,
-                MediaCatalogues::COUNT => $count ,
-                MediaCatalogues::BYTES => $this->bytes[ $key ] ?? 0 ,
+                MediaProp::CATALOGUE         => $key ,
+                MediaCatalogues::COUNT       => $count ,
+                MediaCatalogues::TRASH       => $this->trash[ $key ] ?? 0 ,
+                MediaCatalogues::BYTES       => $this->bytes[ $key ] ?? 0 ,
+                MediaCatalogues::TRASH_BYTES => $this->trashBytes[ $key ] ?? 0 ,
             ] ;
         }
 

@@ -89,8 +89,10 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->permissions = new MediaRightsModel() ;
 
-        $this->records->counts = [ 'posters' => 3 ] ;
-        $this->records->bytes  = [ 'posters' => 3000 ] ;
+        $this->records->counts     = [ 'posters' => 3 ] ;
+        $this->records->trash      = [ 'posters' => 2 ] ;
+        $this->records->bytes      = [ 'posters' => 3000 ] ;
+        $this->records->trashBytes = [ 'posters' => 1200 ] ;
     }
 
     protected function tearDown() :void
@@ -202,8 +204,11 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $posters[ Schema::ALTERNATE_NAME ] ) ;
         $this->assertSame( [ 'fr' => 'notes' ] , $catalogues[ 0 ][ Schema::ALTERNATE_NAME ] , 'no label : its name, in the language of the API' ) ;
         $this->assertSame( 3    , $posters[ MediaCatalogue::MEDIA_COUNT ] ) ;
+        $this->assertSame( 2    , $posters[ MediaCatalogue::TRASH_COUNT ] ) ;
         $this->assertSame( 3000 , $posters[ MediaCatalogue::USED_BYTES ] ) ;
+        $this->assertSame( 1200 , $posters[ MediaCatalogue::TRASH_BYTES ] ) ;
         $this->assertSame( 0    , $catalogues[ 0 ][ MediaCatalogue::MEDIA_COUNT ] ) ;
+        $this->assertSame( 0    , $catalogues[ 0 ][ MediaCatalogue::TRASH_COUNT ] ) ;
         $this->assertSame( 'ask' , $posters[ MediaCatalogue::PHOTO_DATA ][ 'location' ] , 'every data of a photo, with its rule' ) ;
     }
 

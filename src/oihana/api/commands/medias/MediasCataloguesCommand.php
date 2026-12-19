@@ -50,6 +50,7 @@ use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\enumerations\AuditActionType ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaTrashLabel ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getFileContent ;
@@ -865,7 +866,8 @@ class MediasCataloguesCommand extends Kernel
         }
 
         $file  = $now ? $this->backup( $key , $input ) : null ;
-        $count = $this->catalogues->usage()[ $key ][ MediaCatalogues::COUNT ] ?? 0 ;
+        $usage = $this->catalogues->usage()[ $key ] ?? [] ;
+        $count = ( $usage[ MediaCatalogues::COUNT ] ?? 0 ) + ( $usage[ MediaCatalogues::TRASH ] ?? 0 ) ;
 
         if ( !$input->getOption( self::OPTION_YES ) )
         {
@@ -1326,6 +1328,7 @@ class MediasCataloguesCommand extends Kernel
                 implode( ', ' , $state ) ,
                 $catalogue->storage ?? '—' ,
                 (string) ( $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ) ,
+                mediaTrashLabel( $usage[ $catalogue->key ][ MediaCatalogues::TRASH ] ?? 0 , $usage[ $catalogue->key ][ MediaCatalogues::TRASH_BYTES ] ?? 0 ) ,
                 (string) ( $unadmitted[ $catalogue->key ] ?? 0 ) ,
                 formatFileSize( $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ) ,
                 $catalogue->maxTotalBytes === null ? '—' : formatFileSize( $catalogue->maxTotalBytes ) ,
@@ -1333,7 +1336,7 @@ class MediasCataloguesCommand extends Kernel
             ] ;
         }
 
-        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Records' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
+        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Media' , 'Trash' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
 
         foreach ( $register->values() as $catalogue )
         {

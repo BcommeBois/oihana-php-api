@@ -25,10 +25,11 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\medias\MediaStorage ;
 
 use function oihana\api\medias\helpers\mediaIsLabel ;
+use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
-use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\ternary ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertDirectory ;
 
@@ -105,7 +106,7 @@ final readonly class MediaStorages
     ] ;
 
     /**
-     * The name of the count of the records of a storage, in {@see usage()}.
+     * The name of the count of the records of a storage out of the trash, in {@see usage()}.
      */
     public const string COUNT = 'count' ;
 
@@ -202,6 +203,16 @@ final readonly class MediaStorages
         MediaStorage::ALERT_FREE_BYTES ,
         MediaStorage::MIN_FREE_BYTES   ,
     ] ;
+
+    /**
+     * The name of the count of the records of a storage in the trash, in {@see usage()}.
+     */
+    public const string TRASH = 'trash' ;
+
+    /**
+     * The name of the bytes of the records of a storage in the trash, in {@see usage()}.
+     */
+    public const string TRASH_BYTES = 'trashBytes' ;
 
     /**
      * The fields a route changes : the labels, and the rules.
@@ -618,17 +629,21 @@ final readonly class MediaStorages
     }
 
     /**
-     * Returns what the records keep in each storage, the trash included, in one reading : their count and their bytes,
-     * by key of storage. A storage that keeps nothing is not named.
+     * Returns what the records keep in each storage, in one reading, by key of storage : their count out of the trash,
+     * the count of those in the trash, the bytes of them all, and the bytes of those in the trash. A storage that
+     * keeps nothing is not named.
      *
      * ```php
-     * $storages->usage() ; // [ 'disk' => [ 'count' => 1250 , 'bytes' => 3221225472 ] ]
+     * $storages->usage() ;
+     * // [ 'disk' => [ 'count' => 1200 , 'trash' => 50 , 'bytes' => 3221225472 , 'trashBytes' => 134217728 ] ]
      * ```
      *
-     * @return array<string, array{count: int, bytes: int}>
+     * @return array<string, array{count: int, trash: int, bytes: int, trashBytes: int}>
      */
     public function usage() :array
     {
+        $bytes = key( Schema::CONTENT_SIZE , AQL::DOC ) ;
+
         $rows = $this->medias->list
         ([
             Arango::COLLECT =>
@@ -636,8 +651,10 @@ final readonly class MediaStorages
                 AQL::ASSIGN    => [ MediaProp::STORAGE => key( MediaProp::STORAGE , AQL::DOC ) ] ,
                 AQL::AGGREGATE =>
                 [
-                    self::BYTES => sum( key( Schema::CONTENT_SIZE , AQL::DOC ) ) ,
-                    self::COUNT => length( 1 ) ,
+                    self::BYTES       => sum( $bytes ) ,
+                    self::COUNT       => sum( ternary( mediaTrashCondition()       , 1      , 0 ) ) ,
+                    self::TRASH       => sum( ternary( mediaTrashCondition( true ) , 1      , 0 ) ) ,
+                    self::TRASH_BYTES => sum( ternary( mediaTrashCondition( true ) , $bytes , 0 ) ) ,
                 ] ,
             ] ,
         ]) ;
@@ -656,8 +673,10 @@ final readonly class MediaStorages
 
             $usage[ $key ] =
             [
-                self::COUNT => is_numeric( $row[ self::COUNT ] ?? null ) ? (int) $row[ self::COUNT ] : 0 ,
-                self::BYTES => is_numeric( $row[ self::BYTES ] ?? null ) ? (int) $row[ self::BYTES ] : 0 ,
+                self::COUNT       => is_numeric( $row[ self::COUNT       ] ?? null ) ? (int) $row[ self::COUNT       ] : 0 ,
+                self::TRASH       => is_numeric( $row[ self::TRASH       ] ?? null ) ? (int) $row[ self::TRASH       ] : 0 ,
+                self::BYTES       => is_numeric( $row[ self::BYTES       ] ?? null ) ? (int) $row[ self::BYTES       ] : 0 ,
+                self::TRASH_BYTES => is_numeric( $row[ self::TRASH_BYTES ] ?? null ) ? (int) $row[ self::TRASH_BYTES ] : 0 ,
             ] ;
         }
 

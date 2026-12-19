@@ -72,8 +72,10 @@ final class MediaStoragesControllerTest extends TestCase
         $this->storages->create( 'archive' , [ MediaStorage::DRIVER => MediaStorageDriver::DISK , MediaStorage::ROOT => $this->directory . '/files' ] ) ;
         $this->storages->archive( 'archive' ) ;
 
-        $this->records->counts = [ 'disk' => 3 ] ;
-        $this->records->bytes  = [ 'disk' => 3000 ] ;
+        $this->records->counts     = [ 'disk' => 3 ] ;
+        $this->records->trash      = [ 'disk' => 2 ] ;
+        $this->records->bytes      = [ 'disk' => 3000 ] ;
+        $this->records->trashBytes = [ 'disk' => 1200 ] ;
     }
 
     protected function tearDown() :void
@@ -155,7 +157,9 @@ final class MediaStoragesControllerTest extends TestCase
         $this->assertArrayNotHasKey( MediaStorage::CACHE  , $disk ) ;
         $this->assertArrayNotHasKey( MediaStorage::SECRET , $disk ) ;
         $this->assertSame( 3    , $disk[ MediaStorage::MEDIA_COUNT ] ) ;
+        $this->assertSame( 2    , $disk[ MediaStorage::TRASH_COUNT ] ) ;
         $this->assertSame( 3000 , $disk[ MediaStorage::USED_BYTES ] ) ;
+        $this->assertSame( 1200 , $disk[ MediaStorage::TRASH_BYTES ] ) ;
         $this->assertSame( 1000 , $disk[ MediaStorage::MIN_FREE_BYTES ] ) ;
         $this->assertIsInt( $disk[ MediaStorage::FREE_BYTES ] ) ;
         $this->assertIsInt( $disk[ MediaStorage::TOTAL_BYTES ] ) ;
@@ -172,6 +176,7 @@ final class MediaStoragesControllerTest extends TestCase
         $this->assertIsArray( $storages ) ;
         $this->assertSame( [ 'archive' ] , array_column( $storages , '_key' ) ) ;
         $this->assertSame( 0 , $storages[ 0 ][ MediaStorage::MEDIA_COUNT ] ) ;
+        $this->assertSame( 0 , $storages[ 0 ][ MediaStorage::TRASH_COUNT ] ) ;
     }
 
     public function testReadsAStorage() :void

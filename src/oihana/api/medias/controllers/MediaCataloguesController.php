@@ -591,12 +591,12 @@ class MediaCataloguesController extends DocumentsController
     /**
      * Builds the catalogue a caller reads.
      *
-     * @param Request|null                                  $request   The request.
-     * @param Catalogue                                     $catalogue The catalogue, as the register reads it.
-     * @param array<string, mixed>                          $document  Its document.
-     * @param array<string, array{count: int, bytes: int}> $usage      What the records hold, by catalogue.
-     * @param array<string, int>                           $unadmitted The media each catalogue no longer takes, out of
-     *                                                                 the trash, by catalogue.
+     * @param Request|null         $request    The request.
+     * @param Catalogue            $catalogue  The catalogue, as the register reads it.
+     * @param array<string, mixed> $document   Its document.
+     * @param array<string, array{count: int, trash: int, bytes: int, trashBytes: int}> $usage
+     *                             What the records hold, by catalogue : out of the trash and in it.
+     * @param array<string, int>   $unadmitted The media each catalogue no longer takes, out of the trash, by catalogue.
      *
      * @return MediaCatalogue
      *
@@ -626,9 +626,11 @@ class MediaCataloguesController extends DocumentsController
         return new MediaCatalogue
         ([
             ...$fields ,
-            MediaCatalogue::MEDIA_COUNT      => $usage[ $catalogue->key ][ MediaCatalogues::COUNT ] ?? 0 ,
+            MediaCatalogue::MEDIA_COUNT      => $usage[ $catalogue->key ][ MediaCatalogues::COUNT       ] ?? 0 ,
+            MediaCatalogue::TRASH_COUNT      => $usage[ $catalogue->key ][ MediaCatalogues::TRASH       ] ?? 0 ,
             MediaCatalogue::UNADMITTED_COUNT => $unadmitted[ $catalogue->key ] ?? 0 ,
-            MediaCatalogue::USED_BYTES       => $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ,
+            MediaCatalogue::USED_BYTES       => $usage[ $catalogue->key ][ MediaCatalogues::BYTES       ] ?? 0 ,
+            MediaCatalogue::TRASH_BYTES      => $usage[ $catalogue->key ][ MediaCatalogues::TRASH_BYTES ] ?? 0 ,
             MediaCatalogue::WRITES           => self::writes( $catalogue ) ,
             MediaCatalogue::CAN              => $this->can( $request , $catalogue ) ,
         ]) ;

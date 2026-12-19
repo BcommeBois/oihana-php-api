@@ -36,6 +36,7 @@ use xyz\oihana\schema\enumerations\AuditActionType ;
 use xyz\oihana\schema\medias\MediaStorage ;
 
 use function oihana\files\deleteDirectory ;
+use function oihana\files\formatFileSize ;
 
 /**
  * Tests of {@see MediasStoragesCommand} : each action, the directories it makes or removes, the trace it leaves.
@@ -141,7 +142,9 @@ final class MediasStoragesCommandTest extends TestCase
 
         $storages = $this->disk() ;
 
-        $this->records->counts = [ 'disk' => 42 ] ;
+        $this->records->counts     = [ 'disk' => 42 ] ;
+        $this->records->trash      = [ 'disk' => 5 ] ;
+        $this->records->trashBytes = [ 'disk' => 2048 ] ;
 
         $tester = $this->tester( $storages ) ;
 
@@ -151,6 +154,8 @@ final class MediasStoragesCommandTest extends TestCase
 
         $this->assertStringContainsString( 'disk' , $display ) ;
         $this->assertStringContainsString( '42' , $display ) ;
+        $this->assertStringContainsString( 'Trash' , $display ) ;
+        $this->assertStringContainsString( '5 (' . formatFileSize( 2048 ) . ')' , $display ) ;
         $this->assertStringContainsString( 'active' , $display ) ;
         $this->assertStringContainsString( $this->directory . '/files' , $display ) ;
     }

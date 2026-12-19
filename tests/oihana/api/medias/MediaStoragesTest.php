@@ -354,16 +354,34 @@ final class MediaStoragesTest extends TestCase
 
     public function testTellsWhatTheRecordsKeepInEachStorage() :void
     {
-        $this->records->counts = [ 'disk' => 3 , 'archive' => 1 ] ;
-        $this->records->bytes  = [ 'disk' => 3000 ] ;
+        $this->records->counts     = [ 'disk' => 3 , 'archive' => 1 ] ;
+        $this->records->trash      = [ 'disk' => 2 ] ;
+        $this->records->bytes      = [ 'disk' => 3000 ] ;
+        $this->records->trashBytes = [ 'disk' => 1200 ] ;
 
         $this->assertSame
         (
             [
-                'disk'    => [ MediaStorages::COUNT => 3 , MediaStorages::BYTES => 3000 ] ,
-                'archive' => [ MediaStorages::COUNT => 1 , MediaStorages::BYTES => 0    ] ,
+                'disk'    => [ MediaStorages::COUNT => 3 , MediaStorages::TRASH => 2 , MediaStorages::BYTES => 3000 , MediaStorages::TRASH_BYTES => 1200 ] ,
+                'archive' => [ MediaStorages::COUNT => 1 , MediaStorages::TRASH => 0 , MediaStorages::BYTES => 0    , MediaStorages::TRASH_BYTES => 0    ] ,
             ] ,
             $this->storages()->usage()
+        ) ;
+    }
+
+    public function testTheUsageCountsOutOfTheTrashAndTheTrashApartInOneReading() :void
+    {
+        $this->storages()->usage() ;
+
+        $this->assertSame
+        (
+            [
+                MediaStorages::BYTES       => 'SUM(doc.contentSize)' ,
+                MediaStorages::COUNT       => 'SUM(doc.trashed == null ? 1 : 0)' ,
+                MediaStorages::TRASH       => 'SUM(doc.trashed != null ? 1 : 0)' ,
+                MediaStorages::TRASH_BYTES => 'SUM(doc.trashed != null ? doc.contentSize : 0)' ,
+            ] ,
+            $this->records->aggregate
         ) ;
     }
 

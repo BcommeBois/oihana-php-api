@@ -47,6 +47,7 @@ use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\enumerations\AuditActionType ;
 use xyz\oihana\schema\medias\MediaStorage ;
 
+use function oihana\api\medias\helpers\mediaTrashLabel ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\formatFileSize ;
@@ -994,6 +995,7 @@ class MediasStoragesCommand extends Kernel
                 is_string( $document[ Schema::NAME ] ?? null ) ? $document[ Schema::NAME ] : '' ,
                 implode( ', ' , [ $state , ...$flags ] ) ,
                 (string) ( $usage[ $key ][ MediaStorages::COUNT ] ?? 0 ) ,
+                mediaTrashLabel( $usage[ $key ][ MediaStorages::TRASH ] ?? 0 , $usage[ $key ][ MediaStorages::TRASH_BYTES ] ?? 0 ) ,
                 formatFileSize( $usage[ $key ][ MediaStorages::BYTES ] ?? 0 ) ,
                 $free === null ? '—' : formatFileSize( $free ) . ( $total === null ? '' : ' / ' . formatFileSize( $total ) ) ,
                 self::bytes( $document[ MediaStorage::MIN_FREE_BYTES   ] ?? null ) ,
@@ -1009,7 +1011,7 @@ class MediasStoragesCommand extends Kernel
             ] ;
         }
 
-        $io->table( [ 'Storage' , 'Name' , 'State' , 'Records' , 'Bytes' , 'Free / Size' , 'Keeps free' , 'Alerts under' ] , $rows ) ;
+        $io->table( [ 'Storage' , 'Name' , 'State' , 'Media' , 'Trash' , 'Bytes' , 'Free / Size' , 'Keeps free' , 'Alerts under' ] , $rows ) ;
         $io->table( [ 'Storage' , 'Driver' , 'Root' , 'Copies' ] , $directories ) ;
 
         foreach ( $register->unreadable() as $key => $reason )

@@ -285,10 +285,11 @@ class MediaStoragesController extends DocumentsController
     /**
      * Builds the storage a caller reads, from its document : its directories and its secret left out.
      *
-     * @param Request|null                                  $request  The request.
-     * @param array<string, mixed>                          $document The document of the storage.
-     * @param Storages                                      $register The register of the storages, to measure its room.
-     * @param array<string, array{count: int, bytes: int}> $usage    What the records keep, by storage.
+     * @param Request|null         $request  The request.
+     * @param array<string, mixed> $document The document of the storage.
+     * @param Storages             $register The register of the storages, to measure its room.
+     * @param array<string, array{count: int, trash: int, bytes: int, trashBytes: int}> $usage
+     *                             What the records keep, by storage : out of the trash and in it.
      *
      * @return MediaStorage
      *
@@ -311,8 +312,10 @@ class MediaStoragesController extends DocumentsController
             ...$fields ,
             MediaStorage::FREE_BYTES  => $storage instanceof StorageInventory ? $storage->freeBytes()  : null ,
             MediaStorage::TOTAL_BYTES => $storage instanceof StorageInventory ? $storage->totalBytes() : null ,
-            MediaStorage::MEDIA_COUNT => $usage[ $key ][ MediaStorages::COUNT ] ?? 0 ,
-            MediaStorage::USED_BYTES  => $usage[ $key ][ MediaStorages::BYTES ] ?? 0 ,
+            MediaStorage::MEDIA_COUNT => $usage[ $key ][ MediaStorages::COUNT       ] ?? 0 ,
+            MediaStorage::TRASH_COUNT => $usage[ $key ][ MediaStorages::TRASH       ] ?? 0 ,
+            MediaStorage::USED_BYTES  => $usage[ $key ][ MediaStorages::BYTES       ] ?? 0 ,
+            MediaStorage::TRASH_BYTES => $usage[ $key ][ MediaStorages::TRASH_BYTES ] ?? 0 ,
             MediaStorage::CATALOGUES  => $this->storages->cataloguesOf( $key ) ,
             MediaStorage::WRITES      => self::writes( $document ) ,
             MediaStorage::CAN         => $this->can( $request , $document ) ,
