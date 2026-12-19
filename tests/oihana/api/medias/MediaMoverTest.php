@@ -16,6 +16,8 @@ use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaTypes ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
@@ -220,6 +222,30 @@ final class MediaMoverTest extends TestCase
         $this->assertSame( MediaRejection::TYPE_NOT_ALLOWED , $this->refused( 'files'  )->reason ) ;
         $this->assertSame( MediaRejection::TOO_LARGE        , $this->refused( 'tiny'   )->reason ) ;
         $this->assertSame( MediaRejection::TOO_MANY_PIXELS  , $this->refused( 'lowres' )->reason ) ;
+    }
+
+    public function testAMediaOfATypeTheMediaLibraryNoLongerTakesDoesNotMove() :void
+    {
+        $mover = new MediaMover
+        (
+            $this->catalogues ,
+            $this->model ,
+            new MediaFolders( $this->folders ) ,
+            types : MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'application/pdf' ] ] , [] )
+        ) ;
+
+        try
+        {
+            $mover->move( '100042' , 'library' ) ;
+            $this->fail( 'The media moved.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::TYPE_NOT_ALLOWED , $exception->reason ) ;
+            $this->assertSame( 'The media library does not take the type "image/webp".' , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( 'chantiers' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] , 'it stays where it is' ) ;
     }
 
     public function testATargetThatHoldsTheFileRefusesItAndNamesItsRecord() :void

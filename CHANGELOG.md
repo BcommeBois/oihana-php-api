@@ -691,6 +691,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A media of a type the media library no longer takes does not move** (2026-12-19) — `MediaMover` checked the type
+  of a media against its target catalogue only : a target that still named a type the list of the instance no longer
+  holds let it in, where a file sent there was refused. `MediaMover` takes the `MediaTypes` as its last argument (every
+  type of the repertoire when omitted) and refuses such a media as the way in does : `MediaRejection::TYPE_NOT_ALLOWED`,
+  « The media library does not take the type … » ; nothing is written.
+
 - **The day a media of the trash is purged no longer moves** (`MediasController::delete()`,
   `MediaCatalogueDestroyer::trash()`, `MediaPurger::expired()`) — it was reckoned at each reading from the days its
   catalogue keeps today : shortening them brought the purge of the media already in the trash forward, without a

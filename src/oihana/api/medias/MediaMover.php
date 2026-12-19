@@ -39,7 +39,8 @@ use function oihana\files\matchesMimeType ;
  * 1. the media is there, out of the trash ;
  * 2. the target exists, and takes new media — the catalogue it leaves may be archived ;
  * 3. the target is not the catalogue it is in ;
- * 4. its type, its weight and its pixels are ones the target takes ;
+ * 4. its type, its weight and its pixels are ones the target takes — and its type one the media library takes
+ *    ({@see MediaTypes}), as when a file comes in ;
  * 5. the `duplicates` rule of the target : `allow` lets it in ; `refuse` and `reuse` refuse it, naming the record that
  *    already holds the file (`details.media`) — two records are never merged ;
  * 6. the files of the target, its trash included, stay within its `maxTotalBytes` ;
@@ -74,6 +75,8 @@ final readonly class MediaMover
      * @param MediaAttacher|null    $attacher   The links between the media and the resources ; null checks none.
      * @param MediaProperties|null  $properties The properties of the types of resource, which name their catalogues ;
      *                                          needed with the links.
+     * @param MediaTypes            $types      The types of file the media library takes : a media of any other does
+     *                                          not move, whatever the target says.
      */
     public function __construct
     (
@@ -81,7 +84,8 @@ final readonly class MediaMover
         private ListModel&UpdateModel $model ,
         private ?MediaFolders         $folders    = null ,
         private ?MediaAttacher        $attacher   = null ,
-        private ?MediaProperties      $properties = null
+        private ?MediaProperties      $properties = null ,
+        private MediaTypes            $types      = new MediaTypes()
     )
     {
     }
@@ -283,7 +287,8 @@ final readonly class MediaMover
     }
 
     /**
-     * Refuses a file the target does not take : its type, its weight, its pixels.
+     * Refuses a file the target does not take : its type, its weight, its pixels ; or a type the media library does
+     * not take.
      *
      * @throws MediaRejectedException
      */
@@ -295,6 +300,11 @@ final readonly class MediaMover
         if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
         {
             throw new MediaRejectedException( MediaRejection::TYPE_NOT_ALLOWED , $rules->key , sprintf( 'The catalogue "%s" does not take the type "%s".' , $rules->key , $mimeType ) ) ;
+        }
+
+        if ( !$this->types->admits( $mimeType ) )
+        {
+            throw new MediaRejectedException( MediaRejection::TYPE_NOT_ALLOWED , $rules->key , sprintf( 'The media library does not take the type "%s".' , $mimeType ) ) ;
         }
 
         if ( $size > $rules->maxBytes )
