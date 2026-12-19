@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The versions of Slim that close the advisories of December 2026 are required** (2026-12-19) — `slim/slim`
+  `^4.16.2` (XML entity expansion in `BodyParsingMiddleware`, GHSA-jjw6-p6v3-7mc7, and the `_METHOD` override that
+  skipped the CSRF check, GHSA-w62v-rcw8-mxvw), `slim/psr7` `^1.9.0` (header spoofing through `_` or a leading `http-`,
+  `withAddedHeader()` that changed the original, cookie attribute injection) and `slim/csrf` `^1.5.2` (a custom method
+  that skipped the token, GHSA-p7vx-gggp-8hm7). `ext-dom` is required : `applicationMiddlewares()` adds
+  `BodyParsingMiddleware`, and Slim 4.16.2 needs `dom` to read an XML body — without it, the first XML body is an
+  `Error`. No code changes ; an install that would resolve to a vulnerable version now fails instead.
+
 ### Added
 
 - **The Cross-Origin-Resource-Policy by path** (2026-12-19) — `SecurityHeaders::CORP_PATHS` maps the beginning of a
