@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaStorageMover`** (2026-12-19) — moves the files of the records of a storage to another one : each file copied
+  in the target — unless it holds it already —, its hash read again, then the records changed, then the file of the
+  source erased when no record holds it there any more. A record changes its `storage` and nothing else : its key, its
+  links, its publication, its address and its `modified` stay (`Arango::TOUCH => false`, `oihana/php-arango` ≥
+  `680cca6`). The trash moves too. A file shared with a record that does not move is copied and stays in the source.
+  The copies of an image are not moved : they are made again in the cache of the target when asked for, and those of
+  the source go at the next prune of the copies.
+  - **`plan()`** tells what a move would do, and writes nothing — **`MediaStorageMove`** : the records chosen, their
+    files and bytes, those already in the target, those shared, those the source lacks, the bytes to copy, the room of
+    the target, and the catalogues chosen that still send their new files to the source.
+  - **`move()`** is refused before any copy when the files do not fit in the target, its `minFreeBytes` kept —
+    `MediaStorageRefusedException`, `MediaStorageRefusal::NO_ROOM`. The room is checked again before each copy : the
+    move stops at the first file that no longer fits. Stopped anywhere, it is taken up again by running it again : a
+    record moved no longer names the source, a file copied is not copied again ; one stopped between the records and
+    the erasing leaves a file no record holds, which the prune of the files erases. A copy that does not give its
+    hash, a file the source lacks, is a failure : its records stay.
+  - **`medias:storages move <key> --to <key> [--catalogue <key>]… [--keep] [--yes]`** — without `--yes`, tells what
+    would move and whether it fits ; with it, moves the files, one move at a time on an instance (the lock
+    `medias:storages:move`, scoped by `MediasStoragesCommand::LOCK_SCOPE`), with a progress bar, and leaves one trace
+    in the audit, `medias.storages.move` — the plan as its object, the report as its result. `--keep` leaves the files
+    in the source too. The command takes its move in `MediasStoragesCommand::MOVER` ; without it, `move` is refused.
+
 - **The media a catalogue no longer takes** — a type removed from the rules of a catalogue leaves its media there,
   read and linked as before, but not admitted : `Catalogue::admits()` tells whether its rules take a type
   (`matchesMimeType()`, aliases and SVG included). `mediaUnadmittedFormats()` finds, in one reading, the types each

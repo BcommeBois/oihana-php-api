@@ -4,6 +4,7 @@ namespace oihana\api\commands\medias ;
 
 use InvalidArgumentException ;
 use JsonException ;
+use ReflectionException ;
 use Throwable ;
 
 use Devium\Toml\TomlError ;
@@ -16,12 +17,16 @@ use oihana\api\enums\AuditResource ;
 use oihana\api\medias\enums\MediaStorageChange ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\exceptions\MediaStorageRefusedException ;
+use oihana\api\medias\MediaStorageMove ;
+use oihana\api\medias\MediaStorageMover ;
 use oihana\api\medias\MediaStorages ;
 use oihana\api\medias\Storages ;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
 use oihana\arango\enums\Arango ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
+use oihana\commands\traits\LockCommandTrait ;
+use oihana\exceptions\BindException ;
 use oihana\files\exceptions\DirectoryException ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\storage\DiskStorage ;
@@ -65,6 +70,10 @@ use function oihana\files\writeFileAtomic ;
  *   a field that may be — ; a new directory is made as by `create` ; no record is written again ;
  * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
  * - `archive <key>` and `restore <key>` close it to the catalogues, and open it again ;
+ * - `move <key> --to <key> [--catalogue <key>]… [--keep] [--yes]` tells what moving the files of the records of a
+ *   storage — of some catalogues only, with `--catalogue` — to another storage would do, and whether they fit ; `--yes`
+ *   moves them, file by file, one move at a time on an instance ({@see MediaStorageMover}) ; `--keep` leaves the files
+ *   in the source too ;
  * - `destroy <key> [--remove-dirs]` removes a storage nothing uses, once its key is typed again (or `--yes`) ; its
  *   directories stay, unless `--remove-dirs` — never one another storage uses ;
  * - `export [file]` writes every storage in a JSON file — or prints it —, a directory under the project written
@@ -83,6 +92,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:storages list
  * bin/console.php command:medias:storages create archive --driver disk --root /srv/library/archive --min-free 1073741824
  * bin/console.php command:medias:storages import storages.json --root archive=/srv/other/archive --yes
+ * bin/console.php command:medias:storages move disk --to archive --catalogue posters
  * ```
  *
  * @package oihana\api\commands\medias
@@ -98,7 +108,8 @@ class MediasStoragesCommand extends Kernel
      * @param array<string,mixed> $init      The options of a command, {@see self::STORAGES}, {@see self::CHMOD},
      *                                       {@see self::CHOWN}, {@see self::PROJECT_PATH},
      *                                       {@see self::DEFAULT_STORAGE}, {@see self::MIN_FREE_BYTES},
-     *                                       {@see self::ALERT_FREE_BYTES} and the model of the audit.
+     *                                       {@see self::ALERT_FREE_BYTES}, {@see self::MOVER},
+     *                                       {@see self::LOCK_SCOPE} and the model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -118,7 +129,12 @@ class MediasStoragesCommand extends Kernel
             throw new InvalidArgumentException( 'The command of the storages needs the storages, as an instance or a service of the container.' ) ;
         }
 
+        $mover = resolveDependency( $init[ self::MOVER ] ?? null , $container ) ;
+        $scope = $init[ self::LOCK_SCOPE ] ?? null ;
+
         $this->storages    = $storages ;
+        $this->mover       = $mover instanceof MediaStorageMover ? $mover : null ;
+        $this->lockScope   = is_string( $scope ) && $scope !== '' ? $scope : null ;
         $this->mode        = self::mode( $init[ self::CHMOD ] ?? null ) ;
         $this->projectPath = is_string( $init[ self::PROJECT_PATH ] ?? null ) && $init[ self::PROJECT_PATH ] !== '' ? $init[ self::PROJECT_PATH ] : null ;
 
@@ -134,7 +150,8 @@ class MediasStoragesCommand extends Kernel
         $this->initializeAuditLogsModel( $init , $container ) ;
     }
 
-    use AuditLogsModelTrait ;
+    use AuditLogsModelTrait ,
+        LockCommandTrait    ;
 
     /**
      * The action that closes a storage to the catalogues.
@@ -175,6 +192,11 @@ class MediasStoragesCommand extends Kernel
      * The action that shows the storages.
      */
     public const string ACTION_LIST = 'list' ;
+
+    /**
+     * The action that moves the files of a storage to another one.
+     */
+    public const string ACTION_MOVE = 'move' ;
 
     /**
      * The action that sets or clears the flag `protected`.
@@ -237,6 +259,17 @@ class MediasStoragesCommand extends Kernel
     public const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ;
 
     /**
+     * The name of the lock of a move : one move at a time on an instance.
+     */
+    public const string LOCK = 'medias:storages:move' ;
+
+    /**
+     * The option of the scope of the lock of a move — the directory of an instance, say —, so that two instances on
+     * one server each keep their own ; none when not given.
+     */
+    public const string LOCK_SCOPE = 'lockScope' ;
+
+    /**
      * The largest file the import reads, in bytes.
      */
     public const int MAX_BYTES = 1048576 ;
@@ -246,6 +279,12 @@ class MediasStoragesCommand extends Kernel
      * one : the `minFreeBytes` of `[medias]`.
      */
     public const string MIN_FREE_BYTES = MediaConfig::MIN_FREE_BYTES ;
+
+    /**
+     * The option of the move of the files, for `move` : a {@see MediaStorageMover} instance, or its service in the
+     * container ; without it, `move` is refused.
+     */
+    public const string MOVER = 'mover' ;
 
     /**
      * The option of the room under which the diagnosis alerts.
@@ -263,6 +302,11 @@ class MediasStoragesCommand extends Kernel
     public const string OPTION_CACHE = 'cache' ;
 
     /**
+     * The option of a catalogue whose records move, for `move` — repeated for several.
+     */
+    public const string OPTION_CATALOGUE = 'catalogue' ;
+
+    /**
      * The option of the description.
      */
     public const string OPTION_DESCRIPTION = 'description' ;
@@ -271,6 +315,11 @@ class MediasStoragesCommand extends Kernel
      * The option of the driver.
      */
     public const string OPTION_DRIVER = 'driver' ;
+
+    /**
+     * The option that leaves the files in the source too, for `move`.
+     */
+    public const string OPTION_KEEP = 'keep' ;
 
     /**
      * The option of the room kept free.
@@ -296,6 +345,11 @@ class MediasStoragesCommand extends Kernel
      * The option of the name of the setting of the credentials.
      */
     public const string OPTION_SECRET = 'secret' ;
+
+    /**
+     * The option of the target storage, for `move`.
+     */
+    public const string OPTION_TO = 'to' ;
 
     /**
      * The option that writes, with `import`, and confirms, with `destroy`.
@@ -396,9 +450,19 @@ class MediasStoragesCommand extends Kernel
     protected ?string $group ;
 
     /**
+     * The scope of the lock of a move ; null when not given.
+     */
+    protected ?string $lockScope ;
+
+    /**
      * The mode a directory the command makes is given.
      */
     protected int $mode ;
+
+    /**
+     * The move of the files ; null when not given.
+     */
+    protected ?MediaStorageMover $mover ;
 
     /**
      * The owner a directory the command makes is given ; null to leave it.
@@ -434,7 +498,8 @@ class MediasStoragesCommand extends Kernel
         [
             self::ACTION_INIT , self::ACTION_LIST , self::ACTION_CREATE , self::ACTION_CHANGE , self::ACTION_PROTECT ,
             self::ACTION_SYSTEM ,
-            self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_DESTROY , self::ACTION_EXPORT , self::ACTION_IMPORT ,
+            self::ACTION_ARCHIVE , self::ACTION_RESTORE , self::ACTION_MOVE , self::ACTION_DESTROY , self::ACTION_EXPORT ,
+            self::ACTION_IMPORT ,
         ]) ;
 
         $this->addArgument( self::ARGUMENT_ACTION , InputArgument::REQUIRED , sprintf( 'The action : %s.' , $actions ) ) ;
@@ -451,7 +516,10 @@ class MediasStoragesCommand extends Kernel
         $this->addOption( self::OPTION_MIN_FREE       , null , InputOption::VALUE_REQUIRED , 'The room it keeps free, in bytes : no file enters below ; empty for no guard.' ) ;
         $this->addOption( self::OPTION_ALERT_FREE     , null , InputOption::VALUE_REQUIRED , 'The room under which the diagnosis alerts, in bytes ; empty for no alert.' ) ;
         $this->addOption( self::OPTION_REMOVE_DIRS    , null , InputOption::VALUE_NONE     , 'With destroy, remove its directories and their files too.' ) ;
-        $this->addOption( self::OPTION_YES            , 'y'  , InputOption::VALUE_NONE     , 'With import, write the storages ; with destroy, do not ask for the key again.' ) ;
+        $this->addOption( self::OPTION_TO             , null , InputOption::VALUE_REQUIRED , 'With move, the key of the target storage.' ) ;
+        $this->addOption( self::OPTION_CATALOGUE      , null , InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY , 'With move, a catalogue whose records move ; every record of the storage without it.' ) ;
+        $this->addOption( self::OPTION_KEEP           , null , InputOption::VALUE_NONE     , 'With move, leave the files in the source too.' ) ;
+        $this->addOption( self::OPTION_YES            , 'y'  , InputOption::VALUE_NONE     , 'With import, write the storages ; with move, move the files ; with destroy, do not ask for the key again.' ) ;
     }
 
     /**
@@ -463,7 +531,9 @@ class MediasStoragesCommand extends Kernel
      * @return int {@see ExitCode::SUCCESS}, or {@see ExitCode::FAILURE} when the action is unknown or refused, a value
      *             cannot be read, or a file or a directory cannot be read or written — a TOML file too.
      *
-     * @throws JsonException When the storages cannot be printed.
+     * @throws BindException        If a bind variable of a move is already bound to another value.
+     * @throws JsonException        When the storages cannot be printed.
+     * @throws ReflectionException  When the lock of a move cannot be named.
      */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
@@ -493,8 +563,9 @@ class MediasStoragesCommand extends Kernel
                 self::ACTION_SYSTEM  => $this->flag( $io , $action , self::required( $key ) , $input->getArgument( self::ARGUMENT_VALUE ) ) ,
                 self::ACTION_ARCHIVE ,
                 self::ACTION_RESTORE => $this->state( $io , $action , self::required( $key ) ) ,
+                self::ACTION_MOVE    => $this->move( $io , self::required( $key ) , $input , $output ) ,
                 self::ACTION_DESTROY => $this->destroy( $io , self::required( $key ) , $input ) ,
-                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, protect, system, archive, restore, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
+                default              => throw new InvalidArgumentException( sprintf( 'The action "%s" is unknown : run init, list, create, change, protect, system, archive, restore, move, destroy, export or import.' , is_string( $action ) ? $action : '' ) ) ,
             } ;
 
             return $this->endCommand( $input , $output , $done ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
@@ -1016,6 +1087,98 @@ class MediasStoragesCommand extends Kernel
     }
 
     /**
+     * Moves the files of the records of a storage to another one. Without `--yes`, tells what would move, whether it
+     * fits in the target, and writes nothing. With `--yes`, takes the lock of the moves of the instance, then moves the
+     * files one by one ({@see MediaStorageMover::move()}), and leaves one trace in the audit.
+     *
+     * @throws BindException                If a bind variable is already bound to another value.
+     * @throws InvalidArgumentException     When the command moves no file, the target is not given, or a storage or a
+     *                                      catalogue cannot be used.
+     * @throws MediaStorageRefusedException When the files do not fit in the target.
+     * @throws ReflectionException          When the lock cannot be named.
+     */
+    private function move( SymfonyStyle $io , string $key , InputInterface $input , OutputInterface $output ) :bool
+    {
+        $mover = $this->mover ?? throw new InvalidArgumentException( 'The command of the storages moves no file : it is not given the move.' ) ;
+        $to    = $input->getOption( self::OPTION_TO ) ;
+
+        if ( !is_string( $to ) || $to === '' )
+        {
+            throw new InvalidArgumentException( 'The move needs the key of the target storage : --to <key>.' ) ;
+        }
+
+        $catalogues = array_values( array_filter
+        (
+            (array) $input->getOption( self::OPTION_CATALOGUE ) ,
+            static fn( mixed $value ) :bool => is_string( $value ) && $value !== ''
+        )) ;
+
+        $io->title( sprintf( 'Media library — the files of the storage "%s" move to "%s"' , $key , $to ) ) ;
+
+        $plan = $mover->plan( $key , $to , $catalogues ) ;
+
+        $this->report( $io , $plan ) ;
+
+        if ( !$plan->fits() )
+        {
+            $io->error( sprintf( 'The files do not fit in "%s" : make room, or lower its guard, before the move.' , $to ) ) ;
+            return false ;
+        }
+
+        if ( !$input->getOption( self::OPTION_YES ) )
+        {
+            $io->note( 'Nothing is moved : run it again with --yes.' ) ;
+            return true ;
+        }
+
+        if ( !$this->acquireLock( $input , $output , self::LOCK , env : $this->lockScope ) )
+        {
+            $io->error( 'Another move of files runs on this instance : run it again once it is done.' ) ;
+            return false ;
+        }
+
+        try
+        {
+            $bar  = $io->createProgressBar( $plan->files ) ;
+            $done = $mover->move( $key , $to , $catalogues , (bool) $input->getOption( self::OPTION_KEEP ) , static fn() => $bar->advance() ) ;
+
+            $bar->finish() ;
+            $io->newLine( 2 ) ;
+        }
+        finally
+        {
+            $this->unlock() ;
+        }
+
+        $this->trace( self::ACTION_MOVE , AuditActionType::UPDATE , $key , $plan , $done ) ;
+
+        if ( $done->failures !== [] )
+        {
+            $io->listing( $done->failures ) ;
+        }
+
+        $io->writeln( sprintf( '%d files moved, %d records now name "%s", %d files erased from "%s".' , $done->moved , $done->changed , $to , $done->erased , $key ) ) ;
+
+        if ( $done->stopped )
+        {
+            $io->error( sprintf( 'The move stopped : "%s" has no more room, its guard kept. Make room, then run it again : it goes on where it stopped.' , $to ) ) ;
+            return false ;
+        }
+
+        $io->note( sprintf( 'The copies of the images are made again in the cache of "%s" when they are asked for ; command:medias:copies --catalogue <key> makes them at once. Those left in the cache of "%s" go at the next prune of the copies.' , $to , $key ) ) ;
+
+        if ( $done->failures !== [] )
+        {
+            $io->warning( sprintf( '%d files did not move : their records still name "%s".' , count( $done->failures ) , $key ) ) ;
+            return false ;
+        }
+
+        $io->success( sprintf( 'The files of "%s" moved to "%s".' , $key , $to ) ) ;
+
+        return true ;
+    }
+
+    /**
      * Reads the owner and the group of a directory : `user:group`, `user` or `:group`.
      *
      * @return array{0: string|null, 1: string|null}
@@ -1154,6 +1317,54 @@ class MediasStoragesCommand extends Kernel
             {
                 $io->warning( sprintf( 'The directory %s is kept : %s' , $path , $exception->getMessage() ) ) ;
             }
+        }
+    }
+
+    /**
+     * Writes what a move would do : the records and their files, those the target holds already, those shared, those
+     * missing, the room of the target, and the catalogues that still send their new files to the source.
+     */
+    private function report( SymfonyStyle $io , MediaStorageMove $plan ) :void
+    {
+        $io->writeln( sprintf
+        (
+            '%d records%s keep their files in "%s" : %d files, %s.' ,
+            $plan->records ,
+            $plan->catalogues === [] ? '' : ' of ' . implode( ', ' , $plan->catalogues ) ,
+            $plan->source ,
+            $plan->files ,
+            formatFileSize( $plan->bytes )
+        )) ;
+
+        if ( $plan->present > 0 )
+        {
+            $io->writeln( sprintf( '%d files are in "%s" already : they are not copied again.' , $plan->present , $plan->target ) ) ;
+        }
+
+        if ( $plan->shared > 0 )
+        {
+            $io->writeln( sprintf( '%d files are held by records that do not move too : copied, they stay in "%s".' , $plan->shared , $plan->source ) ) ;
+        }
+
+        $io->writeln( sprintf
+        (
+            '"%s" has %s left, keeps %s free : %s to copy%s.' ,
+            $plan->target ,
+            self::bytes( $plan->free ) ,
+            self::bytes( $plan->minFree ) ,
+            formatFileSize( $plan->needed ) ,
+            $plan->fits() ? ', it fits' : ', it does not fit'
+        )) ;
+
+        if ( $plan->missing !== [] )
+        {
+            $io->warning( sprintf( '%d files are missing from "%s" : their records do not move.' , count( $plan->missing ) , $plan->source ) ) ;
+            $io->listing( $plan->missing ) ;
+        }
+
+        foreach ( $plan->senders as $catalogue )
+        {
+            $io->warning( sprintf( '%1$s sends its new files to "%2$s" : change it first (command:medias:catalogues change %1$s --storage %3$s), or they will keep landing there.' , $catalogue , $plan->source , $plan->target ) ) ;
         }
     }
 

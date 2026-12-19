@@ -9,9 +9,14 @@ use oihana\api\enums\AuditResource ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaStorageDriver ;
+use oihana\api\medias\MediaStorageMover ;
 use oihana\api\medias\MediaStorages ;
+use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
+use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
 
@@ -22,7 +27,9 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\MediaStorageMoverModel ;
 use tests\oihana\api\medias\MediaStorageRecordsModel ;
+use tests\oihana\api\medias\RoomStorage ;
 
 use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\enumerations\AuditActionType ;
@@ -414,11 +421,132 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( [] , $this->model->documents ) ;
     }
 
+    /**
+     * A move of the files of `disk` to `archive`, two disks of the test directory, and a record of `posters` in `disk`.
+     *
+     * @return array{ 0: MediaStorageMover , 1: MediaStorageMoverModel , 2: RoomStorage , 3: string }
+     */
+    private function mover( string $posters = 'archive' ) :array
+    {
+        mkdir( $this->directory . '/archive' , 0700 , true ) ;
+
+        $source = new DiskStorage( $this->directory . '/files' ) ;
+        $target = new RoomStorage( new DiskStorage( $this->directory . '/archive' ) ) ;
+        $file   = $this->directory . '/poster.tmp' ;
+
+        file_put_contents( $file , 'poster' ) ;
+
+        $sha256 = (string) hash_file( 'sha256' , $file ) ;
+
+        $source->put( $sha256 , $file ) ;
+
+        $model = new MediaStorageMoverModel() ;
+
+        $model->records[ 'p1' ] =
+        [
+            Schema::SHA256       => $sha256 ,
+            MediaProp::CATALOGUE => 'posters' ,
+            MediaProp::NATURE    => MediaNature::HOSTED ,
+            MediaProp::STORAGE   => 'disk' ,
+        ] ;
+
+        $mover = new MediaStorageMover
+        (
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 100 , storage : $posters ) ] ) ,
+            new Storages( storages : [ 'disk' => $source , 'archive' => $target ] , minFreeBytes : [ 'archive' => 100 ] ) ,
+            $model
+        ) ;
+
+        return [ $mover , $model , $target , $sha256 ] ;
+    }
+
+    public function testMoveWithoutYesTellsWhatWouldMoveAndWritesNothing() :void
+    {
+        [ $mover , $model ] = $this->mover() ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--catalogue' => [ 'posters' ] ] ) ) ;
+
+        $display = $tester->getDisplay() ;
+
+        $this->assertStringContainsString( '1 records of posters keep their files in "disk" : 1 files' , $display ) ;
+        $this->assertStringContainsString( 'it fits' , $display ) ;
+        $this->assertStringContainsString( 'Nothing is moved' , $display ) ;
+        $this->assertSame( 'disk' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
+    public function testMoveWithYesMovesTheFilesAndLeavesOneTrace() :void
+    {
+        [ $mover , $model , $target , $sha256 ] = $this->mover() ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ) ;
+
+        $display = $tester->getDisplay() ;
+
+        $this->assertStringContainsString( '1 files moved, 1 records now name "archive", 1 files erased from "disk"' , $display ) ;
+        $this->assertStringContainsString( 'command:medias:copies --catalogue <key>' , $display ) ;
+        $this->assertSame( 'archive' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertTrue( $target->has( $sha256 ) ) ;
+        $this->assertFileDoesNotExist( $this->directory . '/files/' . substr( $sha256 , 0 , 2 ) . '/' . substr( $sha256 , 2 , 2 ) . '/' . $sha256 ) ;
+
+        $this->assertCount( 1 , $this->traces ) ;
+        $this->assertSame( 'medias.storages.move' , $this->traces[ 0 ][ 'event' ] ) ;
+        $this->assertSame( AuditActionType::UPDATE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
+        $this->assertSame( 'disk' , $this->traces[ 0 ][ Oihana::RESOURCE_ID ] ) ;
+        $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->changed ) ;
+    }
+
+    public function testMoveWarnsOfACatalogueThatStillSendsToTheSource() :void
+    {
+        [ $mover , $model ] = $this->mover( 'disk' ) ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ) ;
+
+        $this->assertStringContainsString( 'posters sends its new files to "disk"' , $tester->getDisplay() ) ;
+        $this->assertSame( 'archive' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+    }
+
+    public function testMoveThatDoesNotFitEndsOnAFailureAndMovesNothing() :void
+    {
+        [ $mover , $model , $target ] = $this->mover() ;
+
+        $target->free = 101 ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' , '--yes' => true ] ) ) ;
+
+        $this->assertStringContainsString( 'it does not fit' , $tester->getDisplay() ) ;
+        $this->assertSame( 'disk' , $model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertSame( [] , $this->traces ) ;
+    }
+
+    public function testMoveNeedsItsTargetAndItsMover() :void
+    {
+        [ $mover ] = $this->mover() ;
+
+        $tester = $this->tester( init : [ MediasStoragesCommand::MOVER => $mover ] ) ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' ] ) ) ;
+        $this->assertStringContainsString( '--to <key>' , $tester->getDisplay() ) ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' , 'key' => 'disk' , '--to' => 'archive' ] ) ) ;
+        $this->assertStringContainsString( 'it is not given the move' , $tester->getDisplay() ) ;
+    }
+
     public function testAnUnknownActionEndsOnAFailure() :void
     {
         $tester = $this->tester() ;
 
-        $this->assertSame( 1 , $tester->execute( [ 'action' => 'move' ] ) ) ;
+        $this->assertSame( 1 , $tester->execute( [ 'action' => 'teleport' ] ) ) ;
         $this->assertStringContainsString( 'is unknown' , $tester->getDisplay() ) ;
     }
 

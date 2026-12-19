@@ -27,6 +27,11 @@ class MediaStorageRefusal
     public const string IN_USE = 'inUse' ;
 
     /**
+     * The files to move do not fit in the target storage, its guard kept : nothing is copied.
+     */
+    public const string NO_ROOM = 'noRoom' ;
+
+    /**
      * The storage is protected : its rules — its room — do not change through a route.
      */
     public const string PROTECTED = 'protected' ;
