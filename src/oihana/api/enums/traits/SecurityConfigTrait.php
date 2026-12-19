@@ -158,6 +158,12 @@ trait SecurityConfigTrait
     public const string PARTITIONED = 'partitioned' ;
 
     /**
+     * `[security.headers.corp.paths]` — the Cross-Origin-Resource-Policy by the beginning of a path (`"/files/" =
+     * "cross-origin"`), read by {@see \oihana\api\middlewares\SecurityHeaders::CORP_PATHS}.
+     */
+    public const string PATHS = 'paths' ;
+
+    /**
      * `[security.headers.permissionsPolicy]` — Permissions-Policy sub-section.
      */
     public const string PERMISSIONS_POLICY = 'permissionsPolicy' ;

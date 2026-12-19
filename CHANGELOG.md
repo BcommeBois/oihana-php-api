@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Cross-Origin-Resource-Policy by path** (2026-12-19) — `SecurityHeaders::CORP_PATHS` maps the beginning of a
+  path to its own value ; the longest beginning that matches wins, every other path keeps `CORP_POLICY`. A route that
+  serves public files, read without a token, may take `cross-origin` — shown on any site — while the rest of the API
+  keeps `same-site`. A beginning that is not a path, or a value that is not a `CrossOriginResourcePolicy`, is left out.
+  The key of the configuration is `SecurityConfigTrait::PATHS` (`[security.headers.corp.paths]`). Without it, nothing
+  changes. `SecurityHeaders::buildOverrides()` takes the request as an optional second argument.
 - **Who holds the capabilities of a catalogue** (2026-12-19) — `MediaCatalogueRights::holders()` and
   `MediaCataloguesController::access()`, for a route `GET /medias/catalogues/{id}/access`. Its answer gives the key of
   the permission of each capability (`permissions`, null for one not written — `publish` of a catalogue that is not

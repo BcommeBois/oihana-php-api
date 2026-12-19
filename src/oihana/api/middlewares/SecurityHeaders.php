@@ -10,6 +10,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 use oihana\controllers\Controller ;
 
+use oihana\enums\Char ;
 use oihana\enums\http\HttpHeader;
 use oihana\files\enums\FileMimeType;
 use oihana\middleware\enums\CrossOriginOpenerPolicy ;
@@ -50,6 +51,16 @@ use function oihana\middleware\helpers\security\withDefaultSecurityBaseline ;
  * - `Content-Security-Policy` (composed from {@see self::CSP_DIRECTIVES})
  * - `Permissions-Policy` (composed from {@see self::PERMISSIONS_POLICY_DENIED})
  *
+ * The `Cross-Origin-Resource-Policy` may differ by path : {@see self::CORP_PATHS} maps the beginning of a path to its
+ * own value, the longest beginning that matches wins, and every other path keeps {@see self::CORP_POLICY}. A route that
+ * serves public files — read without a token, to be shown on any site — takes `cross-origin` there, while the rest of
+ * the API keeps `same-site` :
+ *
+ * ```php
+ * SecurityHeaders::CORP_POLICY => CrossOriginResourcePolicy::SAME_SITE ,
+ * SecurityHeaders::CORP_PATHS  => [ '/files/' => CrossOriginResourcePolicy::CROSS_ORIGIN ] ,
+ * ```
+ *
  * `Cross-Origin-Embedder-Policy` (COEP) is deliberately NOT emitted —
  * `require-corp` would break legitimate cross-origin subresources that
  * do not ship their own CORP header. Activate explicitly per route if
@@ -75,6 +86,7 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      * @param array<string, mixed> $init Supports :
      *                             - {@see self::ENABLED}: bool
      *                             - {@see self::COOP_POLICY}: string ({@see CrossOriginOpenerPolicy})
+     *                             - {@see self::CORP_PATHS}: array<string, string> (beginning of a path => {@see CrossOriginResourcePolicy})
      *                             - {@see self::CORP_POLICY}: string ({@see CrossOriginResourcePolicy})
      *                             - {@see self::CSP_DIRECTIVES}: array<string, string|array<int, string>|true>
      *                             - {@see self::CSP_DIRECTIVES_HTML}: array<string, string|array<int, string>|true> (applied to `text/html` responses only)
@@ -95,6 +107,7 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
 
         $enabled                 = $init[ self::ENABLED                   ] ?? true ;
         $coopPolicy              = $init[ self::COOP_POLICY               ] ?? CrossOriginOpenerPolicy::SAME_ORIGIN ;
+        $corpPaths               = $init[ self::CORP_PATHS                ] ?? [] ;
         $corpPolicy              = $init[ self::CORP_POLICY               ] ?? CrossOriginResourcePolicy::SAME_SITE ;
         $cspDirectives           = $init[ self::CSP_DIRECTIVES            ] ?? [] ;
         $cspDirectivesHtml       = $init[ self::CSP_DIRECTIVES_HTML       ] ?? [] ;
@@ -105,6 +118,7 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
 
         $this->enabled                 = is_bool  ( $enabled                 ) ? $enabled                 : true ;
         $this->coopPolicy              = is_string( $coopPolicy              ) ? $coopPolicy              : CrossOriginOpenerPolicy::SAME_ORIGIN ;
+        $this->corpPaths               = self::paths( $corpPaths ) ;
         $this->corpPolicy              = is_string( $corpPolicy              ) ? $corpPolicy              : CrossOriginResourcePolicy::SAME_SITE ;
         $this->cspDirectives           = is_array ( $cspDirectives           ) ? $cspDirectives           : [] ;
         $this->cspDirectivesHtml       = is_array ( $cspDirectivesHtml       ) ? $cspDirectivesHtml       : [] ;
@@ -118,6 +132,12 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      * Initialization key for the Cross-Origin-Opener-Policy value.
      */
     public const string COOP_POLICY = 'coopPolicy' ;
+
+    /**
+     * Initialization key for the Cross-Origin-Resource-Policy values by path : the beginning of a path (`/files/`) and
+     * its value. A path matches when it starts with that beginning ; the longest one wins.
+     */
+    public const string CORP_PATHS = 'corpPaths' ;
 
     /**
      * Initialization key for the Cross-Origin-Resource-Policy value.
@@ -182,6 +202,14 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      * Cross-Origin-Opener-Policy value applied to outgoing responses.
      */
     protected string $coopPolicy = CrossOriginOpenerPolicy::SAME_ORIGIN ;
+
+    /**
+     * Cross-Origin-Resource-Policy values by the beginning of a path, the longest beginning first. A response to a
+     * path that starts with none of them takes {@see self::$corpPolicy}.
+     *
+     * @var array<string, string>
+     */
+    protected array $corpPaths = [] ;
 
     /**
      * Cross-Origin-Resource-Policy value applied to outgoing responses.
@@ -258,7 +286,7 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
             return $response ;
         }
 
-        return withDefaultSecurityBaseline( $response , $this->buildOverrides( $response ) ) ;
+        return withDefaultSecurityBaseline( $response , $this->buildOverrides( $response , $request ) ) ;
     }
 
     /**
@@ -268,13 +296,15 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      *
      * The Content-Security-Policy is resolved from the response — HTML
      * responses receive {@see self::$cspDirectivesHtml} when configured,
-     * every other response keeps the strict {@see self::$cspDirectives}.
+     * every other response keeps the strict {@see self::$cspDirectives}. The Cross-Origin-Resource-Policy is resolved
+     * from the path of the request ({@see self::resolveCorpPolicy()}).
      *
      * @param ResponseInterface $response The outgoing response.
+     * @param Request|null      $request  The request it answers ; null keeps {@see self::$corpPolicy}.
      *
      * @return array<string, mixed>
      */
-    protected function buildOverrides( ResponseInterface $response ) : array
+    protected function buildOverrides( ResponseInterface $response , ?Request $request = null ) : array
     {
         $overrides =
         [
@@ -282,7 +312,7 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
             SecurityHeadersOption::FRAME_OPTIONS   => $this->frameOptionsPolicy ,
             SecurityHeadersOption::REFERRER_POLICY => $this->referrerPolicyValue ,
             SecurityHeadersOption::COOP            => $this->coopPolicy ,
-            SecurityHeadersOption::CORP            => $this->corpPolicy ,
+            SecurityHeadersOption::CORP            => $this->resolveCorpPolicy( $request ) ,
         ] ;
 
         $cspDirectives = $this->resolveCspDirectives( $response ) ;
@@ -338,6 +368,34 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
     }
 
     /**
+     * Resolves the Cross-Origin-Resource-Policy of a request : the value of the longest beginning of
+     * {@see self::$corpPaths} its path starts with, else {@see self::$corpPolicy}.
+     *
+     * @param Request|null $request The request ; null keeps {@see self::$corpPolicy}.
+     *
+     * @return string The value of the header.
+     */
+    protected function resolveCorpPolicy( ?Request $request ) : string
+    {
+        if ( $request === null || $this->corpPaths === [] )
+        {
+            return $this->corpPolicy ;
+        }
+
+        $path = $request->getUri()->getPath() ;
+
+        foreach ( $this->corpPaths as $beginning => $policy )
+        {
+            if ( str_starts_with( $path , $beginning ) )
+            {
+                return $policy ;
+            }
+        }
+
+        return $this->corpPolicy ;
+    }
+
+    /**
      * Resolves the CSP directives map to apply to the given response.
      *
      * HTML responses receive the HTML-specific map when it is configured;
@@ -356,5 +414,35 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
         }
 
         return $this->cspDirectives ;
+    }
+
+    /**
+     * Keeps the Cross-Origin-Resource-Policy values by path that can be read : a beginning that is a path (`/…`), and a
+     * value of {@see CrossOriginResourcePolicy}. The others are left out. The longest beginning comes first.
+     *
+     * @param mixed $paths The setting, as given.
+     *
+     * @return array<string, string>
+     */
+    private static function paths( mixed $paths ) : array
+    {
+        if ( !is_array( $paths ) )
+        {
+            return [] ;
+        }
+
+        $kept = [] ;
+
+        foreach ( $paths as $beginning => $policy )
+        {
+            if ( is_string( $beginning ) && str_starts_with( $beginning , Char::SLASH ) && is_string( $policy ) && CrossOriginResourcePolicy::includes( $policy , true ) )
+            {
+                $kept[ $beginning ] = $policy ;
+            }
+        }
+
+        uksort( $kept , fn( string $a , string $b ) :int => strlen( $b ) <=> strlen( $a ) ?: strcmp( $a , $b ) ) ;
+
+        return $kept ;
     }
 }

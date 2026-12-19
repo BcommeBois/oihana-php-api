@@ -45,6 +45,7 @@ class SecurityHeadersTest extends TestCase
             [
                 SecurityHeaders::ENABLED                   => false ,
                 SecurityHeaders::COOP_POLICY               => 'unsafe-none' ,
+                SecurityHeaders::CORP_PATHS                => [ '/files/' => 'cross-origin' , '/files/private/' => 'same-origin' , 'files' => 'cross-origin' , '/media/' => 'everyone' , '/cache/' => 3 ] ,
                 SecurityHeaders::CORP_POLICY               => 'cross-origin' ,
                 SecurityHeaders::CSP_DIRECTIVES            => [ 'default-src' => "'none'" ] ,
                 SecurityHeaders::CSP_DIRECTIVES_HTML       => [ 'default-src' => "'self'" ] ,
@@ -58,6 +59,7 @@ class SecurityHeadersTest extends TestCase
 
         $this->assertFalse( $read( 'enabled' ) ) ;
         $this->assertSame( 'unsafe-none' , $read( 'coopPolicy' ) ) ;
+        $this->assertSame( [ '/files/private/' => 'same-origin' , '/files/' => 'cross-origin' ] , $read( 'corpPaths' ) , 'a path and a known value only, the longest first' ) ;
         $this->assertSame( 'cross-origin' , $read( 'corpPolicy' ) ) ;
         $this->assertSame( [ 'default-src' => "'none'" ] , $read( 'cspDirectives' ) ) ;
         $this->assertSame( [ 'default-src' => "'self'" ] , $read( 'cspDirectivesHtml' ) ) ;
@@ -74,7 +76,7 @@ class SecurityHeadersTest extends TestCase
         foreach
         (
             [
-                SecurityHeaders::ENABLED , SecurityHeaders::COOP_POLICY , SecurityHeaders::CORP_POLICY , SecurityHeaders::CSP_DIRECTIVES ,
+                SecurityHeaders::ENABLED , SecurityHeaders::COOP_POLICY , SecurityHeaders::CORP_PATHS , SecurityHeaders::CORP_POLICY , SecurityHeaders::CSP_DIRECTIVES ,
                 SecurityHeaders::CSP_DIRECTIVES_HTML , SecurityHeaders::CSP_MODE , SecurityHeaders::FRAME_OPTIONS_POLICY ,
                 SecurityHeaders::PERMISSIONS_POLICY_DENIED , SecurityHeaders::REFERRER_POLICY_VALUE ,
             ]
@@ -89,6 +91,7 @@ class SecurityHeadersTest extends TestCase
 
         $this->assertTrue( $read( 'enabled' ) ) ;
         $this->assertSame( CrossOriginOpenerPolicy::SAME_ORIGIN , $read( 'coopPolicy' ) ) ;
+        $this->assertSame( [] , $read( 'corpPaths' ) ) ;
         $this->assertSame( CrossOriginResourcePolicy::SAME_SITE , $read( 'corpPolicy' ) ) ;
         $this->assertSame( [] , $read( 'cspDirectives' ) ) ;
         $this->assertSame( [] , $read( 'cspDirectivesHtml' ) ) ;
@@ -105,6 +108,7 @@ class SecurityHeadersTest extends TestCase
      * @param bool                    $enabled                 Kill switch state.
      * @param string                  $coopPolicy              {@see CrossOriginOpenerPolicy} value.
      * @param string                  $corpPolicy              {@see CrossOriginResourcePolicy} value.
+     * @param array<string, string>   $corpPaths               {@see CrossOriginResourcePolicy} values by the beginning of a path, as the constructor keeps them.
      * @param array<array-key, mixed> $cspDirectives           CSP directive map keyed by directive name.
      * @param array<array-key, mixed> $cspDirectivesHtml       HTML-specific CSP directive map (applied to `text/html` responses).
      * @param string                  $cspMode                 `enforced` or `report-only`.
@@ -124,7 +128,8 @@ class SecurityHeadersTest extends TestCase
         string $cspMode                 = SecurityHeaders::CSP_MODE_ENFORCED ,
         string $frameOptionsPolicy      = FrameOptions::DENY ,
         array  $permissionsPolicyDenied = [] ,
-        string $referrerPolicyValue     = ReferrerPolicy::STRICT_ORIGIN_WHEN_CROSS_ORIGIN
+        string $referrerPolicyValue     = ReferrerPolicy::STRICT_ORIGIN_WHEN_CROSS_ORIGIN ,
+        array  $corpPaths               = []
     )
     :SecurityHeaders
     {
@@ -132,6 +137,7 @@ class SecurityHeadersTest extends TestCase
         $middleware = $ref->newInstanceWithoutConstructor() ;
 
         $ref->getProperty( 'coopPolicy'              )->setValue( $middleware , $coopPolicy              ) ;
+        $ref->getProperty( 'corpPaths'               )->setValue( $middleware , $corpPaths               ) ;
         $ref->getProperty( 'corpPolicy'              )->setValue( $middleware , $corpPolicy              ) ;
         $ref->getProperty( 'cspDirectives'           )->setValue( $middleware , $cspDirectives           ) ;
         $ref->getProperty( 'cspDirectivesHtml'       )->setValue( $middleware , $cspDirectivesHtml       ) ;
@@ -181,11 +187,11 @@ class SecurityHeadersTest extends TestCase
     }
 
     /**
-     * Creates a bare GET request on `/test`.
+     * Creates a bare GET request, on `/test` by default.
      */
-    private function createRequest() :ServerRequestInterface
+    private function createRequest( string $path = '/test' ) :ServerRequestInterface
     {
-        return new ServerRequestFactory()->createServerRequest( 'GET' , '/test' ) ;
+        return new ServerRequestFactory()->createServerRequest( 'GET' , $path ) ;
     }
 
     // =========================================================================
@@ -521,6 +527,40 @@ class SecurityHeadersTest extends TestCase
             CrossOriginResourcePolicy::CROSS_ORIGIN ,
             $response->getHeaderLine( HttpHeader::CROSS_ORIGIN_RESOURCE_POLICY ) ,
         ) ;
+    }
+
+    /**
+     * @return void
+     * @throws ReflectionException
+     */
+    public function testAPathTakesTheCorpPolicyOfItsBeginning() :void
+    {
+        $middleware = $this->createMiddleware
+        (
+            corpPolicy : CrossOriginResourcePolicy::SAME_SITE ,
+            corpPaths  : [ '/files/private/' => CrossOriginResourcePolicy::SAME_ORIGIN , '/files/' => CrossOriginResourcePolicy::CROSS_ORIGIN ] ,
+        ) ;
+
+        $corp = fn( string $path ) :string => $middleware->process( $this->createRequest( $path ) , $this->createHandler() )->getHeaderLine( HttpHeader::CROSS_ORIGIN_RESOURCE_POLICY ) ;
+
+        $this->assertSame( CrossOriginResourcePolicy::CROSS_ORIGIN , $corp( '/files/100042' ) , 'a public file' ) ;
+        $this->assertSame( CrossOriginResourcePolicy::SAME_ORIGIN  , $corp( '/files/private/7' ) , 'the longest beginning wins' ) ;
+        $this->assertSame( CrossOriginResourcePolicy::SAME_SITE    , $corp( '/medias/100042/content' ) , 'any other path' ) ;
+        $this->assertSame( CrossOriginResourcePolicy::SAME_SITE    , $corp( '/medias/files/100042' ) , 'a path is read from its beginning' ) ;
+        $this->assertSame( CrossOriginResourcePolicy::SAME_SITE    , $corp( '/files' ) , 'the beginning is read as it is written' ) ;
+    }
+
+    /**
+     * @return void
+     * @throws ReflectionException
+     */
+    public function testAPathTakesItsCorpPolicyOnAnErrorToo() :void
+    {
+        $middleware = $this->createMiddleware( corpPaths : [ '/files/' => CrossOriginResourcePolicy::CROSS_ORIGIN ] ) ;
+
+        $response = $middleware->process( $this->createRequest( '/files/404' ) , $this->createHandler( 404 ) ) ;
+
+        $this->assertSame( CrossOriginResourcePolicy::CROSS_ORIGIN , $response->getHeaderLine( HttpHeader::CROSS_ORIGIN_RESOURCE_POLICY ) ) ;
     }
 
     /**
