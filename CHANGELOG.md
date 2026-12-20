@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What a share opens is read** (2026-12-20) — the controllers of the media, of the folders and of the media of a
+  resource read the shares (their option `shares`, a `MediaShares`) : a caller who does not read every catalogue reads
+  too the folders shared with him, or with one of his roles, and all they hold at any depth, the media shared, and the
+  media he owns, wrote or contributed to. The rule is written one branch per folder shared
+  (`@<bind>Folder0 IN doc.ancestors[*]`) so that every branch reads an index ; a caller who reads every catalogue keeps
+  the rule of before, word for word, and so does a controller without the shares. `MediaShares::grants()` reads, once,
+  what the shares of a user open, as a `MediaShareRights` : the folders and the media shared, each with the ends of its
+  shares. A record read through a share only is served with its path cut from the folder shared downwards, and
+  `ancestorsTruncated: true`. Every media and every folder is served with `can` (`MediaCan`, `MediaFolderCan`), what
+  the caller may do with it — from the capabilities of its catalogue and its owner : the shares open nothing more to
+  write yet. A signed link to a media read through a share only expires at the latest end of the shares that cover it :
+  later answers `422` `tooLong`, and without `expires` the link lives until then at most. The trash lists too what the
+  caller reads through a share or as its owner.
 - **The shares of the media library** (2026-12-20) — a folder, and all it holds, or a media, opened to a user or to
   every user of a role, with a role : `view`, `contribute` (with `allFiles` and `canShare`) or `manage`, and an end
   maybe (`expires`). A share is an edge from the object to its recipient, one per object and recipient

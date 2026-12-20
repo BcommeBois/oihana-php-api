@@ -214,6 +214,33 @@ abstract class MediasControllerTestCase extends TestCase
     }
 
     /**
+     * Whether the branches of the shares of a rule open a record : its key among the media shared, a folder shared on
+     * its path, or the caller among its accounts.
+     *
+     * @param array<string, mixed> $record
+     * @param array<mixed>         $binds
+     */
+    private static function shared( array $record , array $binds ) :bool
+    {
+        $me = $binds[ MediasController::BIND . MediasController::BIND_SHARED_ME ] ?? null ;
+
+        if ( in_array( $record[ Schema::_KEY ] , (array) ( $binds[ MediasController::BIND . MediasController::BIND_SHARED_MEDIA ] ?? [] ) , true ) )
+        {
+            return true ;
+        }
+
+        foreach ( $binds as $name => $folder )
+        {
+            if ( str_starts_with( (string) $name , MediasController::BIND . MediasController::BIND_SHARED_FOLDER ) && in_array( $folder , (array) ( $record[ MediaProp::ANCESTORS ] ?? [] ) , true ) )
+            {
+                return true ;
+            }
+        }
+
+        return $me !== null && ( ( $record[ Schema::OWNER ] ?? null ) === $me || ( $record[ Schema::AUTHOR ] ?? null ) === $me || in_array( $me , (array) ( $record[ Schema::CONTRIBUTOR ] ?? [] ) , true ) ) ;
+    }
+
+    /**
      * The model of the controller : it reads the records in memory, under the rule of the catalogues and of the trash
      * it is given, returns only the fields asked, as a model would, and writes the records in memory.
      */
@@ -237,7 +264,7 @@ abstract class MediasControllerTestCase extends TestCase
                         continue ;
                     }
 
-                    if ( $readable !== null && !in_array( $record[ 'catalogue' ] , $readable , true ) )
+                    if ( $readable !== null && !in_array( $record[ 'catalogue' ] , $readable , true ) && !self::shared( $record , $binds ) )
                     {
                         return null ;
                     }

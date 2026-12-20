@@ -350,6 +350,45 @@ final readonly class MediaShares
     }
 
     /**
+     * Returns what the shares a user receives open to him — to him and to each of his roles, those which still hold :
+     * the folders and the media shared, each with the ends of its shares. Read once, for the rule of reading.
+     *
+     * @param string $user The key of the user.
+     *
+     * @return MediaShareRights
+     *
+     * @throws BindException
+     */
+    public function grants( string $user ) :MediaShareRights
+    {
+        $folders = [] ;
+        $media   = [] ;
+
+        foreach ( $this->received( $user ) as $share )
+        {
+            $object = $this->objectOf( $share ) ;
+
+            if ( $object === null )
+            {
+                continue ;
+            }
+
+            $end = self::text( $share , MediaShareField::EXPIRES ) ;
+
+            if ( $object[ 0 ] === MediaShareObject::FOLDER )
+            {
+                $folders[ $object[ 1 ] ][] = $end ;
+            }
+            else
+            {
+                $media[ $object[ 1 ] ][] = $end ;
+            }
+        }
+
+        return new MediaShareRights( $folders , $media ) ;
+    }
+
+    /**
      * Returns an object that may be shared.
      *
      * @param string $type The type of the object, one of {@see MediaShareObject}.

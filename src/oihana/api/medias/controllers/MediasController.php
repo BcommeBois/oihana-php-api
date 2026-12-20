@@ -26,6 +26,7 @@ use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\enums\MediaUsageField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -38,6 +39,7 @@ use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\DocumentsController ;
@@ -200,6 +202,7 @@ class MediasController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeReadShares( $container , $init , self::SHARES ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
@@ -363,6 +366,19 @@ class MediasController extends DocumentsController
     public const string LINKS = 'links' ;
 
     /**
+     * The fields of a media read to make a link : those of its file, and those that say whether the caller reads it
+     * through a share only — its path and its accounts ({@see CatalogueRuleTrait::shareEnd()}).
+     */
+    public const array LINK_MEDIA_FIELDS =
+    [
+        ...self::CONTENT_FIELDS ,
+        Schema::AUTHOR        => Filter::DEFAULT ,
+        Schema::CONTRIBUTOR   => Filter::DEFAULT ,
+        Schema::OWNER         => Filter::DEFAULT ,
+        MediaProp::ANCESTORS  => Filter::DEFAULT ,
+    ] ;
+
+    /**
      * The fields of a record read before it is managed : those of the purge, its folder and the date it was published.
      */
     public const array MANAGED_FIELDS =
@@ -459,6 +475,12 @@ class MediasController extends DocumentsController
         Schema::EXPIRES          ,
         Schema::LICENSE          ,
     ] ;
+
+    /**
+     * The option of the shares : a {@see MediaShares} instance, or its service in the container. With them, a caller
+     * reads too what is shared with him ({@see CatalogueRuleTrait}) ; without them, the catalogues only.
+     */
+    public const string SHARES = 'shares' ;
 
     /**
      * The option of the storages : a {@see Storages} instance, or its service in the container.
@@ -743,7 +765,9 @@ class MediasController extends DocumentsController
      *    `unknownSize`. A link to the original of a media that has copies asks for `FIELDS:`
      *    {@see MediaCapability::CONTENT_ORIGINAL} — without it, `403` : a link opens nothing its maker cannot read.
      * 4. The expiry : not a date, or not in the future, answers `422` ; later than {@see MediaLinks::$maxTtl} from now,
-     *    `422`, `reason` = `tooLong`.
+     *    `422`, `reason` = `tooLong`. A media the caller reads through a share only ({@see CatalogueRuleTrait}) bounds
+     *    its link too : the link expires at the latest end of the shares that cover it — later answers `422`,
+     *    `reason` = `tooLong` ; without `expires`, the link lives until then at most.
      * 5. Without a secret, `503` : no link is made.
      *
      * ```json
@@ -789,7 +813,7 @@ class MediasController extends DocumentsController
         [
             Arango::KEY          => Schema::_KEY ,
             Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => self::CONTENT_FIELDS ,
+            Arango::QUERY_FIELDS => self::LINK_MEDIA_FIELDS ,
             Arango::VALUE        => $args[ Arango::ID ] ?? null ,
         ] ;
 
@@ -827,7 +851,13 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No link is made : the media library has no secret to sign them.' ) ;
         }
 
-        $ttl = $this->links->ttl ;
+        $ttl      = $this->links->ttl ;
+        $shareEnd = $this->shareEnd( $request , $media ) ;
+
+        if ( $expires === null && $shareEnd !== null )
+        {
+            $ttl = min( $ttl , $shareEnd - time() ) ;
+        }
 
         if ( $expires !== null )
         {
@@ -840,14 +870,16 @@ class MediasController extends DocumentsController
 
             $ttl = $timestamp - time() ;
 
-            if ( $ttl > $this->links->maxTtl )
+            if ( $ttl > $this->links->maxTtl || ( $shareEnd !== null && $timestamp > $shareEnd ) )
             {
                 return $this->fail
                 (
                     $request ,
                     $response ,
                     self::REJECTION_STATUS[ MediaRejection::TOO_LONG ] ,
-                    sprintf( 'A link lives %d seconds at most.' , $this->links->maxTtl ) ,
+                    $shareEnd !== null && $timestamp > $shareEnd
+                        ? sprintf( 'A link to a media read through a share expires at %s at the latest.' , formatDateTime( '@' . $shareEnd , format : DateFormat::ZULU ) )
+                        : sprintf( 'A link lives %d seconds at most.' , $this->links->maxTtl ) ,
                     [ Output::REASON => MediaRejection::TOO_LONG ]
                 ) ;
             }
@@ -1348,6 +1380,8 @@ class MediasController extends DocumentsController
         parent::afterModelCall( $request , $init , $result ) ;
 
         $this->present( $request , $result ) ;
+        $this->cutAncestors( $request , $result ) ;
+        $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
 
         $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
 

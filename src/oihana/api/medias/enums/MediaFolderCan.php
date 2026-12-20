@@ -1,0 +1,45 @@
+<?php
+
+namespace oihana\api\medias\enums ;
+
+use oihana\reflect\traits\ConstantsTrait ;
+
+/**
+ * What the caller may do with a folder : the keys of its `can` map, as the routes of the folders serve it.
+ *
+ * ```json
+ * "can" : { "upload" : true , "create" : false , "update" : false , "delete" : false , "share" : false }
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\enums
+ */
+class MediaFolderCan
+{
+    use ConstantsTrait ;
+
+    /**
+     * Whether the caller may make a folder in it : the capability `manage.<key>`.
+     */
+    public const string CREATE = 'create' ;
+
+    /**
+     * Whether the caller may delete it, once empty : the capability `manage.<key>`.
+     */
+    public const string DELETE = 'delete' ;
+
+    /**
+     * Whether the caller may share it : the capability `manage.<key>`.
+     */
+    public const string SHARE = 'share' ;
+
+    /**
+     * Whether the caller may rename it or move it : the capability `manage.<key>`.
+     */
+    public const string UPDATE = 'update' ;
+
+    /**
+     * Whether the caller may send a file in it : the capability `upload.<key>`, on an active catalogue.
+     */
+    public const string UPLOAD = 'upload' ;
+}

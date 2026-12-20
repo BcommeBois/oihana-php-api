@@ -21,6 +21,17 @@ class MediaProp
     public const string ANCESTORS = 'ancestors' ;
 
     /**
+     * Served with a path that is cut : `true` when folders of the path are hidden from the caller — he reads the media
+     * or the folder through a share, from the folder shared downwards. Absent when the path is whole.
+     */
+    public const string ANCESTORS_TRUNCATED = 'ancestorsTruncated' ;
+
+    /**
+     * Served only : what the caller may do with the media or the folder — {@see MediaCan}, {@see MediaFolderCan}.
+     */
+    public const string CAN = 'can' ;
+
+    /**
      * The key of the catalogue of the media — the catalogue holds its rules, and decides who reads it.
      */
     public const string CATALOGUE = 'catalogue' ;

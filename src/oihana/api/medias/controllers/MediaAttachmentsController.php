@@ -20,12 +20,14 @@ use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaShares ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\enums\MediaLinkField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\controllers\DocumentsController ;
@@ -119,6 +121,7 @@ class MediaAttachmentsController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeReadShares( $container , $init , self::SHARES ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
@@ -221,6 +224,12 @@ class MediaAttachmentsController extends DocumentsController
      * The option of the register of the types of resource : an instance, or its service in the container.
      */
     public const string RESOURCES = 'resources' ;
+
+    /**
+     * The option of the shares : a {@see MediaShares} instance, or its service in the container. With them, a caller
+     * reads too what is shared with him ({@see CatalogueRuleTrait}) ; without them, the catalogues only.
+     */
+    public const string SHARES = 'shares' ;
 
     /**
      * The fields of a media in the trash, as a link shows it.
@@ -508,6 +517,8 @@ class MediaAttachmentsController extends DocumentsController
         parent::afterModelCall( $request , $init , $result ) ;
 
         $this->present( $request , $result ) ;
+        $this->cutAncestors( $request , $result ) ;
+        $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
     }
 
     /**

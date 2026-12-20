@@ -8,8 +8,10 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShares ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\arango\enums\Arango ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\models\interfaces\DocumentsModel ;
@@ -25,6 +27,8 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaFoldersModel ;
+use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaSharesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
@@ -310,5 +314,74 @@ final class MediaFoldersControllerTest extends TestCase
         $this->records->records[ 0 ][ 'trashed' ] = '2027-01-12T09:30:00.000Z' ;
 
         $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '103' )->getStatusCode() ) ;
+    }
+
+    // ------------------------------------------------------------------ the shares
+
+    /**
+     * The controller of a caller who reads `invoices` only, and receives the folder 20 of `posters`.
+     */
+    private function sharing() :MediaFoldersController
+    {
+        $edges = new MediaSharesModel() ;
+
+        $edges->edges[ '9001' ] = [ Schema::_KEY => '9001' , Schema::_FROM => 'medias_folders/20' , Schema::_TO => 'users/' . self::USER , 'role' => 'view' , 'catalogue' => 'posters' ] ;
+
+        $shares = new MediaShares
+        (
+            $edges ,
+            [
+                'folder' => new MediaShareEndsModel( [ '20' => [ 'name' => 'Dupont' , 'catalogue' => 'posters' ] ] ) ,
+                'media'  => new MediaShareEndsModel() ,
+                'user'   => new MediaShareEndsModel( [ self::USER => [ 'givenName' => 'Lea' , 'familyName' => 'Dubois' , 'status' => 'active' ] ] ) ,
+                'role'   => new MediaShareEndsModel() ,
+            ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel() ,
+            static fn() :string => gmdate( 'Y-m-d\TH:i:s.000\Z' )
+        ) ;
+
+        $controller = $this->controller( [ 'catalogue.invoices' , 'upload.invoices' ] ) ;
+
+        new ReflectionClass( MediaFoldersController::class )->getProperty( 'readShares' )->setValue( $controller , $shares ) ;
+
+        return $controller ;
+    }
+
+    public function testAFolderSharedIsReadWithAllItHolds() :void
+    {
+        $init    = [] ;
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+
+        new ReflectionClass( MediaFoldersController::class )->getMethod( 'beforeModelCall' )->invokeArgs( $this->sharing() , [ $request , &$init ] ) ;
+
+        $this->assertSame
+        (
+            '(doc.catalogue IN @mediaFoldersCatalogues || doc._key IN @mediaFoldersCataloguesFolders || @mediaFoldersCataloguesFolder0 IN doc.ancestors[*])' ,
+            $init[ Arango::CONDITIONS ][ 0 ] ,
+            'no branch of the accounts : a folder has no owner'
+        ) ;
+
+        $this->assertSame( [ 'mediaFoldersCatalogues' => [ 'invoices' ] , 'mediaFoldersCataloguesFolders' => [ '20' ] , 'mediaFoldersCataloguesFolder0' => '20' ] , $init[ Arango::BINDS ] ) ;
+    }
+
+    public function testAFolderReadThroughAShareHasItsPathCutAndSaysWhatTheCallerMayDo() :void
+    {
+        $init    = [] ;
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $shared  = (object) [ Schema::_KEY => '20' , MediaProp::CATALOGUE => 'posters'  , MediaProp::ANCESTORS => [ '10' ] ] ;
+        $below   = (object) [ Schema::_KEY => '30' , MediaProp::CATALOGUE => 'posters'  , MediaProp::ANCESTORS => [ '10' , '20' ] ] ;
+        $own     = (object) [ Schema::_KEY => '40' , MediaProp::CATALOGUE => 'invoices' , MediaProp::ANCESTORS => [] ] ;
+        $result  = [ $shared , $below , $own ] ;
+
+        new ReflectionClass( MediaFoldersController::class )->getMethod( 'afterModelCall' )->invokeArgs( $this->sharing() , [ $request , &$init , &$result ] ) ;
+
+        $this->assertSame( [] , $shared->ancestors , 'the folder shared starts the path' ) ;
+        $this->assertTrue( $shared->ancestorsTruncated ) ;
+        $this->assertSame( [ '20' ] , $below->ancestors ) ;
+        $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
+
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $own->can ) ;
     }
 }

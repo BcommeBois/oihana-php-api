@@ -15,7 +15,9 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
@@ -95,6 +97,7 @@ class MediaFoldersController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeReadShares( $container , $init , self::SHARES ) ;
 
         $folders = resolveDependency( $init[ self::FOLDERS ] ?? null , $container ) ;
 
@@ -132,6 +135,12 @@ class MediaFoldersController extends DocumentsController
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
      */
     public const string FOLDERS = 'folders' ;
+
+    /**
+     * The option of the shares : a {@see MediaShares} instance, or its service in the container. With them, a caller
+     * reads too what is shared with him ({@see CatalogueRuleTrait}) ; without them, the catalogues only.
+     */
+    public const string SHARES = 'shares' ;
 
     /**
      * The properties of a folder that change : its name, its description, its parent.
@@ -339,6 +348,27 @@ class MediaFoldersController extends DocumentsController
             is_string( $key ) ? $this->readFolder( $request , $key ) : $folder ,
             [ Output::STATUS => HttpStatusCode::CREATED ]
         ) ;
+    }
+
+    /**
+     * Cuts the path of the folders read through the shares only ({@see cutAncestors()}), and tells what the caller may
+     * do with each ({@see addCan()}).
+     *
+     * @param Request|null        $request The current request.
+     * @param array<mixed>        $init    The init array given to the model (by reference).
+     * @param mixed               $result  The result of the model (by reference).
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) : void
+    {
+        parent::afterModelCall( $request , $init , $result ) ;
+
+        $this->cutAncestors( $request , $result ) ;
+        $this->addCan( $request , $result , MediaShareObject::FOLDER ) ;
     }
 
     /**

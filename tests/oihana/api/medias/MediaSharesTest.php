@@ -317,6 +317,25 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( []                   , $keys( $shares->received( '73005' ) ) ) ;
     }
 
+    public function testTheRightsOfAUserGatherTheFoldersAndTheMediaSharedWithHimWithTheirEnds() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->assertTrue( $shares->grants( '4711' )->isEmpty() ) ;
+
+        $toPaul    = $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $shares->create( 'media' , $this->object( $shares , 'media' , '100042' ) , 'role' , 'sellers' , [ 'role' => 'view' ] , '73005' ) ;
+
+        $this->edges->edges[ $toPaul->_key ][ 'expires' ] = '2027-03-31T23:59:59Z' ;
+
+        $rights = $shares->grants( '4711' ) ;
+
+        $this->assertSame( [ '200' ]    , $rights->folders() ) ;
+        $this->assertSame( [ '100042' ] , $rights->media() ) ;
+        $this->assertSame( [ null , '2027-03-31T23:59:59Z' ] , $rights->ends( 'media' , '100042' , [ '200' ] ) , 'its own share, then that of its folder' ) ;
+        $this->assertSame( [] , $shares->grants( '4713' )->folders() ) ;
+    }
+
     public function testTheSharesEndedLongerThanTheyAreKeptArePurged() :void
     {
         $shares = $this->shares() ;
