@@ -819,6 +819,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A folder that moves carries the path of what it holds** (2026-12-20) — `MediaFolders::carry()` gave
+  `updateMany()` a list of changes each with its `_key`, where it reads the changes by their key : the base answered
+  « document not found » and the move of a folder that held something failed once the folder itself was written. The
+  changes are now keyed by the key of their document. The models of the tests read them the same way, and fail on a key
+  no document holds, as the base does.
+
 - **A catalogue made public receives the capability that publishes, and nothing else** (2026-12-20) —
   `PATCH /medias/catalogues/{id}` with `public: true`, and `command:medias:catalogues change <key> --public true`,
   called `MediaCatalogueRights::grant()`, which gives the four capabilities of the catalogue to the roles of the rights

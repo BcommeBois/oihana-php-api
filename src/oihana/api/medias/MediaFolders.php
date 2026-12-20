@@ -322,11 +322,7 @@ final class MediaFolders
                 continue ;
             }
 
-            $documents[] =
-            [
-                Schema::_KEY         => $key ,
-                MediaProp::ANCESTORS => [ ...$ancestors , ...array_slice( $path , $index ) ] ,
-            ] ;
+            $documents[ $key ] = [ MediaProp::ANCESTORS => [ ...$ancestors , ...array_slice( $path , $index ) ] ] ;
         }
 
         if ( $documents === [] )

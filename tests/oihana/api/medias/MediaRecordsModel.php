@@ -374,20 +374,23 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     }
 
     /**
-     * Returns the documents with the changes of an `updateMany()` merged, each by its key.
+     * Returns the documents with the changes of an `updateMany()` merged, each by its key — the key of the change in
+     * `Arango::DOCUMENTS`, as the model of the base reads it ; a key no document holds fails, as the base does.
      *
      * @param list<array<string, mixed>> $documents The documents.
-     * @param array<mixed>               $init      The options : `Arango::DOCUMENTS`, each with its `_key`.
+     * @param array<mixed>               $init      The options : `Arango::DOCUMENTS`, the changes by key.
      *
      * @return list<array<string, mixed>>
      */
     public static function updatedMany( array $documents , array $init ) :array
     {
-        foreach ( (array) ( $init[ Arango::DOCUMENTS ] ?? [] ) as $change )
+        foreach ( (array) ( $init[ Arango::DOCUMENTS ] ?? [] ) as $key => $change )
         {
+            $found = false ;
+
             foreach ( $documents as $index => $document )
             {
-                if ( $document[ Schema::_KEY ] === ( ((array) $change)[ Schema::_KEY ] ?? null ) )
+                if ( $document[ Schema::_KEY ] === (string) $key )
                 {
                     foreach ( (array) $change as $name => $value )
                     {
@@ -395,7 +398,13 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
                     }
 
                     $documents[ $index ] = $document ;
+                    $found               = true ;
                 }
+            }
+
+            if ( !$found )
+            {
+                throw new RuntimeException( 'document not found : ' . $key ) ;
             }
         }
 
