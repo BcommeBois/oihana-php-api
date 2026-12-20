@@ -93,6 +93,68 @@ final class MediaCatalogueRightsTest extends TestCase
         return $edges ;
     }
 
+    /**
+     * Edges that keep what they write, refuse an edge already written, and lead back to the vertices they were written
+     * from.
+     *
+     * @param list<string> $written
+     */
+    private function linked( array &$written ) :Edges&Stub
+    {
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'getInboundVertices' ] )->getStub() ;
+
+        $edges->method( 'insertEdge' )->willReturnCallback( function( string $from , string $to ) use ( &$written ) :?object
+        {
+            $edge = $from . ' → ' . $to ;
+
+            if ( in_array( $edge , $written , true ) )
+            {
+                throw new Error409( 'An edge already exists.' ) ;
+            }
+
+            $written[] = $edge ;
+
+            return (object) [] ;
+        }) ;
+
+        $edges->method( 'getInboundVertices' )->willReturnCallback( function( string $to ) use ( &$written ) :array
+        {
+            $vertices = [] ;
+
+            foreach ( $written as $edge )
+            {
+                [ $from , $vertex ] = explode( ' → ' , $edge ) ;
+
+                if ( $vertex === $to )
+                {
+                    $vertices[] = (object) [ Schema::_KEY => $from ] ;
+                }
+            }
+
+            return $vertices ;
+        }) ;
+
+        return $edges ;
+    }
+
+    /**
+     * Rights whose role edges are read back, given to the superadmin and the admin.
+     */
+    private function readRights() :MediaCatalogueRights
+    {
+        return new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->linked( $this->roleEdges ) ,
+            $this->edges( $this->policyEdges ) ,
+            '/medias' ,
+            'medias' ,
+            [ RoleName::SUPERADMIN , 'admin' ]
+        ) ;
+    }
+
     private function rights() :MediaCatalogueRights
     {
         return new MediaCatalogueRights
@@ -420,5 +482,78 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the other capabilities stay' ) ;
         $this->assertSame( [ 'p4' , 'p4' , 'p4' , 'p4' ] , $removed , 'the edges of the role, the policies, the users and the services' ) ;
         $this->assertSame( [] , $rights->withdraw( $closed ) , 'twice : nothing left' ) ;
+    }
+
+    public function testPublishGivesOnlyTheCapabilityThatPublishesToTheRolesThatReadTheCatalogue() :void
+    {
+        $rights = $this->readRights() ;
+        $closed = new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ;
+
+        $rights->grant( $closed , [ 'library_readers' ] ) ;
+
+        $this->roleEdges = array_values( array_filter( $this->roleEdges , fn( string $edge ) :bool => !str_starts_with( $edge , 'r2 → ' ) ) ) ;
+        $before          = $this->roleEdges ;
+        $policies        = $this->policyEdges ;
+
+        $this->assertSame( [ RoleName::SUPERADMIN ] , $rights->publish( self::posters() ) , 'the admin no longer reads it' ) ;
+        $this->assertSame( [ ...$before , 'r1 → p4' ] , $this->roleEdges , 'the capability that publishes, and nothing else' ) ;
+        $this->assertSame( $policies , $this->policyEdges , 'no policy is given it' ) ;
+        $this->assertSame( 'medias:publish.posters' , $this->permissions->documents[ 3 ][ Oihana::SUBJECT ] ) ;
+        $this->assertSame( 'Publier les médias du catalogue « Affiches » : lus sans jeton' , $this->permissions->documents[ 3 ][ Oihana::DESCRIPTION ][ 'fr' ] ) ;
+    }
+
+    public function testPublishGivesItToEveryRoleOfTheRightsThatReadsTheCatalogue() :void
+    {
+        $rights = $this->readRights() ;
+
+        $rights->grant( new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+
+        $this->assertSame( [ RoleName::SUPERADMIN , 'admin' ] , $rights->publish( self::posters() ) ) ;
+        $this->assertContains( 'r2 → p4' , $this->roleEdges ) ;
+    }
+
+    public function testPublishWritesNothingForACatalogueThatIsNotPublic() :void
+    {
+        $rights = $this->readRights() ;
+        $closed = new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ;
+
+        $rights->grant( $closed ) ;
+
+        $this->assertSame( [] , $rights->publish( $closed ) ) ;
+        $this->assertCount( 3 , $this->permissions->documents ) ;
+        $this->assertCount( 6 , $this->roleEdges ) ;
+    }
+
+    public function testPublishTwiceChangesNothing() :void
+    {
+        $rights = $this->readRights() ;
+
+        $rights->grant( new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+        $rights->publish( self::posters() ) ;
+
+        $edges = $this->roleEdges ;
+
+        $this->assertSame( [ RoleName::SUPERADMIN , 'admin' ] , $rights->publish( self::posters() ) ) ;
+        $this->assertSame( $edges , $this->roleEdges ) ;
+        $this->assertCount( 4 , $this->permissions->documents ) ;
+    }
+
+    public function testPublishKeepsAPermissionAlreadyThereAndGivesItToNoRoleThatReadsNothing() :void
+    {
+        $this->permissions->documents[] = [ Schema::_KEY => 'seeded' , Oihana::SUBJECT => 'medias:publish.posters' , Oihana::DESCRIPTION => 'Sent by hand' ] ;
+
+        $this->assertSame( [] , $this->readRights()->publish( self::posters() ) , 'no role reads the catalogue' ) ;
+        $this->assertSame( 'Sent by hand' , $this->permissions->documents[ 0 ][ Oihana::DESCRIPTION ] ) ;
+        $this->assertCount( 1 , $this->permissions->documents ) ;
+        $this->assertSame( [] , $this->roleEdges ) ;
+    }
+
+    public function testPublishIsRefusedWithoutARoleOfTheRights() :void
+    {
+        $this->roles = new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->readRights()->publish( self::posters() ) ;
     }
 }

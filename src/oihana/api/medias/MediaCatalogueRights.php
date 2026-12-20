@@ -55,12 +55,16 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
  * // [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ]
  *
  * $rights->withdraw( $posters ) ; // made not public : [ 'medias:publish.posters' ], gone with its edges
+ * $rights->publish( $posters ) ;  // made public again : [ 'superadmin' ], the roles of the rights that read it
  *
  * $rights->revoke( 'posters' ) ; // the same four, gone with their edges
  * ```
  *
  * {@see holders()} reads who holds them : the roles, the policies — with the services that carry them —, the users and
  * the services they are given to directly.
+ *
+ * {@see publish()} gives a catalogue made public the capability that publishes, and nothing else : to the roles of the
+ * rights that read it.
  *
  * {@see withdraw()} removes those a catalogue no longer receives — the one that publishes, from a catalogue made not
  * public — and {@see revoke()} the four, with a catalogue destroyed : the edges that give them first — Casbin
@@ -246,32 +250,11 @@ final readonly class MediaCatalogueRights
                 continue ;
             }
 
-            $subject = $this->resource . Char::COLON . $capability ;
-            $current = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
-            $key     = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+            $key = $this->write( $catalogue , $kind , $capability , $written ) ;
 
-            if ( !is_string( $key ) )
+            if ( $key === null )
             {
-                $current = $this->permissions->insert
-                ([
-                    Arango::DOC =>
-                    [
-                        Oihana::SUBJECT     => $subject ,
-                        Oihana::OBJECT      => $this->object ,
-                        Oihana::ACTION      => CapabilityAction::PARAM . Char::COLON . $capability ,
-                        Oihana::EFFECT      => PermissionEffect::ALLOW ,
-                        Oihana::DESCRIPTION => self::description( $catalogue , $kind ) ,
-                    ] ,
-                ]) ;
-
-                $key = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
-
-                if ( !is_string( $key ) )
-                {
-                    continue ;
-                }
-
-                $written[] = $subject ;
+                continue ;
             }
 
             foreach ( $roles as $role )
@@ -372,6 +355,68 @@ final readonly class MediaCatalogueRights
     }
 
     /**
+     * Gives the capability that publishes to a catalogue made public : the permission, written when it is missing, and
+     * the edges to the roles of the rights **that read the catalogue** — those an edge gives its capability to read
+     * (`catalogue.<key>`). Nothing else : neither the three other capabilities, nor a policy. A role that no longer reads
+     * the catalogue gets no right to publish in it : a right that opens nothing is not given. {@see grant()}, which gives
+     * the four again, is for a catalogue made, or whose rights are written again.
+     *
+     * ```php
+     * $rights->publish( $posters ) ; // [ 'superadmin' ] — the admin no longer reads it
+     * $rights->publish( $notes ) ;   // not public : []
+     * ```
+     *
+     * @param Catalogue $catalogue The catalogue.
+     *
+     * @return list<string> The names of the roles given the capability that publishes.
+     *
+     * @throws InvalidArgumentException When a role of the rights is not in the base.
+     */
+    public function publish( Catalogue $catalogue ) :array
+    {
+        if ( !self::receives( $catalogue , MediaCapability::PUBLISH ) )
+        {
+            return [] ;
+        }
+
+        $roles    = array_combine( $this->givenTo , $this->check() ) ;
+        $reads    = $this->permission( $this->subjects( $catalogue->key )[ MediaProp::CATALOGUE ] ) ;
+        $vertices = $reads === null ? null : $this->roleHasPermissions->getInboundVertices( $reads ) ;
+        $readers  = [] ;
+
+        foreach ( is_array( $vertices ) ? $vertices : [] as $vertex )
+        {
+            $vertex = is_object( $vertex ) ? $vertex : (object) ( is_array( $vertex ) ? $vertex : [] ) ;
+            $role   = $vertex->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $role ) || is_int( $role ) )
+            {
+                $readers[] = (string) $role ;
+            }
+        }
+
+        $written = [] ;
+        $key     = $this->write( $catalogue , MediaCapability::PUBLISH , $this->capabilities( $catalogue->key )[ MediaCapability::PUBLISH ] , $written ) ;
+        $given   = [] ;
+
+        if ( $key === null )
+        {
+            return [] ;
+        }
+
+        foreach ( $roles as $name => $role )
+        {
+            if ( in_array( $role , $readers , true ) )
+            {
+                self::link( $this->roleHasPermissions , $role , $key ) ;
+                $given[] = (string) $name ;
+            }
+        }
+
+        return $given ;
+    }
+
+    /**
      * Removes the four capabilities of a catalogue : the edges that give them to a role, a policy, a user or a service,
      * then the permissions. A capability that is not there is left aside.
      *
@@ -414,7 +459,8 @@ final readonly class MediaCatalogueRights
      * Removes the capabilities a catalogue does not receive — the one that publishes, from a catalogue that is not
      * public — : the edges that give them to a role, a policy, a user or a service, then the permissions. What
      * {@see grant()} would not write is taken away : made public again, the catalogue receives the capability that
-     * publishes anew, given to the roles of the rights only — those it was given to by hand have to be given it again.
+     * publishes anew ({@see publish()}), given to the roles of the rights that read it only — those it was given to by hand
+     * have to be given it again.
      *
      * ```php
      * $rights->withdraw( $notes ) ; // not public : [ 'medias:publish.notes' ] ; public, or nothing to remove : []
@@ -617,5 +663,45 @@ final readonly class MediaCatalogueRights
     private static function text( mixed $value ) :string
     {
         return is_scalar( $value ) ? (string) $value : Char::EMPTY ;
+    }
+
+    /**
+     * Returns the key of the permission of a capability of a catalogue, written when it is missing — its subject then
+     * added to `$written` —, or null when it cannot be written.
+     *
+     * @param list<string> $written The subjects of the permissions written.
+     */
+    private function write( Catalogue $catalogue , string $kind , string $capability , array &$written ) :?string
+    {
+        $subject = $this->resource . Char::COLON . $capability ;
+        $key     = $this->permission( $subject ) ;
+
+        if ( $key !== null )
+        {
+            return $key ;
+        }
+
+        $current = $this->permissions->insert
+        ([
+            Arango::DOC =>
+            [
+                Oihana::SUBJECT     => $subject ,
+                Oihana::OBJECT      => $this->object ,
+                Oihana::ACTION      => CapabilityAction::PARAM . Char::COLON . $capability ,
+                Oihana::EFFECT      => PermissionEffect::ALLOW ,
+                Oihana::DESCRIPTION => self::description( $catalogue , $kind ) ,
+            ] ,
+        ]) ;
+
+        $key = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+
+        if ( !is_string( $key ) )
+        {
+            return null ;
+        }
+
+        $written[] = $subject ;
+
+        return $key ;
     }
 }

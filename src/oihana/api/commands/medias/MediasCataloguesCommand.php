@@ -492,6 +492,11 @@ class MediasCataloguesCommand extends Kernel
     private const string EVENT_PREFIX = 'medias.catalogues.' ;
 
     /**
+     * The event of the capability that publishes, given to a catalogue made public.
+     */
+    private const string EVENT_PUBLISH = 'rights.publish' ;
+
+    /**
      * The event of the capabilities a catalogue no longer receives, taken away.
      */
     private const string EVENT_WITHDRAW = 'rights.withdraw' ;
@@ -754,7 +759,8 @@ class MediasCataloguesCommand extends Kernel
 
     /**
      * Changes the fields of a catalogue ; narrows the properties of media it would break with `--narrow-properties`. A
-     * catalogue made public receives the capability that publishes in it ; one made not public loses it.
+     * catalogue made public — not public before — receives the capability that publishes in it, and nothing else ; one
+     * public already keeps its rights. One made not public loses it.
      *
      * @throws InvalidArgumentException       When a value cannot be read, the catalogue cannot be used, or a property
      *                                        cannot be narrowed.
@@ -798,7 +804,13 @@ class MediasCataloguesCommand extends Kernel
 
         if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? null ) === true )
         {
-            return $this->give( $io , $key , $after , $input ) ;
+            if ( self::catalogue( $before , $key )?->public === true )
+            {
+                $io->writeln( sprintf( '  The catalogue "%s" was public : no right changes.' , $key ) ) ;
+                return true ;
+            }
+
+            return $this->publish( $io , $key , $after ) ;
         }
 
         if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? null ) === false )
@@ -1557,6 +1569,36 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return $pairs ;
+    }
+
+    /**
+     * Gives a catalogue made public the capability that publishes, to the roles of the rights that read it, and says to
+     * which.
+     *
+     * @throws InvalidArgumentException When a role of the rights is not in the base.
+     */
+    private function publish( SymfonyStyle $io , string $key , ?object $document ) :bool
+    {
+        $catalogue = self::catalogue( $document , $key ) ;
+
+        if ( $catalogue === null )
+        {
+            $io->error( sprintf( 'The catalogue "%s" cannot be read : the capability that publishes is not given.' , $key ) ) ;
+            return false ;
+        }
+
+        $roles = $this->rights->publish( $catalogue ) ;
+
+        $this->trace( self::EVENT_PUBLISH , AuditActionType::UPDATE , $key , null , (object) [ Oihana::ROLES => $roles ] ) ;
+
+        $io->writeln
+        (
+            $roles === []
+            ? sprintf( '  No role of the rights reads "%s" : the capability that publishes is given to none.' , $key )
+            : sprintf( '  The capability that publishes is given to : %s.' , implode( ', ' , $roles ) )
+        ) ;
+
+        return true ;
     }
 
     /**

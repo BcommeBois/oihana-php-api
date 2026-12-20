@@ -429,10 +429,12 @@ class MediaCataloguesController extends DocumentsController
      *    reason `properties` and the keys of the properties in `properties` : they change first.
      * 5. A change of its types, its sizes or its copies that leaves a catalogue of images with no size, without saying
      *    it makes none (`copies` on `none`), answers `422`, the reason `sizes`.
-     * 6. A catalogue made public receives the capability that publishes in it, given to the role of the rights. A body
-     *    that says `public: false` takes it away — the permission and every role, policy, user or service it is given
-     *    to ({@see MediaCatalogueRights::withdraw()}) —, each time, a catalogue not public already included : its media
-     *    published keep their date, and are read without a token again once it is made public again.
+     * 6. A catalogue made public — not public before — receives the capability that publishes in it, given to the
+     *    roles of the rights that read it, and nothing else ({@see MediaCatalogueRights::publish()}) ; one public
+     *    already keeps its rights as they are. A body that says `public: false` takes it away — the permission and every
+     *    role, policy, user or service it is given to ({@see MediaCatalogueRights::withdraw()}) —, each time, a
+     *    catalogue not public already included : its media published keep their date, and are read without a token
+     *    again once it is made public again.
      *
      * The answer is the catalogue, changed.
      *
@@ -447,9 +449,10 @@ class MediaCataloguesController extends DocumentsController
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $key = $this->keyOf( $args ) ;
+        $key    = $this->keyOf( $args ) ;
+        $before = $this->catalogues->find( $key ) ;
 
-        if ( $this->catalogues->find( $key ) === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        if ( $before === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
@@ -516,7 +519,10 @@ class MediaCataloguesController extends DocumentsController
 
             if ( $catalogue !== null && $public )
             {
-                $this->rights?->grant( $catalogue ) ;
+                if ( Catalogues::fromDocuments( [ $before ] )->get( $key )?->public !== true )
+                {
+                    $this->rights?->publish( $catalogue ) ;
+                }
             }
             elseif ( $catalogue !== null )
             {

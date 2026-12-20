@@ -808,6 +808,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A catalogue made public receives the capability that publishes, and nothing else** (2026-12-20) —
+  `PATCH /medias/catalogues/{id}` with `public: true`, and `command:medias:catalogues change <key> --public true`,
+  called `MediaCatalogueRights::grant()`, which gives the four capabilities of the catalogue to the roles of the rights
+  each time : a capability taken from a role by hand came back, and every body that still said `public: true` on a
+  catalogue public already gave them again. A new `MediaCatalogueRights::publish( Catalogue )` writes the permission
+  that publishes when it is missing, and gives it to the roles of the rights that read the catalogue only — those an
+  edge gives `catalogue.<key>` : a right that opens nothing is not given. No policy, and none of the three other
+  capabilities. Both paths call it at the passage only, a catalogue not public before ; one public already keeps its
+  rights as they are, and the command says so. `grant()` is unchanged : it gives the rights of a catalogue made, and
+  writes them again through the action `grant`. The command traces `medias.catalogues.rights.publish` with the roles
+  given.
 - **A media of a catalogue no longer public is unpublished by who manages it** (2026-12-20) — unpublishing
   (`PATCH /medias/{id}`, `published: false`) asked for the capability that publishes whatever the catalogue ; a
   catalogue made not public holds none since `withdraw()`, so its media published could no longer be unpublished by

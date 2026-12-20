@@ -9,6 +9,7 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\controllers\MediaCataloguesController ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -132,6 +133,18 @@ final class MediaCataloguesControllerTest extends TestCase
         $json = json_decode( (string) $response->getBody() , true ) ;
 
         return [ $response->getStatusCode() , is_array( $json ) && array_key_exists( 'result' , $json ) ? $json[ 'result' ] : $json ] ;
+    }
+
+    /**
+     * Returns a catalogue as the base keeps it.
+     */
+    private function catalogue( string $key ) :Catalogue
+    {
+        $catalogue = Catalogues::fromDocuments( [ $this->catalogues->find( $key ) ] )->get( $key ) ;
+
+        $this->assertNotNull( $catalogue ) ;
+
+        return $catalogue ;
     }
 
     /**
@@ -407,17 +420,54 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertCount( 3 , $this->permissions->documents , 'not public : no capability to publish' ) ;
     }
 
-    public function testACatalogueMadePublicReceivesTheCapabilityToPublish() :void
+    public function testACatalogueMadePublicReceivesTheCapabilityToPublishOnly() :void
+    {
+        $this->rights() ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
+        $access = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'reads:superadmin' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => false ] )[ 0 ] ) ;
+
+        $this->rights?->grant( $this->catalogue( 'posters' ) ) ;
+
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+
+        $read = $this->ask( 'access' , $access , 'posters' )[ 1 ] ;
+
+        $this->assertIsArray( $read ) ;
+        $this->assertSame( [ 'catalogue' , 'upload' , 'manage' , 'publish' ] , $read[ 'roles' ][ 0 ][ 'rights' ] ?? null , 'the role of the rights reads it : it may publish' ) ;
+    }
+
+    public function testACatalogueMadePublicGivesNothingToARoleThatNoLongerReadsIt() :void
+    {
+        $this->rights() ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
+        $access = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'reads:superadmin' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => false ] )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+        $this->assertSame( [ 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'neither read, nor sent, nor managed : given back by none' ) ;
+
+        $read = $this->ask( 'access' , $access , 'posters' )[ 1 ] ;
+
+        $this->assertIsArray( $read ) ;
+        $this->assertSame( [] , $read[ 'roles' ] , 'the role of the rights does not read it : it may not publish' ) ;
+    }
+
+    public function testACatalogueAlreadyPublicKeepsItsRightsAsTheyAre() :void
     {
         $this->rights() ;
 
         $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
 
         $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] )[ 0 ] ) ;
-        $this->assertSame( [] , $this->permissions->documents , 'nothing granted while it is not made public' ) ;
-
         $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
-        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+        $this->assertSame( [] , $this->permissions->documents , 'public already : no right is given again' ) ;
     }
 
     public function testACatalogueMadeNotPublicLosesTheCapabilityToPublish() :void
@@ -427,7 +477,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
         $access = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'reads:superadmin' ] ;
 
-        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+        $this->rights?->grant( $this->catalogue( 'posters' ) ) ;
 
         $read = $this->ask( 'access' , $access , 'posters' )[ 1 ] ;
 

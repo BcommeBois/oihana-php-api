@@ -128,13 +128,31 @@ final class MediasCataloguesCommandTest extends TestCase
     }
 
     /**
-     * Edges that keep what they write, and refuse an edge already written.
+     * Edges that keep what they write, refuse an edge already written, and lead back to the vertices they were written
+     * from.
      *
      * @param list<string> $written
      */
     private function edges( array &$written ) :Edges&Stub
     {
-        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' ] )->getStub() ;
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' , 'getInboundVertices' ] )->getStub() ;
+
+        $edges->method( 'getInboundVertices' )->willReturnCallback( function( string $to ) use ( &$written ) :array
+        {
+            $vertices = [] ;
+
+            foreach ( $written as $edge )
+            {
+                [ $from , $vertex ] = explode( ' → ' , $edge ) ;
+
+                if ( $vertex === $to )
+                {
+                    $vertices[] = (object) [ Schema::_KEY => $from ] ;
+                }
+            }
+
+            return $vertices ;
+        }) ;
 
         $edges->method( 'insertEdge' )->willReturnCallback( function( string $from , string $to ) use ( &$written ) :?object
         {
@@ -275,20 +293,46 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 1 , $this->command( [ 'action' => 'grant' , 'key' => 'notes' ] )->getStatusCode() ) ;
     }
 
-    public function testACatalogueMadePublicReceivesTheCapabilityToPublish() :void
+    public function testACatalogueMadePublicReceivesTheCapabilityToPublishOnly() :void
     {
         $this->posters() ;
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
-        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'The capability that publishes is given to : superadmin.' , $tester->getDisplay() ) ;
         $this->assertContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
         $this->assertCount( 4 , $this->roleEdges ) ;
+        $this->assertContains( 'medias.catalogues.rights.publish' , array_column( $this->traces , 'event' ) ) ;
+
+        $this->roleEdges = array_slice( $this->roleEdges , 0 , 3 ) ;
+
+        $again = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] ) ;
+
+        $this->assertSame( 0 , $again->getStatusCode() ) ;
+        $this->assertStringContainsString( 'was public : no right changes' , $again->getDisplay() ) ;
+        $this->assertCount( 3 , $this->roleEdges , 'the capability taken from the role by hand is not given back' ) ;
+    }
+
+    public function testACatalogueMadePublicGivesNothingToARoleThatDoesNotReadIt() :void
+    {
+        $this->posters() ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'the capability that publishes is given to none' , $tester->getDisplay() ) ;
+        $this->assertSame( [ 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'neither read, nor sent, nor managed : given back by none' ) ;
+        $this->assertSame( [] , $this->roleEdges ) ;
     }
 
     public function testACatalogueMadeNotPublicLosesTheCapabilityToPublish() :void
     {
         $this->posters() ;
 
+        $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
         $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
         $this->assertCount( 4 , $this->permissions->documents ) ;
 
@@ -312,6 +356,7 @@ final class MediasCataloguesCommandTest extends TestCase
         $file = $this->directory . '/catalogues.json' ;
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'export' , 'key' => $file ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->command( [ 'action' => 'grant' , 'key' => 'posters' ] )->getStatusCode() ) ;
         $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
         $this->assertCount( 4 , $this->permissions->documents ) ;
 
