@@ -525,6 +525,46 @@ final class MediaCataloguesTest extends TestCase
         $this->assertNull( $catalogues->system( 'avatars' , true ) ) ;
     }
 
+    public function testANewCatalogueDoesNotTakeAReservedKey() :void
+    {
+        $catalogues = new MediaCatalogues( $this->model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , reserved : [ 'shared' ] ) ;
+
+        try
+        {
+            $catalogues->create( 'shared' , self::posters() ) ;
+            $this->fail( 'A reserved key should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::RESERVED , $exception->reason ) ;
+            $this->assertSame( 'shared' , $exception->catalogue ) ;
+            $this->assertSame( [] , $this->model->documents ) ;
+        }
+
+        $this->assertNotNull( $catalogues->create( 'posters' , self::posters() ) , 'another key is made' ) ;
+    }
+
+    public function testAnImportDoesNotMakeACatalogueOfAReservedKeyAndKeepsOneThatHasIt() :void
+    {
+        $documents = [ [ Schema::_KEY => 'posters' , ...self::posters() ] , [ Schema::_KEY => 'shared' , ...self::posters() ] ] ;
+        $reserved  = new MediaCatalogues( $this->model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , reserved : [ 'shared' ] ) ;
+
+        try
+        {
+            $reserved->import( $documents , true ) ;
+            $this->fail( 'A new catalogue of a reserved key should be refused.' ) ;
+        }
+        catch ( MediaCatalogueRefusedException $exception )
+        {
+            $this->assertSame( MediaCatalogueRefusal::RESERVED , $exception->reason ) ;
+            $this->assertSame( [] , $this->model->documents , 'nothing is written' ) ;
+        }
+
+        $this->catalogues()->import( $documents , true ) ;
+
+        $this->assertSame( [ 'posters' => MediaCatalogueChange::UNCHANGED , 'shared' => MediaCatalogueChange::UNCHANGED ] , $reserved->import( $documents , true ) , 'a catalogue made before the key was reserved is kept' ) ;
+    }
+
     public function testAnImportTellsWhatChangesThenWrites() :void
     {
         $catalogues = $this->catalogues() ;

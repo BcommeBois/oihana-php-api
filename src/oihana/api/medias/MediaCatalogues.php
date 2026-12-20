@@ -60,6 +60,10 @@ use function oihana\core\strings\key ;
  * A change of the rules that would break a property of media naming the catalogue ({@see MediaCatalogueProperties})
  * is refused, the properties named ; the command may narrow them instead.
  *
+ * A reserved key ({@see self::__construct()}, `$reserved`) is taken by no new catalogue — neither made nor imported
+ * ({@see MediaCatalogueRefusal::RESERVED}) : a client uses it for a page of its own, beside those of the catalogues.
+ * A catalogue that has it already is kept.
+ *
  * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}.
  *
  * ```php
@@ -98,6 +102,7 @@ final readonly class MediaCatalogues
      *                                                               refused ; null leaves them aside.
      * @param MediaTypes                                 $types      The types of file the media library takes : a
      *                                                               catalogue names none other.
+     * @param list<string>                               $reserved   The keys no new catalogue takes.
      */
     public function __construct
     (
@@ -105,7 +110,8 @@ final readonly class MediaCatalogues
         private ListModel                                  $medias   ,
         private Storages                                   $storages ,
         private ?MediaCatalogueProperties                  $properties = null ,
-        private MediaTypes                                 $types      = new MediaTypes()
+        private MediaTypes                                 $types      = new MediaTypes() ,
+        private array                                      $reserved   = []
     )
     {
     }
@@ -351,10 +357,14 @@ final readonly class MediaCatalogues
      *
      * @return object|null The document written ; null when a catalogue already has the key.
      *
-     * @throws InvalidArgumentException When a field cannot be read, or the catalogue cannot be used.
+     * @throws InvalidArgumentException       When a field cannot be read, or the catalogue cannot be used.
+     * @throws MediaCatalogueRefusedException When the key is reserved ({@see MediaCatalogueRefusal::RESERVED}), or
+     *                                        the catalogue is refused for its types or its copies.
      */
     public function create( string $key , array $fields , ?string $author = null ) :?object
     {
+        $this->unreserved( $key ) ;
+
         $fields    = $this->read( $fields , self::CREATE_FIELDS ) ;
         $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
 
@@ -399,14 +409,18 @@ final readonly class MediaCatalogues
     /**
      * Writes a list of catalogues — a seed, or an export —, all of them read and checked before one is written. A
      * catalogue is written whole : a field it does not give takes its default, a flag it does not give the value of a
-     * new catalogue.
+     * new catalogue. A new catalogue does not take a reserved key ; a catalogue that has it already is written as any
+     * other.
      *
      * @param list<mixed> $documents The catalogues, each with its key (`_key`).
      * @param bool        $apply     Whether to write ; false tells only what would change.
      *
      * @return array<string, string> What changes, by key : a value of {@see MediaCatalogueChange}.
      *
-     * @throws InvalidArgumentException When a catalogue cannot be read, or cannot be used — nothing is written.
+     * @throws InvalidArgumentException       When a catalogue cannot be read, or cannot be used — nothing is written.
+     * @throws MediaCatalogueRefusedException When a new catalogue has a reserved key
+     *                                        ({@see MediaCatalogueRefusal::RESERVED}), or a catalogue is refused for its
+     *                                        types or its copies — nothing is written.
      */
     public function import( array $documents , bool $apply = false ) :array
     {
@@ -435,6 +449,11 @@ final readonly class MediaCatalogues
             unset( $document[ Schema::_KEY ] ) ;
 
             $fields = $this->read( array_filter( $document , static fn( mixed $value ) :bool => $value !== null ) , self::IMPORT_FIELDS ) ;
+
+            if ( $this->find( $key ) === null )
+            {
+                $this->unreserved( $key ) ;
+            }
 
             $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ) ;
         }
@@ -1039,6 +1058,28 @@ final readonly class MediaCatalogues
     private static function text( mixed $value ) :string
     {
         return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
+    }
+
+    /**
+     * Refuses a reserved key.
+     *
+     * @param string $key The key of a new catalogue.
+     *
+     * @return void
+     *
+     * @throws MediaCatalogueRefusedException When the key is reserved ({@see MediaCatalogueRefusal::RESERVED}).
+     */
+    private function unreserved( string $key ) :void
+    {
+        if ( in_array( $key , $this->reserved , true ) )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::RESERVED ,
+                $key ,
+                sprintf( 'The key "%s" is reserved : no catalogue takes it.' , $key )
+            ) ;
+        }
     }
 
     /**

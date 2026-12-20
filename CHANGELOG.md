@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reserved keys of the catalogues** (2026-12-20) — `MediaCatalogues` takes `$reserved`, the keys no new catalogue
+  takes (none by default) : a client may use one for a page of its own beside those of the catalogues. `create()` and
+  the route `POST /medias/catalogues` refuse it, `422` with the reason `reserved` (`MediaCatalogueRefusal::RESERVED`) ;
+  `import()` refuses a new catalogue of such a key, and writes nothing. The key of a catalogue never changes : a
+  catalogue that has it already is kept, and imported as any other.
+- **The labels of a role a share is made to** (2026-12-20) — a share made to a role serves its recipient with
+  `alternateName`, the labels of the role, next to `name` : a recipient who may not read the roles names it.
 - **`MediaSharesController::NOTIFY`** (2026-12-20) — the name of the method that sends the mail of a share again, for
   the `Route::METHOD` of `POST /medias/shares/{id}/notify`, as `MediasController::LINK` names its own.
 - **A share tells its user by mail, and the caller finds whom to share with** (2026-12-20) — `MediaShareNotifier`
@@ -616,6 +623,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **A share serves its catalogue named** (2026-12-20) — `catalogue` is an object, `{ _key , name , alternateName ,
+  color }`, read from the catalogues `MediaShares` now takes (`$catalogues`, a `MediaCatalogues`), and no longer its
+  key alone : a recipient who reads the catalogue through a share only, and does not find it in the list of the
+  catalogues, names it. A catalogue that is gone, or no catalogues given, serves `{ _key }`. Every route that serves a
+  share changes : a client reads `catalogue._key` where it read `catalogue`.
 - ⚠️ **The media library names an account by the `_key` of its user** (2026-12-20) — `author` of a folder, of a link,
   of a catalogue and of a property of media, `publishedBy` and `trashedBy` of a media were the identifier of the token
   (`sub`) ; they are the `_key` of the user, null when a service (M2M) does it. The console names no account : `create`

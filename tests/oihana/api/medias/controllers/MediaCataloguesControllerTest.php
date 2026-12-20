@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
 
+use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\controllers\MediaCataloguesController ;
@@ -517,6 +518,20 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => [ 'writers' ] ] )[ 0 ] ) ;
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => 'readers' ] )[ 0 ] ) ;
         $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
+        $this->assertSame( [] , $this->permissions->documents ) ;
+    }
+
+    public function testPostRefusesAReservedKeyWithItsReason() :void
+    {
+        $this->rights() ;
+
+        $this->catalogues = new MediaCatalogues( $this->model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , reserved : [ 'shared' ] ) ;
+
+        [ $status , $refusal ] = $this->ask( 'post' , [] , body : [ '_key' => 'shared' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( MediaCatalogueRefusal::RESERVED , $refusal[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'shared' , $this->model->documents , 'nothing is written' ) ;
         $this->assertSame( [] , $this->permissions->documents ) ;
     }
 

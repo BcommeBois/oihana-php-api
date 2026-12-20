@@ -34,6 +34,7 @@ use oihana\models\interfaces\UpdateModel ;
 use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\constants\UserStatus ;
+use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
@@ -90,7 +91,8 @@ final readonly class MediaShares
      * - `$memberships` : the model of the edges from the users to their roles ;
      * - `$clock` : returns the current date, as `now()` writes it ; `now()` when null ;
      * - `$internalExpires` : the most days a share lasts, and its default ; null for no end ;
-     * - `$expiredRetention` : the days an ended share is kept before the purge.
+     * - `$expiredRetention` : the days an ended share is kept before the purge ;
+     * - `$catalogues` : the catalogues, to name the catalogue of a share ({@see present()}) ; null serves its key only.
      *
      * @param CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $shares           The edges of the shares.
      * @param array<string, GetModel>                                            $ends             The model of each end.
@@ -99,6 +101,7 @@ final readonly class MediaShares
      * @param Closure():string|null                                              $clock            The clock.
      * @param int|null                                                           $internalExpires  The longest a share lasts.
      * @param int                                                                $expiredRetention The days an ended share is kept.
+     * @param MediaCatalogues|null                                               $catalogues       The catalogues.
      *
      * @throws InvalidArgumentException When a type of end has no model or no collection.
      */
@@ -110,7 +113,8 @@ final readonly class MediaShares
         private ListModel                                                         $memberships ,
         private ?Closure                                                          $clock            = null ,
         private ?int                                                              $internalExpires  = null ,
-        private int                                                               $expiredRetention = 30
+        private int                                                               $expiredRetention = 30 ,
+        private ?MediaCatalogues                                                  $catalogues       = null
     )
     {
         foreach ( self::TYPES as $type )
@@ -168,8 +172,9 @@ final readonly class MediaShares
         ] ,
         MediaShareRecipient::ROLE =>
         [
-            Schema::_KEY => Filter::DEFAULT ,
-            Schema::NAME => Filter::DEFAULT ,
+            Schema::_KEY           => Filter::DEFAULT ,
+            Schema::NAME           => Filter::DEFAULT ,
+            Schema::ALTERNATE_NAME => Filter::DEFAULT ,
         ] ,
         MediaShareRecipient::USER =>
         [
@@ -513,15 +518,17 @@ final readonly class MediaShares
 
     /**
      * Serves shares : the ends named — the object with its type, its key and its name ; the recipient with its type,
-     * its key, and its name (a user, his given and his family names) —, the rights, and the state
-     * ({@see MediaShareStatus}). An end that is gone is served with its key only.
+     * its key, and its name (a user, his given and his family names ; a role, its name and its labels) —, the
+     * catalogue named — its key, its name, its labels and its color —, the rights, and the state
+     * ({@see MediaShareStatus}). An end that is gone is served with its key only ; a catalogue that is gone, or with no
+     * register of the catalogues, with its key only.
      *
      * ```json
      * {
      *     "_key"      : "9001" ,
      *     "object"    : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
-     *     "recipient" : { "type" : "user" , "_key" : "4711" , "givenName" : "Paul" , "familyName" : "Martin" } ,
-     *     "catalogue" : "posters" ,
+     *     "recipient" : { "type" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
+     *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" } ,
      *     "role"      : "view" ,
      *     "allFiles"  : false ,
      *     "canShare"  : false ,
@@ -540,8 +547,9 @@ final readonly class MediaShares
      */
     public function present( array $shares ) :array
     {
-        $names  = [] ;
-        $served = [] ;
+        $catalogues = [] ;
+        $names      = [] ;
+        $served     = [] ;
 
         foreach ( $shares as $share )
         {
@@ -550,7 +558,7 @@ final readonly class MediaShares
                 Schema::_KEY               => self::text( $share , Schema::_KEY ) ,
                 MediaShareField::OBJECT    => $this->named( self::text( $share , Schema::_FROM ) , $names ) ,
                 MediaShareField::RECIPIENT => $this->named( self::text( $share , Schema::_TO ) , $names ) ,
-                MediaProp::CATALOGUE       => self::text( $share , MediaProp::CATALOGUE ) ,
+                MediaProp::CATALOGUE       => $this->catalogueOf( self::text( $share , MediaProp::CATALOGUE ) , $catalogues ) ,
                 MediaShareField::ROLE      => self::text( $share , MediaShareField::ROLE ) ,
                 MediaShareField::ALL_FILES => ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
                 MediaShareField::CAN_SHARE => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
@@ -767,6 +775,40 @@ final readonly class MediaShares
     }
 
     /**
+     * Names the catalogue of a share, once by catalogue : its key, its name, its labels and its color ; its key only
+     * when it is gone, or without the register of the catalogues.
+     *
+     * @param string|null                        $key        The key of the catalogue.
+     * @param array<string, array<string,mixed>> $catalogues The catalogues already named, by key (by reference).
+     *
+     * @return array<string, mixed>|null Null without a key.
+     */
+    private function catalogueOf( ?string $key , array &$catalogues ) :?array
+    {
+        if ( $key === null )
+        {
+            return null ;
+        }
+
+        if ( !array_key_exists( $key , $catalogues ) )
+        {
+            $read   = $this->catalogues?->find( $key ) ;
+            $served = [ Schema::_KEY => $key ] ;
+
+            if ( $read !== null )
+            {
+                $served[ Schema::NAME           ] = self::text( $read , Schema::NAME ) ;
+                $served[ Schema::ALTERNATE_NAME ] = $read->{ Schema::ALTERNATE_NAME } ?? null ;
+                $served[ MediaCatalogue::COLOR  ] = self::text( $read , MediaCatalogue::COLOR ) ;
+            }
+
+            $catalogues[ $key ] = $served ;
+        }
+
+        return $catalogues[ $key ] ;
+    }
+
+    /**
      * Reads an end of a share.
      *
      * @param string $type The type of the end.
@@ -902,6 +944,11 @@ final readonly class MediaShares
             foreach ( $fields as $field )
             {
                 $served[ $field ] = $read === null ? null : self::text( $read , $field ) ;
+            }
+
+            if ( $type === MediaShareRecipient::ROLE )
+            {
+                $served[ Schema::ALTERNATE_NAME ] = $read === null ? null : ( $read->{ Schema::ALTERNATE_NAME } ?? null ) ;
             }
 
             $names[ $id ] = $served ;

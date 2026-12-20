@@ -39,6 +39,12 @@ class MediaCatalogueRefusal
     public const string PROTECTED = 'protected' ;
 
     /**
+     * The key is reserved ({@see \oihana\api\medias\MediaCatalogues}) : no new catalogue takes it — a client uses it
+     * for a page of its own. A route answers `422`.
+     */
+    public const string RESERVED = 'reserved' ;
+
+    /**
      * The caller may not change the rules of a catalogue.
      */
     public const string RULES = 'rules' ;

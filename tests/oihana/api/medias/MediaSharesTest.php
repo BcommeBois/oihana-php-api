@@ -7,10 +7,17 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaShares ;
+use oihana\api\medias\Storages ;
+use oihana\files\storage\DiskStorage ;
+
+use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
+
+use xyz\oihana\schema\medias\MediaCatalogue ;
 
 /**
  * Tests of {@see MediaShares} : make, change, read and remove the shares of the media library.
@@ -390,7 +397,36 @@ final class MediaSharesTest extends TestCase
         $this->assertArrayNotHasKey( '_to' , $paul ) ;
 
         $this->assertSame( [ 'type' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
-        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ '_key' => 'posters' ] , $sellers[ 'catalogue' ] , 'without the register of the catalogues : its key only' ) ;
+    }
+
+    public function testAShareIsServedWithItsCatalogueAndTheLabelsOfItsRoleNamed() :void
+    {
+        $catalogues = new MediaCatalogues( new MediaPropertiesModel() , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
+
+        $catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::COLOR => '#2E7D32' , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
+
+        $this->roles->documents[ 'sellers' ][ 'alternateName' ] = [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ;
+
+        $shares = new MediaShares
+        (
+            $this->edges ,
+            [ 'folder' => $this->folders , 'media' => $this->medias , 'user' => $this->users , 'role' => $this->roles ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel( edges : [] ) ,
+            static fn() :string => self::NOW ,
+            catalogues : $catalogues
+        ) ;
+
+        $toSellers = $this->shareDecks( $shares , 'role' , 'sellers' ) ;
+        $toPaid    = $shares->create( 'folder' , $this->object( $shares , 'folder' , '201' ) , 'user' , '4711' , [ 'role' => 'view' ] , '73005' ) ;
+
+        [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
+
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' ] , $sellers[ 'catalogue' ] ) ;
+        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
     }
 
     public function testTheAddressOfTheRecipientIsThatOfAUserStillActive() :void

@@ -180,7 +180,7 @@ final class MeMediaSharesControllerTest extends TestCase
         $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
         $this->assertSame( 'active' , self::json( $mine )[ 'result' ][ 'status' ] ?? null ) ;
         $this->assertSame( 200 , $role->getStatusCode() ) ;
-        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;
+        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;
     }
 
     public function testAnEndedShareStillKeptIsReadAsEnded() :void
