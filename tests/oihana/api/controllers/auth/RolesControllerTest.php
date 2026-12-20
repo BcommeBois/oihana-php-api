@@ -8,12 +8,10 @@ use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
 
+use oihana\arango\auth\CasbinPolicySync;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
-use oihana\arango\models\Edges;
 use oihana\auth\enums\RoleLevel;
-use oihana\controllers\enums\Skin;
-use oihana\exceptions\http\Error409;
 use oihana\files\enums\FileMimeType;
 use oihana\models\enums\ModelParam;
 
@@ -495,48 +493,45 @@ class RolesControllerTest extends TestCase
 
     /**
      * Every dependency is read from the container by the id its init key names,
-     * and the default role and the top level come from the init.
+     * and the top level comes from the init.
      */
     public function testTheConstructorWiresTheDependenciesFromTheInit() :void
     {
-        $model              = $this->rolesModel() ;
-        $usersModel         = $this->usersModelOfLevel( 100 ) ;
-        $roleHasPermissions = $this->roleHasPermissions() ;
+        $model      = $this->rolesModel() ;
+        $usersModel = $this->usersModelOfLevel( 100 ) ;
+        $sync       = $this->casbinSync() ;
 
         $controller = new RolesController
         (
             ControllerContainer::create
             ([
-                'roles'       => $model ,
-                'users'       => $usersModel ,
-                'permissions' => $roleHasPermissions ,
+                'roles' => $model ,
+                'users' => $usersModel ,
+                'sync'  => $sync ,
             ]) ,
             [
-                ModelParam::MODEL                    => 'roles' ,
-                RolesController::USERS_MODEL          => 'users' ,
-                RolesController::ROLE_HAS_PERMISSIONS => 'permissions' ,
-                RolesController::DEFAULT_ROLE         => 'member' ,
-                RolesController::MAX_LEVEL            => '500' ,
+                ModelParam::MODEL            => 'roles' ,
+                RolesController::USERS_MODEL => 'users' ,
+                RolesController::CASBIN_SYNC => 'sync' ,
+                RolesController::MAX_LEVEL   => '500' ,
             ]
         ) ;
 
         $properties = new ReflectionClass( $controller ) ;
 
-        $this->assertSame( $model              , $controller->model ) ;
-        $this->assertSame( $usersModel         , $properties->getProperty( 'usersModel'         )->getValue( $controller ) ) ;
-        $this->assertSame( $roleHasPermissions , $properties->getProperty( 'roleHasPermissions' )->getValue( $controller ) ) ;
-        $this->assertSame( 'member'            , $properties->getProperty( 'defaultRole'        )->getValue( $controller ) ) ;
-        $this->assertSame( 500                 , $properties->getProperty( 'maxLevel'           )->getValue( $controller ) ) ;
+        $this->assertSame( $model      , $controller->model ) ;
+        $this->assertSame( $usersModel , $properties->getProperty( 'usersModel' )->getValue( $controller ) ) ;
+        $this->assertSame( $sync       , $properties->getProperty( 'casbinSync' )->getValue( $controller ) ) ;
+        $this->assertSame( 500         , $properties->getProperty( 'maxLevel'   )->getValue( $controller ) ) ;
     }
 
-    public function testTheConstructorFallsBackOnTheGuestRoleAndTheDefaultTopLevel() :void
+    public function testTheConstructorFallsBackOnTheDefaultTopLevelWithoutSync() :void
     {
         $controller = new RolesController( ControllerContainer::create() , [ ModelParam::MODEL => $this->rolesModel() ] ) ;
         $properties = new ReflectionClass( $controller ) ;
 
-        $this->assertSame( 'guest'                 , $properties->getProperty( 'defaultRole' )->getValue( $controller ) ) ;
-        $this->assertSame( RoleLevel::MAX_DEFAULT  , $properties->getProperty( 'maxLevel'    )->getValue( $controller ) ) ;
-        $this->assertNull( $properties->getProperty( 'roleHasPermissions' )->getValue( $controller ) ) ;
+        $this->assertSame( RoleLevel::MAX_DEFAULT , $properties->getProperty( 'maxLevel'   )->getValue( $controller ) ) ;
+        $this->assertNull( $properties->getProperty( 'casbinSync' )->getValue( $controller ) ) ;
     }
 
     // =========================================================================
@@ -671,68 +666,51 @@ class RolesControllerTest extends TestCase
     }
 
     // =========================================================================
-    // POST : the identifier and the default permissions
+    // POST : the identifier, then the inheritance of the base role
     // =========================================================================
 
     /**
-     * The new role gets its prefixed identifier, and every permission of the
-     * default role that carries a `_key` is copied to it — one already linked is
-     * not an error.
+     * The new role gets its prefixed identifier, then inherits from the base role —
+     * in this order : Casbin keys the inheritance on the identifier. No permission
+     * is copied onto it.
      */
-    public function testPostPinsTheIdentifierAndCopiesTheDefaultPermissions() :void
+    public function testPostPinsTheIdentifierThenMakesTheRoleInheritFromTheBaseRole() :void
     {
-        $model = $this->creationModel
-        ([
-            (object) [ Schema::_KEY => 'p1' ] ,
-            (object) [ Schema::NAME => 'without-key' ] ,
-            (object) [ Schema::_KEY => 'p2' ] ,
-        ]) ;
+        $steps = [] ;
+
+        $model = $this->creationModel() ;
 
         $model->expects( $this->once() )
               ->method( 'update' )
-              ->with([ Arango::KEY => Schema::_KEY , Arango::VALUE => '10' , Arango::DOC => [ Schema::IDENTIFIER => RolesController::IDENTIFIER_PREFIX . '10' ] ]) ;
+              ->with([ Arango::KEY => Schema::_KEY , Arango::VALUE => '10' , Arango::DOC => [ Schema::IDENTIFIER => RolesController::IDENTIFIER_PREFIX . '10' ] ])
+              ->willReturnCallback( function() use ( &$steps ) :?object { $steps[] = 'pin' ; return null ; } ) ;
 
-        $linked = [] ;
+        $sync = $this->casbinSync() ;
 
-        $roleHasPermissions = $this->roleHasPermissions() ;
+        $sync->expects( $this->once() )
+             ->method( 'inheritBaseRole' )
+             ->with( '10' )
+             ->willReturnCallback( function() use ( &$steps ) :bool { $steps[] = 'inherit' ; return true ; } ) ;
 
-        $roleHasPermissions->expects( $this->exactly( 2 ) )->method( 'insertEdge' )->willReturnCallback
-        (
-            function( string $from , string $to ) use ( &$linked ) :?object
-            {
-                $linked[] = [ $from , $to ] ;
-
-                if( $to === 'p2' )
-                {
-                    throw new Error409() ;
-                }
-
-                return (object) [] ;
-            }
-        ) ;
-
-        $logger   = new RecordingLogger() ;
-        $response = $this->constructController( $model , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+        $response = $this->constructController( $model , casbinSync : $sync )->post( $this->creationRequest() , new Response() ) ;
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
-        $this->assertSame( [ [ '10' , 'p1' ] , [ '10' , 'p2' ] ] , $linked ) ;
-        $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
-        $this->assertSame( 'Copied 1 permissions (1 already there) from "guest" to new role "10"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
+        $this->assertSame( [ 'pin' , 'inherit' ] , $steps ) ;
     }
 
     /**
-     * A pin that fails is logged, and the default permissions are still copied.
+     * A pin that fails is logged, and the role still inherits from the base role.
      */
-    public function testPostLogsAPinThatFailsAndStillCopiesThePermissions() :void
+    public function testPostLogsAPinThatFailsAndStillInherits() :void
     {
-        $model = $this->creationModel([ (object) [ Schema::_KEY => 'p1' ] ]) ;
+        $model = $this->creationModel() ;
         $model->method( 'update' )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
 
-        $roleHasPermissions = $this->roleHasPermissions() ;
-        $roleHasPermissions->expects( $this->once() )->method( 'insertEdge' )->with( '10' , 'p1' ) ;
+        $sync = $this->casbinSync() ;
+        $sync->expects( $this->once() )->method( 'inheritBaseRole' )->with( '10' ) ;
 
         $logger   = new RecordingLogger() ;
-        $response = $this->constructController( $model , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
+        $response = $this->constructController( $model , casbinSync : $sync , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
@@ -740,28 +718,13 @@ class RolesControllerTest extends TestCase
     }
 
     /**
-     * A default role without permissions copies nothing, and says so.
+     * Without the Casbin sync, the role is still created, and the base role is not read.
      */
-    public function testPostWithADefaultRoleWithoutPermissionsCopiesNothing() :void
-    {
-        $roleHasPermissions = $this->roleHasPermissions() ;
-        $roleHasPermissions->expects( $this->never() )->method( 'insertEdge' ) ;
-
-        $logger   = new RecordingLogger() ;
-        $response = $this->constructController( $this->creationModel( [] ) , roleHasPermissions : $roleHasPermissions , logger : $logger )->post( $this->creationRequest() , new Response() ) ;
-
-        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
-        $this->assertSame( 'No permissions to copy from default role "guest"' , $logger->lines[ 0 ][ 'message' ] ?? null ) ;
-    }
-
-    /**
-     * Without the edges model, the default role is not even read.
-     */
-    public function testPostWithoutEdgesModelCopiesNothing() :void
+    public function testPostWithoutTheSyncStillCreatesTheRole() :void
     {
         $reads = [] ;
 
-        $model = $this->creationModel( [] , $reads ) ;
+        $model = $this->creationModel( $reads ) ;
 
         $response = $this->constructController( $model )->post( $this->creationRequest() , new Response() ) ;
 
@@ -825,15 +788,15 @@ class RolesControllerTest extends TestCase
      *
      * @param Documents          $model              The roles model.
      * @param Documents|null     $usersModel         The users model ; a caller of the top level by default.
-     * @param Edges|null         $roleHasPermissions The role → permissions edges.
+     * @param CasbinPolicySync|null $casbinSync    The Casbin sync.
      * @param LoggerInterface|null $logger           The logger.
      */
     private function constructController
     (
-        Documents        $model                      ,
-        ?Documents       $usersModel         = null  ,
-        ?Edges           $roleHasPermissions = null  ,
-        ?LoggerInterface $logger             = null
+        Documents         $model              ,
+        ?Documents        $usersModel = null  ,
+        ?CasbinPolicySync $casbinSync = null  ,
+        ?LoggerInterface  $logger     = null
     )
     :RolesController
     {
@@ -843,35 +806,28 @@ class RolesControllerTest extends TestCase
             [
                 ModelParam::MODEL                     => $model ,
                 RolesController::USERS_MODEL          => $usersModel ?? $this->usersModelOfLevel( RoleLevel::MAX_DEFAULT ) ,
-                RolesController::ROLE_HAS_PERMISSIONS => $roleHasPermissions ,
+                RolesController::CASBIN_SYNC          => $casbinSync ,
             ]
         ) ;
     }
 
     /**
-     * A roles model for a creation : the name `viewer` is free, the new role `10`
-     * reads back, and the default role `guest` holds the given permissions.
+     * A roles model for a creation : the name `viewer` is free, and the new role `10` reads back.
      *
-     * @param array<int, object> $permissions The permissions of the default role.
-     * @param array<int, mixed>  $reads       Filled with the value of every read.
+     * @param array<int, mixed> $reads Filled with the value of every read.
      */
-    private function creationModel( array $permissions , ?array &$reads = null ) :Documents
+    private function creationModel( ?array &$reads = null ) :Documents
     {
         $reads = [] ;
 
         return $this->rolesModel
         (
-            function( array $init ) use ( $permissions , &$reads ) :?object
+            function( array $init ) use ( &$reads ) :?object
             {
                 $value   = $init[ Arango::VALUE ] ?? null ;
                 $reads[] = $value ;
 
-                return match( true )
-                {
-                    $value === 'guest' && ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL => (object) [ Schema::NAME => 'guest' , Role::PERMISSIONS => $permissions ] ,
-                    $value === '10'                                                         => $this->createRole( '10' , 'viewer' , level: 10 ) ,
-                    default                                                                 => null ,
-                } ;
+                return $value === '10' ? $this->createRole( '10' , 'viewer' , level: 10 ) : null ;
             } ,
             inserted : $this->createRole( '10' , 'viewer' , level: 10 )
         ) ;
@@ -897,11 +853,11 @@ class RolesControllerTest extends TestCase
     }
 
     /**
-     * A role → permissions edges double.
+     * A Casbin sync double, its inheritance of the base role recorded.
      */
-    private function roleHasPermissions() :Edges
+    private function casbinSync() :CasbinPolicySync
     {
-        return $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+        return $this->getMockBuilder( CasbinPolicySync::class )->disableOriginalConstructor()->onlyMethods([ 'inheritBaseRole' ])->getMock() ;
     }
 
     /**

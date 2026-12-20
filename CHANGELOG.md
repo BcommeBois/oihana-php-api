@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every role inherits from a base role, rebuilt with the rules** (2026-12-20) — `AuthSyncPoliciesCommand::BASE_ROLE`
+  names the role every other role inherits from (none by default). `auth:sync:policies` writes one Casbin grouping
+  per role, `g, <role>, <base role>, <domain>`, the base role left out, and `auth:policies:doctor` compares them as
+  any other rule : a role is given every permission of the base role, those it holds now and those it will hold. A
+  base role named but held by no role stops the rebuild before `rbac` is touched, and the doctor checks nothing.
 - **Reserved keys of the catalogues** (2026-12-20) — `MediaCatalogues` takes `$reserved`, the keys no new catalogue
   takes (none by default) : a client may use one for a page of its own beside those of the catalogues. `create()` and
   the route `POST /medias/catalogues` refuse it, `422` with the reason `reserved` (`MediaCatalogueRefusal::RESERVED`) ;
@@ -622,6 +627,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
+
+- ⚠️ **A new role inherits from the base role, and no longer copies the permissions of `guest`** (2026-12-20) —
+  `RolesController::post()` makes the role it creates inherit from the base role of the Casbin sync
+  (`CasbinPolicySync::inheritBaseRole()`, once the identifier is pinned) where it linked a copy of every permission
+  of the default role to it. A permission given to the base role later reaches every role, which a copy never did ;
+  a new role holds no permission of its own. `RolesController::DEFAULT_ROLE` and `RolesController::ROLE_HAS_PERMISSIONS`
+  are gone with the copy : a project that passed them drops them, and names the base role on its Casbin sync
+  (`CasbinPolicySync::BASE_ROLE`) and on `auth:sync:policies` (`AuthSyncPoliciesCommand::BASE_ROLE`). The integration
+  test `auth:test:roles` checks the new role holds no permission of its own.
 
 - ⚠️ **A share serves its catalogue named** (2026-12-20) — `catalogue` is an object, `{ _key , name , alternateName ,
   color }`, read from the catalogues `MediaShares` now takes (`$catalogues`, a `MediaCatalogues`), and no longer its

@@ -71,6 +71,11 @@ use function oihana\core\strings\compile;
  *   4. `user_has_roles`       (g groupings) — keyed on `user.identifier` ↔ `role.identifier`
  *   5. `service_has_permissions` (direct)   — keyed on `service:{service._key}`
  *   6. `service_has_policies`    (policy-derived, expanded permission-by-permission)
+ *   7. the base role             (g groupings) — every role under the base role, `role.identifier` ↔ base role
+ *
+ * The base role ({@see self::BASE_ROLE}) is the role every other role inherits from : one grouping row per role,
+ * `g, <role>, <base role>, <domain>`, and Casbin gives the role every permission of the base role. A base role named
+ * but held by no role stops the command before `rbac` is touched : no role is tied to a role that does not exist.
  *
  * A read that fails stops the command before `rbac` is touched, and a
  * write that fails aborts the transaction : in both cases the command
@@ -121,6 +126,7 @@ class AuthSyncPoliciesCommand extends Kernel
              ->initializeServiceHasPermissions  ( $init , $container ) ;
 
         $this->rbacModel = resolveDependency( $init[ self::RBAC_MODEL ] ?? null , $container ) ;
+        $this->baseRole  = (string) ( $init[ self::BASE_ROLE ] ?? '' ) ;
         $this->domain    = (string) ( $init[ self::DOMAIN ] ?? 'default-api' ) ;
 
         $versionId = $init[ self::POLICY_VERSION ] ?? null ;
@@ -143,6 +149,12 @@ class AuthSyncPoliciesCommand extends Kernel
         ServiceHasPoliciesTrait      ,
         ServicesModelTrait           ,
         UsersModelTrait              ;
+
+    /**
+     * `$init` key carrying the name of the base role, the role every other role inherits from ; empty or absent, no
+     * role inherits.
+     */
+    public const string BASE_ROLE = 'baseRole' ;
 
     /**
      * `$init` key carrying the Casbin domain (= the API identifier
@@ -183,6 +195,11 @@ class AuthSyncPoliciesCommand extends Kernel
     /**
      * The auth models references.
      */
+    /**
+     * The name of the base role every other role inherits from ; empty, none.
+     */
+    protected string $baseRole = '' ;
+
     /**
      * What makes the lock this instance's own, or null for a lock shared by every instance.
      */
@@ -269,8 +286,80 @@ class AuthSyncPoliciesCommand extends Kernel
     }
 
     /**
+     * Builds the grouping rows that make every role inherit from the base role : `g, <role>, <base role>, <domain>`,
+     * each role keyed on its `identifier` (its `name` for a legacy role), the base role left out.
+     *
+     * @param SymfonyStyle $io     Where the step prints what it wrote.
+     * @param string       $domain The Casbin domain of the rows.
+     *
+     * @return array<int, array<string, mixed>> The rows, as `rbac` stores them ; none without a base role.
+     *
+     * @throws RuntimeException When no role bears the name of the base role.
+     * @throws Throwable        When the roles cannot be read.
+     */
+    protected function buildBaseRoleGroupings( SymfonyStyle $io , string $domain ) :array
+    {
+        if( $this->baseRole === '' )
+        {
+            $io->writeln( '  <comment>·</comment> no base role : no role inherits' ) ;
+            return [] ;
+        }
+
+        $subjects = [] ;
+        $base     = null ;
+
+        foreach( $this->rolesModel?->list([ Arango::LIMIT => 0 ]) ?? [] as $role )
+        {
+            if( !is_object( $role ) )
+            {
+                continue ;
+            }
+
+            $subject = $role->{ Schema::IDENTIFIER } ?? $role->{ Schema::NAME } ?? null ;
+
+            if( !is_string( $subject ) || $subject === '' )
+            {
+                continue ;
+            }
+
+            $subject = casbinSafeSubject( $subject ) ;
+
+            if( ( $role->{ Schema::NAME } ?? null ) === $this->baseRole )
+            {
+                $base = $subject ;
+                continue ;
+            }
+
+            $subjects[] = $subject ;
+        }
+
+        if( $base === null )
+        {
+            throw new RuntimeException( sprintf( 'No role is named "%s", the base role : no role can inherit from it.' , $this->baseRole ) ) ;
+        }
+
+        $policies = [] ;
+
+        foreach( $subjects as $subject )
+        {
+            $policies[] =
+            [
+                CasbinRuleField::PTYPE => CasbinPolicyType::GROUPING ,
+                CasbinRuleField::V0    => $subject ,
+                CasbinRuleField::V1    => $base ,
+                CasbinRuleField::V2    => $domain ,
+            ] ;
+        }
+
+        $count = count( $policies ) ;
+        $io->writeln( "  <info>✓</info> <comment>$count</comment> role(s) inherit from <comment>$base</comment>" ) ;
+
+        return $policies ;
+    }
+
+    /**
      * Builds every Casbin row the authorization graph gives : the `p` rules of the
-     * roles, the users and the services, and the `g` groupings of the users.
+     * roles, the users and the services, the `g` groupings of the users, and those of the roles under the base role.
      *
      * The graph is the truth, `rbac` its copy : {@see self::execute()} writes these
      * rows, {@see AuthPoliciesDoctorCommand} compares them with `rbac`.
@@ -331,6 +420,13 @@ class AuthSyncPoliciesCommand extends Kernel
 
         $servicePolicyPolicies = $this->buildServicePolicyPolicies( $io , $domain ) ;
         $policies              = [ ...$policies , ...$servicePolicyPolicies ] ;
+
+        // ---- Step 6 : Build the groupings of the roles under the base role
+
+        $io->section( 'Building the inheritance of the base role' ) ;
+
+        $baseRoleGroupings = $this->buildBaseRoleGroupings( $io , $domain ) ;
+        $policies          = [ ...$policies , ...$baseRoleGroupings ] ;
 
         return $policies ;
     }

@@ -2,8 +2,6 @@
 
 namespace oihana\api\controllers\auth;
 
-use DateInvalidTimeZoneException;
-use DateMalformedStringException;
 use Exception;
 use ReflectionException;
 use Throwable;
@@ -12,26 +10,18 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\arango\auth\CasbinPolicySync;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\traits\DeletedIdsTrait;
-use oihana\api\enums\RoleName;
-use oihana\arango\auth\traits\edges\RoleHasPermissionsTrait;
 
 use oihana\arango\controllers\DocumentsController;
-use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 
 use oihana\auth\enums\RoleLevel;
 
-use oihana\controllers\enums\Skin;
-
 use oihana\enums\http\HttpStatusCode;
-
-use oihana\exceptions\BindException;
-use oihana\exceptions\http\Error409;
-use oihana\exceptions\UnsupportedOperationException;
 
 use org\schema\constants\Schema;
 
@@ -50,7 +40,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  * - Roles marked as `system: true` cannot be deleted or renamed
  * - A user cannot create, modify, or delete a role with a level higher than their own
  * - A user cannot set a role level higher than their own
- * - New roles inherit the default role's permissions (guest)
+ * - A new role inherits from the base role of the Casbin sync ({@see CasbinPolicySync::inheritBaseRole()}) : every
+ *   permission of the base role, given now or later, without a copy
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
@@ -64,8 +55,6 @@ class RolesController extends DocumentsController
      * @param array     $init      Supports:
      *                             - {@see self::CASBIN_SYNC}
      *                             - {@see self::USERS_MODEL}
-     *                             - {@see self::ROLE_HAS_PERMISSIONS}
-     *                             - {@see self::DEFAULT_ROLE}
      *                             - {@see self::MAX_LEVEL} (highest allowed role level — defaults to {@see RoleLevel::MAX_DEFAULT})
      *
      * @throws ContainerExceptionInterface
@@ -78,24 +67,16 @@ class RolesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeCasbinSync         ( $init , $container ) ;
-        $this->initializeRoleHasPermissions ( $init , $container ) ;
-        $this->initializeUsersModel         ( $init , $container ) ;
+        $this->initializeCasbinSync ( $init , $container ) ;
+        $this->initializeUsersModel ( $init , $container ) ;
 
-        $this->defaultRole = $init[ self::DEFAULT_ROLE ] ?? RoleName::GUEST ;
-        $this->maxLevel    = (int) ( $init[ self::MAX_LEVEL ] ?? RoleLevel::MAX_DEFAULT ) ;
+        $this->maxLevel = (int) ( $init[ self::MAX_LEVEL ] ?? RoleLevel::MAX_DEFAULT ) ;
     }
 
-    use CasbinSyncTrait         ,
-        CurrentUserTrait        ,
-        DeletedIdsTrait         ,
-        JsonCreationTrait       ,
-        RoleHasPermissionsTrait ;
-
-    /**
-     * Initialization key for the default role name (permissions template).
-     */
-    public const string DEFAULT_ROLE = 'defaultRole' ;
+    use CasbinSyncTrait    ,
+        CurrentUserTrait   ,
+        DeletedIdsTrait    ,
+        JsonCreationTrait  ;
 
     /**
      * Prefix applied to every new role identifier (Casbin subject).
@@ -122,11 +103,6 @@ class RolesController extends DocumentsController
      * The highest allowed role level (also the reserved top tier).
      */
     protected int $maxLevel = RoleLevel::MAX_DEFAULT ;
-
-    /**
-     * The name of the default role whose permissions are copied to new roles.
-     */
-    protected string $defaultRole = RoleName::GUEST ;
 
     /**
      * Deletes one or more roles with protection and level enforcement.
@@ -368,11 +344,12 @@ class RolesController extends DocumentsController
     }
 
     /**
-     * Creates a new role with level enforcement and default-permission inheritance.
+     * Creates a new role with level enforcement, under the base role.
      *
      * After successful creation in ArangoDB:
      * 1. The stable `identifier` ("role_" + Arango `_key`) is pinned on the vertex
-     * 2. The default role's permissions (guest) are copied to the new role
+     * 2. The role inherits from the base role ({@see CasbinPolicySync::inheritBaseRole()}) — once its identifier is
+     *    pinned, which Casbin keys the inheritance on
      *
      * Both steps read the new `_key` back from the JSON response : a request
      * asking for CBOR is refused with a 406 before anything is written.
@@ -518,10 +495,9 @@ class RolesController extends DocumentsController
                     }
                 }
 
-                // Copy default role permissions
                 if( $newRoleKey )
                 {
-                    $this->copyDefaultRolePermissions( $newRoleKey ) ;
+                    $this->casbinSync?->inheritBaseRole( $newRoleKey ) ;
                 }
             }
 
@@ -632,73 +608,5 @@ class RolesController extends DocumentsController
         }
 
         return null ;
-    }
-
-    /**
-     * Copy the default role's permissions to a newly created role.
-     *
-     * Fetches the default role (guest) with its full permissions list,
-     * then creates role_has_permissions edges for each permission
-     * on the new role.
-     *
-     * @param string $newRoleKey The ArangoDB _key of the newly created role.
-     *
-     * @throws ArangoException
-     * @throws BindException
-     * @throws ContainerExceptionInterface
-     * @throws DateInvalidTimeZoneException
-     * @throws DateMalformedStringException
-     * @throws DependencyException
-     * @throws NotFoundException
-     * @throws NotFoundExceptionInterface
-     * @throws ReflectionException
-     * @throws Throwable
-     * @throws UnsupportedOperationException
-     */
-    private function copyDefaultRolePermissions( string $newRoleKey ) :void
-    {
-        if( !$this->roleHasPermissions || empty( $this->defaultRole ) )
-        {
-            return ;
-        }
-
-        // Fetch the default role with its permissions
-        $defaultRole = $this->model->get
-        ([
-            Arango::KEY   => Schema::NAME ,
-            Arango::VALUE => $this->defaultRole ,
-            Arango::SKIN  => Skin::FULL ,
-        ]) ;
-
-        if( !$defaultRole || empty( $defaultRole->permissions ) )
-        {
-            $this->logger?->info( "No permissions to copy from default role \"$this->defaultRole\"" ) ;
-            return ;
-        }
-
-        $copied  = 0 ;
-        $present = 0 ;
-
-        foreach( $defaultRole->permissions as $permission )
-        {
-            $permissionKey = $permission->_key ?? null ;
-
-            if( !$permissionKey )
-            {
-                continue ;
-            }
-
-            try
-            {
-                $this->roleHasPermissions->insertEdge( $newRoleKey , $permissionKey ) ;
-                $copied++ ;
-            }
-            catch( Error409 )
-            {
-                $present++ ;
-            }
-        }
-
-        $this->logger?->info( "Copied $copied permissions ($present already there) from \"$this->defaultRole\" to new role \"$newRoleKey\"" ) ;
     }
 }

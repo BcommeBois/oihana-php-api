@@ -65,6 +65,27 @@ final class AuthSyncPoliciesJournal
 #[CoversClass( AuthSyncPoliciesCommand::class )]
 class AuthSyncPoliciesCommandTest extends TestCase
 {
+    public function testABaseRoleHeldByNoRoleStopsTheSyncBeforeRbacIsTouched() :void
+    {
+        $journal = new AuthSyncPoliciesJournal() ;
+
+        $command = $this->command
+        ([
+            'baseRole'        => 'nobody' ,
+            'rbacModel'       => $this->rbac( $journal ) ,
+            'roleHasPolicies' => $this->edges() ,
+            'rolesModel'      => $this->documents([ $this->role( 'r1' , 'role_r1' , name : 'seller' ) ]) ,
+            'usersModel'      => $this->documents() ,
+        ]) ;
+
+        [ $status , $output ] = $this->sync( $command ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertSame( 0  , $journal->truncated ) ;
+        $this->assertSame( [] , $journal->queries ) ;
+        $this->assertStringContainsString( 'No role is named "nobody", the base role' , $output ) ;
+    }
+
     public function testAFailedEdgeReadStopsTheSyncBeforeRbacIsTouched() :void
     {
         $journal = new AuthSyncPoliciesJournal() ;
@@ -297,6 +318,62 @@ class AuthSyncPoliciesCommandTest extends TestCase
 
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertSame( [ 'allow' , 'deny' ] , array_column( $journal->inserted , 'v4' ) ) ;
+    }
+
+    public function testEveryRoleButTheBaseRoleInheritsFromIt() :void
+    {
+        $journal = new AuthSyncPoliciesJournal() ;
+
+        $legacy       = new stdClass() ;
+        $legacy->_key = 'r2' ;
+        $legacy->name = 'editor' ;
+
+        $command = $this->command
+        ([
+            'baseRole'        => 'guest' ,
+            'domain'          => 'my-api' ,
+            'rbacModel'       => $this->rbac( $journal ) ,
+            'roleHasPolicies' => $this->edges() ,
+            'rolesModel'      => $this->documents
+            ([
+                $this->role( 'g1' , 'guest'   , name : 'guest'  ) ,
+                $this->role( 'r1' , 'role_r1' , name : 'seller' ) ,
+                $legacy ,
+            ]) ,
+            'usersModel'      => $this->documents() ,
+        ]) ;
+
+        [ $status , $output ] = $this->sync( $command ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame
+        (
+            [
+                [ 'ptype' => 'g' , 'v0' => 'role_r1' , 'v1' => 'guest' , 'v2' => 'my-api' ] ,
+                [ 'ptype' => 'g' , 'v0' => 'editor'  , 'v1' => 'guest' , 'v2' => 'my-api' ] ,
+            ] ,
+            $journal->inserted
+        ) ;
+        $this->assertStringContainsString( '2 role(s) inherit from guest' , $output ) ;
+    }
+
+    public function testWithoutABaseRoleNoRoleInherits() :void
+    {
+        $journal = new AuthSyncPoliciesJournal() ;
+
+        $command = $this->command
+        ([
+            'rbacModel'       => $this->rbac( $journal ) ,
+            'roleHasPolicies' => $this->edges() ,
+            'rolesModel'      => $this->documents([ $this->role( 'g1' , 'guest' , name : 'guest' ) , $this->role( 'r1' , 'role_r1' , name : 'seller' ) ]) ,
+            'usersModel'      => $this->documents() ,
+        ]) ;
+
+        [ $status , $output ] = $this->sync( $command ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [] , $journal->inserted ) ;
+        $this->assertStringContainsString( 'no base role : no role inherits' , $output ) ;
     }
 
     public function testWithoutAPolicyVersionTheSyncWarnsAndStillSucceeds() :void
@@ -534,13 +611,19 @@ class AuthSyncPoliciesCommandTest extends TestCase
 
     /**
      * @param array<int, object> $permissions
+     * @param string|null        $name        The name of the role, when the test reads it.
      */
-    private function role( string $key , string $identifier , array $permissions = [] ) :stdClass
+    private function role( string $key , string $identifier , array $permissions = [] , ?string $name = null ) :stdClass
     {
         $role              = new stdClass() ;
         $role->_key        = $key ;
         $role->identifier  = $identifier ;
         $role->permissions = $permissions ;
+
+        if( $name !== null )
+        {
+            $role->name = $name ;
+        }
 
         return $role ;
     }

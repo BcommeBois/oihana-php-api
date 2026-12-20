@@ -38,14 +38,14 @@ use xyz\oihana\schema\constants\Oihana;
  * description / level via PATCH. Unlike scopes, they also carry:
  *
  * - Level hierarchy (cannot create / modify / delete a role above your own level)
- * - Default permissions copy from the `guest` role at creation
+ * - A new role is born without permissions of its own : it inherits from the base role (`guest`), nothing is copied
  * - Zitadel synchronization on create and delete (PATCH rename sync pending)
  *
  * The command exercises the entire lifecycle against the live API using a PKCE
  * access token:
  *
  * - POST   /roles                                    (create with name, color, alternateName + description i18n, level)
- * - GET    /roles/{id}                               (skin=FULL — verifies default permissions copied)
+ * - GET    /roles/{id}                               (skin=FULL — verifies no permission is copied)
  * - GET    /roles?limit=N                            (list)
  * - PATCH  /roles/{id}                               (update every mutable field, verify modified moves)
  * - POST   /roles with sneaky system/protected=true  (server neutralises to false)
@@ -236,10 +236,10 @@ class AuthTestRolesCommand extends Kernel
             [ $passed , $errors ] = $this->check( $io , ( $role[ Oihana::DEFAULT ]   ?? null ) === false , 'default defaults to false (got ' . var_export( $role[ Oihana::DEFAULT ] ?? null , true ) . ')' , $passed , $errors ) ;
 
             // ========================================================
-            // Step 2 : GET /roles/{id} — skin=FULL, default permissions inherited
+            // Step 2 : GET /roles/{id} — skin=FULL, no permission copied
             // ========================================================
 
-            $io->section( 'Step 2 — GET /roles/{id} (skin=FULL, default permissions copied from guest)' ) ;
+            $io->section( 'Step 2 — GET /roles/{id} (skin=FULL, no permission copied from guest)' ) ;
 
             $roleFull = $this->apiGet( $client , "/roles/$roleKey" ) ;
 
@@ -247,14 +247,10 @@ class AuthTestRolesCommand extends Kernel
             [ $passed , $errors ] = $this->check( $io , ( $roleFull[ Schema::NAME ] ?? null ) === $roleBody[ Schema::NAME ] , 'name matches create' , $passed , $errors ) ;
             [ $passed , $errors ] = $this->check( $io , !empty( $roleFull[ Schema::CREATED ] ) , 'created timestamp set' , $passed , $errors ) ;
 
-            // copyDefaultRolePermissions should have cloned guest's permissions.
-            // GET /roles/{id} expects a _key — resolve `guest` by name via the list first.
-            $guestKey   = $this->resolveRoleKeyByName( $client , RoleName::GUEST ) ;
-            $guest      = $guestKey ? $this->apiGet( $client , "/roles/$guestKey" ) : null ;
-            $guestCount = is_array( $guest[ Oihana::PERMISSIONS ] ?? null ) ? count( $guest[ Oihana::PERMISSIONS ] ) : 0 ;
-            $roleCount  = is_array( $roleFull[ Oihana::PERMISSIONS ] ?? null ) ? count( $roleFull[ Oihana::PERMISSIONS ] ) : 0 ;
+            // The role inherits from the base role in Casbin : none of its permissions is copied onto it.
+            $roleCount = is_array( $roleFull[ Oihana::PERMISSIONS ] ?? null ) ? count( $roleFull[ Oihana::PERMISSIONS ] ) : 0 ;
 
-            [ $passed , $errors ] = $this->check( $io , $guestCount > 0 && $roleCount === $guestCount , "default permissions copied from guest (guest=$guestCount, new=$roleCount)" , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $roleCount === 0 , "no permission copied from guest (new=$roleCount)" , $passed , $errors ) ;
 
             // Stable Zitadel key recorded at POST time. The identifier
             // convention is `role_<_key>` — Option B uses the Arango `_key`
