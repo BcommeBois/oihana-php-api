@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaSharesController::NOTIFY`** (2026-12-20) — the name of the method that sends the mail of a share again, for
+  the `Route::METHOD` of `POST /medias/shares/{id}/notify`, as `MediasController::LINK` names its own.
 - **A share tells its user by mail, and the caller finds whom to share with** (2026-12-20) — `MediaShareNotifier`
   sends the mail of a share to its recipient, a user — never the members of a role : who shares, what (a folder or a
   file, by its name), with which role, until when (the day, in the locale and the timezone given), the words of the

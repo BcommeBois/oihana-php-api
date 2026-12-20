@@ -157,6 +157,11 @@ class MediaSharesController extends DocumentsController
     public const string NOTIFIER = 'notifier' ;
 
     /**
+     * The method that sends the mail of a share again ({@see notify()}), for a route.
+     */
+    public const string NOTIFY = 'notify' ;
+
+    /**
      * The properties of a body that sends the mail of a share again.
      */
     public const array NOTIFY_FIELDS =
