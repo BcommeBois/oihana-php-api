@@ -845,7 +845,7 @@ class MediasCataloguesCommand extends Kernel
             return false ;
         }
 
-        $after = $this->catalogues->create( $key , $this->fields( $input ) , self::actor() ) ;
+        $after = $this->catalogues->create( $key , $this->fields( $input ) ) ;
 
         $this->trace( self::ACTION_CREATE , AuditActionType::CREATE , $key , null , $after ) ;
 
@@ -1744,7 +1744,7 @@ class MediasCataloguesCommand extends Kernel
             return false ;
         }
 
-        $count = $destroyer->trash( $key , self::actor() , true ) ;
+        $count = $destroyer->trash( $key , apply : true ) ;
 
         $this->trace( self::ACTION_TRASH , AuditActionType::UPDATE , $key , $before , (object) [ MediaCatalogueDestroyer::CATALOGUE => $this->catalogues->find( $key ) , MediaCatalogueDestroyer::MEDIA => $count ] ) ;
 

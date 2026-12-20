@@ -11,6 +11,7 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -37,6 +38,10 @@ use function oihana\core\container\resolveDependency ;
  * choices on the data of the photo, the file —, checks the right to send into the catalogue, then gives the file to the
  * way in ({@see MediaRecorder}). The record is the answer of the way in ; the refusal, an answer of the controller.
  *
+ * The record names who sent it ({@see MediaAccountTrait}) : `owner` and `author`, the user who calls ; `service`, the
+ * service (M2M) that calls — a service is neither the owner nor the author of a file. The class calls
+ * `initializeAccounts()` from its constructor.
+ *
  * The class that uses it uses {@see CatalogueRuleTrait} too, builds an authorizer (`buildAuthorizer()`), and answers
  * with `fail()`, as every controller does ; it declares `REJECTION_STATUS`, the status of each reason of a refusal.
  *
@@ -45,6 +50,8 @@ use function oihana\core\container\resolveDependency ;
  */
 trait MediaUploadTrait
 {
+    use MediaAccountTrait ;
+
     /**
      * The tree of the folders, needed to put a media in a folder.
      */
@@ -115,7 +122,8 @@ trait MediaUploadTrait
      *    `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
-     *    rules `$photoRules` on the data of the photo —, then removed, whatever happens.
+     *    rules `$photoRules` on the data of the photo, and who sends it : `owner` and `author` the user who calls,
+     *    `service` the service (M2M) that calls —, then removed, whatever happens.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
      * @param Request|null          $request    The request.
@@ -253,6 +261,16 @@ trait MediaUploadTrait
 
             return null ;
         }
+
+        $account = $this->account( $request ) ;
+
+        $fields =
+        [
+            ...$fields ,
+            Schema::OWNER      => $account ,
+            Schema::AUTHOR     => $account ,
+            MediaProp::SERVICE => $this->service() ,
+        ] ;
 
         $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
 

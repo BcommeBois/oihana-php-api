@@ -13,12 +13,12 @@ use DI\NotFoundException ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
+use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 
@@ -86,6 +86,8 @@ class MediaPropertiesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeAccounts( $container , $init ) ;
+
         $attacher   = resolveDependency( $init[ self::ATTACHER   ] ?? null , $container ) ;
         $properties = resolveDependency( $init[ self::PROPERTIES ] ?? null , $container ) ;
 
@@ -97,6 +99,8 @@ class MediaPropertiesController extends DocumentsController
         $this->attacher   = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->properties = $properties ;
     }
+
+    use MediaAccountTrait ;
 
     /**
      * The option of the links : a {@see MediaAttacher} instance, or its service in the container.
@@ -199,7 +203,8 @@ class MediaPropertiesController extends DocumentsController
      * 2. The property never asks more than its type and its catalogues allow : else `422`.
      * 3. Its type has no property of that name : else `409`.
      *
-     * The property keeps who made it (`author`, the identifier of the account). The answer is the property : `201`.
+     * The property keeps who made it (`author`, the `_key` of the user ; null for a service). The answer is the
+     * property : `201`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -210,11 +215,9 @@ class MediaPropertiesController extends DocumentsController
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $author = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-
         try
         {
-            $created = $this->properties->create( $this->bodyOf( $request ) , is_string( $author ) ? $author : null ) ;
+            $created = $this->properties->create( $this->bodyOf( $request ) , $this->account( $request ) ) ;
         }
         catch ( InvalidArgumentException $exception )
         {

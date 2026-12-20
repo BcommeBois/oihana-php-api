@@ -198,6 +198,7 @@ class MediasController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
@@ -237,6 +238,12 @@ class MediasController extends DocumentsController
         MediaPresentationTrait ,
         MediaUploadTrait ,
         RangeTrait ;
+
+    /**
+     * The accounts a change may name (`PATCH /medias/{id}`) : `owner` and `author`, the `_key` of a user or null ;
+     * `contributor`, a list of `_key` of users.
+     */
+    public const array ACCOUNT_FIELDS = [ Schema::OWNER , Schema::AUTHOR , Schema::CONTRIBUTOR ] ;
 
     /**
      * The parameter of a list or a count that keeps the media their catalogue no longer takes (`?admitted=false`), or
@@ -623,7 +630,7 @@ class MediasController extends DocumentsController
             Arango::DOC   =>
             [
                 MediaProp::TRASHED    => $now ,
-                MediaProp::TRASHED_BY => $request?->getAttribute( RequestAttribute::USER_ID ) ,
+                MediaProp::TRASHED_BY => $this->account( $request ) ,
                 MediaProp::PURGE_DATE => $rules === null ? null : mediaPurgeDate( $now , $rules->trashDays ) ,
             ] ,
             Arango::VALUE => $this->keyOf( $args ) ,
@@ -948,7 +955,9 @@ class MediasController extends DocumentsController
      * 1. The body holds only the properties of {@see MediaUploadField::RECORD_FIELDS} and {@see self::RIGHTS_FIELDS},
      *    `isPartOf`, and `published` (5.), each a text or null — null, or an empty text, clears it. Anything else answers `422` : what
      *    the way in read from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires`
-     *    must be a date.
+     *    must be a date. It may name accounts too ({@see self::ACCOUNT_FIELDS}) : `owner` and `author`, the `_key` of
+     *    a user or null ; `contributor`, a list of `_key` of users — `[]` or null clears it. A key no user holds
+     *    answers `422`. `service` never changes : `422`.
      * 2. The record : one that does not exist, is in the trash, or is of a catalogue the caller cannot read answers
      *    `404`.
      * 3. The rights : the capability {@see mediaManageCapability()} of its catalogue, and `FIELDS:`
@@ -977,7 +986,8 @@ class MediasController extends DocumentsController
      * @throws CasbinException              When a capability cannot be checked.
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
-     * @throws LogicException               When the body names a folder and the controller has no tree of the folders.
+     * @throws LogicException               When the body names a folder and the controller has no tree of the folders,
+     *                                      or names a user and the controller has no users model.
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -997,6 +1007,15 @@ class MediasController extends DocumentsController
         }
 
         unset( $body[ MediaProp::PUBLISHED ] ) ;
+
+        $accounts = $this->accounts( $body , $error ) ;
+
+        if ( $accounts === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
+        }
+
+        $body = array_diff_key( $body , array_flip( self::ACCOUNT_FIELDS ) ) ;
 
         $names   = array_map( strval( ... ) , array_keys( $body ) ) ;
         $unknown = array_diff( $names , [ ...MediaUploadField::RECORD_FIELDS , ...self::RIGHTS_FIELDS , Schema::IS_PART_OF ] ) ;
@@ -1036,6 +1055,13 @@ class MediasController extends DocumentsController
         if ( array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$this->granted( $request , MediaCapability::RIGHTS_UPDATE , CapabilityAction::FIELDS ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
+        }
+
+        $missing = $this->missingAccounts( $accounts ) ;
+
+        if ( $missing !== [] )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'No user has these keys : %s.' , implode( ', ' , $missing ) ) ) ;
         }
 
         $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
@@ -1083,7 +1109,8 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue of the media.' ) ;
         }
 
-        $key = $this->keyOf( $args ) ;
+        $key    = $this->keyOf( $args ) ;
+        $fields = [ ...$fields , ...$accounts ] ;
 
         if ( $fields !== [] )
         {
@@ -1389,6 +1416,75 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * Reads the accounts a change names ({@see self::ACCOUNT_FIELDS}) : `owner` and `author` a text or null, trimmed,
+     * an empty text being null ; `contributor` a list of texts or null, each trimmed, the empty ones and the repeated
+     * ones left out — null is an empty list.
+     *
+     * @param array<mixed, mixed> $body  The body of the change.
+     * @param string|null         $error Set to why the accounts cannot be read.
+     *
+     * @return array<string, string|list<string>|null>|null The accounts named, by field ; null when one cannot be read.
+     */
+    private function accounts( array $body , ?string &$error = null ) :?array
+    {
+        $error    = null ;
+        $accounts = [] ;
+
+        foreach ( [ Schema::OWNER , Schema::AUTHOR ] as $field )
+        {
+            if ( !array_key_exists( $field , $body ) )
+            {
+                continue ;
+            }
+
+            $value = $body[ $field ] ;
+
+            if ( $value !== null && !is_string( $value ) )
+            {
+                $error = sprintf( 'The property "%s" must be the key of a user, or null.' , $field ) ;
+                return null ;
+            }
+
+            $value = $value === null ? Char::EMPTY : trim( $value ) ;
+
+            $accounts[ $field ] = $value === Char::EMPTY ? null : $value ;
+        }
+
+        if ( array_key_exists( Schema::CONTRIBUTOR , $body ) )
+        {
+            $list = $body[ Schema::CONTRIBUTOR ] ?? [] ;
+
+            if ( !is_array( $list ) || !array_is_list( $list ) )
+            {
+                $error = sprintf( 'The property "%s" must be a list of keys of users.' , Schema::CONTRIBUTOR ) ;
+                return null ;
+            }
+
+            $keys = [] ;
+
+            foreach ( $list as $key )
+            {
+                if ( !is_string( $key ) )
+                {
+                    $error = sprintf( 'The property "%s" must be a list of keys of users.' , Schema::CONTRIBUTOR ) ;
+                    return null ;
+                }
+
+                $key = trim( $key ) ;
+
+                if ( $key !== Char::EMPTY && !in_array( $key , $keys , true ) )
+                {
+                    $keys[] = $key ;
+                }
+            }
+
+            $accounts[ Schema::CONTRIBUTOR ] = $keys ;
+        }
+
+        return $accounts ;
+    }
+
+    /**
      * Returns a copy of a media : the part of {@see content()} and {@see file()} that reads `?size=`.
      *
      * @param Request|null   $request      The request.
@@ -1561,6 +1657,40 @@ class MediasController extends DocumentsController
     }
 
     /**
+     * The keys of users the accounts of a change name that no user holds.
+     *
+     * @param array<string, string|list<string>|null> $accounts The accounts of the change, read by {@see accounts()}.
+     *
+     * @return list<string>
+     *
+     * @throws LogicException When the accounts name a user and the controller has no users model.
+     */
+    private function missingAccounts( array $accounts ) :array
+    {
+        $keys = [] ;
+
+        foreach ( $accounts as $value )
+        {
+            foreach ( (array) $value as $key )
+            {
+                if ( !in_array( $key , $keys , true ) )
+                {
+                    $keys[] = $key ;
+                }
+            }
+        }
+
+        if ( $keys === [] )
+        {
+            return [] ;
+        }
+
+        $users = $this->usersModel ?? throw new LogicException( 'The media controller needs the users model to name an account.' ) ;
+
+        return array_values( array_filter( $keys , fn( string $key ) :bool => !$users->existByKey( $key ) ) ) ;
+    }
+
+    /**
      * Returns the file of a media itself : the part of {@see content()} and {@see file()} that sends the original —
      * its `ETag` (its SHA-256 hash), `304`, the partial reading, its name ; `503` while the document of its storage
      * cannot be read ({@see Storages::isUnreadable()}).
@@ -1657,9 +1787,7 @@ class MediasController extends DocumentsController
             return [] ;
         }
 
-        $userId = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-
-        return [ Schema::DATE_PUBLISHED => now() , MediaProp::PUBLISHED_BY => is_string( $userId ) ? $userId : null ] ;
+        return [ Schema::DATE_PUBLISHED => now() , MediaProp::PUBLISHED_BY => $this->account( $request ) ] ;
     }
 
     /**

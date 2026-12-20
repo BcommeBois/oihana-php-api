@@ -18,7 +18,11 @@ use org\schema\constants\Schema ;
  *
  * ```php
  * AQL::FIELDS => [ ...mediaFields( '/medias' ) , 'rating' => Filter::NUMBER ] ,
+ * AQL::JOINS  => mediaAccountJoins( 'users.model' , 'services.model' ) ,
  * ```
+ *
+ * The accounts a media names — `owner`, `author`, `contributor`, `service`, `trashedBy`, `publishedBy` — are kept by
+ * their `_key` and read as joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`.
  *
  * | Group        | Fields                                                                                          |
  * | :--          | :--                                                                                             |
@@ -26,7 +30,7 @@ use org\schema\constants\Schema ;
  * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `nature`                                |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
- * | Origin       | `owner`, `author`, `dateCreated`, `source`, `provenance`                                        |
+ * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`              |
  * | Photo        | `contentLocation` (its position), `exifData` (its camera, its author, its copyright)            |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
@@ -84,8 +88,10 @@ function mediaFields( string $path ) :array
         ] ,
         Schema::EMBED_URL        => Filter::DEFAULT ,
 
-        Schema::OWNER            => Filter::DEFAULT ,
-        Schema::AUTHOR           => Filter::DEFAULT ,
+        Schema::OWNER            => Filter::JOIN  ,
+        Schema::AUTHOR           => Filter::JOIN  ,
+        Schema::CONTRIBUTOR      => Filter::JOINS ,
+        MediaProp::SERVICE       => Filter::JOIN  ,
         Schema::DATE_CREATED     => Filter::DATETIME ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
         MediaProp::PROVENANCE    => Filter::DEFAULT ,
@@ -102,10 +108,10 @@ function mediaFields( string $path ) :array
         Schema::MODIFIED         => Filter::DATETIME ,
 
         MediaProp::TRASHED       => Filter::DATETIME ,
-        MediaProp::TRASHED_BY    => Filter::DEFAULT  ,
+        MediaProp::TRASHED_BY    => Filter::JOIN     ,
         MediaProp::PURGE_DATE    => Filter::DEFAULT  ,
 
         Schema::DATE_PUBLISHED   => Filter::DATETIME ,
-        MediaProp::PUBLISHED_BY  => Filter::DEFAULT  ,
+        MediaProp::PUBLISHED_BY  => Filter::JOIN     ,
     ] ;
 }

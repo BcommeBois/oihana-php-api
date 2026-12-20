@@ -37,6 +37,7 @@ use tests\oihana\api\medias\MediaRecordsModel ;
 
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
  * The common ground of the tests of the sending and the content of {@see MediasController} : the catalogues
@@ -48,6 +49,8 @@ use function oihana\files\deleteDirectory ;
  */
 abstract class MediasControllerTestCase extends TestCase
 {
+    use MediaAccountsStubTrait ;
+
     /**
      * The catalogues.
      */
@@ -108,11 +111,11 @@ abstract class MediasControllerTestCase extends TestCase
 
     /**
      * Builds the controller, granting the given capabilities on `/medias` to the user `u42` — `PARAM:` ones without
-     * their prefix, the others with it (`FIELDS:rights.update`).
+     * their prefix, the others with it (`FIELDS:rights.update`) — and the service `72002` calling when `$m2m` is true.
      *
      * @param list<string> $granted
      */
-    protected function controller( array $granted = [] ) :MediasController
+    protected function controller( array $granted = [] , bool $m2m = false ) :MediasController
     {
         $reflection = new ReflectionClass( MediasController::class ) ;
         $controller = $reflection->newInstanceWithoutConstructor() ;
@@ -136,7 +139,7 @@ abstract class MediasControllerTestCase extends TestCase
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
         $reflection->getProperty( 'storages'           )->setValue( $controller , $this->storages ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller , $m2m ) ;
     }
 
     /**

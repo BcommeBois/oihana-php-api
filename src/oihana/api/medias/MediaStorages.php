@@ -342,7 +342,7 @@ final readonly class MediaStorages
      *
      * @param string               $key    The key of the storage.
      * @param array<string, mixed> $fields Its fields : {@see self::CREATE_FIELDS}, `driver` and `root` at least.
-     * @param string|null          $author Who makes it.
+     * @param string|null          $author The `_key` of the user who makes it ; null from the console.
      *
      * @return object|null The document written ; null when a storage already has the key.
      *

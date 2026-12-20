@@ -35,6 +35,7 @@ use tests\oihana\api\medias\MediaPropertiesModel ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
  * Tests of {@see MediaAttachmentsController} : the routes `/shops/{id}/medias` of the administration.
@@ -49,6 +50,8 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 #[CoversClass( MediaAttachmentsController::class )]
 final class MediaAttachmentsControllerTest extends TestCase
 {
+    use MediaAccountsStubTrait ;
+
     private MediaAttacher $attacher ;
 
     private Catalogues $catalogues ;
@@ -179,7 +182,7 @@ final class MediaAttachmentsControllerTest extends TestCase
         $reflection->getProperty( 'model'              )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'resource'           )->setValue( $controller , $this->shops ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller ) ;
     }
 
     /**
@@ -284,6 +287,7 @@ final class MediaAttachmentsControllerTest extends TestCase
         $this->assertSame( 201 , $response->getStatusCode() ) ;
         $this->assertSame( 'front.webp' , self::item( [ self::resultOf( $response ) ] , 0 , 'media' , 'name' ) ) ;
         $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+        $this->assertSame( [ self::USER ] , array_column( $this->links->edges , 'author' ) , 'the user who links, by its key' ) ;
     }
 
     public function testALinkRefusedAnswersItsStatusAndItsReason() :void

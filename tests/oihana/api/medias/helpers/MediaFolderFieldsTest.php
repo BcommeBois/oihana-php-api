@@ -21,7 +21,7 @@ final class MediaFolderFieldsTest extends TestCase
     {
         $this->assertSame
         (
-            [ '_key' , 'url' , 'name' , 'description' , 'catalogue' , 'isPartOf' , 'author' , 'created' , 'modified' ] ,
+            [ '_key' , 'url' , 'name' , 'description' , 'catalogue' , 'isPartOf' , 'author' , 'service' , 'created' , 'modified' ] ,
             array_keys( mediaFolderFields( '/medias/folders' ) )
         ) ;
     }
@@ -30,5 +30,11 @@ final class MediaFolderFieldsTest extends TestCase
     {
         $this->assertSame( [ Field::FILTER => Filter::URL , Field::PATH => '/medias/folders' ] , mediaFolderFields( '/medias/folders' )[ 'url' ] ) ;
         $this->assertSame( Filter::DATETIME , mediaFolderFields( '/medias/folders' )[ 'created' ] ) ;
+    }
+
+    public function testTheAccountsAreJoins() :void
+    {
+        $this->assertSame( Filter::JOIN , mediaFolderFields( '/medias/folders' )[ 'author'  ] ) ;
+        $this->assertSame( Filter::JOIN , mediaFolderFields( '/medias/folders' )[ 'service' ] ) ;
     }
 }

@@ -16,11 +16,14 @@ use org\schema\constants\Schema ;
  * | Identity | `_key` (`products.photos`), `url` (built on `$path`), `resource`, `name`       |
  * | Label    | `alternateName`, `description` — a text, or a text by language                 |
  * | Rules    | `max`, `catalogues`, `mimeTypes`, `maxBytes`, `minWidth`, `minHeight`, `photoData`, `active` |
- * | Origin   | `author` — the identifier of the account that made it                          |
+ * | Origin   | `author` — the user who made it                                                |
  * | Dates    | `created`, `modified`                                                          |
+ *
+ * `author` is a join : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`.
  *
  * ```php
  * AQL::FIELDS => mediaPropertyFields( '/medias/properties' ) ,
+ * AQL::JOINS  => mediaAccountJoins( 'users.model' , 'services.model' ) ,
  * ```
  *
  * @param string $path The path of the route of the properties, for their `url`.
@@ -48,7 +51,7 @@ function mediaPropertyFields( string $path ) :array
         MediaPropertyField::MIN_HEIGHT     => Filter::DEFAULT ,
         MediaPropertyField::PHOTO_DATA     => Filter::DEFAULT ,
         MediaPropertyField::ACTIVE         => Filter::DEFAULT ,
-        Schema::AUTHOR                     => Filter::DEFAULT ,
+        Schema::AUTHOR                     => Filter::JOIN ,
         Schema::CREATED                    => Filter::DATETIME ,
         Schema::MODIFIED                   => Filter::DATETIME ,
     ] ;

@@ -662,7 +662,7 @@ class MediasStoragesCommand extends Kernel
 
         $this->makeDirectories( $io , $fields ) ;
 
-        $after = $this->storages->create( $key , $fields , self::actor() ) ;
+        $after = $this->storages->create( $key , $fields ) ;
 
         $this->trace( self::ACTION_CREATE , AuditActionType::CREATE , $key , null , $after ) ;
 
@@ -955,7 +955,7 @@ class MediasStoragesCommand extends Kernel
 
         $this->makeDirectories( $io , $fields ) ;
 
-        $after = $this->storages->create( $key , $fields , self::actor() ) ;
+        $after = $this->storages->create( $key , $fields ) ;
 
         $this->trace( self::ACTION_INIT , AuditActionType::CREATE , $key , null , $after ) ;
 

@@ -41,6 +41,7 @@ use xyz\oihana\schema\constants\Write ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\files\deleteDirectory ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
  * Tests of {@see MediaCataloguesController} : the list and the reading under the capabilities of the catalogues,
@@ -56,6 +57,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediaCataloguesController::class )]
 final class MediaCataloguesControllerTest extends TestCase
 {
+    use MediaAccountsStubTrait ;
+
     /**
      * Every capability that reads a catalogue of the test.
      */
@@ -170,7 +173,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $reflection->getProperty( 'medias'             )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'rights'             )->setValue( $controller , $this->rights ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller ) ;
     }
 
     /**
@@ -400,7 +403,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->assertSame( 201 , $status ) ;
         $this->assertSame( 'sheets' , $sheets[ '_key' ] ?? null , 'read before the enforcer knows its capabilities' ) ;
-        $this->assertSame( 'u42' , $this->model->documents[ 'sheets' ][ Schema::AUTHOR ] ) ;
+        $this->assertSame( self::USER , $this->model->documents[ 'sheets' ][ Schema::AUTHOR ] , 'the user, by its key' ) ;
         $this->assertCount( 3 , $this->permissions->documents , 'not public : no capability to publish' ) ;
     }
 

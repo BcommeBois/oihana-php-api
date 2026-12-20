@@ -235,6 +235,7 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertTrue( $posters[ MediaCatalogue::PUBLIC ] ) ;
         $this->assertSame( [ 'thumb' , 'medium' ] , array_column( $posters[ MediaCatalogue::SIZES ] , 'name' ) ) ;
         $this->assertSame( 160 , $posters[ MediaCatalogue::SIZES ][ 0 ][ 'height' ] ) ;
+        $this->assertNull( $posters[ Schema::AUTHOR ] ?? null , 'the console names no account : its trace keeps who ran it' ) ;
 
         $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
         $this->assertCount( 4 , $this->roleEdges ) ;
@@ -581,6 +582,7 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( 0 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying() )->getStatusCode() ) ;
         $this->assertNotNull( $this->media->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertNull( $this->media->find( 'm1' )[ MediaProp::TRASHED_BY ] ?? null , 'the console names no account' ) ;
         $this->assertFalse( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
         $this->assertSame( [ 'medias.catalogues.trash' ] , array_column( $this->traces , 'event' ) ) ;
         $this->assertSame( 1 , $this->traces[ 0 ][ Schema::RESULT ]->media ) ;

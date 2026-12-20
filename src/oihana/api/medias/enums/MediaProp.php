@@ -31,7 +31,7 @@ class MediaProp
     public const string PUBLISHED = 'published' ;
 
     /**
-     * Who published the media : the identifier of the account (the `sub` of its token).
+     * Who published the media : the `_key` of the user — null when a service (M2M) published it.
      */
     public const string PUBLISHED_BY = 'publishedBy' ;
 
@@ -45,6 +45,12 @@ class MediaProp
      * Computed by the list of the trash, never stored.
      */
     public const string PURGE_DATE = 'purgeDate' ;
+
+    /**
+     * The service (M2M) that made the record — a media sent, a folder made — : the `_key` of the service, null when
+     * a person made it. Written once, never changed.
+     */
+    public const string SERVICE = 'service' ;
 
     /**
      * The identity of the file at the source it came from, with the keys of {@see MediaSource}.
@@ -62,7 +68,8 @@ class MediaProp
     public const string TRASHED = 'trashed' ;
 
     /**
-     * Who put the media in the trash : the identifier of the account (the `sub` of its token).
+     * Who put the media in the trash : the `_key` of the user — null when a service (M2M) or the console put it
+     * there.
      */
     public const string TRASHED_BY = 'trashedBy' ;
 }

@@ -164,7 +164,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         $this->assertSame( 204 , $response->getStatusCode() ) ;
         $this->assertIsArray( $record ) ;
         $this->assertIsString( $record[ MediaProp::TRASHED ] ?? null ) ;
-        $this->assertSame( 'u42' , $record[ MediaProp::TRASHED_BY ] ?? null ) ;
+        $this->assertSame( self::USER , $record[ MediaProp::TRASHED_BY ] ?? null , 'the user, by its key' ) ;
         $this->assertSame( mediaPurgeDate( $record[ MediaProp::TRASHED ] , 30 ) , $record[ MediaProp::PURGE_DATE ] ?? null , 'written once, with the days of the catalogue now' ) ;
         $this->assertFileExists( $this->root . '/' . hashPath( self::hash( $file ) ) ) ;
     }

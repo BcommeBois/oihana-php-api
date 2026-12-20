@@ -26,6 +26,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
  * Tests of {@see MediaPropertiesController} : make a property, change it, remove it ; read it with its `issues`.
@@ -39,6 +40,8 @@ use tests\oihana\api\medias\MediaPropertiesModel ;
 #[CoversClass( MediaPropertiesController::class )]
 final class MediaPropertiesControllerTest extends TestCase
 {
+    use MediaAccountsStubTrait ;
+
     private MediaPropertiesModel $documents ;
 
     private MediaLinksModel $links ;
@@ -96,7 +99,7 @@ final class MediaPropertiesControllerTest extends TestCase
         $reflection->getProperty( 'model'      )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'properties' )->setValue( $controller , $this->properties ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller ) ;
     }
 
     public function testMakesAProperty() :void
@@ -104,7 +107,7 @@ final class MediaPropertiesControllerTest extends TestCase
         $response = $this->ask( 'post' , [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] , 'mimeTypes' => [ 'image/webp' ] ] ) ;
 
         $this->assertSame( 201 , $response->getStatusCode() ) ;
-        $this->assertSame( 'u42' , $this->documents->documents[ 'shops.logo' ][ 'author' ] ?? null ) ;
+        $this->assertSame( self::USER , $this->documents->documents[ 'shops.logo' ][ 'author' ] ?? null , 'the user, by its key' ) ;
         $this->assertSame( [ 'image/webp' ] , $this->documents->documents[ 'shops.logo' ][ 'mimeTypes' ] ?? null ) ;
 
         $json = json_decode( (string) $response->getBody() , true ) ;

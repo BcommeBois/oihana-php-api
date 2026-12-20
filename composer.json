@@ -44,6 +44,7 @@
             "oihana\\api\\" : "src/oihana/api"
         } ,
         "files" : [
+            "src/oihana/api/medias/helpers/mediaAccountJoins.php" ,
             "src/oihana/api/medias/helpers/mediaAdditionalType.php" ,
             "src/oihana/api/medias/helpers/mediaAdmissionCondition.php" ,
             "src/oihana/api/medias/helpers/mediaBrokenLinkCondition.php" ,

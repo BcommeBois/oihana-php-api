@@ -108,7 +108,8 @@ final readonly class MediaAttacher
     public const string BIND_TYPE = 'mediaLinksType' ;
 
     /**
-     * The fields of a link read.
+     * The fields of a link read. Its `author` is a join : the model of the links spreads
+     * {@see \oihana\api\medias\helpers\mediaAccountJoins()} in its `AQL::JOINS`.
      */
     public const array FIELDS =
     [
@@ -119,7 +120,7 @@ final readonly class MediaAttacher
         MediaLinkField::PROPERTY => Filter::DEFAULT  ,
         MediaLinkField::POSITION => Filter::NUMBER   ,
         MediaLinkField::ORIGIN   => Filter::DEFAULT  ,
-        Schema::AUTHOR           => Filter::DEFAULT  ,
+        Schema::AUTHOR           => Filter::JOIN     ,
         Schema::CREATED          => Filter::DATETIME ,
         Schema::MODIFIED         => Filter::DATETIME ,
     ] ;

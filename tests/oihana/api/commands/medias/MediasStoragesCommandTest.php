@@ -186,6 +186,7 @@ final class MediasStoragesCommandTest extends TestCase
         $this->assertSame( 'Archive' , $document[ Schema::NAME ] ) ;
         $this->assertSame( 1000 , $document[ MediaStorage::MIN_FREE_BYTES ] ) ;
         $this->assertSame( 2000 , $document[ MediaStorage::ALERT_FREE_BYTES ] ) ;
+        $this->assertNull( $document[ Schema::AUTHOR ] ?? null , 'the console names no account : its trace keeps who ran it' ) ;
 
         $this->assertCount( 1 , $this->traces ) ;
         $this->assertSame( AuditActionType::CREATE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;

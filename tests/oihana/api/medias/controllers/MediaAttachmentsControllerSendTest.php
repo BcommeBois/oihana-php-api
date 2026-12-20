@@ -145,7 +145,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
         $reflection->getProperty( 'resource'           )->setValue( $controller , $this->shops ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller ) ;
     }
 
     /**

@@ -13,6 +13,7 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
 use oihana\api\medias\enums\MediaCatalogueOrder ;
@@ -111,6 +112,8 @@ class MediaCataloguesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeAccounts( $container , $init ) ;
+
         $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
 
         if ( !$catalogues instanceof MediaCatalogues )
@@ -131,6 +134,8 @@ class MediaCataloguesController extends DocumentsController
         $this->medias     = $medias ;
         $this->rights     = $rights instanceof MediaCatalogueRights ? $rights : null ;
     }
+
+    use MediaAccountTrait ;
 
     /**
      * The method that reads who holds the capabilities of a catalogue, the one its route calls.
@@ -583,13 +588,11 @@ class MediaCataloguesController extends DocumentsController
             }
         }
 
-        $author = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-
         try
         {
             $this->rights->check( $policies ) ;
 
-            $created = $this->catalogues->create( $key , $fields , is_string( $author ) ? $author : null ) ;
+            $created = $this->catalogues->create( $key , $fields , $this->account( $request ) ) ;
 
             if ( $created === null )
             {

@@ -239,7 +239,7 @@ final readonly class MediaCatalogueDestroyer
      * it will be purged, `purgeDate`, with the days the catalogue keeps it now.
      *
      * @param string      $key   The key of the catalogue.
-     * @param string|null $actor Who throws them away.
+     * @param string|null $actor The `_key` of the user who throws them away ; null from the console.
      * @param bool        $apply Whether to write ; false tells only how many would go.
      *
      * @return int|null How many records go to the trash ; null when no catalogue has the key.

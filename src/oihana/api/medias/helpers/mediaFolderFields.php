@@ -15,11 +15,14 @@ use org\schema\constants\Schema ;
  * |:---------|:-----------------------------------------------------------|
  * | Identity | `_key`, `url` (built on `$path`), `name`, `description`    |
  * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue |
- * | Origin   | `author` — the identifier of the account that made it      |
+ * | Origin   | `author` — the user who made it ; `service` — the service (M2M) that made it |
  * | Dates    | `created`, `modified`                                      |
+ *
+ * `author` and `service` are joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`.
  *
  * ```php
  * AQL::FIELDS => mediaFolderFields( '/medias/folders' ) ,
+ * AQL::JOINS  => mediaAccountJoins( 'users.model' , 'services.model' ) ,
  * ```
  *
  * @param string $path The path of the route of the folders, for their `url`.
@@ -41,7 +44,8 @@ function mediaFolderFields( string $path ) :array
         MediaProp::CATALOGUE => Filter::DEFAULT ,
         Schema::IS_PART_OF   => Filter::DEFAULT ,
 
-        Schema::AUTHOR       => Filter::DEFAULT ,
+        Schema::AUTHOR       => Filter::JOIN ,
+        MediaProp::SERVICE   => Filter::JOIN ,
 
         Schema::CREATED      => Filter::DATETIME ,
         Schema::MODIFIED     => Filter::DATETIME ,

@@ -201,7 +201,7 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $date = $this->stored( $key )[ Schema::DATE_PUBLISHED ] ?? null ;
 
         $this->assertIsString( $date ) ;
-        $this->assertSame( 'u42' , $this->stored( $key )[ MediaProp::PUBLISHED_BY ] ?? null ) ;
+        $this->assertSame( self::USER , $this->stored( $key )[ MediaProp::PUBLISHED_BY ] ?? null , 'the user, by its key' ) ;
         $this->assertSame( self::PUBLIC_URL . '/' . $key , self::json( $response )[ 'result' ][ 'contentUrl' ] ?? null , 'the record gives its public address' ) ;
 
         $this->records->update( [ 'value' => $key , 'doc' => [ Schema::DATE_PUBLISHED => '2026-01-02T10:00:00Z' ] ] ) ;

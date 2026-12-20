@@ -347,7 +347,7 @@ final readonly class MediaCatalogues
      *
      * @param string               $key    The key of the catalogue.
      * @param array<string, mixed> $fields Its fields : {@see self::CREATE_FIELDS}, `mimeTypes` and `maxBytes` at least.
-     * @param string|null          $author Who makes it.
+     * @param string|null          $author The `_key` of the user who makes it ; null from the console or a service.
      *
      * @return object|null The document written ; null when a catalogue already has the key.
      *

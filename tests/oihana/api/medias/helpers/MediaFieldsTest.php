@@ -33,6 +33,18 @@ final class MediaFieldsTest extends TestCase
         $this->assertSame( Filter::DEFAULT , $fields[ Schema::SHA256       ] ) ;
     }
 
+    public function testTheAccountsAreJoins() :void
+    {
+        $fields = mediaFields( '/medias' ) ;
+
+        $this->assertSame( Filter::JOIN  , $fields[ Schema::OWNER           ] ) ;
+        $this->assertSame( Filter::JOIN  , $fields[ Schema::AUTHOR          ] ) ;
+        $this->assertSame( Filter::JOINS , $fields[ Schema::CONTRIBUTOR     ] , 'a list' ) ;
+        $this->assertSame( Filter::JOIN  , $fields[ MediaProp::SERVICE      ] ) ;
+        $this->assertSame( Filter::JOIN  , $fields[ MediaProp::PUBLISHED_BY ] ) ;
+        $this->assertSame( Filter::JOIN  , $fields[ MediaProp::TRASHED_BY   ] ) ;
+    }
+
     public function testTheUrlIsBuiltOnThePathOfTheRoute() :void
     {
         $this->assertSame

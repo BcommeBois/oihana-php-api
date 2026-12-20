@@ -8,6 +8,7 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
@@ -25,6 +26,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
  * Tests of {@see MediaFoldersController} : make a folder, change it, move it, remove it — under the rights of its
@@ -39,6 +41,8 @@ use tests\oihana\api\medias\MediaRecordsModel ;
 #[CoversClass( MediaFoldersController::class )]
 final class MediaFoldersControllerTest extends TestCase
 {
+    use MediaAccountsStubTrait ;
+
     /**
      * The capabilities of a manager of the posters.
      */
@@ -67,7 +71,7 @@ final class MediaFoldersControllerTest extends TestCase
      * @param list<string>              $granted The capabilities of the caller.
      * @param array<string, mixed>|null $body    The body of the request.
      */
-    private function ask( string $method , array $granted , ?array $body = null , ?string $key = null ) :Response
+    private function ask( string $method , array $granted , ?array $body = null , ?string $key = null , bool $m2m = false ) :Response
     {
         $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
 
@@ -77,7 +81,7 @@ final class MediaFoldersControllerTest extends TestCase
         }
 
         $args     = $key === null ? [] : [ 'id' => $key ] ;
-        $response = $this->controller( $granted )->{ $method }( $request , new SlimResponse() , $args ) ;
+        $response = $this->controller( $granted , $m2m )->{ $method }( $request , new SlimResponse() , $args ) ;
 
         $this->assertInstanceOf( Response::class , $response ) ;
 
@@ -89,7 +93,7 @@ final class MediaFoldersControllerTest extends TestCase
      *
      * @param list<string> $granted
      */
-    private function controller( array $granted ) :MediaFoldersController
+    private function controller( array $granted , bool $m2m = false ) :MediaFoldersController
     {
         $reflection = new ReflectionClass( MediaFoldersController::class ) ;
         $controller = $reflection->newInstanceWithoutConstructor() ;
@@ -115,7 +119,7 @@ final class MediaFoldersControllerTest extends TestCase
         $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folders , $this->records ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
 
-        return $controller ;
+        return $this->withAccounts( $controller , $m2m ) ;
     }
 
     /**
@@ -152,8 +156,20 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( 'Larch'   , $folder[ Schema::NAME       ] ) ;
         $this->assertSame( '100'     , $folder[ Schema::IS_PART_OF ] ) ;
-        $this->assertSame( 'u42'     , $folder[ Schema::AUTHOR     ] ) ;
+        $this->assertSame( self::USER , $folder[ Schema::AUTHOR     ] , 'the user, by its key' ) ;
+        $this->assertNull( $folder[ MediaProp::SERVICE ] , 'a person made it' ) ;
         $this->assertNull( $folder[ Schema::DESCRIPTION ] ) ;
+    }
+
+    public function testAFolderMadeByAServiceHasNoAuthor() :void
+    {
+        $response = $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' ] , m2m : true ) ;
+        $folder   = $this->folder( '105' ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $folder ) ;
+        $this->assertNull( $folder[ Schema::AUTHOR ] , 'a service is not a person' ) ;
+        $this->assertSame( self::SERVICE , $folder[ MediaProp::SERVICE ] ) ;
     }
 
     public function testAFolderMadeWithoutAParentLiesAtTheRoot() :void

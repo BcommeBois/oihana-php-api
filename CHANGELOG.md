@@ -27,6 +27,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Who sent a media, and which service** (2026-12-20) — a file sent (`POST /medias`, the sending through a property of
+  a resource) is given `owner` and `author`, the `_key` of the user who sends it, and `service`, the `_key` of the
+  service (M2M) that sends it, read from the `ServiceCall` of the request once its token is verified — a service is
+  neither the owner nor the author of a file. A folder made gets `service` too. `service` never changes : a change that
+  names it answers `422`. `MediaProp::SERVICE`.
+- **`PATCH /medias/{id}` changes the accounts of a media** (2026-12-20) — `owner` and `author`, the `_key` of a user or
+  null, and `contributor`, a list of `_key` of users (`[]` or null clears it ; the empty and repeated keys are left
+  out). A key no user holds answers `422`, as does a value that cannot be read. `MediasController::ACCOUNT_FIELDS`.
+  Like every change of a media, it asks for the capability that manages its catalogue.
+- **`mediaAccountJoins( $users , $services )`** (2026-12-20) — the joins of the accounts a record of the media library
+  names, to spread in the `AQL::JOINS` of its model : a user is served as `_key`, `givenName`, `familyName` — never
+  its email —, a service as `_key`, `name` ; a key no account holds any longer is read null.
+- **`MediaAccountTrait`** (2026-12-20) — `account()`, the `_key` of the user who calls (null for a service), and
+  `service()`, the `_key` of the service that calls once verified. The controllers of the media, the folders, the
+  links, the catalogues and the properties use it ; they take the users model under `usersModel` and the
+  `ServiceCall` under `serviceCall`.
+
 - **`MediaCatalogueRights::withdraw()`** (2026-12-20) — the reverse of `grant()` : removes the capabilities a
   catalogue no longer receives — the one that publishes, from a catalogue that is not public — with every edge that
   gives them to a role, a policy, a user or a service ; returns the subjects removed, `[]` when there is none. Called
@@ -541,6 +558,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **The media library names an account by the `_key` of its user** (2026-12-20) — `author` of a folder, of a link,
+  of a catalogue and of a property of media, `publishedBy` and `trashedBy` of a media were the identifier of the token
+  (`sub`) ; they are the `_key` of the user, null when a service (M2M) does it. The console names no account : `create`
+  of a catalogue or of a storage and `trash` of a catalogue write null where they wrote the user of the server, which
+  their trace keeps. **Breaking** — `mediaFields()`, `mediaFolderFields()`, `mediaPropertyFields()` and
+  `MediaAttacher::FIELDS` read `owner`, `author`, `contributor`, `service`, `publishedBy` and `trashedBy` as joins
+  (`Filter::JOIN`, `Filter::JOINS` for `contributor`) : their model spreads `mediaAccountJoins()` in its
+  `AQL::JOINS`, else its query fails. A client reads an object — `{ "_key" , "givenName" , "familyName" }` — in place
+  of a text. The values already stored are not touched : a project moves them from the `sub` to the `_key`.
 - **`MediaCatalogueRights::holders()` takes the catalogue** (2026-12-20) — a `Catalogue` in place of its key :
   `holders( Catalogue $catalogue , ?Closure $reads = null )`. **Breaking** for a caller that gave the key.
 - **A new catalogue goes to several roles** (2026-12-19) — `MediaCatalogueRights` takes `$givenTo`, the names of the

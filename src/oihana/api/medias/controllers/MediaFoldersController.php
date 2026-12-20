@@ -13,13 +13,13 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
+use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaFolders ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 
@@ -93,6 +93,7 @@ class MediaFoldersController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
         $folders = resolveDependency( $init[ self::FOLDERS ] ?? null , $container ) ;
@@ -105,7 +106,8 @@ class MediaFoldersController extends DocumentsController
         $this->folders = $folders ;
     }
 
-    use CatalogueRuleTrait ;
+    use CatalogueRuleTrait ,
+        MediaAccountTrait ;
 
     /**
      * The name of the bind variable that holds the catalogues the caller may read.
@@ -253,7 +255,8 @@ class MediaFoldersController extends DocumentsController
      * 3. The parent is a folder of the same catalogue : else `422`.
      * 4. The name is free under the parent : else `409`.
      *
-     * The folder keeps who made it (`author`, the identifier of the account). The answer is the folder : `201`.
+     * The folder keeps who made it : `author`, the `_key` of the user ; `service`, the `_key` of the service (M2M) that
+     * made it — a service is not its author. The answer is the folder : `201`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -304,7 +307,8 @@ class MediaFoldersController extends DocumentsController
             [
                 ...$fields ,
                 Schema::IS_PART_OF => $parent ,
-                Schema::AUTHOR     => $request?->getAttribute( RequestAttribute::USER_ID ) ,
+                Schema::AUTHOR     => $this->account( $request ) ,
+                MediaProp::SERVICE => $this->service() ,
             ] ,
         ]) ;
 

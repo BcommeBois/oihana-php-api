@@ -33,7 +33,6 @@ use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Char ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
@@ -118,6 +117,7 @@ class MediaAttachmentsController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
 
@@ -440,7 +440,7 @@ class MediaAttachmentsController extends DocumentsController
 
         try
         {
-            $link = $this->attacher->attach( $this->resource , $id , $property , $media , $position , author : $this->authorOf( $request ) ) ;
+            $link = $this->attacher->attach( $this->resource , $id , $property , $media , $position , author : $this->account( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -482,7 +482,7 @@ class MediaAttachmentsController extends DocumentsController
 
         try
         {
-            $link = $this->attacher->replace( $this->resource , $id , self::argument( $args , self::PROPERTY ) , $media , author : $this->authorOf( $request ) ) ;
+            $link = $this->attacher->replace( $this->resource , $id , self::argument( $args , self::PROPERTY ) , $media , author : $this->account( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -539,16 +539,6 @@ class MediaAttachmentsController extends DocumentsController
         $value = $args[ $name ] ?? null ;
 
         return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
-    }
-
-    /**
-     * Returns the account of a request, or null.
-     */
-    private function authorOf( ?Request $request ) :?string
-    {
-        $author = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-
-        return is_string( $author ) && $author !== '' ? $author : null ;
     }
 
     /**
@@ -783,7 +773,7 @@ class MediaAttachmentsController extends DocumentsController
 
         try
         {
-            $link = $this->attacher->attach( $this->resource , $id , $property , is_string( $key ) ? $key : '' , $position , author : $this->authorOf( $request ) ) ;
+            $link = $this->attacher->attach( $this->resource , $id , $property , is_string( $key ) ? $key : '' , $position , author : $this->account( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

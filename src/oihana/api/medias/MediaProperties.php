@@ -195,7 +195,7 @@ final readonly class MediaProperties
      * Makes a property : the fields of {@see self::CREATE_FIELDS} ; `resource`, `name` and `catalogues` are required.
      *
      * @param array<mixed, mixed> $fields The fields of the property.
-     * @param string|null         $author The identifier of the account that makes it.
+     * @param string|null         $author The `_key` of the user who makes it ; null for a service (M2M).
      *
      * @return object|null The property made ; null when a property of the same type and name is already there.
      *
