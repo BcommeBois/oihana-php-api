@@ -782,6 +782,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A media of a catalogue no longer public is unpublished by who manages it** (2026-12-20) — unpublishing
+  (`PATCH /medias/{id}`, `published: false`) asked for the capability that publishes whatever the catalogue ; a
+  catalogue made not public holds none since `withdraw()`, so its media published could no longer be unpublished by
+  anybody. In a catalogue that is not public, the capability that manages it is enough ; in a public one, unpublishing
+  still asks for the capability that publishes, and publishing is unchanged.
 - **`/access` no longer serves the capability that publishes of a catalogue that is not public** (2026-12-20) —
   `holders()` read the permission whatever the catalogue, where its PHPDoc promised `null` : a permission left from
   the time the catalogue was public was served with its holders, and came back to life with every one of them once the

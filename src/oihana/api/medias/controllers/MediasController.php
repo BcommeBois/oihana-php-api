@@ -956,10 +956,13 @@ class MediasController extends DocumentsController
      * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`.
      * 5. The publication, `published` : `true` or `false` — anything else answers `422`. It asks for the capability
      *    {@see mediaPublishCapability()} of the catalogue — without it, `403` —, and to publish, a public catalogue —
-     *    else `422`, `reason` = `notPublic`. A media whose type its catalogue no longer takes
-     *    ({@see Catalogue::admits()}) is not published for the first time — `409`, `reason` = `notAdmitted` — ; one
-     *    already published stays so. Publishing writes `datePublished` and `publishedBy` — a media already published
-     *    keeps them —, unpublishing removes them. Neither is ever written by hand ; the trash does not unpublish.
+     *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
+     *    manages it is enough : such a catalogue holds no capability that publishes
+     *    ({@see \oihana\api\medias\MediaCatalogueRights::withdraw()}), and its media published stay so until then.
+     *    A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) is not published for the first
+     *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Publishing writes `datePublished`
+     *    and `publishedBy` — a media already published keeps them —, unpublishing removes them. Neither is ever
+     *    written by hand ; the trash does not unpublish.
      *
      * The answer is the record, changed.
      *
@@ -1040,12 +1043,15 @@ class MediasController extends DocumentsController
 
         if ( $published !== null )
         {
-            if ( !$this->granted( $request , mediaPublishCapability( $catalogue ) ) )
+            $current = $this->catalogues->get( $catalogue ) ;
+            $public  = $current?->public === true ;
+
+            if ( ( $published || $public ) && !$this->granted( $request , mediaPublishCapability( $catalogue ) ) )
             {
                 return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Publishing the media of this catalogue is not allowed.' ) ;
             }
 
-            if ( $published && $this->catalogues->get( $catalogue )?->public !== true )
+            if ( $published && !$public )
             {
                 return $this->fail
                 (
@@ -1057,7 +1063,7 @@ class MediasController extends DocumentsController
                 ) ;
             }
 
-            if ( $published && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null && $this->catalogues->get( $catalogue )?->admits( self::text( $media , Schema::ENCODING_FORMAT ) ) !== true )
+            if ( $published && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null && $current->admits( self::text( $media , Schema::ENCODING_FORMAT ) ) !== true )
             {
                 return $this->fail
                 (

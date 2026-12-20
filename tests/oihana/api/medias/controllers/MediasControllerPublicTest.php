@@ -222,6 +222,21 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertArrayNotHasKey( Schema::DATE_PUBLISHED , $this->stored( $key ) ) ;
     }
 
+    public function testAMediaOfACatalogueNoLongerPublicIsUnpublishedByWhoManagesIt() :void
+    {
+        $paused  = $this->record( 'posters' , $this->png() , published : true ) ;
+        $manager = [ 'catalogue.posters' , 'manage.posters' ] ;
+
+        $this->assertSame( 200 , $this->patch( $paused , [ 'published' => false ] , $manager )->getStatusCode() , 'no capability publishes in it' ) ;
+        $this->assertNull( $this->stored( $paused )[ Schema::DATE_PUBLISHED ] ) ;
+        $this->assertSame( 403 , $this->patch( $paused , [ 'published' => true ] , $manager )->getStatusCode() , 'publishing still asks for its capability' ) ;
+
+        $leaflet = $this->record( 'leaflets' , $this->pdf() , published : true ) ;
+
+        $this->assertSame( 403 , $this->patch( $leaflet , [ 'published' => false ] , [ 'catalogue.leaflets' , 'manage.leaflets' ] )->getStatusCode() , 'a public catalogue : the capability that publishes' ) ;
+        $this->assertSame( '2026-01-02T10:00:00Z' , $this->stored( $leaflet )[ Schema::DATE_PUBLISHED ] ) ;
+    }
+
     public function testAMediaOfACatalogueThatIsNotPublicIsNotPublished() :void
     {
         $key      = $this->record( 'posters' , $this->png() ) ;
