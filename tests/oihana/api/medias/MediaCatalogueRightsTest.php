@@ -201,8 +201,8 @@ final class MediaCatalogueRightsTest extends TestCase
         ]) ;
 
         $superadmin = (object) [ Schema::_KEY => 'r1' , Schema::NAME => 'superadmin' , Schema::IDENTIFIER => 'role_r1' ] ;
-        $seller     = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
-        $readers    = (object) [ Schema::_KEY => 'library_readers' , Schema::NAME => 'Library readers' ] ;
+        $seller     = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' , Schema::ALTERNATE_NAME => [ 'fr' => 'Vendeur' , 'en' => 'Seller' ] , Schema::COLOR => '#F97316' ] ;
+        $readers    = (object) [ Schema::_KEY => 'library_readers' , Schema::NAME => 'Library readers' , Schema::COLOR => '#0EA5E9' ] ;
         $alice      = (object) [ Schema::_KEY => 'u9' , Oihana::GIVEN_NAME => 'Alice' , Oihana::FAMILY_NAME => 'Martin' , Oihana::EMAIL => 'alice@example.org' , 'password' => 'never read' ] ;
         $kiosk      = (object) [ Schema::_KEY => 's3' , Schema::NAME => 'Kiosk' ] ;
         $scanner    = (object) [ Schema::_KEY => 's4' , Schema::NAME => 'Scanner' ] ;
@@ -221,7 +221,7 @@ final class MediaCatalogueRightsTest extends TestCase
             serviceHasPolicies    : $this->inbound( [ 'library_readers' => [ $kiosk ] ] ) ,
         ) ;
 
-        $holders = $rights->holders( 'posters' , fn( object $role ) :bool => ( $role->{ Schema::IDENTIFIER } ?? null ) === 'role_r1' ) ;
+        $holders = $rights->holders( self::posters() , fn( object $role ) :bool => ( $role->{ Schema::IDENTIFIER } ?? null ) === 'role_r1' ) ;
 
         $this->assertSame
         (
@@ -230,12 +230,12 @@ final class MediaCatalogueRightsTest extends TestCase
                 'permissions' => [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => null ] ,
                 'roles'       =>
                 [
-                    [ '_key' => 'r7' , 'name' => 'seller'     , 'rights' => [ 'catalogue' , 'upload' ]           , 'blocked' => true  ] ,
-                    [ '_key' => 'r1' , 'name' => 'superadmin' , 'rights' => [ 'catalogue' , 'upload' , 'manage' ] , 'blocked' => false ] ,
+                    [ '_key' => 'r7' , 'name' => 'seller'     , 'alternateName' => [ 'fr' => 'Vendeur' , 'en' => 'Seller' ] , 'color' => '#F97316' , 'rights' => [ 'catalogue' , 'upload' ]           , 'blocked' => true  ] ,
+                    [ '_key' => 'r1' , 'name' => 'superadmin' , 'alternateName' => null                                       , 'color' => null      , 'rights' => [ 'catalogue' , 'upload' , 'manage' ] , 'blocked' => false ] ,
                 ] ,
                 'policies'    =>
                 [
-                    [ '_key' => 'library_readers' , 'name' => 'Library readers' , 'rights' => [ 'catalogue' ] , 'services' => [ [ '_key' => 's3' , 'name' => 'Kiosk' ] ] ] ,
+                    [ '_key' => 'library_readers' , 'name' => 'Library readers' , 'color' => '#0EA5E9' , 'rights' => [ 'catalogue' ] , 'services' => [ [ '_key' => 's3' , 'name' => 'Kiosk' ] ] ] ,
                 ] ,
                 'users'       => [ [ '_key' => 'u9' , 'givenName' => 'Alice' , 'familyName' => 'Martin' , 'email' => 'alice@example.org' , 'rights' => [ 'manage' ] ] ] ,
                 'services'    => [ [ '_key' => 's4' , 'name' => 'Scanner' , 'rights' => [ 'upload' ] ] ] ,
@@ -251,13 +251,48 @@ final class MediaCatalogueRightsTest extends TestCase
         $seller = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
         $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $this->inbound( [ 'p1' => [ $seller ] ] ) , $this->inbound( [] ) , '/medias' , 'medias' ) ;
 
-        $holders = $rights->holders( 'posters' ) ;
+        $holders = $rights->holders( self::posters() ) ;
 
-        $this->assertSame( [ [ '_key' => 'r7' , 'name' => 'seller' , 'rights' => [ 'catalogue' ] , 'blocked' => false ] ] , $holders[ 'roles' ] , 'never blocked when nobody asks' ) ;
+        $this->assertSame( [ [ '_key' => 'r7' , 'name' => 'seller' , 'alternateName' => null , 'color' => null , 'rights' => [ 'catalogue' ] , 'blocked' => false ] ] , $holders[ 'roles' ] , 'never blocked when nobody asks' ) ;
         $this->assertSame( [] , $holders[ 'policies' ] ) ;
         $this->assertSame( [] , $holders[ 'users' ] ) ;
         $this->assertSame( [] , $holders[ 'services' ] ) ;
-        $this->assertSame( [ 'catalogue' => null , 'upload' => null , 'manage' => null , 'publish' => null ] , $rights->holders( 'videos' )[ 'permissions' ] , 'a catalogue without rights' ) ;
+        $this->assertSame( [ 'catalogue' => null , 'upload' => null , 'manage' => null , 'publish' => null ] , $rights->holders( new Catalogue( 'videos' , 'videos' , [ 'video/mp4' ] , 100 , public : true ) )[ 'permissions' ] , 'a catalogue without rights' ) ;
+    }
+
+    public function testTheCapabilityThatPublishesOfACatalogueNotPublicIsNeitherReadNorHeld() :void
+    {
+        $this->permissions = new MediaRightsModel
+        ([
+            [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ,
+            [ Schema::_KEY => 'p4' , Oihana::SUBJECT => 'medias:publish.posters'   ] ,
+        ]) ;
+
+        $seller = (object) [ Schema::_KEY => 'r7' , Schema::NAME => 'seller' ] ;
+        $agency = (object) [ Schema::_KEY => 'agency' , Schema::NAME => 'Agency' ] ;
+
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->inbound( [ 'p1' => [ $seller ] , 'p4' => [ $seller ] ] ) ,
+            $this->inbound( [ 'p4' => [ $agency ] ] ) ,
+            '/medias' ,
+            'medias'
+        ) ;
+
+        $closed = $rights->holders( new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+
+        $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => null , 'manage' => null , 'publish' => null ] , $closed[ 'permissions' ] , 'the permission left is not served' ) ;
+        $this->assertSame( [ [ '_key' => 'r7' , 'name' => 'seller' , 'alternateName' => null , 'color' => null , 'rights' => [ 'catalogue' ] , 'blocked' => false ] ] , $closed[ 'roles' ] ) ;
+        $this->assertSame( [] , $closed[ 'policies' ] , 'a policy that held only the capability that publishes is gone' ) ;
+
+        $open = $rights->holders( self::posters() ) ;
+
+        $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => null , 'manage' => null , 'publish' => 'p4' ] , $open[ 'permissions' ] , 'public : read as before' ) ;
+        $this->assertSame( [ [ '_key' => 'r7' , 'name' => 'seller' , 'alternateName' => null , 'color' => null , 'rights' => [ 'catalogue' , 'publish' ] , 'blocked' => false ] ] , $open[ 'roles' ] ) ;
+        $this->assertSame( [ [ '_key' => 'agency' , 'name' => 'Agency' , 'color' => null , 'rights' => [ 'publish' ] , 'services' => [] ] ] , $open[ 'policies' ] ) ;
     }
 
     public function testTheyAreGivenToTheSuperadminAndToThePoliciesNamed() :void
@@ -358,5 +393,32 @@ final class MediaCatalogueRightsTest extends TestCase
         $this->assertSame( [ 'medias:catalogue.notes' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the other catalogues keep theirs' ) ;
         $this->assertSame( [ 'p1' , 'p1' , 'p1' , 'p1' , 'p2' , 'p2' , 'p2' , 'p2' , 'p3' , 'p3' , 'p3' , 'p3' , 'p4' , 'p4' , 'p4' , 'p4' ] , $removed , 'the edges of the role, the policies, the users and the services' ) ;
         $this->assertSame( [] , $rights->revoke( 'posters' ) , 'twice : nothing left' ) ;
+    }
+
+    public function testWithdrawRemovesTheCapabilitiesACatalogueNoLongerReceives() :void
+    {
+        $removed = [] ;
+
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' ] )->getStub() ;
+
+        $edges->method( 'insertEdge' )->willReturn( (object) [] ) ;
+        $edges->method( 'deleteEdgeTo' )->willReturnCallback( function( string $to ) use ( &$removed ) :?object
+        {
+            $removed[] = $to ;
+            return null ;
+        }) ;
+
+        $rights = new MediaCatalogueRights( $this->permissions , $this->roles , $this->policies , $edges , $edges , '/medias' , 'medias' , userHasPermissions : $edges , serviceHasPermissions : $edges ) ;
+        $closed = new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ;
+
+        $rights->grant( self::posters() ) ;
+
+        $this->assertSame( [] , $rights->withdraw( self::posters() ) , 'public : nothing to take away' ) ;
+        $this->assertSame( [] , $removed ) ;
+
+        $this->assertSame( [ 'medias:publish.posters' ] , $rights->withdraw( $closed ) ) ;
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the other capabilities stay' ) ;
+        $this->assertSame( [ 'p4' , 'p4' , 'p4' , 'p4' ] , $removed , 'the edges of the role, the policies, the users and the services' ) ;
+        $this->assertSame( [] , $rights->withdraw( $closed ) , 'twice : nothing left' ) ;
     }
 }

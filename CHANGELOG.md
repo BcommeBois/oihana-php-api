@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MediaCatalogueRights::withdraw()`** (2026-12-20) — the reverse of `grant()` : removes the capabilities a
+  catalogue no longer receives — the one that publishes, from a catalogue that is not public — with every edge that
+  gives them to a role, a policy, a user or a service ; returns the subjects removed, `[]` when there is none. Called
+  by `PATCH /medias/catalogues/{id}` each time the body says `public: false`, by `command:medias:catalogues change
+  --public false`, and by `import --yes` for each catalogue updated that is not public (traced as
+  `medias.catalogues.rights.withdraw`). Made public again, a catalogue receives the capability anew, given to the roles
+  of the rights only. Its media published keep their date : they are read without a token again once it is public.
+- **The labels and the colour of the holders of a catalogue** (2026-12-20) — `GET /medias/catalogues/{id}/access`
+  serves, for each role, its `alternateName` (every language) and its `color`, and for each policy its `color` ; a
+  field a holder does not have is `null`.
 - **`can.restore` of a catalogue** (2026-12-19) — `MediaCatalogueCan::RESTORE` : the capability `manage.<key>`, the
   route `POST /medias/catalogues/{id}/restore` (`MediaCataloguesController::ROUTE_RESTORE`), on a catalogue that is not
   a system catalogue. `can.archive` now says the archive only, as it always checked the route `…/archive` alone : a
@@ -531,6 +541,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MediaCatalogueRights::holders()` takes the catalogue** (2026-12-20) — a `Catalogue` in place of its key :
+  `holders( Catalogue $catalogue , ?Closure $reads = null )`. **Breaking** for a caller that gave the key.
 - **A new catalogue goes to several roles** (2026-12-19) — `MediaCatalogueRights` takes `$givenTo`, the names of the
   roles every new catalogue is given to (`[ RoleName::SUPERADMIN ]` by default), in place of `$role`, one name. Its
   `check()` returns the keys of those roles. **Breaking** for a caller that named `$role`.
@@ -770,6 +782,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/access` no longer serves the capability that publishes of a catalogue that is not public** (2026-12-20) —
+  `holders()` read the permission whatever the catalogue, where its PHPDoc promised `null` : a permission left from
+  the time the catalogue was public was served with its holders, and came back to life with every one of them once the
+  catalogue was made public again. It is `null` now, never read, and its holders are left out — a policy that held
+  only it is no longer listed.
 - **A media of a type the media library no longer takes does not move** (2026-12-19) — `MediaMover` checked the type
   of a media against its target catalogue only : a target that still named a type the list of the instance no longer
   holds let it in, where a file sent there was refused. `MediaMover` takes the `MediaTypes` as its last argument (every

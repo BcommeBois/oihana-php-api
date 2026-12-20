@@ -54,14 +54,17 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
  * $rights->grant( $posters , [ 'library_readers' ] ) ;
  * // [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ]
  *
+ * $rights->withdraw( $posters ) ; // made not public : [ 'medias:publish.posters' ], gone with its edges
+ *
  * $rights->revoke( 'posters' ) ; // the same four, gone with their edges
  * ```
  *
  * {@see holders()} reads who holds them : the roles, the policies — with the services that carry them —, the users and
  * the services they are given to directly.
  *
- * {@see revoke()} removes them with a catalogue destroyed : the edges that give them first — Casbin follows —, then
- * the permissions.
+ * {@see withdraw()} removes those a catalogue no longer receives — the one that publishes, from a catalogue made not
+ * public — and {@see revoke()} the four, with a catalogue destroyed : the edges that give them first — Casbin
+ * follows —, then the permissions.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -288,28 +291,30 @@ final readonly class MediaCatalogueRights
     /**
      * Returns who holds the capabilities of a catalogue, each with the capabilities he holds, by what they open :
      *
-     * - `permissions` : the key of the permission of each capability — null for one not written, the one that
-     *   publishes of a catalogue that is not public ;
-     * - `roles` : each role, and `blocked` when it holds a capability but cannot read the media library — the question
-     *   is asked to `$reads`, never when it is null ;
-     * - `policies` : each policy, with the services that carry it (`services`) ;
+     * - `permissions` : the key of the permission of each capability — null for one not written, and for one the
+     *   catalogue does not receive : the one that publishes of a catalogue that is not public, never read, its
+     *   holders left out ;
+     * - `roles` : each role, its labels (`alternateName`, every language) and its `color`, and `blocked` when it holds
+     *   a capability but cannot read the media library — the question is asked to `$reads`, never when it is null ;
+     * - `policies` : each policy, its `color`, with the services that carry it (`services`) ;
      * - `users` and `services` : those that hold a capability directly — a user who holds one through a role is the
      *   role's line, a service that holds one through a policy is the policy's.
      *
-     * A list is sorted by name — a user by family name, given name, then email.
+     * A field a holder does not have is null. A list is sorted by name — a user by family name, given name, then email.
      *
      * ```php
-     * $rights->holders( 'posters' , fn( object $role ) :bool => $role->name !== 'seller' ) ;
-     * // [ 'catalogue' => 'posters' , 'permissions' => [ 'catalogue' => '40210' , … ] ,
-     * //   'roles' => [ [ '_key' => '7' , 'name' => 'seller' , 'rights' => [ 'catalogue' ] , 'blocked' => true ] , … ] , … ]
+     * $rights->holders( $posters , fn( object $role ) :bool => $role->name !== 'seller' ) ;
+     * // [ 'catalogue' => 'posters' , 'permissions' => [ 'catalogue' => '40210' , … , 'publish' => null ] ,
+     * //   'roles' => [ [ '_key' => '7' , 'name' => 'seller' , 'alternateName' => [ 'en' => 'Seller' , … ] ,
+     * //                  'color' => '#F97316' , 'rights' => [ 'catalogue' ] , 'blocked' => true ] , … ] , … ]
      * ```
      *
-     * @param string       $key   The key of the catalogue.
-     * @param Closure|null $reads Whether a role reads the media library : `fn( object $role ) :bool`.
+     * @param Catalogue    $catalogue The catalogue.
+     * @param Closure|null $reads     Whether a role reads the media library : `fn( object $role ) :bool`.
      *
      * @return array<string, mixed>
      */
-    public function holders( string $key , ?Closure $reads = null ) :array
+    public function holders( Catalogue $catalogue , ?Closure $reads = null ) :array
     {
         $permissions = [] ;
         $roles       = [] ;
@@ -317,20 +322,26 @@ final readonly class MediaCatalogueRights
         $users       = [] ;
         $services    = [] ;
 
-        foreach ( $this->subjects( $key ) as $kind => $subject )
+        foreach ( $this->subjects( $catalogue->key ) as $kind => $subject )
         {
-            $current    = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
-            $permission = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+            $permissions[ $kind ] = null ;
 
-            $permissions[ $kind ] = is_string( $permission ) ? $permission : null ;
-
-            if ( !is_string( $permission ) )
+            if ( !self::receives( $catalogue , $kind ) )
             {
                 continue ;
             }
 
-            self::collect( $roles    , $this->roleHasPermissions    , $permission , $kind , [ Schema::NAME ] ) ;
-            self::collect( $policies , $this->policyHasPermissions  , $permission , $kind , [ Schema::NAME ] ) ;
+            $permission = $this->permission( $subject ) ;
+
+            if ( $permission === null )
+            {
+                continue ;
+            }
+
+            $permissions[ $kind ] = $permission ;
+
+            self::collect( $roles    , $this->roleHasPermissions    , $permission , $kind , [ Schema::NAME , Schema::ALTERNATE_NAME , Schema::COLOR ] ) ;
+            self::collect( $policies , $this->policyHasPermissions  , $permission , $kind , [ Schema::NAME , Schema::COLOR ] ) ;
             self::collect( $users    , $this->userHasPermissions    , $permission , $kind , [ Oihana::GIVEN_NAME , Oihana::FAMILY_NAME , Oihana::EMAIL ] ) ;
             self::collect( $services , $this->serviceHasPermissions , $permission , $kind , [ Schema::NAME ] ) ;
         }
@@ -351,7 +362,7 @@ final readonly class MediaCatalogueRights
 
         return
         [
-            MediaProp::CATALOGUE => $key ,
+            MediaProp::CATALOGUE => $catalogue->key ,
             Oihana::PERMISSIONS  => $permissions ,
             Oihana::ROLES        => self::sorted( $roles    , [ Schema::NAME ] ) ,
             Oihana::POLICIES     => self::sorted( $policies , [ Schema::NAME ] ) ,
@@ -374,21 +385,10 @@ final readonly class MediaCatalogueRights
 
         foreach ( $this->subjects( $key ) as $subject )
         {
-            $current    = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
-            $permission = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
-
-            if ( !is_string( $permission ) )
+            if ( $this->remove( $subject ) )
             {
-                continue ;
+                $removed[] = $subject ;
             }
-
-            $this->roleHasPermissions->deleteEdgeTo( $permission ) ;
-            $this->policyHasPermissions->deleteEdgeTo( $permission ) ;
-            $this->userHasPermissions?->deleteEdgeTo( $permission ) ;
-            $this->serviceHasPermissions?->deleteEdgeTo( $permission ) ;
-            $this->permissions->delete( [ Arango::VALUE => $permission ] ) ;
-
-            $removed[] = $subject ;
         }
 
         return $removed ;
@@ -408,6 +408,35 @@ final readonly class MediaCatalogueRights
     public function subjects( string $key ) :array
     {
         return array_map( fn( string $capability ) :string => $this->resource . Char::COLON . $capability , $this->capabilities( $key ) ) ;
+    }
+
+    /**
+     * Removes the capabilities a catalogue does not receive — the one that publishes, from a catalogue that is not
+     * public — : the edges that give them to a role, a policy, a user or a service, then the permissions. What
+     * {@see grant()} would not write is taken away : made public again, the catalogue receives the capability that
+     * publishes anew, given to the roles of the rights only — those it was given to by hand have to be given it again.
+     *
+     * ```php
+     * $rights->withdraw( $notes ) ; // not public : [ 'medias:publish.notes' ] ; public, or nothing to remove : []
+     * ```
+     *
+     * @param Catalogue $catalogue The catalogue.
+     *
+     * @return list<string> The subjects of the permissions removed.
+     */
+    public function withdraw( Catalogue $catalogue ) :array
+    {
+        $removed = [] ;
+
+        foreach ( $this->subjects( $catalogue->key ) as $kind => $subject )
+        {
+            if ( !self::receives( $catalogue , $kind ) && $this->remove( $subject ) )
+            {
+                $removed[] = $subject ;
+            }
+        }
+
+        return $removed ;
     }
 
     /**
@@ -500,12 +529,47 @@ final readonly class MediaCatalogueRights
     }
 
     /**
+     * Returns the key of the permission of a subject, or null when it is not written.
+     */
+    private function permission( string $subject ) :?string
+    {
+        $current    = $this->permissions->get( [ Arango::KEY => Oihana::SUBJECT , Arango::VALUE => $subject ] ) ;
+        $permission = is_object( $current ) ? ( $current->{ Schema::_KEY } ?? null ) : null ;
+
+        return is_string( $permission ) ? $permission : null ;
+    }
+
+    /**
      * Whether a catalogue receives a capability : the one that publishes goes to a public catalogue only — nothing is
      * published in another one.
      */
     private static function receives( Catalogue $catalogue , string $kind ) :bool
     {
         return $kind !== MediaCapability::PUBLISH || $catalogue->public ;
+    }
+
+    /**
+     * Removes a permission : the edges that give it to a role, a policy, a user or a service first — Casbin follows —,
+     * then the permission.
+     *
+     * @return bool Whether it was there.
+     */
+    private function remove( string $subject ) :bool
+    {
+        $permission = $this->permission( $subject ) ;
+
+        if ( $permission === null )
+        {
+            return false ;
+        }
+
+        $this->roleHasPermissions->deleteEdgeTo( $permission ) ;
+        $this->policyHasPermissions->deleteEdgeTo( $permission ) ;
+        $this->userHasPermissions?->deleteEdgeTo( $permission ) ;
+        $this->serviceHasPermissions?->deleteEdgeTo( $permission ) ;
+        $this->permissions->delete( [ Arango::VALUE => $permission ] ) ;
+
+        return true ;
     }
 
     /**

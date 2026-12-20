@@ -258,9 +258,11 @@ class MediaCataloguesController extends DocumentsController
      */
     public function access( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $key = $this->keyOf( $args ) ;
+        $key       = $this->keyOf( $args ) ;
+        $document  = $this->catalogues->find( $key ) ;
+        $catalogue = $document === null ? null : Catalogues::fromDocuments( [ $document ] )->get( $key ) ;
 
-        if ( $this->rights === null || $this->catalogues->find( $key ) === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        if ( $this->rights === null || $catalogue === null || !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
@@ -270,7 +272,7 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The access of the catalogue "%s" is read with the capability that manages it.' , $key ) ) ;
         }
 
-        return $this->success( $request , $response , $this->rights->holders( $key , fn( object $role ) :bool => $this->reads( $role ) ) ) ;
+        return $this->success( $request , $response , $this->rights->holders( $catalogue , fn( object $role ) :bool => $this->reads( $role ) ) ) ;
     }
 
     /**
@@ -422,7 +424,10 @@ class MediaCataloguesController extends DocumentsController
      *    reason `properties` and the keys of the properties in `properties` : they change first.
      * 5. A change of its types, its sizes or its copies that leaves a catalogue of images with no size, without saying
      *    it makes none (`copies` on `none`), answers `422`, the reason `sizes`.
-     * 6. A catalogue made public receives the capability that publishes in it, given to the role of the rights.
+     * 6. A catalogue made public receives the capability that publishes in it, given to the role of the rights. A body
+     *    that says `public: false` takes it away — the permission and every role, policy, user or service it is given
+     *    to ({@see MediaCatalogueRights::withdraw()}) —, each time, a catalogue not public already included : its media
+     *    published keep their date, and are read without a token again once it is made public again.
      *
      * The answer is the catalogue, changed.
      *
@@ -498,13 +503,19 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
-        if ( ( $body[ MediaCatalogue::PUBLIC ] ?? false ) === true )
+        $public = $body[ MediaCatalogue::PUBLIC ] ?? null ;
+
+        if ( is_bool( $public ) )
         {
             $catalogue = Catalogues::fromDocuments( [ $changed ] )->get( $key ) ;
 
-            if ( $catalogue !== null )
+            if ( $catalogue !== null && $public )
             {
                 $this->rights?->grant( $catalogue ) ;
+            }
+            elseif ( $catalogue !== null )
+            {
+                $this->rights?->withdraw( $catalogue ) ;
             }
         }
 

@@ -284,6 +284,47 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertCount( 4 , $this->roleEdges ) ;
     }
 
+    public function testACatalogueMadeNotPublicLosesTheCapabilityToPublish() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
+        $this->assertCount( 4 , $this->permissions->documents ) ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'false' ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'medias:publish.posters' , $tester->getDisplay() ) ;
+        $this->assertNotContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+        $this->assertContains( 'medias.catalogues.rights.withdraw' , array_column( $this->traces , 'event' ) ) ;
+
+        $again = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'false' ] ) ;
+
+        $this->assertSame( 0 , $again->getStatusCode() ) ;
+        $this->assertStringNotContainsString( 'withdrawn' , $again->getDisplay() , 'nothing left to take away : nothing said' ) ;
+    }
+
+    public function testAnImportThatMakesACatalogueNotPublicTakesAwayTheCapabilityToPublish() :void
+    {
+        $this->posters() ;
+
+        $file = $this->directory . '/catalogues.json' ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'export' , 'key' => $file ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--public' => 'true' ] )->getStatusCode() ) ;
+        $this->assertCount( 4 , $this->permissions->documents ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'import' , 'key' => $file ] )->getStatusCode() ) ;
+        $this->assertCount( 4 , $this->permissions->documents , 'without --yes : nothing' ) ;
+
+        $tester = $this->command( [ 'action' => 'import' , 'key' => $file , '--yes' => true ] ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'posters · updated' , $tester->getDisplay() ) ;
+        $this->assertNotContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
+        $this->assertCount( 3 , $this->permissions->documents , 'the other capabilities stay' ) ;
+    }
+
     public function testChangeEmptiesAFieldWithAnEmptyValue() :void
     {
         $this->posters() ;

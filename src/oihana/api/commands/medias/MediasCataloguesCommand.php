@@ -71,7 +71,8 @@ use function oihana\files\writeFileAtomic ;
  * - `change <key> [--name …] [--types …] [--storage …] … [--narrow-properties]` changes any field but its key and its
  *   flags — an empty value empties a field that may be. A change of the rules that a property of media naming the
  *   catalogue would no longer hold is refused ; `--narrow-properties` narrows those properties instead
- *   ({@see MediaCatalogueProperties}), each one told and traced ;
+ *   ({@see MediaCatalogueProperties}), each one told and traced. `--public true` gives the capability that publishes,
+ *   `--public false` takes it away ({@see MediaCatalogueRights::withdraw()}) ;
  * - `grant <key> [--policy <key>…]` writes the capabilities of a catalogue again — those missing —, and gives them to
  *   the superadmin and to the policies named ;
  * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
@@ -88,7 +89,8 @@ use function oihana\files\writeFileAtomic ;
  *   refused stays where it is ;
  * - `export [file]` writes every catalogue in a JSON file — or prints it — ;
  * - `import <file> [--yes]` tells what each catalogue of a JSON file — or of the `[medias]` section of a TOML file,
- *   the seed — would become ; `--yes` writes them ;
+ *   the seed — would become ; `--yes` writes them, and takes the capability that publishes away from each catalogue
+ *   updated that is not public ;
  * - `types` shows the types of file the media library knows ({@see MediaTypes}) : the family of each, its extensions,
  *   whether it is an image made of pixels, whether the ImageMagick of the server reads it, whether the instance keeps
  *   it ; then the wildcards, and what the configuration could not give.
@@ -490,6 +492,11 @@ class MediasCataloguesCommand extends Kernel
     private const string EVENT_PREFIX = 'medias.catalogues.' ;
 
     /**
+     * The event of the capabilities a catalogue no longer receives, taken away.
+     */
+    private const string EVENT_WITHDRAW = 'rights.withdraw' ;
+
+    /**
      * The values of a flag, and of `--public`.
      */
     private const array FLAGS = [ 'true' => true , 'false' => false ] ;
@@ -747,7 +754,7 @@ class MediasCataloguesCommand extends Kernel
 
     /**
      * Changes the fields of a catalogue ; narrows the properties of media it would break with `--narrow-properties`. A
-     * catalogue made public receives the capability that publishes in it.
+     * catalogue made public receives the capability that publishes in it ; one made not public loses it.
      *
      * @throws InvalidArgumentException       When a value cannot be read, the catalogue cannot be used, or a property
      *                                        cannot be narrowed.
@@ -789,9 +796,14 @@ class MediasCataloguesCommand extends Kernel
 
         $io->success( sprintf( 'The catalogue "%s" is changed : %s.' , $key , implode( ', ' , array_keys( $fields ) ) ) ) ;
 
-        if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? false ) === true )
+        if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? null ) === true )
         {
             return $this->give( $io , $key , $after , $input ) ;
+        }
+
+        if ( ( $fields[ MediaCatalogue::PUBLIC ] ?? null ) === false )
+        {
+            $this->withdraw( $io , $key , $after ) ;
         }
 
         return true ;
@@ -1196,14 +1208,21 @@ class MediasCataloguesCommand extends Kernel
 
             if ( $yes && $change !== MediaCatalogueChange::UNCHANGED )
             {
+                $after = $this->catalogues->find( $key ) ;
+
                 $this->trace
                 (
                     self::ACTION_IMPORT ,
                     $change === MediaCatalogueChange::CREATED ? AuditActionType::CREATE : AuditActionType::UPDATE ,
                     $key ,
                     $before[ $key ] ?? null ,
-                    $this->catalogues->find( $key )
+                    $after
                 ) ;
+
+                if ( $change === MediaCatalogueChange::UPDATED )
+                {
+                    $this->withdraw( $io , $key , $after ) ;
+                }
             }
         }
 
@@ -1749,5 +1768,24 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return array_values( array_filter( $values , is_string( ... ) ) ) ;
+    }
+
+    /**
+     * Takes away the capabilities a catalogue no longer receives — the one that publishes, from a catalogue that is not
+     * public — and says which ; nothing is said when there is none.
+     */
+    private function withdraw( SymfonyStyle $io , string $key , ?object $document ) :void
+    {
+        $catalogue = self::catalogue( $document , $key ) ;
+        $removed   = $catalogue === null ? [] : $this->rights->withdraw( $catalogue ) ;
+
+        if ( $removed === [] )
+        {
+            return ;
+        }
+
+        $this->trace( self::EVENT_WITHDRAW , AuditActionType::DELETE , $key , (object) [ self::AUDIT_PERMISSIONS => $removed ] , null ) ;
+
+        $io->writeln( sprintf( '  The capability that publishes is withdrawn from "%s" : %s.' , $key , implode( ', ' , $removed ) ) ) ;
     }
 }

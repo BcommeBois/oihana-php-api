@@ -178,14 +178,20 @@ final class MediaCataloguesControllerTest extends TestCase
      */
     private function rights() :void
     {
-        $roles  = [ 'r1' => [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ;
+        $roles  = [ 'r1' => [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN , Schema::ALTERNATE_NAME => [ 'fr' => 'Super administrateur' , 'en' => 'Super administrator' ] , Schema::COLOR => '#7C3AED' ] ] ;
         $linked = [] ;
-        $edges  = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'getInboundVertices' ] )->getStub() ;
+        $edges  = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'deleteEdgeTo' , 'getInboundVertices' ] )->getStub() ;
 
         $edges->method( 'insertEdge' )->willReturnCallback( function( string $from , string $to ) use ( &$linked ) :object
         {
             $linked[ $to ][] = $from ;
             return (object) [] ;
+        }) ;
+
+        $edges->method( 'deleteEdgeTo' )->willReturnCallback( function( string $to ) use ( &$linked ) :?object
+        {
+            unset( $linked[ $to ] ) ;
+            return null ;
         }) ;
 
         $edges->method( 'getInboundVertices' )->willReturnCallback
@@ -411,6 +417,43 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' , 'medias:publish.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
     }
 
+    public function testACatalogueMadeNotPublicLosesTheCapabilityToPublish() :void
+    {
+        $this->rights() ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] ;
+        $access = [ ...self::READ_ALL , 'PARAM:manage.posters' , 'reads:superadmin' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+
+        $read = $this->ask( 'access' , $access , 'posters' )[ 1 ] ;
+
+        $this->assertIsArray( $read ) ;
+        $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => 'p4' ] , $read[ 'permissions' ] ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => false ] )[ 0 ] ) ;
+        $this->assertSame( [ 'medias:catalogue.posters' , 'medias:upload.posters' , 'medias:manage.posters' ] , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'the permission that publishes is gone' ) ;
+
+        [ $status , $read ] = $this->ask( 'access' , $access , 'posters' ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertIsArray( $read ) ;
+        $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => null ] , $read[ 'permissions' ] ) ;
+        $this->assertSame
+        (
+            [ [ '_key' => 'r1' , 'name' => 'superadmin' , 'alternateName' => [ 'fr' => 'Super administrateur' , 'en' => 'Super administrator' ] , 'color' => '#7C3AED' , 'rights' => [ 'catalogue' , 'upload' , 'manage' ] , 'blocked' => false ] ] ,
+            $read[ 'roles' ]
+        ) ;
+
+        $this->permissions->insert( [ 'doc' => [ Oihana::SUBJECT => 'medias:publish.posters' ] ] ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => false ] )[ 0 ] , 'not public already' ) ;
+        $this->assertNotContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'a permission left is taken away each time' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::PUBLIC => true ] )[ 0 ] ) ;
+        $this->assertContains( 'medias:publish.posters' , array_column( $this->permissions->documents , Oihana::SUBJECT ) , 'made public again : given anew' ) ;
+    }
+
     public function testPostRefusesAKeyTakenAFlagOrAPolicyMissing() :void
     {
         $this->rights() ;
@@ -522,7 +565,11 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 200 , $status ) ;
         $this->assertSame( 'posters' , $access[ 'catalogue' ] ) ;
         $this->assertSame( [ 'catalogue' => 'p1' , 'upload' => 'p2' , 'manage' => 'p3' , 'publish' => 'p4' ] , $access[ 'permissions' ] ) ;
-        $this->assertSame( [ [ '_key' => 'r1' , 'name' => 'superadmin' , 'rights' => [ 'catalogue' , 'upload' , 'manage' , 'publish' ] , 'blocked' => false ] ] , $access[ 'roles' ] ) ;
+        $this->assertSame
+        (
+            [ [ '_key' => 'r1' , 'name' => 'superadmin' , 'alternateName' => [ 'fr' => 'Super administrateur' , 'en' => 'Super administrator' ] , 'color' => '#7C3AED' , 'rights' => [ 'catalogue' , 'upload' , 'manage' , 'publish' ] , 'blocked' => false ] ] ,
+            $access[ 'roles' ]
+        ) ;
         $this->assertSame( [] , $access[ 'users' ] ) ;
         $this->assertSame( [] , $access[ 'services' ] ) ;
 
