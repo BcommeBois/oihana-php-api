@@ -16,6 +16,7 @@ use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaShares ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\models\interfaces\GetModel ;
@@ -155,6 +156,38 @@ final class MediaMoverTest extends TestCase
         $this->assertSame( [ MediaProp::CATALOGUE => 'library' , Schema::IS_PART_OF => null , MediaProp::ANCESTORS => [] ] , $fields , 'a public target keeps its publication, ask keeps the position' ) ;
         $this->assertSame( '2027-03-04T10:00:00Z' , $record[ Schema::DATE_PUBLISHED ] ) ;
         $this->assertNotNull( $record[ Schema::CONTENT_LOCATION ] ) ;
+    }
+
+    public function testTheSharesOfAMediaThatMovesAreRemoved() :void
+    {
+        $edges = new MediaSharesModel() ;
+
+        $edges->edges[ '9001' ] = [ Schema::_KEY => '9001' , Schema::_FROM => 'medias/100042' , Schema::_TO => 'users/4711'    , MediaProp::CATALOGUE => 'chantiers' ] ;
+        $edges->edges[ '9002' ] = [ Schema::_KEY => '9002' , Schema::_FROM => 'medias/100042' , Schema::_TO => 'roles/sellers' , MediaProp::CATALOGUE => 'chantiers' ] ;
+        $edges->edges[ '9003' ] = [ Schema::_KEY => '9003' , Schema::_FROM => 'medias/100043' , Schema::_TO => 'users/4711'    , MediaProp::CATALOGUE => 'chantiers' ] ;
+
+        $ends   = new MediaShareEndsModel() ;
+        $shares = new MediaShares
+        (
+            $edges ,
+            [ 'folder' => $ends , 'media' => $ends , 'user' => $ends , 'role' => $ends ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            $ends
+        ) ;
+
+        $mover = new MediaMover
+        (
+            $this->catalogues ,
+            $this->model ,
+            new MediaFolders( $this->folders ) ,
+            new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ,
+            $this->properties ,
+            shares : $shares
+        ) ;
+
+        $mover->move( '100042' , 'library' ) ;
+
+        $this->assertSame( [ '9003' ] , array_map( strval( ... ) , array_keys( $edges->edges ) ) , 'those of another media stay' ) ;
     }
 
     public function testTheMediaMovesIntoAFolderOfTheTarget() :void

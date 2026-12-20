@@ -8,6 +8,7 @@ use oihana\api\commands\medias\MediasTrashPurgeCommand ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -22,6 +23,8 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaRecordsModel ;
+use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaSharesModel ;
 
 use function oihana\files\deleteDirectory ;
 
@@ -67,7 +70,27 @@ final class MediasTrashPurgeCommandTest extends TestCase
         deleteDirectory( $this->root ) ;
     }
 
-    private function tester() :CommandTester
+    /**
+     * The shares : one ended on 2027-01-01, purged after thirty days ; one ended on 2027-02-20, kept.
+     */
+    private function shares( MediaSharesModel $edges ) :MediaShares
+    {
+        $edges->edges[ '9001' ] = [ '_key' => '9001' , '_from' => 'medias_folders/200' , '_to' => 'users/4711' , 'expires' => '2027-01-01T00:00:00Z' ] ;
+        $edges->edges[ '9002' ] = [ '_key' => '9002' , '_from' => 'medias_folders/200' , '_to' => 'users/4713' , 'expires' => '2027-02-20T00:00:00Z' ] ;
+
+        $ends = new MediaShareEndsModel() ;
+
+        return new MediaShares
+        (
+            $edges ,
+            [ 'folder' => $ends , 'media' => $ends , 'user' => $ends , 'role' => $ends ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            $ends ,
+            static fn() :string => '2027-03-01T08:00:00.000Z'
+        ) ;
+    }
+
+    private function tester( ?MediaShares $shares = null ) :CommandTester
     {
         $purger = new MediaPurger
         (
@@ -83,7 +106,7 @@ final class MediasTrashPurgeCommandTest extends TestCase
             (
                 'command:medias:trash:purge' ,
                 ControllerContainer::create( [ MediaPurger::class => $purger ] ) ,
-                [ MediasTrashPurgeCommand::PURGER => MediaPurger::class ]
+                [ MediasTrashPurgeCommand::PURGER => MediaPurger::class , MediasTrashPurgeCommand::SHARES => $shares ]
             )
         ) ;
     }
@@ -115,6 +138,35 @@ final class MediasTrashPurgeCommandTest extends TestCase
 
         $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
         $this->assertStringContainsString( 'No media to purge' , $tester->getDisplay() ) ;
+    }
+
+    public function testADryRunListsTheExpiredSharesToo() :void
+    {
+        $edges  = new MediaSharesModel() ;
+        $tester = $this->tester( $this->shares( $edges ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'share 9001 · medias_folders/200 → users/4711' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 shares would be purged' , $tester->getDisplay() ) ;
+        $this->assertCount( 2 , $edges->edges ) ;
+    }
+
+    public function testYesPurgesTheExpiredSharesToo() :void
+    {
+        $edges  = new MediaSharesModel() ;
+        $tester = $this->tester( $this->shares( $edges ) ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( '1 shares purged' , $tester->getDisplay() ) ;
+        $this->assertSame( [ '9002' ] , array_map( strval( ... ) , array_keys( $edges->edges ) ) ) ;
+    }
+
+    public function testWithoutTheSharesNoShareIsRead() :void
+    {
+        $tester = $this->tester() ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringNotContainsString( 'share' , $tester->getDisplay() ) ;
     }
 
     public function testTheCommandNeedsTheWayOut() :void

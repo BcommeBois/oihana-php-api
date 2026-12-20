@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The shares of the media library** (2026-12-20) — a folder, and all it holds, or a media, opened to a user or to
+  every user of a role, with a role : `view`, `contribute` (with `allFiles` and `canShare`) or `manage`, and an end
+  maybe (`expires`). A share is an edge from the object to its recipient, one per object and recipient
+  (`MediaShareEdges`, which a deleted end takes with it through `OnDeleteVertex`). `MediaShares` makes, changes, reads
+  and removes them : it checks the recipient (known, not disabled, not the author), the rights, an end to come within
+  the longest a share lasts — and its default —, and never a role above the one of the author ; a refusal is a
+  `MediaShareRefusedException` with its reason (`MediaShareRefusal`). `MediaSharesController` serves the shares of an
+  object (`GET` and `POST` on a folder or a media, `PATCH` and `DELETE` on a share) to whoever manages its catalogue,
+  and to the owner of a media on it, in `view` only ; `MeMediaSharesController` serves the shares a user receives,
+  himself or through his roles, which still hold. Each share is served with its ends named and its state (`active`,
+  `expired`). `MediaMover::move()` removes the shares of a media that changes of catalogue ; the purge of the trash
+  (`MediasTrashPurgeCommand`, option `shares`) removes those ended for longer than they are kept. Reading or writing
+  through a share is not part of it : a share opens nothing yet.
 - **The path of a media and of a folder, `ancestors`** (2026-12-20) — the keys of the folders above it, from the root
   of its catalogue to its parent (`[]` at the root), written by the API only : at the making of a folder, at the
   sending of a file, when a media or a folder changes of folder, when a media changes of catalogue

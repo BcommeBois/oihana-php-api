@@ -1,0 +1,47 @@
+<?php
+
+namespace oihana\api\medias\enums ;
+
+use oihana\reflect\traits\ConstantsTrait ;
+
+/**
+ * Why a share of the media library is not made or not changed.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\enums
+ */
+class MediaShareRefusal
+{
+    use ConstantsTrait ;
+
+    /**
+     * The object is already shared with the recipient : the share is changed, not made again. A route answers `409`.
+     */
+    public const string ALREADY_SHARED = 'alreadyShared' ;
+
+    /**
+     * The end of the share cannot be read, is past, or lies beyond the longest a share may last. A route answers `422`.
+     */
+    public const string EXPIRES = 'expires' ;
+
+    /**
+     * The recipient is unknown, disabled, or the caller himself. A route answers `422`.
+     */
+    public const string RECIPIENT = 'recipient' ;
+
+    /**
+     * The rights cannot be read : an unknown role, or `allFiles` / `canShare` with another role than contribute. A route
+     * answers `422`.
+     */
+    public const string RIGHTS = 'rights' ;
+
+    /**
+     * The caller would give more than he holds. A route answers `403`.
+     */
+    public const string TOO_MUCH = 'tooMuch' ;
+
+    /**
+     * The media lies in the trash : what is thrown away is not shared. A route answers `409`.
+     */
+    public const string TRASHED = 'trashed' ;
+}

@@ -1,0 +1,1039 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use Closure ;
+use DateMalformedStringException ;
+use DateTimeImmutable ;
+use DateTimeZone ;
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRecipient ;
+use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\enums\MediaShareStatus ;
+use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\db\enums\Logic ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\core\date\DateFormat ;
+use oihana\core\date\Timezone ;
+use oihana\enums\Char ;
+use oihana\exceptions\BindException ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\constants\UserStatus ;
+
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\greaterThan ;
+use function oihana\arango\db\operators\in ;
+use function oihana\arango\db\operators\lessThan ;
+use function oihana\arango\db\operators\notEqual ;
+use function oihana\core\date\now ;
+use function oihana\core\strings\key ;
+use function oihana\core\strings\predicates ;
+
+/**
+ * The shares of the media library : a folder — and all it holds — or a media, opened to a user or to every user of a
+ * role, with a role ({@see MediaShareRole}). A share is an edge, from the object to its recipient ; one object is shared
+ * once with one recipient.
+ *
+ * - {@see create()} makes a share, {@see update()} changes its rights or its end, {@see remove()} removes it ;
+ * - {@see of()} reads the shares of an object, {@see received()} those a user receives — himself or through his roles ;
+ * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} those of an object ;
+ * - {@see present()} serves shares with their ends named and their state.
+ *
+ * ```php
+ * $shares = new MediaShares
+ * (
+ *     $edges ,
+ *     [ 'folder' => $folders , 'media' => $medias , 'user' => $users , 'role' => $roles ] ,
+ *     [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+ *     $memberships
+ * ) ;
+ *
+ * $folder = $shares->object( 'folder' , '200' ) ;
+ * $shares->create( 'folder' , $folder , 'user' , '4711' , [ 'role' => 'view' ] , author : '1203' ) ;
+ * ```
+ *
+ * A refusal throws a {@see MediaShareRefusedException}, whose reason says why ({@see MediaShareRefusal}). Whether the
+ * caller may share the object, and up to which role, is asked before : the caller gives his ceiling.
+ *
+ * An end of a share is stored as an id, `<collection>/<key>`, the collection of its type.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaShares
+{
+    /**
+     * Creates the shares.
+     *
+     * - `$shares` : the model of the edges of the shares ;
+     * - `$ends` : the model of each type of end — the folders, the media, the users, the roles —, by type
+     *   ({@see MediaShareObject}, {@see MediaShareRecipient}) ;
+     * - `$collections` : the collection of each type of end, by type ;
+     * - `$memberships` : the model of the edges from the users to their roles ;
+     * - `$clock` : returns the current date, as `now()` writes it ; `now()` when null ;
+     * - `$internalExpires` : the most days a share lasts, and its default ; null for no end ;
+     * - `$expiredRetention` : the days an ended share is kept before the purge.
+     *
+     * @param CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $shares           The edges of the shares.
+     * @param array<string, GetModel>                                            $ends             The model of each end.
+     * @param array<string, string>                                              $collections      The collection of each end.
+     * @param ListModel                                                          $memberships      The roles of the users.
+     * @param Closure():string|null                                              $clock            The clock.
+     * @param int|null                                                           $internalExpires  The longest a share lasts.
+     * @param int                                                                $expiredRetention The days an ended share is kept.
+     *
+     * @throws InvalidArgumentException When a type of end has no model or no collection.
+     */
+    public function __construct
+    (
+        private CountModel&DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $shares ,
+        private array                                                             $ends ,
+        private array                                                             $collections ,
+        private ListModel                                                         $memberships ,
+        private ?Closure                                                          $clock            = null ,
+        private ?int                                                              $internalExpires  = null ,
+        private int                                                               $expiredRetention = 30
+    )
+    {
+        foreach ( self::TYPES as $type )
+        {
+            if ( !( $this->ends[ $type ] ?? null ) instanceof GetModel || !is_string( $this->collections[ $type ] ?? null ) || $this->collections[ $type ] === Char::EMPTY )
+            {
+                throw new InvalidArgumentException( sprintf( 'The shares need the model and the collection of the type "%s".' , $type ) ) ;
+            }
+        }
+    }
+
+    /**
+     * The bind variable of the date before which an ended share is purged.
+     */
+    public const string BIND_BEFORE = 'mediaSharesBefore' ;
+
+    /**
+     * The bind variable of the start of the edges : the object.
+     */
+    public const string BIND_FROM = 'mediaSharesFrom' ;
+
+    /**
+     * The bind variable of the user whose roles are read.
+     */
+    public const string BIND_MEMBER = 'mediaSharesMember' ;
+
+    /**
+     * The bind variable of the current date, against which the end of a share is compared.
+     */
+    public const string BIND_NOW = 'mediaSharesNow' ;
+
+    /**
+     * The bind variable of the end of the edges : the recipient, or the recipients.
+     */
+    public const string BIND_TO = 'mediaSharesTo' ;
+
+    /**
+     * The fields of each type of end, read to check it and to name it.
+     */
+    public const array END_FIELDS =
+    [
+        MediaShareObject::FOLDER =>
+        [
+            Schema::_KEY         => Filter::DEFAULT ,
+            Schema::NAME         => Filter::DEFAULT ,
+            MediaProp::CATALOGUE => Filter::DEFAULT ,
+        ] ,
+        MediaShareObject::MEDIA =>
+        [
+            Schema::_KEY         => Filter::DEFAULT  ,
+            Schema::NAME         => Filter::DEFAULT  ,
+            Schema::OWNER        => Filter::DEFAULT  ,
+            MediaProp::CATALOGUE => Filter::DEFAULT  ,
+            MediaProp::TRASHED   => Filter::DATETIME ,
+        ] ,
+        MediaShareRecipient::ROLE =>
+        [
+            Schema::_KEY => Filter::DEFAULT ,
+            Schema::NAME => Filter::DEFAULT ,
+        ] ,
+        MediaShareRecipient::USER =>
+        [
+            Schema::_KEY        => Filter::DEFAULT ,
+            Schema::FAMILY_NAME => Filter::DEFAULT ,
+            Schema::GIVEN_NAME  => Filter::DEFAULT ,
+            Schema::STATUS      => Filter::DEFAULT ,
+        ] ,
+    ] ;
+
+    /**
+     * The fields of a share read. Its `author` is a join : the model of the shares spreads
+     * {@see \oihana\api\medias\helpers\mediaAccountJoins()} in its `AQL::JOINS`.
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY               => Filter::DEFAULT  ,
+        Schema::_FROM              => Filter::DEFAULT  ,
+        Schema::_TO                => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE       => Filter::DEFAULT  ,
+        MediaShareField::ROLE      => Filter::DEFAULT  ,
+        MediaShareField::ALL_FILES => Filter::BOOL     ,
+        MediaShareField::CAN_SHARE => Filter::BOOL     ,
+        MediaShareField::EXPIRES   => Filter::DEFAULT  ,
+        Schema::AUTHOR             => Filter::JOIN     ,
+        Schema::CREATED            => Filter::DATETIME ,
+        Schema::MODIFIED           => Filter::DATETIME ,
+    ] ;
+
+    /**
+     * The fields of an edge from a user to a role.
+     */
+    public const array MEMBERSHIP_FIELDS =
+    [
+        Schema::_TO => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The rights a body may give a share.
+     */
+    public const array RIGHTS =
+    [
+        MediaShareField::ALL_FILES ,
+        MediaShareField::CAN_SHARE ,
+        MediaShareField::EXPIRES   ,
+        MediaShareField::ROLE      ,
+    ] ;
+
+    /**
+     * The types of the ends of a share : those of an object, then those of a recipient.
+     */
+    public const array TYPES =
+    [
+        MediaShareObject::FOLDER    ,
+        MediaShareObject::MEDIA     ,
+        MediaShareRecipient::ROLE   ,
+        MediaShareRecipient::USER   ,
+    ] ;
+
+    /**
+     * Shares an object with a recipient.
+     *
+     * 1. A media of the trash is not shared : {@see MediaShareRefusal::TRASHED}.
+     * 2. The recipient is a user — known, not disabled, not the author — or a role : else
+     *    {@see MediaShareRefusal::RECIPIENT}.
+     * 3. The rights ({@see self::RIGHTS}) : a role, `allFiles` and `canShare` with contribute only, an end to come
+     *    within the longest a share lasts ; else {@see MediaShareRefusal::RIGHTS} or {@see MediaShareRefusal::EXPIRES}.
+     *    No end given takes the default one. A role above the ceiling : {@see MediaShareRefusal::TOO_MUCH}.
+     * 4. The object is not shared with the recipient yet : else {@see MediaShareRefusal::ALREADY_SHARED}, with the key
+     *    of the share.
+     *
+     * @param string              $type          The type of the object, one of {@see MediaShareObject}.
+     * @param object              $object        The object, as {@see object()} reads it.
+     * @param string              $recipientType The type of the recipient, one of {@see MediaShareRecipient}.
+     * @param string              $recipient     The key of the recipient.
+     * @param array<string,mixed> $rights        The rights, by name ({@see self::RIGHTS}).
+     * @param string|null         $author        The key of the user who shares.
+     * @param string              $ceiling       The highest role the author may give, one of {@see MediaShareRole}.
+     *
+     * @return object The share, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws MediaShareRefusedException When the share is refused.
+     */
+    public function create
+    (
+        string  $type ,
+        object  $object ,
+        string  $recipientType ,
+        string  $recipient ,
+        array   $rights ,
+        ?string $author  = null ,
+        string  $ceiling = MediaShareRole::MANAGE
+    )
+    :object
+    {
+        if ( $type === MediaShareObject::MEDIA && ( $object->{ MediaProp::TRASHED } ?? null ) !== null )
+        {
+            throw self::refuse( MediaShareRefusal::TRASHED , 'A media of the trash is not shared.' ) ;
+        }
+
+        $to     = $this->recipientId( $recipientType , $recipient , $author ) ;
+        $fields = $this->rights( $rights , [] , $ceiling ) ;
+        $from   = $this->idOf( $type , self::text( $object , Schema::_KEY ) ?? Char::EMPTY ) ;
+        $twin   = $this->between( $from , $to ) ;
+
+        if ( $twin !== null )
+        {
+            throw self::refuse( MediaShareRefusal::ALREADY_SHARED , 'The object is already shared with the recipient : change the share.' , self::text( $twin , Schema::_KEY ) ) ;
+        }
+
+        $share = $this->shares->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_FROM        => $from ,
+                Schema::_TO          => $to ,
+                MediaProp::CATALOGUE => self::text( $object , MediaProp::CATALOGUE ) ,
+                ...$fields ,
+                Schema::AUTHOR       => $author ,
+            ] ,
+        ]) ;
+
+        $key = is_object( $share ) ? self::text( $share , Schema::_KEY ) : null ;
+
+        return ( $key === null ? null : $this->get( $key ) ) ?? ( is_object( $share ) ? $share : (object) [] ) ;
+    }
+
+    /**
+     * Returns the shares ended long enough to be purged : their end is older than the days they are kept.
+     *
+     * @param int|null $limit The most shares returned ; null for all of them.
+     *
+     * @return list<object> The shares, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws DateMalformedStringException
+     */
+    public function expired( ?int $limit = null ) :array
+    {
+        $binds  = [] ;
+        $before = $this->moment()->modify( sprintf( '-%d days' , $this->expiredRetention ) ) ;
+
+        $init =
+        [
+            Arango::CONDITIONS   =>
+            [
+                notEqual( key( MediaShareField::EXPIRES , AQL::DOC ) , AQL::NULL ) ,
+                lessThan( key( MediaShareField::EXPIRES , AQL::DOC ) , aqlBind( self::zulu( $before ) , $binds , self::BIND_BEFORE ) ) ,
+            ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ] ;
+
+        if ( $limit !== null )
+        {
+            $init[ Arango::LIMIT ] = $limit ;
+        }
+
+        return self::objects( $this->shares->list( $init ) ) ;
+    }
+
+    /**
+     * Returns a share.
+     *
+     * @param string $key The key of the share.
+     *
+     * @return object|null The share, with the fields of {@see self::FIELDS} ; null when no share has the key.
+     */
+    public function get( string $key ) :?object
+    {
+        $share = $this->shares->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::VALUE        => $key ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+
+        return is_object( $share ) ? $share : null ;
+    }
+
+    /**
+     * Returns an object that may be shared.
+     *
+     * @param string $type The type of the object, one of {@see MediaShareObject}.
+     * @param string $key  Its key.
+     *
+     * @return object|null The object, with the fields of {@see self::END_FIELDS} ; null when it does not exist.
+     *
+     * @throws InvalidArgumentException When the type is not one of an object.
+     */
+    public function object( string $type , string $key ) :?object
+    {
+        if ( !MediaShareObject::includes( $type , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type "%s" is not one of an object of a share.' , $type ) ) ;
+        }
+
+        return $this->end( $type , $key ) ;
+    }
+
+    /**
+     * Returns the type and the key of the object of a share.
+     *
+     * @param object $share The share.
+     *
+     * @return array{0: string, 1: string}|null The type ({@see MediaShareObject}) and the key ; null when the start of
+     *                                          the edge cannot be read.
+     */
+    public function objectOf( object $share ) :?array
+    {
+        $end = $this->endOf( self::text( $share , Schema::_FROM ) ) ;
+
+        return $end !== null && MediaShareObject::includes( $end[ 0 ] , true ) ? $end : null ;
+    }
+
+    /**
+     * Returns the shares of an object, the oldest first.
+     *
+     * @param string $type The type of the object, one of {@see MediaShareObject}.
+     * @param string $key  Its key.
+     *
+     * @return list<object> The shares, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function of( string $type , string $key ) :array
+    {
+        $binds = [] ;
+
+        $shares = self::objects
+        (
+            $this->shares->list
+            ([
+                Arango::CONDITIONS   => [ equal( key( Schema::_FROM , AQL::DOC ) , aqlBind( $this->idOf( $type , $key ) , $binds , self::BIND_FROM ) ) ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::FIELDS ,
+            ])
+        ) ;
+
+        usort( $shares , static fn( object $a , object $b ) :int => strcmp( self::text( $a , Schema::CREATED ) ?? Char::EMPTY , self::text( $b , Schema::CREATED ) ?? Char::EMPTY ) ) ;
+
+        return $shares ;
+    }
+
+    /**
+     * Serves shares : the ends named — the object with its type, its key and its name ; the recipient with its type,
+     * its key, and its name (a user, his given and his family names) —, the rights, and the state
+     * ({@see MediaShareStatus}). An end that is gone is served with its key only.
+     *
+     * ```json
+     * {
+     *     "_key"      : "9001" ,
+     *     "object"    : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "recipient" : { "type" : "user" , "_key" : "4711" , "givenName" : "Paul" , "familyName" : "Martin" } ,
+     *     "catalogue" : "posters" ,
+     *     "role"      : "view" ,
+     *     "allFiles"  : false ,
+     *     "canShare"  : false ,
+     *     "expires"   : null ,
+     *     "status"    : "active" ,
+     *     "author"    : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
+     *     "created"   : "2026-12-21T09:12:00.000Z" ,
+     *     "modified"  : "2026-12-21T09:12:00.000Z"
+     * }
+     * ```
+     *
+     * @param list<object> $shares The shares, with the fields of {@see self::FIELDS}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function present( array $shares ) :array
+    {
+        $names  = [] ;
+        $served = [] ;
+
+        foreach ( $shares as $share )
+        {
+            $served[] =
+            [
+                Schema::_KEY               => self::text( $share , Schema::_KEY ) ,
+                MediaShareField::OBJECT    => $this->named( self::text( $share , Schema::_FROM ) , $names ) ,
+                MediaShareField::RECIPIENT => $this->named( self::text( $share , Schema::_TO ) , $names ) ,
+                MediaProp::CATALOGUE       => self::text( $share , MediaProp::CATALOGUE ) ,
+                MediaShareField::ROLE      => self::text( $share , MediaShareField::ROLE ) ,
+                MediaShareField::ALL_FILES => ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
+                MediaShareField::CAN_SHARE => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
+                MediaShareField::EXPIRES   => self::text( $share , MediaShareField::EXPIRES ) ,
+                MediaShareField::STATUS    => $this->statusOf( $share ) ,
+                Schema::AUTHOR             => $share->{ Schema::AUTHOR } ?? null ,
+                Schema::CREATED            => $share->{ Schema::CREATED } ?? null ,
+                Schema::MODIFIED           => $share->{ Schema::MODIFIED } ?? null ,
+            ] ;
+        }
+
+        return $served ;
+    }
+
+    /**
+     * Returns the shares a user receives, which still hold : those made to him, and those made to one of his roles —
+     * the most recent first.
+     *
+     * @param string      $user      The key of the user.
+     * @param string|null $type      Only the shares of this type of object ({@see MediaShareObject}) ; null for both.
+     * @param string|null $catalogue Only the shares of this catalogue ; null for all.
+     *
+     * @return list<object> The shares, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function received( string $user , ?string $type = null , ?string $catalogue = null ) :array
+    {
+        $binds = [] ;
+        $field = key( MediaShareField::EXPIRES , AQL::DOC ) ;
+
+        $shares = self::objects
+        (
+            $this->shares->list
+            ([
+                Arango::CONDITIONS   =>
+                [
+                    in( key( Schema::_TO , AQL::DOC ) , aqlBind( $this->recipientsOf( $user ) , $binds , self::BIND_TO ) ) ,
+                    predicates
+                    (
+                        [
+                            equal( $field , AQL::NULL ) ,
+                            greaterThan( $field , aqlBind( self::zulu( $this->moment() ) , $binds , self::BIND_NOW ) ) ,
+                        ] ,
+                        Logic::OR ,
+                        true
+                    ) ,
+                ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::FIELDS ,
+            ])
+        ) ;
+
+        $shares = array_values
+        (
+            array_filter
+            (
+                $shares ,
+                fn( object $share ) :bool =>
+                       ( $type      === null || ( $this->objectOf( $share )[ 0 ] ?? null ) === $type )
+                    && ( $catalogue === null || self::text( $share , MediaProp::CATALOGUE ) === $catalogue )
+            )
+        ) ;
+
+        usort( $shares , static fn( object $a , object $b ) :int => strcmp( self::text( $b , Schema::CREATED ) ?? Char::EMPTY , self::text( $a , Schema::CREATED ) ?? Char::EMPTY ) ) ;
+
+        return $shares ;
+    }
+
+    /**
+     * Removes shares.
+     *
+     * @param list<string> $keys The keys of the shares.
+     *
+     * @return int How many are removed.
+     */
+    public function remove( array $keys ) :int
+    {
+        $keys = array_values( array_unique( $keys ) ) ;
+
+        if ( $keys === [] )
+        {
+            return 0 ;
+        }
+
+        $removed = $this->shares->delete( [ Arango::VALUE => $keys ] ) ;
+
+        return match ( true )
+        {
+            is_array( $removed )  => count( $removed ) ,
+            is_object( $removed ) => 1 ,
+            default               => 0 ,
+        } ;
+    }
+
+    /**
+     * Removes the shares of an object.
+     *
+     * @param string $type The type of the object, one of {@see MediaShareObject}.
+     * @param string $key  Its key.
+     *
+     * @return int How many are removed.
+     *
+     * @throws BindException
+     */
+    public function removeOf( string $type , string $key ) :int
+    {
+        $keys = [] ;
+
+        foreach ( $this->of( $type , $key ) as $share )
+        {
+            $shareKey = self::text( $share , Schema::_KEY ) ;
+
+            if ( $shareKey !== null )
+            {
+                $keys[] = $shareKey ;
+            }
+        }
+
+        return $this->remove( $keys ) ;
+    }
+
+    /**
+     * Returns whether a share still holds.
+     *
+     * @param object $share The share.
+     *
+     * @return string One of {@see MediaShareStatus}.
+     */
+    public function statusOf( object $share ) :string
+    {
+        $expires = self::momentOf( self::text( $share , MediaShareField::EXPIRES ) ) ;
+
+        return $expires === null || $expires > $this->moment() ? MediaShareStatus::ACTIVE : MediaShareStatus::EXPIRED ;
+    }
+
+    /**
+     * Changes the rights or the end of a share. The rights given are read as {@see create()} reads them ; those not
+     * given are kept — `allFiles` and `canShare` fall back to false with another role than contribute.
+     *
+     * @param object              $share   The share, as {@see get()} reads it.
+     * @param array<string,mixed> $changes The rights changed, by name ({@see self::RIGHTS}).
+     * @param string              $ceiling The highest role the caller may give, one of {@see MediaShareRole}.
+     *
+     * @return object The share changed.
+     *
+     * @throws MediaShareRefusedException When the change is refused.
+     */
+    public function update( object $share , array $changes , string $ceiling = MediaShareRole::MANAGE ) :object
+    {
+        $key = self::text( $share , Schema::_KEY ) ?? Char::EMPTY ;
+
+        $current =
+        [
+            MediaShareField::ROLE      => $share->{ MediaShareField::ROLE      } ?? null ,
+            MediaShareField::ALL_FILES => $share->{ MediaShareField::ALL_FILES } ?? false ,
+            MediaShareField::CAN_SHARE => $share->{ MediaShareField::CAN_SHARE } ?? false ,
+            MediaShareField::EXPIRES   => $share->{ MediaShareField::EXPIRES   } ?? null ,
+        ] ;
+
+        $fields = $this->rights( $changes , $current , $ceiling ) ;
+
+        $this->shares->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        return $this->get( $key ) ?? $share ;
+    }
+
+    /**
+     * Returns the share of an object with a recipient.
+     *
+     * @param string $from The id of the object.
+     * @param string $to   The id of the recipient.
+     *
+     * @return object|null
+     *
+     * @throws BindException
+     */
+    private function between( string $from , string $to ) :?object
+    {
+        $binds = [] ;
+
+        $shares = self::objects
+        (
+            $this->shares->list
+            ([
+                Arango::CONDITIONS   =>
+                [
+                    equal( key( Schema::_FROM , AQL::DOC ) , aqlBind( $from , $binds , self::BIND_FROM ) ) ,
+                    in( key( Schema::_TO , AQL::DOC ) , aqlBind( [ $to ] , $binds , self::BIND_TO ) ) ,
+                ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::FIELDS ,
+                Arango::LIMIT        => 1 ,
+            ])
+        ) ;
+
+        return $shares[ 0 ] ?? null ;
+    }
+
+    /**
+     * Reads an end of a share.
+     *
+     * @param string $type The type of the end.
+     * @param string $key  Its key.
+     *
+     * @return object|null
+     */
+    private function end( string $type , string $key ) :?object
+    {
+        if ( $key === Char::EMPTY )
+        {
+            return null ;
+        }
+
+        $end = $this->ends[ $type ]->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::VALUE        => $key ,
+            Arango::QUERY_FIELDS => self::END_FIELDS[ $type ] ,
+        ]) ;
+
+        return is_object( $end ) ? $end : null ;
+    }
+
+    /**
+     * Returns the type and the key of an end, from its id.
+     *
+     * @param string|null $id The id, `<collection>/<key>`.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function endOf( ?string $id ) :?array
+    {
+        if ( $id === null || !str_contains( $id , Char::SLASH ) )
+        {
+            return null ;
+        }
+
+        [ $collection , $key ] = explode( Char::SLASH , $id , 2 ) ;
+
+        $type = array_search( $collection , $this->collections , true ) ;
+
+        return is_string( $type ) && $key !== Char::EMPTY ? [ $type , $key ] : null ;
+    }
+
+    /**
+     * Returns the id of an end.
+     *
+     * @param string $type The type of the end.
+     * @param string $key  Its key.
+     *
+     * @return string `<collection>/<key>`.
+     */
+    private function idOf( string $type , string $key ) :string
+    {
+        return $this->collections[ $type ] . Char::SLASH . $key ;
+    }
+
+    /**
+     * Returns the end kept by a share, written as the shares write it.
+     *
+     * @param mixed $expires The end stored.
+     *
+     * @return string|null
+     */
+    private static function kept( mixed $expires ) :?string
+    {
+        $moment = self::momentOf( is_string( $expires ) ? $expires : null ) ;
+
+        return $moment === null ? null : self::zulu( $moment ) ;
+    }
+
+    /**
+     * Returns the current date.
+     *
+     * @return DateTimeImmutable
+     */
+    private function moment() :DateTimeImmutable
+    {
+        return self::momentOf( $this->clock !== null ? ( $this->clock )() : now() ) ?? new DateTimeImmutable( 'now' , new DateTimeZone( Timezone::UTC ) ) ;
+    }
+
+    /**
+     * Reads a date.
+     *
+     * @param string|null $date The date.
+     *
+     * @return DateTimeImmutable|null Null when there is none, or it cannot be read.
+     */
+    private static function momentOf( ?string $date ) :?DateTimeImmutable
+    {
+        if ( $date === null || trim( $date ) === Char::EMPTY )
+        {
+            return null ;
+        }
+
+        try
+        {
+            return new DateTimeImmutable( $date , new DateTimeZone( Timezone::UTC ) ) ;
+        }
+        catch ( DateMalformedStringException )
+        {
+            return null ;
+        }
+    }
+
+    /**
+     * Names an end of a share, read once per serving.
+     *
+     * @param string|null                       $id    The id of the end.
+     * @param array<string, array<string,mixed>> $names The ends already named, by id.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function named( ?string $id , array &$names ) :?array
+    {
+        $end = $this->endOf( $id ) ;
+
+        if ( $id === null || $end === null )
+        {
+            return null ;
+        }
+
+        if ( !array_key_exists( $id , $names ) )
+        {
+            [ $type , $key ] = $end ;
+
+            $read   = $this->end( $type , $key ) ;
+            $served = [ MediaShareField::TYPE => $type , Schema::_KEY => $key ] ;
+
+            $fields = $type === MediaShareRecipient::USER ? [ Schema::GIVEN_NAME , Schema::FAMILY_NAME ] : [ Schema::NAME ] ;
+
+            foreach ( $fields as $field )
+            {
+                $served[ $field ] = $read === null ? null : self::text( $read , $field ) ;
+            }
+
+            $names[ $id ] = $served ;
+        }
+
+        return $names[ $id ] ;
+    }
+
+    /**
+     * Keeps the objects of a list.
+     *
+     * @param mixed $list What a model returns.
+     *
+     * @return list<object>
+     */
+    private static function objects( mixed $list ) :array
+    {
+        return is_array( $list ) ? array_values( array_filter( $list , is_object( ... ) ) ) : [] ;
+    }
+
+    /**
+     * Returns the id of a recipient, once it is checked.
+     *
+     * @param string      $type   The type of the recipient, one of {@see MediaShareRecipient}.
+     * @param string      $key    Its key.
+     * @param string|null $author The key of the user who shares.
+     *
+     * @return string
+     *
+     * @throws MediaShareRefusedException When the recipient is unknown, disabled, or the author.
+     */
+    private function recipientId( string $type , string $key , ?string $author ) :string
+    {
+        if ( !MediaShareRecipient::includes( $type , true ) )
+        {
+            throw self::refuse( MediaShareRefusal::RECIPIENT , sprintf( 'A share is made to a user or a role, not to "%s".' , $type ) ) ;
+        }
+
+        if ( $type === MediaShareRecipient::USER && $key === $author )
+        {
+            throw self::refuse( MediaShareRefusal::RECIPIENT , 'Nobody shares with himself.' ) ;
+        }
+
+        $recipient = $this->end( $type , $key ) ;
+
+        if ( $recipient === null )
+        {
+            throw self::refuse( MediaShareRefusal::RECIPIENT , sprintf( 'No %s has the key "%s".' , $type , $key ) ) ;
+        }
+
+        if ( $type === MediaShareRecipient::USER && ( $recipient->{ Schema::STATUS } ?? null ) === UserStatus::DISABLED )
+        {
+            throw self::refuse( MediaShareRefusal::RECIPIENT , 'The user is disabled.' ) ;
+        }
+
+        return $this->idOf( $type , $key ) ;
+    }
+
+    /**
+     * Returns the ids a user receives shares through : his own, and those of his roles.
+     *
+     * @param string $user The key of the user.
+     *
+     * @return list<string>
+     *
+     * @throws BindException
+     */
+    private function recipientsOf( string $user ) :array
+    {
+        $binds = [] ;
+        $id    = $this->idOf( MediaShareRecipient::USER , $user ) ;
+        $ids   = [ $id ] ;
+
+        $memberships = self::objects
+        (
+            $this->memberships->list
+            ([
+                Arango::CONDITIONS   => [ equal( key( Schema::_FROM , AQL::DOC ) , aqlBind( $id , $binds , self::BIND_MEMBER ) ) ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::MEMBERSHIP_FIELDS ,
+            ])
+        ) ;
+
+        foreach ( $memberships as $membership )
+        {
+            $role = $this->endOf( self::text( $membership , Schema::_TO ) ) ;
+
+            if ( $role !== null && $role[ 0 ] === MediaShareRecipient::ROLE )
+            {
+                $ids[] = $this->idOf( MediaShareRecipient::ROLE , $role[ 1 ] ) ;
+            }
+        }
+
+        return array_values( array_unique( $ids ) ) ;
+    }
+
+    /**
+     * Builds a refusal.
+     *
+     * @param string      $reason  One of {@see MediaShareRefusal}.
+     * @param string      $message What it says.
+     * @param string|null $share   The key of the share already there.
+     *
+     * @return MediaShareRefusedException
+     */
+    private static function refuse( string $reason , string $message , ?string $share = null ) :MediaShareRefusedException
+    {
+        return new MediaShareRefusedException( $reason , $message , $share ) ;
+    }
+
+    /**
+     * Reads the rights of a share : those given over those kept.
+     *
+     * @param array<string,mixed> $given   The rights given.
+     * @param array<string,mixed> $current The rights kept ; empty for a new share.
+     * @param string              $ceiling The highest role the caller may give.
+     *
+     * @return array{role: string, allFiles: bool, canShare: bool, expires: string|null}
+     *
+     * @throws MediaShareRefusedException When the rights are refused.
+     */
+    private function rights( array $given , array $current , string $ceiling ) :array
+    {
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $given ) ) , self::RIGHTS ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw self::refuse( MediaShareRefusal::RIGHTS , sprintf( 'A share takes no %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        $role = array_key_exists( MediaShareField::ROLE , $given ) ? $given[ MediaShareField::ROLE ] : ( $current[ MediaShareField::ROLE ] ?? null ) ;
+
+        if ( !is_string( $role ) || !array_key_exists( $role , MediaShareRole::RANKS ) )
+        {
+            throw self::refuse( MediaShareRefusal::RIGHTS , sprintf( 'The role of a share is one of %s.' , implode( ', ' , array_keys( MediaShareRole::RANKS ) ) ) ) ;
+        }
+
+        $flags = [] ;
+
+        foreach ( [ MediaShareField::ALL_FILES , MediaShareField::CAN_SHARE ] as $flag )
+        {
+            $value = $given[ $flag ] ?? null ;
+
+            if ( $value !== null && !is_bool( $value ) )
+            {
+                throw self::refuse( MediaShareRefusal::RIGHTS , sprintf( 'The right "%s" is true or false.' , $flag ) ) ;
+            }
+
+            if ( $value === true && $role !== MediaShareRole::CONTRIBUTE )
+            {
+                throw self::refuse( MediaShareRefusal::RIGHTS , sprintf( 'The right "%s" goes with the role contribute only.' , $flag ) ) ;
+            }
+
+            $kept           = $role === MediaShareRole::CONTRIBUTE && ( $current[ $flag ] ?? false ) === true ;
+            $flags[ $flag ] = array_key_exists( $flag , $given ) ? $value === true : $kept ;
+        }
+
+        if ( MediaShareRole::RANKS[ $role ] > ( MediaShareRole::RANKS[ $ceiling ] ?? 0 ) )
+        {
+            throw self::refuse( MediaShareRefusal::TOO_MUCH , sprintf( 'The role "%s" gives more than the caller holds.' , $role ) ) ;
+        }
+
+        return
+        [
+            MediaShareField::ROLE      => $role ,
+            MediaShareField::ALL_FILES => $flags[ MediaShareField::ALL_FILES ] ,
+            MediaShareField::CAN_SHARE => $flags[ MediaShareField::CAN_SHARE ] ,
+            MediaShareField::EXPIRES   => array_key_exists( MediaShareField::EXPIRES , $given )
+                ? $this->until( $given[ MediaShareField::EXPIRES ] )
+                : ( $current === [] ? $this->until( null , true ) : self::kept( $current[ MediaShareField::EXPIRES ] ?? null ) ) ,
+        ] ;
+    }
+
+    /**
+     * Reads a text property of an object.
+     *
+     * @param object $object   The object.
+     * @param string $property The property.
+     *
+     * @return string|null Null when it is missing, empty, or not a text.
+     */
+    private static function text( object $object , string $property ) :?string
+    {
+        $value = $object->{ $property } ?? null ;
+
+        return is_string( $value ) && $value !== Char::EMPTY ? $value : null ;
+    }
+
+    /**
+     * Reads the end of a share.
+     *
+     * @param mixed $expires The end given : a date, or null for none.
+     * @param bool  $default Whether nothing was given — the default end, if any, is then taken.
+     *
+     * @return string|null The end, written in UTC ; null for none.
+     *
+     * @throws MediaShareRefusedException When it cannot be read, is past, or lies beyond the longest a share lasts.
+     */
+    private function until( mixed $expires , bool $default = false ) :?string
+    {
+        $now   = $this->moment() ;
+        $limit = $this->internalExpires === null ? null : $now->modify( sprintf( '+%d days' , $this->internalExpires ) ) ;
+
+        if ( $expires === null )
+        {
+            if ( $limit === null )
+            {
+                return null ;
+            }
+
+            if ( $default )
+            {
+                return self::zulu( $limit ) ;
+            }
+
+            throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'A share lasts %d days at most : it needs an end.' , $this->internalExpires ) ) ;
+        }
+
+        $moment = is_string( $expires ) ? self::momentOf( $expires ) : null ;
+
+        if ( $moment === null )
+        {
+            throw self::refuse( MediaShareRefusal::EXPIRES , 'The end of a share is a date, or null.' ) ;
+        }
+
+        if ( $moment <= $now )
+        {
+            throw self::refuse( MediaShareRefusal::EXPIRES , 'The end of a share is to come.' ) ;
+        }
+
+        if ( $limit !== null && $moment > $limit )
+        {
+            throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'A share lasts %d days at most.' , $this->internalExpires ) ) ;
+        }
+
+        return self::zulu( $moment ) ;
+    }
+
+    /**
+     * Writes a date in UTC, to the second.
+     *
+     * @param DateTimeImmutable $moment The date.
+     *
+     * @return string
+     */
+    private static function zulu( DateTimeImmutable $moment ) :string
+    {
+        return $moment->setTimezone( new DateTimeZone( Timezone::UTC ) )->format( DateFormat::ZULU ) ;
+    }
+}

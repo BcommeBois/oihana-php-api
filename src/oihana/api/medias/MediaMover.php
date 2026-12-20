@@ -11,6 +11,7 @@ use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
@@ -77,6 +78,8 @@ final readonly class MediaMover
      *                                          needed with the links.
      * @param MediaTypes            $types      The types of file the media library takes : a media of any other does
      *                                          not move, whatever the target says.
+     * @param MediaShares|null      $shares     The shares of the media library : those of a media that moves are
+     *                                          removed ; null removes none.
      */
     public function __construct
     (
@@ -85,7 +88,8 @@ final readonly class MediaMover
         private ?MediaFolders         $folders    = null ,
         private ?MediaAttacher        $attacher   = null ,
         private ?MediaProperties      $properties = null ,
-        private MediaTypes            $types      = new MediaTypes()
+        private MediaTypes            $types      = new MediaTypes() ,
+        private ?MediaShares          $shares     = null
     )
     {
     }
@@ -251,7 +255,8 @@ final readonly class MediaMover
     }
 
     /**
-     * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`.
+     * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`. Its shares
+     * are removed : those who govern the target decide who sees it.
      *
      * @param string      $key       The key of the media.
      * @param string      $catalogue The key of the target.
@@ -283,6 +288,8 @@ final readonly class MediaMover
         }
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        $this->shares?->removeOf( MediaShareObject::MEDIA , $key ) ;
 
         return $fields ;
     }
