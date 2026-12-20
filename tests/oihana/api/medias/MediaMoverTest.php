@@ -152,7 +152,7 @@ final class MediaMoverTest extends TestCase
         $this->assertSame( 'library' , $record[ MediaProp::CATALOGUE ] ) ;
         $this->assertNull( $record[ Schema::IS_PART_OF ] , 'its folder of chantiers is not one of library' ) ;
         $this->assertSame( 'a1' , $record[ Schema::SHA256 ] , 'the same file' ) ;
-        $this->assertSame( [ MediaProp::CATALOGUE => 'library' , Schema::IS_PART_OF => null ] , $fields , 'a public target keeps its publication, ask keeps the position' ) ;
+        $this->assertSame( [ MediaProp::CATALOGUE => 'library' , Schema::IS_PART_OF => null , MediaProp::ANCESTORS => [] ] , $fields , 'a public target keeps its publication, ask keeps the position' ) ;
         $this->assertSame( '2027-03-04T10:00:00Z' , $record[ Schema::DATE_PUBLISHED ] ) ;
         $this->assertNotNull( $record[ Schema::CONTENT_LOCATION ] ) ;
     }
@@ -164,6 +164,7 @@ final class MediaMoverTest extends TestCase
         $this->mover()->move( '100042' , 'library' , $folder ) ;
 
         $this->assertSame( $folder , $this->model->records[ '100042' ][ Schema::IS_PART_OF ] ) ;
+        $this->assertSame( [ $folder ] , $this->model->records[ '100042' ][ MediaProp::ANCESTORS ] , 'its path : a folder at the root' ) ;
     }
 
     public function testATargetThatDropsADataOfThePhotoClearsItButNeverTheTextsOfAPerson() :void

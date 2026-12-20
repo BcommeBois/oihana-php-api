@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias\helpers ;
 
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
 
 use org\schema\constants\Schema ;
@@ -13,6 +14,7 @@ use PHPUnit\Framework\TestCase ;
 use function oihana\api\medias\helpers\mediaAccountJoins ;
 use function oihana\api\medias\helpers\mediaFields ;
 use function oihana\api\medias\helpers\mediaFolderFields ;
+use function oihana\api\medias\helpers\mediaFolderJoins ;
 use function oihana\api\medias\helpers\mediaPropertyFields ;
 
 /**
@@ -51,7 +53,7 @@ final class MediaAccountJoinsTest extends TestCase
 
     public function testEveryJoinOfTheFieldsHasItsDefinition() :void
     {
-        $joins = mediaAccountJoins( 'users.model' , 'services.model' ) ;
+        $joins = [ ...mediaAccountJoins( 'users.model' , 'services.model' ) , ...mediaFolderJoins( 'folders.model' ) ] ;
 
         $fields =
         [
@@ -60,8 +62,10 @@ final class MediaAccountJoinsTest extends TestCase
             ...mediaPropertyFields( '/medias/properties' ) ,
         ] ;
 
-        foreach ( $fields as $name => $filter )
+        foreach ( $fields as $name => $field )
         {
+            $filter = is_array( $field ) ? ( $field[ Field::FILTER ] ?? null ) : $field ;
+
             if ( $filter === Filter::JOIN || $filter === Filter::JOINS )
             {
                 $this->assertArrayHasKey( $name , $joins , 'a join without its definition breaks the query' ) ;

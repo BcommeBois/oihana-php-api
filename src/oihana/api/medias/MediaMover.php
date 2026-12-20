@@ -251,7 +251,7 @@ final readonly class MediaMover
     }
 
     /**
-     * Moves a media to a catalogue, once {@see check()} lets it.
+     * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`.
      *
      * @param string      $key       The key of the media.
      * @param string      $catalogue The key of the target.
@@ -272,6 +272,7 @@ final readonly class MediaMover
         [
             MediaProp::CATALOGUE => $catalogue ,
             Schema::IS_PART_OF   => $folder ,
+            MediaProp::ANCESTORS => $folder === null ? [] : ( $this->folders?->ancestorsOf( $folder ) ?? [ $folder ] ) ,
             ...( $rules === null ? [] : $this->dropped( $media , $rules ) ) ,
         ] ;
 

@@ -962,7 +962,8 @@ class MediasController extends DocumentsController
      *    `404`.
      * 3. The rights : the capability {@see mediaManageCapability()} of its catalogue, and `FIELDS:`
      *    {@see MediaCapability::RIGHTS_UPDATE} when the body holds a right of use. Without them, `403`.
-     * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`.
+     * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`. Its
+     *    path, `ancestors`, is written with it ({@see pathOf()}) ; never by hand.
      * 5. The publication, `published` : `true` or `false` — anything else answers `422`. It asks for the capability
      *    {@see mediaPublishCapability()} of the catalogue — without it, `403` —, and to publish, a public catalogue —
      *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
@@ -1109,6 +1110,11 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue of the media.' ) ;
         }
 
+        if ( array_key_exists( Schema::IS_PART_OF , $fields ) )
+        {
+            $fields[ MediaProp::ANCESTORS ] = $this->pathOf( $fields ) ;
+        }
+
         $key    = $this->keyOf( $args ) ;
         $fields = [ ...$fields , ...$accounts ] ;
 
@@ -1220,7 +1226,7 @@ class MediasController extends DocumentsController
      * Takes a media out of the trash : `POST /medias/trash/{id}`.
      *
      * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
-     * root of its catalogue (`isPartOf` null). A media that is not in the trash, or of a catalogue the caller cannot
+     * root of its catalogue (`isPartOf` null, `ancestors` empty). A media that is not in the trash, or of a catalogue the caller cannot
      * read, answers `404` ; without the capability {@see mediaManageCapability()} of its catalogue, `403`.
      *
      * @param Request|null        $request  The request.
@@ -1249,7 +1255,8 @@ class MediasController extends DocumentsController
 
         if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
         {
-            $fields[ Schema::IS_PART_OF ] = null ;
+            $fields[ Schema::IS_PART_OF   ] = null ;
+            $fields[ MediaProp::ANCESTORS ] = [] ;
         }
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;

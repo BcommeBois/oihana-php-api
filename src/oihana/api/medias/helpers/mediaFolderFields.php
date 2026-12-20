@@ -14,15 +14,16 @@ use org\schema\constants\Schema ;
  * | Group    | Fields                                                     |
  * |:---------|:-----------------------------------------------------------|
  * | Identity | `_key`, `url` (built on `$path`), `name`, `description`    |
- * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue |
+ * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue ; `ancestors` — its path |
  * | Origin   | `author` — the user who made it ; `service` — the service (M2M) that made it |
  * | Dates    | `created`, `modified`                                      |
  *
- * `author` and `service` are joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`.
+ * `author` and `service` are joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS` ; `ancestors`
+ * is one too, {@see mediaFolderJoins()}.
  *
  * ```php
  * AQL::FIELDS => mediaFolderFields( '/medias/folders' ) ,
- * AQL::JOINS  => mediaAccountJoins( 'users.model' , 'services.model' ) ,
+ * AQL::JOINS  => [ ...mediaAccountJoins( 'users.model' , 'services.model' ) , ...mediaFolderJoins( 'folders.model' ) ] ,
  * ```
  *
  * @param string $path The path of the route of the folders, for their `url`.
@@ -43,6 +44,7 @@ function mediaFolderFields( string $path ) :array
 
         MediaProp::CATALOGUE => Filter::DEFAULT ,
         Schema::IS_PART_OF   => Filter::DEFAULT ,
+        MediaProp::ANCESTORS => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
 
         Schema::AUTHOR       => Filter::JOIN ,
         MediaProp::SERVICE   => Filter::JOIN ,

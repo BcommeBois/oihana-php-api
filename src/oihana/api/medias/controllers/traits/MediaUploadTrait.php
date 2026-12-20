@@ -109,6 +109,30 @@ trait MediaUploadTrait
     }
 
     /**
+     * The path of the folder the fields name, `isPartOf` : the keys of the folders from the root of the catalogue to
+     * that folder ({@see MediaFolders::ancestorsOf()}) — `[]` when they name none, or the root.
+     *
+     * @param array<string,mixed> $fields The fields of the record.
+     *
+     * @return list<string>
+     *
+     * @throws LogicException When the fields name a folder and the controller has no tree of the folders.
+     */
+    protected function pathOf( array $fields ) :array
+    {
+        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+
+        if ( !is_string( $folder ) || $folder === '' )
+        {
+            return [] ;
+        }
+
+        $folders = $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
+
+        return $folders->ancestorsOf( $folder ) ;
+    }
+
+    /**
      * Receives a file sent by a `multipart/form-data` form, and returns the record the way in answers.
      *
      * 1. The form : the key of the catalogue under `catalogue` — it may be left out when `$catalogues` names one only —,
@@ -122,8 +146,9 @@ trait MediaUploadTrait
      *    `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
-     *    rules `$photoRules` on the data of the photo, and who sends it : `owner` and `author` the user who calls,
-     *    `service` the service (M2M) that calls —, then removed, whatever happens.
+     *    rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who calls,
+     *    `service` the service (M2M) that calls —, and the path of its folder, `ancestors` ({@see pathOf()}) ; then
+     *    removed, whatever happens.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
      * @param Request|null          $request    The request.
@@ -267,9 +292,10 @@ trait MediaUploadTrait
         $fields =
         [
             ...$fields ,
-            Schema::OWNER      => $account ,
-            Schema::AUTHOR     => $account ,
-            MediaProp::SERVICE => $this->service() ,
+            Schema::OWNER        => $account ,
+            Schema::AUTHOR       => $account ,
+            MediaProp::SERVICE   => $this->service() ,
+            MediaProp::ANCESTORS => $this->pathOf( $fields ) ,
         ] ;
 
         $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;

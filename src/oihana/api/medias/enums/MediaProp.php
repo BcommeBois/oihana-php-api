@@ -15,6 +15,12 @@ class MediaProp
     use ConstantsTrait ;
 
     /**
+     * The path of a media or of a folder : the keys of the folders above it, from the root of its catalogue to its
+     * parent — `[]` at the root. Written by the API only, read as joins (`_key`, `name`).
+     */
+    public const string ANCESTORS = 'ancestors' ;
+
+    /**
      * The key of the catalogue of the media — the catalogue holds its rules, and decides who reads it.
      */
     public const string CATALOGUE = 'catalogue' ;

@@ -4,11 +4,14 @@ namespace tests\oihana\api\medias ;
 
 use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
@@ -17,7 +20,7 @@ use org\schema\constants\Schema ;
  * The model of the folders, in memory : it reads a folder under the rule of the catalogues it is given, and counts the
  * folders of a parent — by name too — the way the tree of the folders asks for them.
  */
-final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , InsertModel , UpdateModel
+final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
     /**
      * The folders.
@@ -33,9 +36,18 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
      */
     public function add( string $name , string $catalogue , ?string $parent = null ) :string
     {
-        $key = (string) ( 100 + count( $this->folders ) ) ;
+        $key  = (string) ( 100 + count( $this->folders ) ) ;
+        $path = [] ;
 
-        $this->folders[] = [ Schema::_KEY => $key , Schema::NAME => $name , 'catalogue' => $catalogue , Schema::IS_PART_OF => $parent ] ;
+        foreach ( $this->folders as $folder )
+        {
+            if ( $folder[ Schema::_KEY ] === $parent )
+            {
+                $path = [ ...(array) ( $folder[ MediaProp::ANCESTORS ] ?? [] ) , $parent ] ;
+            }
+        }
+
+        $this->folders[] = [ Schema::_KEY => $key , Schema::NAME => $name , 'catalogue' => $catalogue , Schema::IS_PART_OF => $parent , MediaProp::ANCESTORS => $path ] ;
 
         return $key ;
     }
@@ -164,5 +176,27 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         }
 
         return null ;
+    }
+
+    /**
+     * Returns what a folder holds at any depth.
+     *
+     * @param array<mixed> $init
+     */
+    public function list( array $init = [] ) :array
+    {
+        return MediaRecordsModel::heldBy( $this->folders , $init ) ;
+    }
+
+    /**
+     * Changes several folders, each by its key.
+     *
+     * @param array<mixed> $init
+     */
+    public function updateMany( array $init = [] ) :array
+    {
+        $this->folders = MediaRecordsModel::updatedMany( $this->folders , $init ) ;
+
+        return [] ;
     }
 }

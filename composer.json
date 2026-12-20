@@ -53,6 +53,7 @@
             "src/oihana/api/medias/helpers/mediaCopyVersion.php" ,
             "src/oihana/api/medias/helpers/mediaFolderCondition.php" ,
             "src/oihana/api/medias/helpers/mediaFolderFields.php" ,
+            "src/oihana/api/medias/helpers/mediaFolderJoins.php" ,
             "src/oihana/api/medias/helpers/mediaFields.php" ,
             "src/oihana/api/medias/helpers/mediaHasPixels.php" ,
             "src/oihana/api/medias/helpers/mediaIsLabel.php" ,

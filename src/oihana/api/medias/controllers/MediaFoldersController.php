@@ -198,6 +198,9 @@ class MediaFoldersController extends DocumentsController
      *    else `422`.
      * 4. The name, new or kept, is free under the parent, new or kept : else `409`.
      *
+     * A body that names the parent writes the path of the folder, `ancestors` ; a folder that changes of parent
+     * carries the path of everything it holds ({@see MediaFolders::carry()}).
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the folder.
@@ -240,7 +243,20 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
         }
 
+        $placed    = array_key_exists( Schema::IS_PART_OF , $fields ) ;
+        $ancestors = $placed ? $this->folders->ancestorsOf( $parent ) : [] ;
+
+        if ( $placed )
+        {
+            $fields[ MediaProp::ANCESTORS ] = $ancestors ;
+        }
+
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        if ( $placed && $parent !== $this->parentOf( $folder ) )
+        {
+            $this->folders->carry( $key , $ancestors ) ;
+        }
 
         return $this->success( $request , $response , $this->readFolder( $request , $key ) ) ;
     }
@@ -256,7 +272,8 @@ class MediaFoldersController extends DocumentsController
      * 4. The name is free under the parent : else `409`.
      *
      * The folder keeps who made it : `author`, the `_key` of the user ; `service`, the `_key` of the service (M2M) that
-     * made it — a service is not its author. The answer is the folder : `201`.
+     * made it — a service is not its author. It keeps its path, `ancestors` ({@see MediaFolders::ancestorsOf()}). The
+     * answer is the folder : `201`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -306,9 +323,10 @@ class MediaFoldersController extends DocumentsController
             Arango::DOC =>
             [
                 ...$fields ,
-                Schema::IS_PART_OF => $parent ,
-                Schema::AUTHOR     => $this->account( $request ) ,
-                MediaProp::SERVICE => $this->service() ,
+                Schema::IS_PART_OF   => $parent ,
+                MediaProp::ANCESTORS => $this->folders->ancestorsOf( $parent ) ,
+                Schema::AUTHOR       => $this->account( $request ) ,
+                MediaProp::SERVICE   => $this->service() ,
             ] ,
         ]) ;
 

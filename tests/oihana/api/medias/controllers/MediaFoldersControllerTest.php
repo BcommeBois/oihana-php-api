@@ -156,6 +156,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( 'Larch'   , $folder[ Schema::NAME       ] ) ;
         $this->assertSame( '100'     , $folder[ Schema::IS_PART_OF ] ) ;
+        $this->assertSame( [ '100' ] , $folder[ MediaProp::ANCESTORS ] , 'its path' ) ;
         $this->assertSame( self::USER , $folder[ Schema::AUTHOR     ] , 'the user, by its key' ) ;
         $this->assertNull( $folder[ MediaProp::SERVICE ] , 'a person made it' ) ;
         $this->assertNull( $folder[ Schema::DESCRIPTION ] ) ;
@@ -176,6 +177,13 @@ final class MediaFoldersControllerTest extends TestCase
     {
         $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' ] )->getStatusCode() ) ;
         $this->assertNull( $this->folder( '105' )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [] , $this->folder( '105' )[ MediaProp::ANCESTORS ] ?? null , 'the root' ) ;
+    }
+
+    public function testAFolderMadeDeepKeepsItsWholePath() :void
+    {
+        $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '102' ] )->getStatusCode() ) ;
+        $this->assertSame( [ '100' , '101' , '102' ] , $this->folder( '105' )[ MediaProp::ANCESTORS ] ?? null ) ;
     }
 
     public function testMakingAFolderAsksToManageItsCatalogue() :void
@@ -236,6 +244,28 @@ final class MediaFoldersControllerTest extends TestCase
 
         $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => null ] , '102' )->getStatusCode() ) ;
         $this->assertNull( $this->folder( '102' )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    public function testAFolderMovedCarriesThePathOfWhatItHolds() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => '103' ] , '101' )->getStatusCode() ) ;
+
+        $this->assertSame( [ '103' ]               , $this->folder( '101' )[ MediaProp::ANCESTORS ] ?? null , 'the folder' ) ;
+        $this->assertSame( [ '103' , '101' ]       , $this->folder( '102' )[ MediaProp::ANCESTORS ] ?? null , 'its folder' ) ;
+        $this->assertSame( [ '103' , '101' , '102' ] , $this->records->records[ 0 ][ MediaProp::ANCESTORS ] , 'its media, at any depth' ) ;
+    }
+
+    public function testARenamingTouchesNoPath() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'Pine wood' ] , '101' )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf' => '100' ] , '101' )->getStatusCode() , 'the same parent' ) ;
+
+        $this->assertSame( [] , $this->records->manies , 'nothing carried' ) ;
+        $this->assertSame( [ '100' ] , $this->folder( '101' )[ MediaProp::ANCESTORS ] ?? null ) ;
     }
 
     public function testAFolderNeverGoesUnderItselfOrOneOfItsDescendants() :void

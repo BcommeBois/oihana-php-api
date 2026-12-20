@@ -3,6 +3,7 @@
 namespace tests\oihana\api\medias\controllers ;
 
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 
 use org\schema\constants\Schema ;
@@ -15,7 +16,7 @@ use Slim\Psr7\UploadedFile ;
 
 /**
  * Tests of the folder of a media, `isPartOf`, in {@see MediasController} : sent with the file, changed, and given up
- * when the media comes back from the trash and its folder is gone.
+ * when the media comes back from the trash and its folder is gone. Its path, `ancestors`, follows it.
  *
  * The folders : « Decks » (100) in `posters`, « Sheets » (101) in `datasheets`.
  *
@@ -102,6 +103,15 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
 
         $this->assertSame( 201 , $response->getStatusCode() ) ;
         $this->assertSame( '100' , $this->records->find( '1' )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [ '100' ] , $this->records->find( '1' )[ MediaProp::ANCESTORS ] ?? null ) ;
+    }
+
+    public function testAFileSentDeepKeepsItsWholePath() :void
+    {
+        $pine = $this->folderRecords->add( 'Pine' , 'posters' , '100' ) ;
+
+        $this->assertSame( 201 , $this->send( [ Schema::IS_PART_OF => $pine ] )->getStatusCode() ) ;
+        $this->assertSame( [ '100' , $pine ] , $this->records->find( '1' )[ MediaProp::ANCESTORS ] ?? null ) ;
     }
 
     public function testAFileIsNeverSentIntoAFolderOfAnotherCatalogueOrOneThatIsNot() :void
@@ -115,6 +125,7 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
     {
         $this->assertSame( 201 , $this->send( [ Schema::IS_PART_OF => '' ] )->getStatusCode() ) ;
         $this->assertNull( $this->records->find( '1' )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [] , $this->records->find( '1' )[ MediaProp::ANCESTORS ] ?? null , 'the root' ) ;
     }
 
     public function testAMediaMovesToAFolderAndBackToTheRoot() :void
@@ -123,9 +134,11 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '100' ] )->getStatusCode() ) ;
         $this->assertSame( '100' , $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [ '100' ] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
 
         $this->assertSame( 200 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => null ] )->getStatusCode() ) ;
         $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
     }
 
     public function testAMediaNeverMovesToAFolderOfAnotherCatalogue() :void
@@ -156,5 +169,6 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $this->ask( 'restore' , $key )->getStatusCode() ) ;
         $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [] , $this->records->find( $key )[ MediaProp::ANCESTORS ] ?? null ) ;
     }
 }

@@ -18,16 +18,17 @@ use org\schema\constants\Schema ;
  *
  * ```php
  * AQL::FIELDS => [ ...mediaFields( '/medias' ) , 'rating' => Filter::NUMBER ] ,
- * AQL::JOINS  => mediaAccountJoins( 'users.model' , 'services.model' ) ,
+ * AQL::JOINS  => [ ...mediaAccountJoins( 'users.model' , 'services.model' ) , ...mediaFolderJoins( 'folders.model' ) ] ,
  * ```
  *
  * The accounts a media names — `owner`, `author`, `contributor`, `service`, `trashedBy`, `publishedBy` — are kept by
- * their `_key` and read as joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`.
+ * their `_key` and read as joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`. Its path,
+ * `ancestors`, is read the same way : {@see mediaFolderJoins()}.
  *
  * | Group        | Fields                                                                                          |
  * | :--          | :--                                                                                             |
  * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
- * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `nature`                                |
+ * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `ancestors` (its path), `nature`        |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`              |
@@ -68,6 +69,7 @@ function mediaFields( string $path ) :array
 
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
         Schema::IS_PART_OF       => Filter::DEFAULT ,
+        MediaProp::ANCESTORS     => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
         MediaProp::NATURE        => Filter::DEFAULT ,
 
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,

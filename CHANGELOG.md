@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The path of a media and of a folder, `ancestors`** (2026-12-20) — the keys of the folders above it, from the root
+  of its catalogue to its parent (`[]` at the root), written by the API only : at the making of a folder, at the
+  sending of a file, when a media or a folder changes of folder, when a media changes of catalogue
+  (`MediaMover::move()`), and when a media comes back from the trash to the root. A folder that moves carries the path
+  of everything it holds, at any depth, the trash included — one reading and one writing all or none by collection,
+  with no `modified` changed (`MediaFolders::carry()`). `MediaFolders::ancestorsOf()` gives the path of what lies in a
+  folder in one reading — a folder written before the paths were kept climbs to the root as before —, and
+  `isWithin()` now reads it. The path is served as a join, in its order : `mediaFolderJoins()`, which a model of the
+  media and of the folders spreads in its `AQL::JOINS` beside `mediaAccountJoins()` ; a key no folder holds any longer
+  is served as stored. `MediaFolders` takes models that list and write several documents (`ListModel`,
+  `UpdateManyModel`). The paths of the records already stored are an affair of the API that installs it.
 - **Who sent a media, and which service** (2026-12-20) — a file sent (`POST /medias`, the sending through a property of
   a resource) is given `owner` and `author`, the `_key` of the user who sends it, and `service`, the `_key` of the
   service (M2M) that sends it, read from the `ServiceCall` of the request once its token is verified — a service is

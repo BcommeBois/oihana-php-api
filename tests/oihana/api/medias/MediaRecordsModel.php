@@ -14,6 +14,7 @@ use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateManyModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
@@ -24,7 +25,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
  * The model of the records, in memory : it keeps what it is given, finds a record by its catalogue and its hash the
  * way the way in asks for it, sums the sizes of a catalogue, and the expired records and the holders of a file the way the way out asks for them.
  */
-final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
+final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
     /**
      * Whether the next insert fails, as a database that is down.
@@ -37,6 +38,13 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
      * @var list<array<mixed>>
      */
     public array $lists = [] ;
+
+    /**
+     * The options of every `updateMany()` asked.
+     *
+     * @var list<array<mixed>>
+     */
+    public array $manies = [] ;
 
     /**
      * The records written.
@@ -191,6 +199,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             return array_map( static fn( array $record ) :object => (object) $record , $this->ofCatalogue( $init ) ) ;
         }
 
+        if ( array_key_exists( MediaFolders::BIND_FOLDER , $binds ) )
+        {
+            return self::heldBy( $this->records , $init ) ;
+        }
+
         if ( array_key_exists( MediaPurger::BIND_NOW , $binds ) )
         {
             return $this->dated( $binds[ MediaPurger::BIND_NOW ] , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ;
@@ -322,5 +335,70 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             fn( array $record ) :bool => ( $record[ MediaProp::CATALOGUE ] ?? null ) === $binds[ MediaCatalogueDestroyer::BIND_CATALOGUE ]
                                        && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
         )) ;
+    }
+
+    /**
+     * Returns what a folder holds at any depth, by its path, the way {@see MediaFolders::carry()} asks for it.
+     *
+     * @param list<array<string, mixed>> $documents The documents.
+     * @param array<mixed>               $init      The options of the list.
+     *
+     * @return list<object>
+     */
+    public static function heldBy( array $documents , array $init ) :array
+    {
+        $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+        $folder = $binds[ MediaFolders::BIND_FOLDER ] ?? null ;
+
+        return array_values
+        (
+            array_map
+            (
+                static fn( array $document ) :object => (object) $document ,
+                array_filter( $documents , static fn( array $document ) :bool => in_array( $folder , (array) ( $document[ MediaProp::ANCESTORS ] ?? [] ) , true ) )
+            )
+        ) ;
+    }
+
+    /**
+     * Changes several records, each by its key.
+     *
+     * @param array<mixed> $init
+     */
+    public function updateMany( array $init = [] ) :array
+    {
+        $this->manies[] = $init ;
+        $this->records  = self::updatedMany( $this->records , $init ) ;
+
+        return [] ;
+    }
+
+    /**
+     * Returns the documents with the changes of an `updateMany()` merged, each by its key.
+     *
+     * @param list<array<string, mixed>> $documents The documents.
+     * @param array<mixed>               $init      The options : `Arango::DOCUMENTS`, each with its `_key`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function updatedMany( array $documents , array $init ) :array
+    {
+        foreach ( (array) ( $init[ Arango::DOCUMENTS ] ?? [] ) as $change )
+        {
+            foreach ( $documents as $index => $document )
+            {
+                if ( $document[ Schema::_KEY ] === ( ((array) $change)[ Schema::_KEY ] ?? null ) )
+                {
+                    foreach ( (array) $change as $name => $value )
+                    {
+                        $document[ (string) $name ] = $value ;
+                    }
+
+                    $documents[ $index ] = $document ;
+                }
+            }
+        }
+
+        return $documents ;
     }
 }
