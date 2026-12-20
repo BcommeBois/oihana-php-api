@@ -49,6 +49,21 @@ class MediaShareField
     public const string EXPIRES = 'expires' ;
 
     /**
+     * In a body : the text the mail of the share carries, 500 characters at most. Never stored.
+     */
+    public const string MESSAGE = 'message' ;
+
+    /**
+     * The date the last mail of the share left, in UTC ; null when none did.
+     */
+    public const string NOTIFIED = 'notified' ;
+
+    /**
+     * In a body : whether a mail tells the recipient — a user — of the share. A boolean, false by default.
+     */
+    public const string NOTIFY = 'notify' ;
+
+    /**
      * The object shared, as it is served : its type ({@see MediaShareObject}), its key, its name.
      */
     public const string OBJECT = 'object' ;

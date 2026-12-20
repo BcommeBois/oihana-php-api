@@ -17,9 +17,12 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRecipient ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\MediaShareNotifier ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\enums\http\HttpStatusCode ;
@@ -44,7 +47,12 @@ use function oihana\core\container\resolveDependency ;
  *   ended ones too, each with its state ;
  * - {@see post()} shares an object — `POST` on the same routes ;
  * - {@see patch()} changes the rights or the end of a share — `PATCH /medias/shares/{id}` ;
- * - {@see delete()} removes it — `DELETE /medias/shares/{id}`.
+ * - {@see delete()} removes it — `DELETE /medias/shares/{id}` ;
+ * - {@see notify()} sends its mail again — `POST /medias/shares/{id}/notify`.
+ *
+ * A share to a user may tell him by mail ({@see MediaShareNotifier}, the option {@see self::NOTIFIER}) : `notify`
+ * and `message` in the body of a `POST`. The share is kept whether the mail leaves or not ; it is served with
+ * `notified`, the date the last mail left, `null` when none did.
  *
  * Who may share an object, and up to which role :
  *
@@ -83,7 +91,8 @@ class MediaSharesController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
-     *                                       {@see self::SHARES} and {@see self::TYPE}.
+     *                                       {@see self::SHARES} and {@see self::TYPE} ; {@see self::NOTIFIER} to tell a
+     *                                       recipient by mail.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -114,8 +123,11 @@ class MediaSharesController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the shares is a folder, a media, or none.' ) ;
         }
 
-        $this->shares = $shares ;
-        $this->type   = is_string( $type ) ? $type : null ;
+        $notifier = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
+
+        $this->notifier = $notifier instanceof MediaShareNotifier ? $notifier : null ;
+        $this->shares   = $shares ;
+        $this->type     = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -131,9 +143,25 @@ class MediaSharesController extends DocumentsController
      */
     public const array CREATE_FIELDS =
     [
+        MediaShareField::MESSAGE        ,
+        MediaShareField::NOTIFY         ,
         MediaShareField::RECIPIENT      ,
         MediaShareField::RECIPIENT_TYPE ,
         ...MediaShares::RIGHTS ,
+    ] ;
+
+    /**
+     * The option of the notifier : a {@see MediaShareNotifier} instance, or its service in the container. Without it,
+     * no mail leaves : `notified` stays `null`, and a mail sent again answers `502`.
+     */
+    public const string NOTIFIER = 'notifier' ;
+
+    /**
+     * The properties of a body that sends the mail of a share again.
+     */
+    public const array NOTIFY_FIELDS =
+    [
+        MediaShareField::MESSAGE ,
     ] ;
 
     /**
@@ -144,7 +172,10 @@ class MediaSharesController extends DocumentsController
     public const array REFUSAL_STATUS =
     [
         MediaShareRefusal::ALREADY_SHARED => HttpStatusCode::CONFLICT ,
+        MediaShareRefusal::EXPIRED        => HttpStatusCode::CONFLICT ,
         MediaShareRefusal::EXPIRES        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::MESSAGE        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::NOTIFY         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::RECIPIENT      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::RIGHTS         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::TOO_MUCH       => HttpStatusCode::FORBIDDEN ,
@@ -166,6 +197,11 @@ class MediaSharesController extends DocumentsController
      * share.
      */
     public const string TYPE = 'type' ;
+
+    /**
+     * The notifier ; null sends no mail.
+     */
+    protected ?MediaShareNotifier $notifier = null ;
 
     /**
      * The shares.
@@ -233,6 +269,70 @@ class MediaSharesController extends DocumentsController
     }
 
     /**
+     * Sends the mail of a share again : `POST /medias/shares/{id}/notify`, a JSON body that may be empty.
+     *
+     * ```json
+     * { "message" : "The photos of the site" }
+     * ```
+     *
+     * Whoever may change the share may send its mail again. A share to a role answers `422` (`reason` : `notify`) ; an
+     * ended share, `409` (`expired`) ; a mail that does not leave, `502` — the share does not change. The answer is the
+     * share, with its new `notified`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the share.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the share without a response.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    public function notify( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $body    = $request?->getParsedBody() ;
+        $body    = is_array( $body ) ? $body : [] ;
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $body ) ) , self::NOTIFY_FIELDS ) ;
+
+        if ( $unknown !== [] )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The body holds properties a mail does not take : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        $message = $body[ MediaShareField::MESSAGE ] ?? null ;
+
+        if ( $message !== null && !self::isMessage( $message ) )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::MESSAGE ) ;
+        }
+
+        $share = $this->governed( $request , $args , $denial ) ;
+
+        if ( $share === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( ( $this->shares->recipientOf( $share )[ 0 ] ?? null ) !== MediaShareRecipient::USER )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::NOTIFY ) ;
+        }
+
+        if ( $this->shares->statusOf( $share ) === MediaShareStatus::EXPIRED )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::EXPIRED ) ;
+        }
+
+        if ( $this->notifier === null || !$this->notifier->notify( $share , is_string( $message ) ? $message : null ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' ) ;
+        }
+
+        return $this->success( $request , $response , $this->shares->present( [ $this->shares->get( $this->keyOf( $args ) ) ?? $share ] )[ 0 ] ?? null ) ;
+    }
+
+    /**
      * Changes the rights or the end of a share : `PATCH /medias/shares/{id}`, a JSON body.
      *
      * The body holds only `role`, `allFiles`, `canShare` and `expires` ; anything else answers `422`. An ended share is
@@ -286,6 +386,11 @@ class MediaSharesController extends DocumentsController
      * The body holds `recipientType` (`user` or `role`) and `recipient` (its key), required, and the rights : `role`
      * (required), `allFiles`, `canShare`, `expires`. Anything else answers `422`. The answer is the share : `201`.
      *
+     * `notify` (a boolean, false by default) tells a user by mail, with `message`, the words of the sender
+     * ({@see MediaShareNotifier::MESSAGE_MAX_LENGTH} characters at most) : with a role, `422` (`reason` : `notify`) ; a
+     * message without `notify`, or too long, `422` (`message`). The share is made whether the mail leaves or not :
+     * `notified` says whether it did.
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the object.
@@ -328,7 +433,20 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        unset( $body[ MediaShareField::RECIPIENT_TYPE ] , $body[ MediaShareField::RECIPIENT ] ) ;
+        $notify  = $body[ MediaShareField::NOTIFY  ] ?? false ;
+        $message = $body[ MediaShareField::MESSAGE ] ?? null ;
+
+        if ( !is_bool( $notify ) || ( $notify && $recipientType !== MediaShareRecipient::USER ) )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::NOTIFY ) ;
+        }
+
+        if ( $message !== null && ( !$notify || !self::isMessage( $message ) ) )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::MESSAGE ) ;
+        }
+
+        unset( $body[ MediaShareField::RECIPIENT_TYPE ] , $body[ MediaShareField::RECIPIENT ] , $body[ MediaShareField::NOTIFY ] , $body[ MediaShareField::MESSAGE ] ) ;
 
         try
         {
@@ -337,6 +455,12 @@ class MediaSharesController extends DocumentsController
         catch ( MediaShareRefusedException $refusal )
         {
             return $this->refused( $request , $response , $refusal ) ;
+        }
+
+        if ( $notify && $this->notifier?->notify( $share , is_string( $message ) ? $message : null ) === true )
+        {
+            $key   = $share->{ Schema::_KEY } ?? null ;
+            $share = ( is_string( $key ) ? $this->shares->get( $key ) : null ) ?? $share ;
         }
 
         return $this->success
@@ -381,6 +505,19 @@ class MediaSharesController extends DocumentsController
         }
 
         return $share ;
+    }
+
+    /**
+     * Whether the words of a sender may go with a mail : a text, {@see MediaShareNotifier::MESSAGE_MAX_LENGTH}
+     * characters at most.
+     *
+     * @param mixed $message The words.
+     *
+     * @return bool
+     */
+    private static function isMessage( mixed $message ) :bool
+    {
+        return is_string( $message ) && mb_strlen( $message ) <= MediaShareNotifier::MESSAGE_MAX_LENGTH ;
     }
 
     /**
@@ -493,5 +630,33 @@ class MediaSharesController extends DocumentsController
         $denial = HttpStatusCode::FORBIDDEN ;
 
         return null ;
+    }
+
+    /**
+     * Answers a mail refused : a share to a role, an ended share, words that cannot go.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     * @param string        $reason   One of {@see MediaShareRefusal} : `notify`, `message` or `expired`.
+     *
+     * @return mixed
+     */
+    private function unannounced( ?Request $request , ?Response $response , string $reason ) :mixed
+    {
+        $message = match ( $reason )
+        {
+            MediaShareRefusal::EXPIRED => 'The share has ended : no mail announces it.' ,
+            MediaShareRefusal::MESSAGE => sprintf( 'The message goes with notify, as a text of %d characters at most.' , MediaShareNotifier::MESSAGE_MAX_LENGTH ) ,
+            default                    => 'A mail goes to a user only : notify is true or false.' ,
+        } ;
+
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            self::REFUSAL_STATUS[ $reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
+            $message ,
+            [ Output::REASON => $reason ]
+        ) ;
     }
 }

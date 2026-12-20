@@ -20,9 +20,31 @@ class MediaShareRefusal
     public const string ALREADY_SHARED = 'alreadyShared' ;
 
     /**
+     * The share has ended : it is no longer announced. A route answers `409`.
+     */
+    public const string EXPIRED = 'expired' ;
+
+    /**
      * The end of the share cannot be read, is past, or lies beyond the longest a share may last. A route answers `422`.
      */
     public const string EXPIRES = 'expires' ;
+
+    /**
+     * The message of the mail is not a text, is too long, or goes without a mail. A route answers `422`.
+     */
+    public const string MESSAGE = 'message' ;
+
+    /**
+     * A mail is asked for a share to a role — one is sent to a user only —, or `notify` is not a boolean. A route
+     * answers `422`.
+     */
+    public const string NOTIFY = 'notify' ;
+
+    /**
+     * The share exists, but is not made to the caller nor to one of his roles. A route answers `403`, and tells nothing
+     * of the share.
+     */
+    public const string NOT_RECIPIENT = 'notRecipient' ;
 
     /**
      * The recipient is unknown, disabled, or the caller himself. A route answers `422`.

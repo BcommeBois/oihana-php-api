@@ -60,6 +60,11 @@ class MailVariable
     public const string EXPIRES_AT = 'expiresAt' ;
 
     /**
+     * The day a share ends, formatted for the reader ; empty when it has none.
+     */
+    public const string EXPIRES_ON = 'expiresOn' ;
+
+    /**
      * The first name of the recipient.
      */
     public const string FIRST_NAME = 'firstName' ;
@@ -85,14 +90,34 @@ class MailVariable
     public const string LOGO_URL = 'logoUrl' ;
 
     /**
+     * The words the sender adds to an e-mail ; empty when there are none.
+     */
+    public const string MESSAGE = 'message' ;
+
+    /**
      * The new e-mail address.
      */
     public const string NEW_EMAIL = 'newEmail' ;
 
     /**
+     * What is shared, named for the reader : « le dossier », « le fichier »…
+     */
+    public const string OBJECT_LABEL = 'objectLabel' ;
+
+    /**
+     * The name of the folder or of the file shared.
+     */
+    public const string OBJECT_NAME = 'objectName' ;
+
+    /**
      * The e-mail address being replaced.
      */
     public const string OLD_EMAIL = 'oldEmail' ;
+
+    /**
+     * The link that opens what is shared.
+     */
+    public const string OPEN_URL = 'openUrl' ;
 
     /**
      * The date a change was requested, formatted for the reader.
@@ -103,6 +128,16 @@ class MailVariable
      * The link that resets a password.
      */
     public const string RESET_URL = 'resetUrl' ;
+
+    /**
+     * What the recipient of a share may do, named for the reader : « Voir », « Contribuer »…
+     */
+    public const string ROLE_LABEL = 'roleLabel' ;
+
+    /**
+     * The name of the person who shares.
+     */
+    public const string SHARER_NAME = 'sharerName' ;
 
     /**
      * The e-mail address the recipient writes to for help.

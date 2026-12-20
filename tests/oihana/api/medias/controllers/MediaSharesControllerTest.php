@@ -3,10 +3,14 @@
 namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
+use RuntimeException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\mail\EmailTemplateRenderer ;
+use oihana\api\mail\MailerService ;
 use oihana\api\medias\controllers\MediaSharesController ;
+use oihana\api\medias\MediaShareNotifier ;
 use oihana\api\medias\MediaShares ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
@@ -21,6 +25,13 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use Symfony\Component\Mailer\Envelope ;
+use Symfony\Component\Mailer\MailerInterface ;
+use Symfony\Component\Mime\RawMessage ;
+
+use Twig\Environment ;
+use Twig\Loader\ArrayLoader ;
+
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
@@ -30,8 +41,8 @@ use tests\oihana\api\medias\MediaSharesModel ;
  * manager of the catalogue, or by the owner of a media.
  *
  * The caller is the user {@see self::USER}. In `posters`, the folder « Decks » (200), the media `deck.jpg` (100042,
- * owned by the caller) and `pine.jpg` (100044, owned by another). In `invoices`, the folder « Paid » (201). Paul (4711)
- * receives the shares.
+ * owned by the caller) and `pine.jpg` (100044, owned by another). In `invoices`, the folder « Paid » (201). Paul (4711,
+ * with an address) receives the shares ; a mail tells him when the notifier is set ({@see self::notifier()}).
  *
  * @package tests\oihana\api\medias\controllers
  * @author  Marc Alcaraz
@@ -52,6 +63,16 @@ final class MediaSharesControllerTest extends TestCase
     private const array READER = [ 'catalogue.posters' ] ;
 
     private MediaSharesModel $edges ;
+
+    /**
+     * The notifier of the controller ; none by default.
+     */
+    private ?MediaShareNotifier $notifier = null ;
+
+    /**
+     * The number of mails sent.
+     */
+    private int $sent = 0 ;
 
     private MediaShares $shares ;
 
@@ -76,7 +97,7 @@ final class MediaSharesControllerTest extends TestCase
                 'user' => new MediaShareEndsModel
                 ([
                     self::USER => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
-                    '4711'     => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' ] ,
+                    '4711'     => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' , 'email' => 'paul@example.org' ] ,
                 ]) ,
                 'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ,
             ] ,
@@ -137,6 +158,7 @@ final class MediaSharesControllerTest extends TestCase
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $catalogues ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
+        $reflection->getProperty( 'notifier'           )->setValue( $controller , $this->notifier ) ;
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'type'               )->setValue( $controller , $type ) ;
 
@@ -153,6 +175,39 @@ final class MediaSharesControllerTest extends TestCase
         $json = json_decode( (string) $response->getBody() , true ) ;
 
         return is_array( $json ) ? $json : [] ;
+    }
+
+    /**
+     * Sets the notifier of the controller : its mailer counts the mails sent, or fails.
+     */
+    private function notifier( bool $failing = false ) :void
+    {
+        $sent   = &$this->sent ;
+        $mailer = new class( $sent , $failing ) implements MailerInterface
+        {
+            public function __construct( private int &$sent , private readonly bool $failing )
+            {
+            }
+
+            public function send( RawMessage $message , ?Envelope $envelope = null ) :void
+            {
+                if ( $this->failing )
+                {
+                    throw new RuntimeException( 'SMTP is down.' ) ;
+                }
+
+                $this->sent++ ;
+            }
+        } ;
+
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-share.html' => '{{ sharerName }} {{ message }}' ] ) ) ) ;
+
+        $this->notifier = new MediaShareNotifier
+        (
+            mailer  : new MailerService( $mailer , $renderer , 'noreply@example.org' ) ,
+            shares  : $this->shares ,
+            openUrl : 'https://app.example.org/medias/shared/{share}'
+        ) ;
     }
 
     /**
@@ -266,5 +321,121 @@ final class MediaSharesControllerTest extends TestCase
         $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , $key )->getStatusCode() ) ;
         $this->assertSame( [] , $this->edges->edges ) ;
         $this->assertSame( 404 , $this->ask( 'delete' , self::MANAGER , null , $key )->getStatusCode() ) ;
+    }
+
+    public function testAShareMadeTellsItsUserByMail() :void
+    {
+        $this->notifier() ;
+
+        $response = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true , 'message' => 'The photos of the site' ] ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( '2027-01-12T08:00:00Z' , $result[ 'notified' ] ) ;
+        $this->assertSame( 1 , $this->sent ) ;
+        $this->assertArrayNotHasKey( 'message' , $this->edges->edges[ $result[ '_key' ] ] , 'the words are not kept' ) ;
+        $this->assertArrayNotHasKey( 'notify' , $this->edges->edges[ $result[ '_key' ] ] ) ;
+    }
+
+    public function testAShareMadeWithoutNotifyTellsNobody() :void
+    {
+        $this->notifier() ;
+
+        $key = $this->share( 'folder' , '200' ) ;
+
+        $this->assertSame( 0 , $this->sent ) ;
+        $this->assertNull( $this->shares->present( [ $this->shares->get( $key ) ] )[ 0 ][ 'notified' ] ?? null ) ;
+    }
+
+    public function testAMailThatDoesNotLeaveKeepsTheShare() :void
+    {
+        $this->notifier( failing : true ) ;
+
+        $response = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true ] ) ;
+
+        $result = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertArrayHasKey( 'notified' , $result ) ;
+        $this->assertNull( $result[ 'notified' ] , 'served, and empty' ) ;
+        $this->assertCount( 1 , $this->edges->edges ) ;
+    }
+
+    public function testAMailGoesToAUserOnlyWithWordsOfFiveHundredCharactersAtMost() :void
+    {
+        $this->notifier() ;
+
+        $toRole   = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'role' , 'recipient' => 'sellers' , 'role' => 'view' , 'notify' => true ] ) ;
+        $notBool  = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => 'yes' ] ) ;
+        $alone    = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'message' => 'Hello' ] ) ;
+        $tooLong  = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true , 'message' => str_repeat( 'é' , 501 ) ] ) ;
+        $justFits = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true , 'message' => str_repeat( 'é' , 500 ) ] ) ;
+
+        $this->assertSame( 422 , $toRole->getStatusCode() ) ;
+        $this->assertSame( 'notify' , self::json( $toRole )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'notify' , self::json( $notBool )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'message' , self::json( $alone )[ 'reason' ] ?? null , 'words without a mail' ) ;
+        $this->assertSame( 422 , $tooLong->getStatusCode() ) ;
+        $this->assertSame( 'message' , self::json( $tooLong )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 201 , $justFits->getStatusCode() , '500 characters, not bytes' ) ;
+        $this->assertCount( 1 , $this->edges->edges ) ;
+    }
+
+    public function testAManagerSendsTheMailAgain() :void
+    {
+        $key = $this->share( 'folder' , '200' ) ;
+
+        $this->notifier() ;
+
+        $response = $this->ask( 'notify' , self::MANAGER , null , $key , [ 'message' => 'Again' ] ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( '2027-01-12T08:00:00Z' , self::json( $response )[ 'result' ][ 'notified' ] ?? null ) ;
+        $this->assertSame( 1 , $this->sent ) ;
+        $this->assertSame( 200 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() , 'an empty body' ) ;
+        $this->assertSame( 2 , $this->sent ) ;
+    }
+
+    public function testTheMailIsSentAgainByWhoMayChangeTheShareToAUserStillShared() :void
+    {
+        $key = $this->share( 'folder' , '200' ) ;
+
+        $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'role' , 'recipient' => 'sellers' , 'role' => 'view' ] ) ;
+
+        $toRole = (string) array_key_last( $this->edges->edges ) ;
+
+        $this->notifier() ;
+
+        $this->assertSame( 403 , $this->ask( 'notify' , self::READER  , null , $key )->getStatusCode() , 'a reader' ) ;
+        $this->assertSame( 404 , $this->ask( 'notify' , self::MANAGER , null , '1' )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'notify' , self::MANAGER , null , $key , [ 'note' => 'x' ] )->getStatusCode() , 'a property a mail does not take' ) ;
+        $this->assertSame( 'message' , self::json( $this->ask( 'notify' , self::MANAGER , null , $key , [ 'message' => str_repeat( 'a' , 501 ) ] ) )[ 'reason' ] ?? null ) ;
+
+        $role = $this->ask( 'notify' , self::MANAGER , null , $toRole ) ;
+
+        $this->assertSame( 422 , $role->getStatusCode() ) ;
+        $this->assertSame( 'notify' , self::json( $role )[ 'reason' ] ?? null ) ;
+
+        $this->edges->edges[ $key ][ 'expires' ] = '2027-01-10T08:00:00.000Z' ;
+
+        $expired = $this->ask( 'notify' , self::MANAGER , null , $key ) ;
+
+        $this->assertSame( 409 , $expired->getStatusCode() ) ;
+        $this->assertSame( 'expired' , self::json( $expired )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 0 , $this->sent ) ;
+    }
+
+    public function testAMailSentAgainThatDoesNotLeaveAnswers502() :void
+    {
+        $key = $this->share( 'folder' , '200' ) ;
+
+        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() , 'no notifier' ) ;
+
+        $this->notifier( failing : true ) ;
+
+        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() ) ;
+        $this->assertArrayNotHasKey( 'notified' , $this->edges->edges[ $key ] ) ;
     }
 }

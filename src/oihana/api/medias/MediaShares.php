@@ -53,7 +53,9 @@ use function oihana\core\strings\predicates ;
  * - {@see create()} makes a share, {@see update()} changes its rights or its end, {@see remove()} removes it ;
  * - {@see of()} reads the shares of an object, {@see received()} those a user receives — himself or through his roles ;
  * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} those of an object ;
- * - {@see present()} serves shares with their ends named and their state.
+ * - {@see present()} serves shares with their ends named and their state ;
+ * - {@see isFor()} tells whether a share is made to a user, {@see emailOf()} reads the address of its recipient and
+ *   {@see markNotified()} keeps the date its mail left ({@see MediaShareNotifier}).
  *
  * ```php
  * $shares = new MediaShares
@@ -172,6 +174,7 @@ final readonly class MediaShares
         MediaShareRecipient::USER =>
         [
             Schema::_KEY        => Filter::DEFAULT ,
+            Schema::EMAIL       => Filter::DEFAULT ,
             Schema::FAMILY_NAME => Filter::DEFAULT ,
             Schema::GIVEN_NAME  => Filter::DEFAULT ,
             Schema::STATUS      => Filter::DEFAULT ,
@@ -192,6 +195,7 @@ final readonly class MediaShares
         MediaShareField::ALL_FILES => Filter::BOOL     ,
         MediaShareField::CAN_SHARE => Filter::BOOL     ,
         MediaShareField::EXPIRES   => Filter::DEFAULT  ,
+        MediaShareField::NOTIFIED  => Filter::DEFAULT  ,
         Schema::AUTHOR             => Filter::JOIN     ,
         Schema::CREATED            => Filter::DATETIME ,
         Schema::MODIFIED           => Filter::DATETIME ,
@@ -297,6 +301,32 @@ final readonly class MediaShares
     }
 
     /**
+     * Returns the address of the recipient of a share : a user, not disabled, with an address.
+     *
+     * @param object $share The share.
+     *
+     * @return string|null The address ; null for a role, a user gone or disabled, or a user without an address.
+     */
+    public function emailOf( object $share ) :?string
+    {
+        $recipient = $this->recipientOf( $share ) ;
+
+        if ( $recipient === null || $recipient[ 0 ] !== MediaShareRecipient::USER )
+        {
+            return null ;
+        }
+
+        $user = $this->end( MediaShareRecipient::USER , $recipient[ 1 ] ) ;
+
+        if ( $user === null || ( $user->{ Schema::STATUS } ?? null ) === UserStatus::DISABLED )
+        {
+            return null ;
+        }
+
+        return self::text( $user , Schema::EMAIL ) ;
+    }
+
+    /**
      * Returns the shares ended long enough to be purged : their end is older than the days they are kept.
      *
      * @param int|null $limit The most shares returned ; null for all of them.
@@ -389,6 +419,35 @@ final readonly class MediaShares
     }
 
     /**
+     * Returns whether a share is made to a user : to him, or to one of his roles — ended or not.
+     *
+     * @param object $share The share.
+     * @param string $user  The key of the user.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     */
+    public function isFor( object $share , string $user ) :bool
+    {
+        return in_array( self::text( $share , Schema::_TO ) , $this->recipientsOf( $user ) , true ) ;
+    }
+
+    /**
+     * Keeps the date the mail of a share left : now.
+     *
+     * @param string $key The key of the share.
+     *
+     * @return object|null The share, read again ; null when no share has the key.
+     */
+    public function markNotified( string $key ) :?object
+    {
+        $this->shares->update( [ Arango::DOC => [ MediaShareField::NOTIFIED => self::zulu( $this->moment() ) ] , Arango::VALUE => $key ] ) ;
+
+        return $this->get( $key ) ;
+    }
+
+    /**
      * Returns an object that may be shared.
      *
      * @param string $type The type of the object, one of {@see MediaShareObject}.
@@ -468,6 +527,7 @@ final readonly class MediaShares
      *     "canShare"  : false ,
      *     "expires"   : null ,
      *     "status"    : "active" ,
+     *     "notified"  : "2026-12-21T09:12:00Z" ,
      *     "author"    : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
      *     "created"   : "2026-12-21T09:12:00.000Z" ,
      *     "modified"  : "2026-12-21T09:12:00.000Z"
@@ -496,6 +556,7 @@ final readonly class MediaShares
                 MediaShareField::CAN_SHARE => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
                 MediaShareField::EXPIRES   => self::text( $share , MediaShareField::EXPIRES ) ,
                 MediaShareField::STATUS    => $this->statusOf( $share ) ,
+                MediaShareField::NOTIFIED  => self::text( $share , MediaShareField::NOTIFIED ) ,
                 Schema::AUTHOR             => $share->{ Schema::AUTHOR } ?? null ,
                 Schema::CREATED            => $share->{ Schema::CREATED } ?? null ,
                 Schema::MODIFIED           => $share->{ Schema::MODIFIED } ?? null ,
@@ -558,6 +619,21 @@ final readonly class MediaShares
         usort( $shares , static fn( object $a , object $b ) :int => strcmp( self::text( $b , Schema::CREATED ) ?? Char::EMPTY , self::text( $a , Schema::CREATED ) ?? Char::EMPTY ) ) ;
 
         return $shares ;
+    }
+
+    /**
+     * Returns the type and the key of the recipient of a share.
+     *
+     * @param object $share The share.
+     *
+     * @return array{0: string, 1: string}|null The type ({@see MediaShareRecipient}) and the key ; null when the end of
+     *                                          the edge cannot be read.
+     */
+    public function recipientOf( object $share ) :?array
+    {
+        $end = $this->endOf( self::text( $share , Schema::_TO ) ) ;
+
+        return $end !== null && MediaShareRecipient::includes( $end[ 0 ] , true ) ? $end : null ;
     }
 
     /**

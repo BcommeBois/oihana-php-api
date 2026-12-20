@@ -27,6 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share tells its user by mail, and the caller finds whom to share with** (2026-12-20) — `MediaShareNotifier`
+  sends the mail of a share to its recipient, a user — never the members of a role : who shares, what (a folder or a
+  file, by its name), with which role, until when (the day, in the locale and the timezone given), the words of the
+  sender and a link to the share in the application (`openUrl`, `{share}` its key). The template, the subject, the
+  names of the objects and of the roles are options ; the template reads the new variables of `MailVariable`
+  (`sharerName`, `objectLabel`, `objectName`, `roleLabel`, `expiresOn`, `message`, `openUrl`). A mail that does not
+  leave is logged as a warning, and the share is kept. `POST` of a share takes `notify` (a boolean, false by default)
+  and `message` (500 characters at most, never stored) : with a role, `422` (`reason` : `notify`) ; words without a
+  mail, or too long, `422` (`message`). `POST /medias/shares/{id}/notify` sends the mail again, with new words, to
+  whoever may change the share : a role `422`, an ended share `409` (`expired`), a mail that does not leave `502`. A
+  share is served with `notified`, the date its last mail left, `null` when none did ; without the option `notifier`
+  of `MediaSharesController`, no mail leaves. `GET /me/shares/{id}` (`MeMediaSharesController::get()`) reads a share
+  the caller receives, himself or through a role, ended or not ; the share of another answers `403`
+  (`notRecipient`) and says nothing of it. `MediaShareRecipientsController` is the directory of the recipients :
+  `GET /medias/shares/recipients?search=` finds, by their names, without case nor accents, the users — not the caller,
+  not the disabled ones — and the roles — but those of the option `hiddenRoles` — a caller may share with, with their
+  names only (`type`, `limit` up to 50) ; it answers `403` to a caller who may share nothing (no capability to send
+  into a catalogue nor to manage one). `MediaShares` gains `emailOf()`, `isFor()`, `markNotified()` and
+  `recipientOf()`.
 - **What a share opens is read** (2026-12-20) — the controllers of the media, of the folders and of the media of a
   resource read the shares (their option `shares`, a `MediaShares`) : a caller who does not read every catalogue reads
   too the folders shared with him, or with one of his roles, and all they hold at any depth, the media shared, and the

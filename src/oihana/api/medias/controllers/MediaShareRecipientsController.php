@@ -1,0 +1,413 @@
+<?php
+
+namespace oihana\api\medias\controllers ;
+
+use InvalidArgumentException ;
+use ReflectionException ;
+
+use Casbin\Exceptions\CasbinException ;
+
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
+use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareRecipient ;
+use oihana\arango\controllers\DocumentsController ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\models\interfaces\ListModel ;
+
+use org\schema\constants\Schema ;
+
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
+use Psr\Http\Message\ResponseInterface as Response ;
+use Psr\Http\Message\ServerRequestInterface as Request ;
+
+use xyz\oihana\schema\constants\UserStatus ;
+
+use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaUploadCapability ;
+use function oihana\core\container\resolveDependency ;
+use function oihana\core\strings\latinize ;
+use function oihana\core\strings\lower ;
+
+/**
+ * The directory of the recipients of a share : the users and the roles a caller may share with, found by their names —
+ * `GET /medias/shares/recipients?search=<text>[&type=user|role][&limit=<n>]`.
+ *
+ * It serves the names and nothing else : a user, `{ "type" : "user" , "_key" , "givenName" , "familyName" }` ; a role,
+ * `{ "type" : "role" , "_key" , "name" , "alternateName" }` — no address, no right, no state. Left out : the caller, the
+ * disabled users, and the roles named in {@see self::HIDDEN_ROLES}.
+ *
+ * Only whoever may share something reads it : a capability to send into a catalogue or to manage one
+ * ({@see mediaUploadCapability()}, {@see mediaManageCapability()}) — else `403`. A caller who is no user, `401`.
+ *
+ * The search ignores the case and the accents (« lea » finds « Léa »), on the given and the family names of a user, on
+ * the name and the alternate names of a role. It reads at most {@see self::SCAN_LIMIT} users and as many roles.
+ *
+ * ```php
+ * new MediaShareRecipientsController
+ * (
+ *     $container ,
+ *     [
+ *         Arango::MODEL                                    => 'users' ,
+ *         MediaShareRecipientsController::CATALOGUES       => Catalogues::class ,
+ *         MediaShareRecipientsController::ROLES            => 'roles' ,
+ *         MediaShareRecipientsController::HIDDEN_ROLES     => [ 'superadmin' , 'guest' ] ,
+ *         ControllerParam::CAPABILITIES                    => [ Capability::OBJECT => '/medias' ] ,
+ *     ]
+ * ) ;
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\controllers
+ */
+class MediaShareRecipientsController extends DocumentsController
+{
+    /**
+     * Creates the controller.
+     *
+     * @param Container           $container The DI container.
+     * @param array<string,mixed> $init      The options of a documents controller — its model, the users —,
+     *                                       {@see self::CATALOGUES}, {@see self::ROLES} and {@see self::HIDDEN_ROLES}.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws InvalidArgumentException If the register of the catalogues or the model of the roles are missing.
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeAccounts( $container , $init ) ;
+        $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+
+        $roles = resolveDependency( $init[ self::ROLES ] ?? null , $container ) ;
+
+        if ( !$roles instanceof ListModel )
+        {
+            throw new InvalidArgumentException( 'The directory of the recipients needs the model of the roles, as an instance or a service of the container.' ) ;
+        }
+
+        $hidden = $init[ self::HIDDEN_ROLES ] ?? [] ;
+
+        $this->hiddenRoles = is_array( $hidden ) ? array_values( array_filter( $hidden , is_string( ... ) ) ) : [] ;
+        $this->roles       = $roles ;
+    }
+
+    use CatalogueRuleTrait ,
+        MediaAccountTrait ;
+
+    /**
+     * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
+     */
+    public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the roles left out of the directory : a list of names.
+     */
+    public const string HIDDEN_ROLES = 'hiddenRoles' ;
+
+    /**
+     * The parameter of the query that bounds the recipients served.
+     */
+    public const string LIMIT = 'limit' ;
+
+    /**
+     * The number of recipients served by default.
+     */
+    public const int LIMIT_DEFAULT = 20 ;
+
+    /**
+     * The most recipients served.
+     */
+    public const int LIMIT_MAX = 50 ;
+
+    /**
+     * The option of the model of the roles : a {@see ListModel} instance, or its service in the container.
+     */
+    public const string ROLES = 'roles' ;
+
+    /**
+     * The fields of a role read.
+     */
+    public const array ROLE_FIELDS =
+    [
+        Schema::_KEY           => Filter::DEFAULT ,
+        Schema::NAME           => Filter::DEFAULT ,
+        Schema::ALTERNATE_NAME => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The most users, and the most roles, read for one search.
+     */
+    public const int SCAN_LIMIT = 2000 ;
+
+    /**
+     * The parameter of the query that holds the text searched.
+     */
+    public const string SEARCH = 'search' ;
+
+    /**
+     * The fewest characters a search holds.
+     */
+    public const int SEARCH_MIN_LENGTH = 2 ;
+
+    /**
+     * The fields of a user read.
+     */
+    public const array USER_FIELDS =
+    [
+        Schema::_KEY        => Filter::DEFAULT ,
+        Schema::GIVEN_NAME  => Filter::DEFAULT ,
+        Schema::FAMILY_NAME => Filter::DEFAULT ,
+        Schema::STATUS      => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The names of the roles left out.
+     *
+     * @var list<string>
+     */
+    protected array $hiddenRoles = [] ;
+
+    /**
+     * The model of the roles.
+     */
+    protected ListModel $roles ;
+
+    /**
+     * Finds the recipients of a share : `GET /medias/shares/recipients?search=<text>[&type=user|role][&limit=<n>]`.
+     *
+     * The users first, then the roles, each by name. A search shorter than {@see self::SEARCH_MIN_LENGTH} characters, an
+     * unknown type or a limit out of `1…`{@see self::LIMIT_MAX} answer `422`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the recipients without a response.
+     *
+     * @throws CasbinException When the capabilities cannot be checked.
+     */
+    public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $caller = $this->account( $request ) ;
+
+        if ( $caller === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNAUTHORIZED , 'Only a user shares.' ) ;
+        }
+
+        if ( !$this->sharesSomething( $request ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'The caller may share nothing.' ) ;
+        }
+
+        $query  = $request?->getQueryParams() ?? [] ;
+        $search = $query[ self::SEARCH ] ?? null ;
+        $type   = $query[ MediaShareField::TYPE ] ?? null ;
+        $limit  = $query[ self::LIMIT ] ?? self::LIMIT_DEFAULT ;
+        $limit  = is_numeric( $limit ) ? (int) $limit : 0 ;
+
+        if
+        (
+               !is_string( $search ) || mb_strlen( trim( $search ) ) < self::SEARCH_MIN_LENGTH
+            || ( $type !== null && !MediaShareRecipient::includes( $type , true ) )
+            || $limit < 1 || $limit > self::LIMIT_MAX
+        )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                sprintf( 'A search holds %d characters at least ; the type is user or role ; the limit, 1 to %d.' , self::SEARCH_MIN_LENGTH , self::LIMIT_MAX )
+            ) ;
+        }
+
+        $needle = self::folded( $search ) ;
+        $found  = [] ;
+
+        if ( $type === null || $type === MediaShareRecipient::USER )
+        {
+            $found = [ ...$found , ...$this->users( $needle , $caller ) ] ;
+        }
+
+        if ( $type === null || $type === MediaShareRecipient::ROLE )
+        {
+            $found = [ ...$found , ...$this->rolesFound( $needle ) ] ;
+        }
+
+        return $this->success( $request , $response , array_slice( $found , 0 , $limit ) ) ;
+    }
+
+    /**
+     * Writes a text as the search compares it : without accents, in lower case, trimmed.
+     *
+     * @param string $text The text.
+     *
+     * @return string
+     */
+    private static function folded( string $text ) :string
+    {
+        return trim( lower( latinize( $text ) ) ) ;
+    }
+
+    /**
+     * Whether one of the texts holds the text searched.
+     *
+     * @param string       $needle The text searched, folded.
+     * @param list<string> $texts  The texts.
+     *
+     * @return bool
+     */
+    private static function matches( string $needle , array $texts ) :bool
+    {
+        foreach ( $texts as $text )
+        {
+            if ( str_contains( self::folded( $text ) , $needle ) )
+            {
+                return true ;
+            }
+        }
+
+        return false ;
+    }
+
+    /**
+     * Returns the roles whose name or alternate names hold the text searched, by name — but the hidden ones.
+     *
+     * @param string $needle The text searched, folded.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function rolesFound( string $needle ) :array
+    {
+        $found = [] ;
+        $roles = $this->roles->list( [ Arango::QUERY_FIELDS => self::ROLE_FIELDS , Arango::LIMIT => self::SCAN_LIMIT ] ) ;
+
+        foreach ( $roles as $role )
+        {
+            if ( !is_object( $role ) )
+            {
+                continue ;
+            }
+
+            $name      = $role->{ Schema::NAME           } ?? null ;
+            $key       = $role->{ Schema::_KEY           } ?? null ;
+            $alternate = $role->{ Schema::ALTERNATE_NAME } ?? null ;
+            $alternate = is_object( $alternate ) ? (array) $alternate : ( is_array( $alternate ) ? $alternate : [] ) ;
+
+            if ( !is_string( $name ) || !is_string( $key ) || in_array( $name , $this->hiddenRoles , true ) )
+            {
+                continue ;
+            }
+
+            if ( self::matches( $needle , [ $name , ...array_values( array_filter( $alternate , is_string( ... ) ) ) ] ) )
+            {
+                $found[] =
+                [
+                    MediaShareField::TYPE  => MediaShareRecipient::ROLE ,
+                    Schema::_KEY           => $key ,
+                    Schema::NAME           => $name ,
+                    Schema::ALTERNATE_NAME => $alternate === [] ? null : $alternate ,
+                ] ;
+            }
+        }
+
+        usort( $found , static fn( array $a , array $b ) :int => strcmp( (string) $a[ Schema::NAME ] , (string) $b[ Schema::NAME ] ) ) ;
+
+        return $found ;
+    }
+
+    /**
+     * Whether the caller may share something : a capability to send into a catalogue, or to manage one.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool
+     *
+     * @throws CasbinException
+     */
+    private function sharesSomething( ?Request $request ) :bool
+    {
+        foreach ( $this->catalogues->keys() as $catalogue )
+        {
+            if ( $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) )
+            {
+                return true ;
+            }
+        }
+
+        return false ;
+    }
+
+    /**
+     * Returns the users whose given or family name holds the text searched, by family then given name — but the caller
+     * and the disabled ones.
+     *
+     * @param string $needle The text searched, folded.
+     * @param string $caller The key of the caller.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function users( string $needle , string $caller ) :array
+    {
+        $found = [] ;
+        $users = $this->model->list( [ Arango::QUERY_FIELDS => self::USER_FIELDS , Arango::LIMIT => self::SCAN_LIMIT ] ) ;
+
+        foreach ( $users as $user )
+        {
+            if ( !is_object( $user ) )
+            {
+                continue ;
+            }
+
+            $key    = $user->{ Schema::_KEY        } ?? null ;
+            $given  = $user->{ Schema::GIVEN_NAME  } ?? null ;
+            $family = $user->{ Schema::FAMILY_NAME } ?? null ;
+
+            if ( !is_string( $key ) || $key === $caller || ( $user->{ Schema::STATUS } ?? null ) === UserStatus::DISABLED )
+            {
+                continue ;
+            }
+
+            $given  = is_string( $given  ) ? $given  : null ;
+            $family = is_string( $family ) ? $family : null ;
+
+            if ( self::matches( $needle , array_values( array_filter( [ $given , $family , trim( ( $given ?? '' ) . ' ' . ( $family ?? '' ) ) ] , is_string( ... ) ) ) ) )
+            {
+                $found[] =
+                [
+                    MediaShareField::TYPE => MediaShareRecipient::USER ,
+                    Schema::_KEY          => $key ,
+                    Schema::GIVEN_NAME    => $given ,
+                    Schema::FAMILY_NAME   => $family ,
+                ] ;
+            }
+        }
+
+        usort
+        (
+            $found ,
+            static fn( array $a , array $b ) :int => strcmp
+            (
+                self::folded( ( $a[ Schema::FAMILY_NAME ] ?? '' ) . ' ' . ( $a[ Schema::GIVEN_NAME ] ?? '' ) ) ,
+                self::folded( ( $b[ Schema::FAMILY_NAME ] ?? '' ) . ' ' . ( $b[ Schema::GIVEN_NAME ] ?? '' ) )
+            )
+        ) ;
+
+        return $found ;
+    }
+}

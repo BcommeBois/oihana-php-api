@@ -13,9 +13,12 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\MediaShares ;
+use oihana\arango\enums\Arango ;
 use oihana\controllers\Controller ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 
 use Psr\Container\ContainerExceptionInterface ;
@@ -26,7 +29,8 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use function oihana\core\container\resolveDependency ;
 
 /**
- * The shares of the media library the caller receives — « shared with me » : `GET /me/shares`.
+ * The shares of the media library the caller receives — « shared with me » : `GET /me/shares`, and one of them,
+ * `GET /me/shares/{id}` — the page a mail of a share opens.
  *
  * The shares made to the caller, and to each of his roles, which still hold — the most recent first, served as
  * {@see MediaShares::present()} serves them. Two filters of the query : `type` (`folder` or `media`) and `catalogue`.
@@ -90,6 +94,59 @@ class MeMediaSharesController extends Controller
      * The shares.
      */
     protected MediaShares $shares ;
+
+    /**
+     * Reads a share the caller receives : `GET /me/shares/{id}` — the page a mail of a share opens.
+     *
+     * | Case                                                     | Answer                                         |
+     * |:---------------------------------------------------------|:-----------------------------------------------|
+     * | a share to the caller or to one of his roles, holding    | `200`, the share served, `status` : `active`   |
+     * | the same, ended but still kept                           | `200`, `status` : `expired`                    |
+     * | no share has the key (removed, purged, its object gone)  | `404`                                          |
+     * | a share to someone else                                  | `403`, `reason` : `notRecipient`, nothing more |
+     * | a caller who is no user                                  | `401`                                          |
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the share.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the share without a response.
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    public function get( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $user = $this->account( $request ) ;
+
+        if ( $user === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNAUTHORIZED , 'Only a user receives shares.' ) ;
+        }
+
+        $key   = $args[ Arango::ID ] ?? null ;
+        $key   = is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+        $share = $key !== '' ? $this->shares->get( $key ) : null ;
+
+        if ( $share === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->shares->isFor( $share , $user ) )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::FORBIDDEN ,
+                'The share is not made to this account.' ,
+                [ Output::REASON => MediaShareRefusal::NOT_RECIPIENT ]
+            ) ;
+        }
+
+        return $this->success( $request , $response , $this->shares->present( [ $share ] )[ 0 ] ?? null ) ;
+    }
 
     /**
      * Reads the shares the caller receives : `GET /me/shares[?type=folder|media][&catalogue=<key>]`.

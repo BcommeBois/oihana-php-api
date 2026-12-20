@@ -17,7 +17,8 @@ use PHPUnit\Framework\TestCase ;
  *
  * The fixture : in `posters`, the folder « Decks » (200) and the media `deck.jpg` (100042, owned by 73005) — `old.jpg`
  * (100043) lies in the trash ; in `invoices`, the folder « Paid » (201). The users Lea (73005), Paul (4711, of the role
- * `sellers`), Hugo (4712, disabled) and Zoe (4713). The clock stands on 2027-01-12 at 08:00.
+ * `sellers`, with an address), Hugo (4712, disabled, with an address) and Zoe (4713, without one). The clock stands on
+ * 2027-01-12 at 08:00.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -56,8 +57,8 @@ final class MediaSharesTest extends TestCase
         $this->users = new MediaShareEndsModel
         ([
             '73005' => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active'   ] ,
-            '4711'  => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active'   ] ,
-            '4712'  => [ 'givenName' => 'Hugo' , 'familyName' => 'Petit'  , 'status' => 'disabled' ] ,
+            '4711'  => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active'   , 'email' => 'paul@example.org' ] ,
+            '4712'  => [ 'givenName' => 'Hugo' , 'familyName' => 'Petit'  , 'status' => 'disabled' , 'email' => 'hugo@example.org' ] ,
             '4713'  => [ 'givenName' => 'Zoe'  , 'familyName' => 'Roux'   , 'status' => 'active'   ] ,
         ]) ;
 
@@ -390,5 +391,58 @@ final class MediaSharesTest extends TestCase
 
         $this->assertSame( [ 'type' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
         $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' ] , $sellers[ 'recipient' ] ) ;
+    }
+
+    public function testTheAddressOfTheRecipientIsThatOfAUserStillActive() :void
+    {
+        $shares = $this->shares() ;
+
+        $toPaul    = $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $toZoe     = $this->shareDecks( $shares , 'user' , '4713' ) ;
+        $toSellers = $this->shareDecks( $shares , 'role' , 'sellers' ) ;
+
+        $this->assertSame( 'paul@example.org' , $shares->emailOf( $toPaul ) ) ;
+        $this->assertNull( $shares->emailOf( $toZoe ) , 'a user without an address' ) ;
+        $this->assertNull( $shares->emailOf( $toSellers ) , 'a role has no address' ) ;
+
+        $this->users->documents[ '4711' ][ 'status' ] = 'disabled' ;
+
+        $this->assertNull( $shares->emailOf( $toPaul ) , 'a user disabled since' ) ;
+    }
+
+    public function testAShareIsForItsUserAndForTheMembersOfItsRole() :void
+    {
+        $shares = $this->shares() ;
+
+        $toZoe     = $this->shareDecks( $shares , 'user' , '4713' ) ;
+        $toSellers = $this->shareDecks( $shares , 'role' , 'sellers' ) ;
+
+        $this->assertTrue ( $shares->isFor( $toZoe , '4713' ) ) ;
+        $this->assertFalse( $shares->isFor( $toZoe , '4711' ) ) ;
+        $this->assertTrue ( $shares->isFor( $toSellers , '4711' ) , 'Paul is a seller' ) ;
+        $this->assertFalse( $shares->isFor( $toSellers , '4713' ) ) ;
+    }
+
+    public function testTheRecipientOfAShareIsReadFromItsEdge() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->assertSame( [ 'user' , '4711' ] , $shares->recipientOf( $this->shareDecks( $shares , 'user' , '4711' ) ) ) ;
+        $this->assertSame( [ 'role' , 'sellers' ] , $shares->recipientOf( $this->shareDecks( $shares , 'role' , 'sellers' ) ) ) ;
+        $this->assertNull( $shares->recipientOf( (object) [ '_to' => 'medias/100042' ] ) , 'no recipient at this end' ) ;
+    }
+
+    public function testTheDateOfTheMailIsKeptAndServed() :void
+    {
+        $shares = $this->shares() ;
+        $share  = $this->shareDecks( $shares , 'user' , '4711' ) ;
+
+        $this->assertNull( $shares->present( [ $share ] )[ 0 ][ 'notified' ] , 'no mail yet' ) ;
+
+        $notified = $shares->markNotified( $share->_key ) ;
+
+        $this->assertIsObject( $notified ) ;
+        $this->assertSame( '2027-01-12T08:00:00Z' , $shares->present( [ $notified ] )[ 0 ][ 'notified' ] ) ;
+        $this->assertNull( $shares->markNotified( '404' ) , 'no share has the key' ) ;
     }
 }

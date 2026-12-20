@@ -21,10 +21,12 @@ use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
 /**
- * Tests of {@see MeMediaSharesController} : the shares the caller receives, himself or through his roles.
+ * Tests of {@see MeMediaSharesController} : the shares the caller receives, himself or through his roles, and one of
+ * them.
  *
- * The caller is the user {@see self::USER}, of the role `sellers`. The folder « Decks » (200) is shared with him, the
- * media `deck.jpg` (100042) with his role, the folder « Paid » (201, of `invoices`) with another user.
+ * The caller is the user {@see self::USER}, of the role `sellers`. The folder « Decks » (200) is shared with him (the
+ * share 9000), the media `deck.jpg` (100042) with his role (9001), the folder « Paid » (201, of `invoices`) with another
+ * user (9002).
  *
  * @package tests\oihana\api\medias\controllers
  * @author  Marc Alcaraz
@@ -34,10 +36,14 @@ final class MeMediaSharesControllerTest extends TestCase
 {
     use MediaAccountsStubTrait ;
 
+    private MediaSharesModel $edges ;
+
     private MediaShares $shares ;
 
     protected function setUp() :void
     {
+        $this->edges = new MediaSharesModel() ;
+
         $folders = new MediaShareEndsModel
         ([
             '200' => [ 'name' => 'Decks' , 'catalogue' => 'posters'  ] ,
@@ -54,7 +60,7 @@ final class MeMediaSharesControllerTest extends TestCase
 
         $this->shares = new MediaShares
         (
-            new MediaSharesModel() ,
+            $this->edges ,
             [ 'folder' => $folders , 'media' => $medias , 'user' => $users , 'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ] ,
             [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
             new MediaShareEndsModel( edges : [ [ '_from' => 'users/' . self::USER , '_to' => 'roles/sellers' ] ] ) ,
@@ -85,17 +91,50 @@ final class MeMediaSharesControllerTest extends TestCase
             ->withAttribute( RequestAttribute::USER_ID , 'u42' )
             ->withQueryParams( $query ) ;
 
+        $response = $this->withAccounts( $this->controller() , $m2m )->list( $request , new SlimResponse() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * Asks one share the caller receives.
+     */
+    private function askOne( string $key , bool $m2m = false ) :Response
+    {
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/me/shares/' . $key )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $response = $this->withAccounts( $this->controller() , $m2m )->get( $request , new SlimResponse() , [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * The controller.
+     */
+    private function controller() :MeMediaSharesController
+    {
         $reflection = new ReflectionClass( MeMediaSharesController::class ) ;
         $controller = $reflection->newInstanceWithoutConstructor() ;
 
         $reflection->getProperty( 'baseUrl' )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'shares'  )->setValue( $controller , $this->shares ) ;
 
-        $response = $this->withAccounts( $controller , $m2m )->list( $request , new SlimResponse() ) ;
+        return $controller ;
+    }
 
-        $this->assertInstanceOf( Response::class , $response ) ;
+    /**
+     * Decodes the body of a response.
+     *
+     * @return array<mixed>
+     */
+    private static function json( Response $response ) :array
+    {
+        $json = json_decode( (string) $response->getBody() , true ) ;
 
-        return $response ;
+        return is_array( $json ) ? $json : [] ;
     }
 
     /**
@@ -130,5 +169,45 @@ final class MeMediaSharesControllerTest extends TestCase
     public function testAServiceReceivesNoShare() :void
     {
         $this->assertSame( 401 , $this->ask( m2m : true )->getStatusCode() ) ;
+    }
+
+    public function testAUserReadsAShareMadeToHimOrToHisRole() :void
+    {
+        $mine = $this->askOne( '9000' ) ;
+        $role = $this->askOne( '9001' ) ;
+
+        $this->assertSame( 200 , $mine->getStatusCode() ) ;
+        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
+        $this->assertSame( 'active' , self::json( $mine )[ 'result' ][ 'status' ] ?? null ) ;
+        $this->assertSame( 200 , $role->getStatusCode() ) ;
+        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;
+    }
+
+    public function testAnEndedShareStillKeptIsReadAsEnded() :void
+    {
+        $this->edges->edges[ '9000' ][ 'expires' ] = '2027-01-10T08:00:00.000Z' ;
+
+        $response = $this->askOne( '9000' ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( 'expired' , self::json( $response )[ 'result' ][ 'status' ] ?? null ) ;
+    }
+
+    public function testTheShareOfAnotherSaysNothingOfIt() :void
+    {
+        $response = $this->askOne( '9002' ) ;
+        $json     = self::json( $response ) ;
+
+        $this->assertSame( 403 , $response->getStatusCode() ) ;
+        $this->assertSame( 'notRecipient' , $json[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'result' , $json ) ;
+        $this->assertStringNotContainsString( 'Paid' , (string) $response->getBody() ) ;
+    }
+
+    public function testAShareGoneIsNotFoundAndAServiceReadsNone() :void
+    {
+        $this->assertSame( 404 , $this->askOne( '404' )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->askOne( '' )->getStatusCode() ) ;
+        $this->assertSame( 401 , $this->askOne( '9000' , m2m : true )->getStatusCode() ) ;
     }
 }
