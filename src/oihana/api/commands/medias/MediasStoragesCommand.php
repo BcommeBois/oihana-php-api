@@ -49,6 +49,7 @@ use xyz\oihana\schema\medias\MediaStorage ;
 
 use function oihana\api\medias\helpers\mediaTrashLabel ;
 use function oihana\core\container\resolveDependency ;
+use function oihana\core\env\processUserName ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getFileContent ;
@@ -431,11 +432,6 @@ class MediasStoragesCommand extends Kernel
     private const string OWNER_SEPARATOR = ':' ;
 
     /**
-     * The field of the name of a user of the server, in what `posix_getpwuid()` returns.
-     */
-    private const string POSIX_NAME = 'name' ;
-
-    /**
      * What separates the key and the directory of a `--root` of the import.
      */
     private const string ROOT_SEPARATOR = '=' ;
@@ -584,23 +580,6 @@ class MediasStoragesCommand extends Kernel
             $io->error( $exception->getMessage() ) ;
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
         }
-    }
-
-    /**
-     * Returns the user of the server who runs the command.
-     */
-    private static function actor() :?string
-    {
-        $user = function_exists( 'posix_geteuid' ) ? posix_getpwuid( posix_geteuid() ) : false ;
-
-        if ( is_array( $user ) )
-        {
-            return $user[ self::POSIX_NAME ] ;
-        }
-
-        $name = get_current_user() ;
-
-        return $name !== '' ? $name : null ;
     }
 
     /**
@@ -1483,7 +1462,7 @@ class MediasStoragesCommand extends Kernel
                 [
                     Schema::ADDITIONAL_TYPE => $type ,
                     self::AUDIT_EVENT       => self::EVENT_PREFIX . $action ,
-                    self::AUDIT_ACTOR       => [ Schema::NAME => self::actor() ] ,
+                    self::AUDIT_ACTOR       => [ Schema::NAME => processUserName() ] ,
                     Oihana::METHOD          => self::AUDIT_METHOD ,
                     Oihana::PATH            => trim( $this->getName() . ' ' . $action ) ,
                     Oihana::RESOURCE        => AuditResource::MEDIAS ,

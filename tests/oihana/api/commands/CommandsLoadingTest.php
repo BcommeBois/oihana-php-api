@@ -70,7 +70,7 @@ final class CommandsLoadingTest extends TestCase
      * prevent. The figure is therefore pinned : adding a command is a
      * deliberate bump of this constant.
      */
-    private const int EXPECTED_COMMANDS = 52 ;
+    private const int EXPECTED_COMMANDS = 53 ;
 
     /**
      * @return array<string, array{0: string}>

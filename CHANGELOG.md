@@ -27,6 +27,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`auth:roles:permissions` — list, give or take away the permissions of a role from the console** (2026-12-20) —
+  `AuthRolesPermissionsCommand`, three actions : `list <role>` (its own permissions, and how many more it inherits
+  from the base role), `grant <role> <permission…>` and `revoke <role> <permission…>`. A role is named by its name,
+  its key or its identifier ; a permission by its `subject` or a shell pattern (`articles:*`) — `*` alone is refused.
+  Nothing is written without `--apply`, nor with it until confirmed, or `--yes` : out of a terminal, `--apply` alone
+  writes nothing. An unknown role, a pattern that names no permission and the role `superadmin` are refused before
+  anything is written. The edges are written by the edges model, which tells the Casbin sync (`CASBIN_SYNC`) : the
+  rules follow at once ; without the sync, nothing is written. With `BASE_ROLE`, a permission the base role holds is
+  said to be received from it. A run that wrote leaves one trace in the audit (`AUDIT_LOGS_MODEL`) : `AddAction` or
+  `DeleteAction`, the event `roles.permissions.grant` / `.revoke`, the account of the server that ran it
+  (`processUserName()` of `oihana/php-core`), the method `CLI`, the resource `roles` and the key of the role, the
+  subjects written ; purged after `PURGE_AFTER` days, as the traces of the API.
+- **`AuditResource::ROLES`** (2026-12-20) — `roles`, the resource of the routes `/roles/…` and of the traces of
+  `auth:roles:permissions`.
+
 - **Every role inherits from a base role, rebuilt with the rules** (2026-12-20) — `AuthSyncPoliciesCommand::BASE_ROLE`
   names the role every other role inherits from (none by default). `auth:sync:policies` writes one Casbin grouping
   per role, `g, <role>, <base role>, <domain>`, the base role left out, and `auth:policies:doctor` compares them as
@@ -627,6 +642,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the secret revokes them all. `MediaConfig::LINKS`, `SECRET`, `TTL`, `MAX_TTL`, `MAX_AGE`.
 
 ### Changed
+
+- **The media commands name their account with `processUserName()`** (2026-12-20) — `MediasCataloguesCommand` and
+  `MediasStoragesCommand` read the account of the server that runs them through `processUserName()` of
+  `oihana/php-core`, in place of their own copy. Without the `posix` extension, the trace no longer names the owner of
+  the script (`get_current_user()`), which is not who ran it : it names no one.
 
 - ⚠️ **A new role inherits from the base role, and no longer copies the permissions of `guest`** (2026-12-20) —
   `RolesController::post()` makes the role it creates inherit from the base role of the Casbin sync

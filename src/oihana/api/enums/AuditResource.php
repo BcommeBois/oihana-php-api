@@ -24,6 +24,11 @@ class AuditResource
     public const string MEDIAS = 'medias' ;
 
     /**
+     * The roles — `/roles/…` ; their permissions, changed by the command, too.
+     */
+    public const string ROLES = 'roles' ;
+
+    /**
      * The service accounts — `/services/…`.
      */
     public const string SERVICES = 'services' ;
