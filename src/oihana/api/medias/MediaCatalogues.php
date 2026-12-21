@@ -1091,15 +1091,15 @@ final readonly class MediaCatalogues
     }
 
     /**
-     * Returns the security of a catalogue as it is kept : null for one that lets nothing out.
+     * Returns the security of a catalogue as it is kept : null for one that says nothing.
      *
      * @param MediaSecurity $security The security.
      *
-     * @return array{external: list<string>, maxExpires: int|null}|null
+     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool}|null
      */
     private static function secured( MediaSecurity $security ) :?array
     {
-        return $security->external === [] && $security->maxExpires === null ? null : $security->toArray() ;
+        return $security->toArray() === new MediaSecurity()->toArray() ? null : $security->toArray() ;
     }
 
     /**

@@ -28,6 +28,11 @@ class MediaClosedField
     public const string FOLDERS = 'folders' ;
 
     /**
+     * How many share links open it now.
+     */
+    public const string LINKS = 'links' ;
+
+    /**
      * How many users not disabled manage it, through a share that still holds : at zero, nobody is in charge of it.
      */
     public const string MANAGERS = 'managers' ;

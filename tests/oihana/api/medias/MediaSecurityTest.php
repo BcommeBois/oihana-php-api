@@ -32,6 +32,7 @@ final class MediaSecurityTest extends TestCase
             'a way not a text'       => [ [ 'external'   => [ 1 ]      ] ] ,
             'days not a number'      => [ [ 'maxExpires' => '10'       ] ] ,
             'no day'                 => [ [ 'maxExpires' => 0          ] ] ,
+            'a mail, yes or no'      => [ [ 'notifyManagers' => 'yes'  ] ] ,
         ] ;
     }
 
@@ -40,15 +41,16 @@ final class MediaSecurityTest extends TestCase
         $security = MediaSecurity::fromArray( [] ) ;
 
         $this->assertFalse( $security->allows( 'link' ) ) ;
-        $this->assertSame( [ 'external' => [] , 'maxExpires' => null ] , $security->toArray() ) ;
+        $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false ] , $security->toArray() ) ;
     }
 
     public function testReadsItsKeys() :void
     {
-        $security = MediaSecurity::fromArray( [ 'external' => [ 'link' ] , 'maxExpires' => 10 ] ) ;
+        $security = MediaSecurity::fromArray( [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true ] ) ;
 
-        $this->assertTrue( $security->allows( 'link' ) ) ;
-        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => 10 ] , $security->toArray() ) ;
+        $this->assertTrue( $security->allows( 'closed' ) ) ;
+        $this->assertFalse( $security->allows( 'link' ) ) ;
+        $this->assertSame( [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true ] , $security->toArray() ) ;
     }
 
     /**

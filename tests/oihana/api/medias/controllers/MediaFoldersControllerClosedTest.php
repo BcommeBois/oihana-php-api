@@ -10,12 +10,16 @@ use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\controllers\MediaSharesController ;
 use oihana\api\mail\EmailTemplateRenderer ;
 use oihana\api\mail\MailerService ;
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaClosedFoldersController ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaSecurity ;
+use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\DocumentsModel ;
@@ -35,6 +39,7 @@ use Twig\Environment ;
 use Twig\Loader\ArrayLoader ;
 
 use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
 /**
@@ -64,6 +69,16 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
     private const array ADMIN = [ 'closed.admin' ] ;
 
     private MediaSharesModel $edges ;
+
+    /**
+     * The catalogues that let the share links out, when a test gives some.
+     */
+    private ?Catalogues $lets = null ;
+
+    /**
+     * The share links, when a test makes some.
+     */
+    private ?MediaShareLinks $links = null ;
 
     /**
      * The mails sent to those who manage a closed folder : the address, and the text.
@@ -169,7 +184,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->assertInstanceOf( Catalogues::class , $catalogues ) ;
 
-        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues ) ) ;
+        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues , $this->links ) ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'model'    )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'notifier' )->setValue( $controller , $this->notifier() ) ;
 
@@ -246,6 +261,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             return $work() ;
         } ;
 
+        new ReflectionProperty( MediaFoldersController::class , 'links'   )->setValue( $controller , $this->links ) ;
         new ReflectionProperty( MediaFoldersController::class , 'model'   )->setValue( $controller , $model ) ;
         new ReflectionProperty( MediaFoldersController::class , 'folders' )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records , $atomic ) ) ;
 
@@ -312,6 +328,11 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $reflection->getProperty( 'readShares' )->setValue( $controller , $this->shares ) ;
 
+        if ( $this->lets !== null )
+        {
+            $reflection->getProperty( 'catalogues' )->setValue( $controller , $this->lets ) ;
+        }
+
         return $this->withAccounts( $controller , $m2m ) ;
     }
 
@@ -332,6 +353,8 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->assertSame( 1 , $this->transactions , 'the folder and what it holds, together' ) ;
         $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;
+        $this->assertIsString( $this->field( '101' , 'closedDate' ) , 'each closing has its date : the links let into another fall' ) ;
+        $this->assertNull( $this->field( '102' , 'closedDate' ) ) ;
         $this->assertSame( '101' , $this->field( '102' , 'closedIn' ) ) ;
         $this->assertNull( $this->field( '100' , 'closedIn' ) ) ;
         $this->assertSame( '101' , $this->records->find( '1' )[ 'closedIn' ] ?? null ) ;
@@ -403,7 +426,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             return $folder ;
         } ;
 
-        $this->assertSame( [ 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 ] , $read( self::MANAGER )->closing ?? null ) ;
+        $this->assertSame( [ 'links' => 0 , 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 ] , $read( self::MANAGER )->closing ?? null ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( self::MANAGER , [] ) , 'on request only' ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( [ 'catalogue.posters' ] ) , 'to who may close it only' ) ;
     }
@@ -616,6 +639,111 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
 
         $this->assertSame( 204 , $this->askShares( 'delete' , null , $last )->getStatusCode() ) ;
+    }
+
+    // ------------------------------------------------------------------ the share links
+
+    /**
+     * Lets the links out of the posters — of its closed folders too, unless told otherwise.
+     *
+     * @param list<string> $external
+     */
+    private function letOut( array $external = [ 'link' , 'code' , 'closed' ] ) :MediaShareLinks
+    {
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( $external ) ) ] ) ;
+
+        return $this->links = new MediaShareLinks
+        (
+            new MediaShareLinksModel() ,
+            $this->shares ,
+            $this->lets ,
+            new MediaShareLinkSigner( 'a-secret-of-thirty-two-characters' , 'https://app.example.org/l/{token}' )
+        ) ;
+    }
+
+    /**
+     * Returns a folder, as the shares read it.
+     */
+    private function folderEnd( string $key ) :object
+    {
+        return $this->shares->object( 'folder' , $key ) ?? (object) [] ;
+    }
+
+    public function testWhoClosesIsToldTheLinksItWouldPause() :void
+    {
+        $links = $this->letOut() ;
+        $read  = function() :mixed
+        {
+            $init    = [] ;
+            $folder  = (object) [ Schema::_KEY => '101' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::CLOSED_IN => null ] ;
+            $request = $this->request( 'GET' , '/medias/folders/101' )->withQueryParams( [ 'closing' => 'true' ] ) ;
+
+            new ReflectionClass( MediaFoldersController::class )->getMethod( 'afterModelCall' )->invokeArgs( $this->folders( self::MANAGER ) , [ $request , &$init , &$folder ] ) ;
+
+            return ( (array) ( $folder->closing ?? [] ) )[ 'links' ] ?? null ;
+        } ;
+
+        $this->assertSame( 0 , $read() ) ;
+
+        $links->create( 'folder' , $this->folderEnd( '101' ) , [] , self::USER ) ;
+        $links->create( 'folder' , $this->folderEnd( '102' ) , [ 'email' => 'jane.doe@example.org' ] , self::USER ) ;
+        $links->create( 'folder' , $this->folderEnd( '103' ) , [] , self::USER ) ;
+
+        $this->assertSame( 2 , $read() , 'the folder and those it holds, not the one beside' ) ;
+    }
+
+    public function testAClosedFolderIsOpenedByAPersonalLinkToItselfOnly() :void
+    {
+        $this->letOut() ;
+
+        $can = fn( string $key ) :array => array_intersect_key
+        (
+            (array) ( ( (array) ( self::json( $this->ask( 'patch' , $key , [ 'closed' => true ] ) )[ 'result' ] ?? [] ) )[ 'can' ] ?? [] ) ,
+            [ 'shareCode' => true , 'shareLink' => true ]
+        ) ;
+
+        $this->assertSame( [ 'shareCode' => true , 'shareLink' => false ] , $can( '101' ) ) ;
+
+        $held  = (array) ( self::json( $this->ask( 'patch' , '102' , [ 'name' => '2027' ] ) )[ 'result' ] ?? [] ) ;
+        $media = (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' , MediaProp::NATURE => 'hosted' ] ;
+
+        new ReflectionClass( MediaFoldersController::class )->getMethod( 'addCan' )->invoke( $this->folders( self::MANAGER ) , $this->request( 'GET' , '/medias/1' ) , $media , 'media' ) ;
+
+        foreach ( [ 'a folder it holds' => (array) ( $held[ 'can' ] ?? [] ) , 'a file it holds' => (array) ( $media->can ?? [] ) ] as $what => $rights )
+        {
+            $this->assertSame( [ false , false , false ] , [ $rights[ 'share' ] ?? null , $rights[ 'shareCode' ] ?? null , $rights[ 'shareLink' ] ?? null ] , $what ) ;
+        }
+
+        $this->letOut( [ 'link' , 'code' ] ) ;
+
+        $this->assertSame( [ 'shareCode' => false , 'shareLink' => false ] , $can( '103' ) , 'its catalogue lets no closed folder out' ) ;
+    }
+
+    public function testClosingAFolderAgainPausesTheLinksResumed() :void
+    {
+        $links = $this->letOut() ;
+        $link  = $links->create( 'folder' , $this->folderEnd( '101' ) , [ 'email' => 'jane.doe@example.org' ] , self::USER ) ;
+        $state = static fn() :mixed => $links->present( $links->of( 'folder' , '101' ) , self::USER )[ 0 ][ 'status' ] ?? null ;
+
+        $this->close( '101' ) ;
+
+        $this->assertSame( 'paused' , $state() ) ;
+
+        $links->resume( $links->of( 'folder' , '101' )[ 0 ] ?? $link , self::USER ) ;
+
+        $this->assertSame( 'active' , $state() ) ;
+
+        $listed = (array) ( self::json( $this->askClosed( 'list' ) )[ 'result' ] ?? null ) ;
+
+        $this->assertSame( [ 1 ] , array_column( $listed , 'links' ) , 'who administers them sees how many open' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'closed' => false ] )->getStatusCode() ) ;
+
+        usleep( 2000 ) ;
+
+        $this->close( '101' ) ;
+
+        $this->assertSame( 'paused' , $state() ) ;
     }
 
     // ------------------------------------------------------------------ administered without being read

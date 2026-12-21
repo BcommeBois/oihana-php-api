@@ -226,10 +226,10 @@ trait CatalogueRuleTrait
 
             $user    ??= $this->account( $request ) ?? '' ;
             $access    = $this->accessOf( $request , $record , $type , $manages ) ;
-            $linkable  = $user !== '' && !$access->closed && $access->ceiling() !== null ;
+            $linkable  = $user !== '' && $access->ceiling() !== null ;
             $security  = $this->catalogues->get( $catalogue )?->security ;
-            $codes     = $linkable && $security?->allows( MediaExternal::CODE ) === true ;
-            $links     = $linkable && $security?->allows( MediaExternal::LINK ) === true ;
+            $codes     = $linkable && $security?->allows( $access->closed ? MediaExternal::CLOSED : MediaExternal::CODE ) === true ;
+            $links     = $linkable && !$access->closed && $security?->allows( MediaExternal::LINK ) === true ;
 
             if ( $type === MediaShareObject::FOLDER )
             {

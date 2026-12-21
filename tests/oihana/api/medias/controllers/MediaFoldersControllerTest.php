@@ -515,6 +515,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertFalse( $can( $poster , [ 'catalogue.posters' ] ) , 'a reader' ) ;
         $this->assertFalse( $can( $poster , self::MANAGER , true ) , 'a service' ) ;
         $this->assertFalse( $can( [ ...$poster , 'closedIn' => '100' ] , self::MANAGER ) , 'a closed folder' ) ;
+        $this->assertFalse( $can( [ ...$flyers , 'closedIn' => '102' ] , $manager , right : 'shareCode' ) , 'he does not manage the closed folder' ) ;
         $this->assertFalse( $can( $invoice , self::MANAGER ) , 'a catalogue that lets nothing out' ) ;
     }
 }

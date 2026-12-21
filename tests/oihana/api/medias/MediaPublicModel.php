@@ -81,6 +81,7 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
                 isset( $binds[ MediaSharePublicController::BIND_NATURE ] ) && ( $document[ MediaProp::NATURE  ] ?? null ) !== $binds[ MediaSharePublicController::BIND_NATURE ]                          => false ,
                 isset( $binds[ MediaSharePublicController::BIND_UNDER  ] ) && !in_array( $binds[ MediaSharePublicController::BIND_UNDER ] , (array) ( $document[ MediaProp::ANCESTORS ] ?? [] ) , true ) => false ,
                 isset( $binds[ MediaSharePublicController::BIND_PATH   ] ) && !in_array( (string) $key , (array) $binds[ MediaSharePublicController::BIND_PATH ] , true )                                => false ,
+                isset( $binds[ MediaSharePublicController::BIND_CLOSED_IN ] ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== $binds[ MediaSharePublicController::BIND_CLOSED_IN ]                      => false ,
                 in_array( self::OPEN , $conditions , true ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== null                                                                                    => false ,
                 in_array( mediaTrashCondition() , $conditions , true ) && ( $document[ MediaProp::TRASHED ] ?? null ) !== null                                                                           => false ,
                 default                                                                                                                                                                                  => true ,

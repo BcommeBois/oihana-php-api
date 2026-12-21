@@ -36,6 +36,7 @@ final class MediaShareLinksTest extends TestCase
         [
             'a catalogue that lets nothing out' => [ 'folder' , '201'    , []                                               , 'notAllowed' ] ,
             'a closed folder'                   => [ 'folder' , '220'    , []                                               , 'closed'     ] ,
+            'a personal link to what a closed folder holds' => [ 'folder' , '221' , [ 'email' => 'jane.doe@example.org' ] , 'closed'     ] ,
             'a media of the trash'              => [ 'media'  , '100043' , []                                               , 'trashed'    ] ,
             'a media without its file here'     => [ 'media'  , '100045' , []                                               , 'notAllowed' ] ,
             'an end gone by'                    => [ 'folder' , '200'    , [ 'expires'  => '2027-01-11T08:00:00Z' ]         , 'expires'    ] ,
@@ -390,5 +391,155 @@ final class MediaShareLinksTest extends TestCase
         $this->now = '2027-01-12T08:06:00Z' ;
 
         $this->assertSame( 'failed' , $status() ) ;
+    }
+
+    // ------------------------------------------------------------------ the closed folders
+
+    /**
+     * What a user is served of a link : its state, and whether he may resume it.
+     *
+     * @return array{mixed, mixed}
+     */
+    private function stateFor( string $user , string $key = '9001' ) :array
+    {
+        $served = $this->links->present( [ $this->links->get( $key ) ?? (object) [] ] , $user )[ 0 ] ?? [] ;
+
+        return [ $served[ 'status' ] ?? null , $served[ 'canResume' ] ?? null ] ;
+    }
+
+    public function testAPersonalLinkOpensTheClosedFolderItsAuthorManages() :void
+    {
+        $share = $this->enter( '73005' ) ;
+        $token = $this->tokenOf( $this->linkToPrices() ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) ) ;
+        $this->assertSame( [ 'active' , false ] , $this->stateFor( '73005' ) ) ;
+        $this->assertSame( [ '220' => 1 ] , $this->links->countActive( 'folder' , [ '200' , '220' ] ) ) ;
+        $this->assertSame( [] , $this->links->countActive( 'folder' , [] ) ) ;
+
+        $served = $this->links->present( [ $this->links->get( '9001' ) ?? (object) [] ] , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertArrayNotHasKey( 'vouchedBy'  , $served ) ;
+        $this->assertArrayNotHasKey( 'closedDate' , $served ) ;
+
+        $this->edges->edges[ $share ][ 'role' ] = 'contribute' ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'she no longer manages the folder' ) ;
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) ) ;
+        $this->assertSame( [] , $this->links->countActive( 'folder' , [ '220' ] ) ) ;
+
+        $this->edges->edges[ $share ] = [ ...$this->edges->edges[ $share ] , 'role' => 'manage' , 'expires' => '2027-01-12T07:00:00Z' ] ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'her share has ended' ) ;
+    }
+
+    public function testTheCatalogueLetsTheClosedFoldersOutApart() :void
+    {
+        $this->enter( '73005' ) ;
+
+        $token = $this->tokenOf( $this->linkToPrices() ) ;
+
+        $this->ends[ 'folder' ]->documents[ '220' ][ 'catalogue' ] = 'flyers' ;
+
+        $this->assertNull( $this->links->visit( $token ) ) ;
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) , 'nobody resumes what the catalogue pauses' ) ;
+        $this->assertSame( 'paused' , self::reason( fn() :object => $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73005' ) ) ) ;
+        $this->assertSame( 'notAllowed' , self::reason( fn() :object => $this->linkToPrices() ) ) ;
+    }
+
+    public function testAnotherWhoManagesTheFolderAnswersForTheLink() :void
+    {
+        $lea   = $this->enter( '73005' ) ;
+        $token = $this->tokenOf( $this->linkToPrices() ) ;
+
+        $this->enter( '73006' ) ;
+
+        unset( $this->edges->edges[ $lea ] ) ;
+
+        $this->assertSame( [ 'paused' , true  ] , $this->stateFor( '73006' ) ) ;
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) ) ;
+
+        $link = $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73006' ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) , 'at the same address' ) ;
+        $this->assertSame( '73005' , MediaShareLinks::authorOf( $link ) ) ;
+        $this->assertNull( $this->links->present( [ $link ] , '73006' )[ 0 ][ 'url' ] ?? null , 'which stays that of its author' ) ;
+        $this->assertSame( $link , $this->links->resume( $link , '73005' ) , 'one that opens is left as it is' ) ;
+
+        unset( $this->ends[ 'user' ]->documents[ '73005' ] ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) , 'its author is gone, another answers for it' ) ;
+        $this->assertSame( [] , $this->links->orphans() ) ;
+
+        $this->ends[ 'user' ]->documents[ '73006' ][ 'status' ] = 'disabled' ;
+
+        $this->assertNull( $this->links->visit( $token ) ) ;
+    }
+
+    public function testEachClosingPausesEveryLinkOfTheFolder() :void
+    {
+        $this->enter( '73005' , folder : '200' ) ;
+
+        $this->link() ;
+
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+        $close = function( ?string $date ) :void
+        {
+            $this->ends[ 'folder' ]->documents[ '200' ][ 'closedIn'   ]   = $date === null ? null : '200' ;
+            $this->ends[ 'folder' ]->documents[ '200' ][ 'closedDate' ] ??= null ;
+            $this->ends[ 'folder' ]->documents[ '200' ][ 'closedDate' ]   = $date ?? $this->ends[ 'folder' ]->documents[ '200' ][ 'closedDate' ] ;
+        } ;
+
+        $close( '2027-01-12T08:00:00.000Z' ) ;
+
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' , '9001' ) , 'a link that is not personal' ) ;
+        $this->assertSame( [ 'paused' , true  ] , $this->stateFor( '73005' , '9002' ) , 'even for its author, who manages the folder' ) ;
+        $this->assertSame( 'closed' , self::reason( fn() :object => $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73005' ) ) ) ;
+
+        $this->links->resume( $this->links->get( '9002' ) ?? (object) [] , '73005' ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) ) ;
+
+        $close( null ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) , 'the folder is open again' ) ;
+
+        $close( '2027-01-12T09:00:00.000Z' ) ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'closed once more : resumed before, paused again' ) ;
+        $this->assertSame( [ 'paused' , true ] , $this->stateFor( '73005' , '9002' ) ) ;
+    }
+
+    public function testWhatHasEndedIsNotResumed() :void
+    {
+        $this->enter( '73005' ) ;
+
+        $resume = fn() :object => $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73005' ) ;
+
+        $this->linkToPrices() ;
+
+        $this->records->links[ '9001' ][ 'maxDownloads' ] = 1 ;
+        $this->records->links[ '9001' ][ 'downloads'    ] = 1 ;
+
+        $this->assertSame( 'exhausted' , self::reason( $resume ) ) ;
+
+        $this->now = '2027-03-12T08:00:00Z' ;
+
+        $this->assertSame( 'expired' , self::reason( $resume ) ) ;
+        $this->assertSame( [ 'expired' , false ] , $this->stateFor( '73005' ) ) ;
+    }
+
+    public function testAClosedFolderIsNamedToItsAuthorWhileHeManagesIt() :void
+    {
+        $share = $this->enter( '73005' ) ;
+        $name  = fn() :mixed => $this->links->present( $this->links->by( '73005' ) , '73005' , false )[ 0 ][ 'object' ][ 'name' ] ?? null ;
+
+        $this->linkToPrices() ;
+
+        $this->assertSame( 'Prices' , $name() ) ;
+
+        unset( $this->edges->edges[ $share ] ) ;
+
+        $this->assertNull( $name() ) ;
     }
 }

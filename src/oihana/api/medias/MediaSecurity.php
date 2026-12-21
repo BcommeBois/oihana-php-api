@@ -28,16 +28,19 @@ final readonly class MediaSecurity
     /**
      * Creates the security of a catalogue.
      *
-     * @param list<string> $external   The ways out it lets, some of {@see MediaExternal} ; none by default.
-     * @param int|null     $maxExpires The most days a share with someone without an account lasts ; null for the one of
-     *                                 the configuration.
+     * @param list<string> $external       The ways out it lets, some of {@see MediaExternal} ; none by default.
+     * @param int|null     $maxExpires     The most days a share with someone without an account lasts ; null for the one of
+     *                                     the configuration.
+     * @param bool         $notifyManagers Whether the others who manage a closed folder are told when a link to it is made,
+     *                                     or resumed.
      *
      * @throws InvalidArgumentException If a way out is not known or is named twice, or the days are not positive.
      */
     public function __construct
     (
-        public array $external   = [] ,
-        public ?int  $maxExpires = null
+        public array $external       = [] ,
+        public ?int  $maxExpires     = null ,
+        public bool  $notifyManagers = false
     )
     {
         foreach ( $external as $way )
@@ -70,15 +73,16 @@ final readonly class MediaSecurity
      */
     public static function fromArray( array $definition ) :self
     {
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $definition ) ) , [ MediaSecurityField::EXTERNAL , MediaSecurityField::MAX_EXPIRES ] ) ;
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $definition ) ) , MediaSecurityField::getAll() ) ;
 
         if ( $unknown !== [] )
         {
             throw new InvalidArgumentException( sprintf( 'The security of a catalogue has keys it does not know : %s.' , implode( ', ' , $unknown ) ) ) ;
         }
 
-        $external   = $definition[ MediaSecurityField::EXTERNAL    ] ?? [] ;
-        $maxExpires = $definition[ MediaSecurityField::MAX_EXPIRES ] ?? null ;
+        $external       = $definition[ MediaSecurityField::EXTERNAL        ] ?? [] ;
+        $maxExpires     = $definition[ MediaSecurityField::MAX_EXPIRES     ] ?? null ;
+        $notifyManagers = $definition[ MediaSecurityField::NOTIFY_MANAGERS ] ?? false ;
 
         if ( !is_array( $external ) || !array_is_list( $external ) || !array_all( $external , static fn( mixed $way ) :bool => is_string( $way ) ) )
         {
@@ -90,7 +94,12 @@ final readonly class MediaSecurity
             throw new InvalidArgumentException( sprintf( 'The property "%s" of the security of a catalogue is a number of days.' , MediaSecurityField::MAX_EXPIRES ) ) ;
         }
 
-        return new self( array_values( array_filter( $external , is_string( ... ) ) ) , $maxExpires ) ;
+        if ( !is_bool( $notifyManagers ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" of the security of a catalogue is true or false.' , MediaSecurityField::NOTIFY_MANAGERS ) ) ;
+        }
+
+        return new self( array_values( array_filter( $external , is_string( ... ) ) ) , $maxExpires , $notifyManagers ) ;
     }
 
     /**
@@ -106,16 +115,17 @@ final readonly class MediaSecurity
     }
 
     /**
-     * Returns the security as a block, its two keys always there.
+     * Returns the security as a block, its three keys always there.
      *
-     * @return array{external: list<string>, maxExpires: int|null}
+     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool}
      */
     public function toArray() :array
     {
         return
         [
-            MediaSecurityField::EXTERNAL    => $this->external ,
-            MediaSecurityField::MAX_EXPIRES => $this->maxExpires ,
+            MediaSecurityField::EXTERNAL        => $this->external ,
+            MediaSecurityField::MAX_EXPIRES     => $this->maxExpires ,
+            MediaSecurityField::NOTIFY_MANAGERS => $this->notifyManagers ,
         ] ;
     }
 }

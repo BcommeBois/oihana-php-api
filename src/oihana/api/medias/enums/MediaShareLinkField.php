@@ -26,6 +26,17 @@ class MediaShareLinkField
     public const string CAN_DOWNLOAD = 'canDownload' ;
 
     /**
+     * Whether who reads the link may resume it : it is personal, its folder was closed since, and he manages that folder.
+     */
+    public const string CAN_RESUME = 'canResume' ;
+
+    /**
+     * The closing of the folder the link was let into ({@see MediaProp::CLOSED_DATE}) : another closing pauses it. It is
+     * never served.
+     */
+    public const string CLOSED_DATE = MediaProp::CLOSED_DATE ;
+
+    /**
      * The code that opens a personal link, as its recipient types it. It is never kept.
      */
     public const string CODE = 'code' ;
@@ -161,4 +172,10 @@ class MediaShareLinkField
      * Whether the file of a media is shown in the page, by its address without `download=1`.
      */
     public const string VIEWABLE = 'viewable' ;
+
+    /**
+     * The key of the user who answers for a link to a closed folder : who made it there, or resumed it last. The link opens
+     * while he manages the folder. It is never served.
+     */
+    public const string VOUCHED_BY = 'vouchedBy' ;
 }

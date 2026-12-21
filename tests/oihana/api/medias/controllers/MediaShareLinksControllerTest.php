@@ -7,6 +7,10 @@ use ReflectionClass ;
 
 use oihana\api\init\AfterResponse ;
 use oihana\api\medias\controllers\MediaShareLinksController ;
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaClosedNotifier ;
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
@@ -51,6 +55,11 @@ final class MediaShareLinksControllerTest extends TestCase
      * The capabilities of a reader of the posters.
      */
     private const array READER = [ 'catalogue.posters' ] ;
+
+    /**
+     * What tells those who manage a closed folder.
+     */
+    private ?MediaClosedNotifier $closedNotifier = null ;
 
     /**
      * The tasks left for after the response.
@@ -114,6 +123,7 @@ final class MediaShareLinksControllerTest extends TestCase
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'closedNotifier'     )->setValue( $controller , $this->closedNotifier ) ;
         $reflection->getProperty( 'links'              )->setValue( $controller , $this->links ) ;
         $reflection->getProperty( 'notifier'           )->setValue( $controller , $this->notifier ) ;
         $reflection->getProperty( 'readShares'         )->setValue( $controller , $this->shares ) ;
@@ -413,5 +423,164 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->notifier = $this->linkNotifier( $this->links ) ;
 
         $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+    }
+
+    // ------------------------------------------------------------------ the closed folders
+
+    /**
+     * Makes a personal link to « Prices » through the controller.
+     *
+     * @param list<string>         $granted
+     * @param array<string, mixed> $body
+     *
+     * @return array{0: int, 1: array<mixed>}
+     */
+    private function invitePrices( array $granted = self::READER , array $body = [ 'email' => 'jane.doe@example.org' ] , string $key = '220' ) :array
+    {
+        return $this->ask( 'post' , $granted , 'folder' , $key , $body ) ;
+    }
+
+    /**
+     * Tells those who manage the folders ; Paul has an address.
+     */
+    private function tellThem( bool $always ) :void
+    {
+        $this->ends[ 'user' ]->documents[ '73005' ][ 'email' ] = 'lea@example.org' ;
+        $this->ends[ 'user' ]->documents[ '73006' ][ 'email' ] = 'paul@example.org' ;
+
+        $this->closedNotifier = $this->folderNotifier( $this->shares ) ;
+        $this->catalogues     = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'code' , 'closed' ] , notifyManagers : $always ) ) ] ) ;
+    }
+
+    public function testWhoManagesAClosedFolderOpensItByAPersonalLink() :void
+    {
+        $this->assertSame( 404 , $this->invitePrices( self::MANAGER )[ 0 ] , 'whatever his capabilities' ) ;
+
+        $this->enter( self::USER , 'contribute' ) ;
+
+        $this->assertSame( 403 , $this->invitePrices( self::MANAGER )[ 0 ] ) ;
+
+        $this->enter( self::USER ) ;
+
+        $this->assertSame( 201 , $this->invitePrices()[ 0 ] , 'without any capability to manage the catalogue' ) ;
+
+        foreach ( [ [ [] , '220' ] , [ [ 'password' => 'oak-and-pine' ] , '220' ] , [ [ 'email' => 'jane.doe@example.org' ] , '221' ] ] as [ $body , $key ] )
+        {
+            [ $status , $json ] = $this->invitePrices( body : $body , key : $key ) ;
+
+            $this->assertSame( [ 409 , 'closed' ] , [ $status , $json[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertCount( 1 , $this->records->links ) ;
+    }
+
+    public function testWhoManagesAClosedFolderGovernsTheLinksOfTheOthers() :void
+    {
+        $paul = $this->enter( '73006' ) ;
+
+        $this->linkToPrices( '73006' ) ;
+        $this->enter( self::USER , 'view' ) ;
+
+        unset( $this->edges->edges[ $paul ] ) ;
+
+        $this->assertSame( 403 , $this->ask( 'resume' , self::MANAGER , null , '9001' )[ 0 ] , 'who only sees it' ) ;
+        $this->assertSame( 403 , $this->ask( 'delete' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+
+        $this->enter( self::USER ) ;
+
+        $served = (array) ( (array) ( $this->ask( 'list' , self::READER , 'folder' , '220' )[ 1 ][ 'result' ] ?? [] ) )[ 0 ] ;
+
+        $this->assertSame( [ 'paused' , true , null ] , [ $served[ 'status' ] ?? null , $served[ 'canResume' ] ?? null , $served[ 'url' ] ?? null ] ) ;
+
+        [ $status , $json ] = $this->ask( 'resume' , self::READER , null , '9001' ) ;
+        $served             = (array) ( $json[ 'result' ] ?? [] ) ;
+
+        $this->assertSame( [ 200 , 'active' , false ] , [ $status , $served[ 'status' ] ?? null , $served[ 'canResume' ] ?? null ] ) ;
+        $this->assertSame( 403 , $this->ask( 'patch' , self::READER , null , '9001' , [ 'name' => 'Mine' ] )[ 0 ] , 'its author alone changes it' ) ;
+        $this->assertSame( 404 , $this->ask( 'resume' , self::READER , null , '9001' , m2m : true )[ 0 ] , 'a service enters no closed folder' ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , self::READER , null , '9001' )[ 0 ] ) ;
+    }
+
+    public function testWhatTheClosingDidNotPauseIsNotResumed() :void
+    {
+        $this->link() ;
+
+        $this->assertSame( 200 , $this->ask( 'resume' , self::MANAGER , null , '9001' )[ 0 ] , 'it opens already' ) ;
+        $this->assertSame( 403 , $this->ask( 'resume' , self::READER  , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'resume' , self::MANAGER , null , '1' )[ 0 ] ) ;
+
+        $this->ends[ 'user' ]->documents[ '73006' ][ 'status' ] = 'disabled' ;
+        $this->link( author : '73006' ) ;
+
+        [ $status , $json ] = $this->ask( 'resume' , self::MANAGER , null , '9002' ) ;
+
+        $this->assertSame( [ 409 , 'paused' ] , [ $status , $json[ 'reason' ] ?? null ] ) ;
+    }
+
+    public function testWhoAdministersTheClosedFoldersSeesAndRemovesTheirLinksOnly() :void
+    {
+        $admin = [ 'closed.admin' , ...self::MANAGER ] ;
+
+        $this->enter( '73006' ) ;
+        $this->linkToPrices( '73006' ) ;
+        $this->tellThem( false ) ;
+
+        [ $status , $json ] = $this->ask( 'list' , $admin , 'folder' , '220' ) ;
+        $served             = (array) ( (array) ( $json[ 'result' ] ?? [] ) )[ 0 ] ;
+
+        $this->assertSame( [ 200 , 'jane.doe@example.org' , null , false ] , [ $status , $served[ 'email' ] ?? null , $served[ 'url' ] ?? null , $served[ 'canResume' ] ?? null ] ) ;
+        $this->assertSame( 404 , $this->ask( 'list' , self::MANAGER , 'folder' , '220' )[ 0 ] , 'without the capability' ) ;
+        $this->assertSame( 404 , $this->ask( 'list' , $admin , 'folder' , '221' )[ 0 ] , 'never what the folder holds' ) ;
+
+        $this->assertSame( 404 , $this->invitePrices( $admin )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'resume' , $admin , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'patch' , $admin , null , '9001' , [ 'name' => 'Mine' ] )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'delete' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( [] , $this->sent ) ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , $admin , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+        $this->assertCount( 1 , $this->sent , 'whatever the catalogue says' ) ;
+        $this->assertSame( 'paul@example.org' , $this->sent[ 0 ]->getTo()[ 0 ]->getAddress() ) ;
+        $this->assertSame( 'Le lien de jane.doe@example.org vers « Prices » a été retiré' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertStringContainsString( 'mais ne peut pas voir ses fichiers' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+    }
+
+    public function testTheOthersWhoManageTheFolderAreToldWhenTheCatalogueAsks() :void
+    {
+        $this->enter( self::USER ) ;
+
+        $paul = $this->enter( '73006' ) ;
+
+        $this->tellThem( false ) ;
+        $this->invitePrices() ;
+
+        $this->assertSame( [] , $this->sent ) ;
+
+        $this->tellThem( true ) ;
+        $this->invitePrices() ;
+
+        $this->assertSame( [ 'paul@example.org' ] , array_map( static fn( object $mail ) :string => $mail->getTo()[ 0 ]->getAddress() , $this->sent ) , 'not who made it, nor who receives it' ) ;
+        $this->assertStringContainsString( 'Lea Dubois a donné accès au dossier « Prices » à une personne extérieure : jane.doe@example.org.' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+        $this->assertStringContainsString( 'Son lien fonctionne jusqu’au 11 février 2027.' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+
+        $this->records->links[ '9001' ][ 'vouchedBy' ] = 'nobody' ;
+
+        $this->assertSame( 200 , $this->ask( 'resume' , self::READER , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->ask( 'resume' , self::READER , null , '9001' )[ 0 ] , 'resumed already : nobody is told twice' ) ;
+        $this->assertCount( 2 , $this->sent ) ;
+        $this->assertSame( 'jane.doe@example.org a de nouveau accès à « Prices »' , $this->sent[ 1 ]->getSubject() ) ;
+
+        $this->ask( 'delete' , self::READER , null , '9001' ) ;
+        $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'email' => 'jane.doe@example.org' ] ) ;
+
+        $this->assertCount( 2 , $this->sent , 'neither for a removal, nor for a folder that is not closed' ) ;
+
+        $this->mailDown = true ;
+
+        $this->assertSame( 201 , $this->invitePrices()[ 0 ] , 'the link is made, whether the mail leaves or not' ) ;
+        $this->assertStringNotContainsString( 'm.durand@example.org' , implode( $this->logged ) ) ;
+        $this->assertNotSame( [] , $this->logged ) ;
+        $this->assertArrayHasKey( $paul , $this->edges->edges ) ;
     }
 }

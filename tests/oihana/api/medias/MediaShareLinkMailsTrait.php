@@ -7,8 +7,10 @@ use Stringable ;
 
 use oihana\api\mail\EmailTemplateRenderer ;
 use oihana\api\mail\MailerService ;
+use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShares ;
 
 use Psr\Log\AbstractLogger ;
 
@@ -52,6 +54,48 @@ trait MediaShareLinkMailsTrait
      */
     protected function linkNotifier( MediaShareLinks $links ) :MediaShareLinkNotifier
     {
+        [ $mailer , $logger ] = $this->mailTools() ;
+
+        $templates =
+        [
+            'media-share-link.html' => "sharer={{ sharerName }}\nobject={{ objectLabel }} {{ objectName }}\naccess={{ access }}\nexpires={{ expiresOn }}\nmessage={{ message }}\nopen={{ openUrl }}\nto={{ email }}\ncompany={{ companyName }}\n" ,
+            'media-share-code.html' => "code={{ code }}\nminutes={{ expirationMinutes }}\nto={{ email }}\nobject={{ objectName }}\nsharer={{ sharerName }}\ncompany={{ companyName }}\n" ,
+        ] ;
+
+        return new MediaShareLinkNotifier
+        (
+            mailer    : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( $templates ) , [ 'autoescape' => 'html' ] ) ) , 'noreply@example.org' ) ,
+            links     : $links ,
+            timezone  : 'Europe/Paris' ,
+            variables : [ 'companyName' => 'Acme' ] ,
+            logger    : $logger
+        ) ;
+    }
+
+    /**
+     * Returns the notifier of those who manage the closed folders.
+     */
+    protected function folderNotifier( MediaShares $shares ) :MediaClosedNotifier
+    {
+        [ $mailer , $logger ] = $this->mailTools() ;
+
+        return new MediaClosedNotifier
+        (
+            mailer   : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => '{{ change|raw }}|{{ access|raw }}|{{ reason|raw }}|{{ openUrl }}' ] ) ) ) , 'noreply@example.org' ) ,
+            shares   : $shares ,
+            openUrl  : 'https://app.example.org/shared/{share}' ,
+            logger   : $logger ,
+            timezone : 'Europe/Paris'
+        ) ;
+    }
+
+    /**
+     * Returns a mailer that keeps what it sends, and a logger that keeps its lines.
+     *
+     * @return array{MailerInterface, AbstractLogger}
+     */
+    private function mailTools() :array
+    {
         $mailer = $this->createStub( MailerInterface::class ) ;
 
         $mailer->method( 'send' )->willReturnCallback( function( RawMessage $message , ?Envelope $envelope = null ) :void
@@ -87,20 +131,7 @@ trait MediaShareLinkMailsTrait
             }
         } ;
 
-        $templates =
-        [
-            'media-share-link.html' => "sharer={{ sharerName }}\nobject={{ objectLabel }} {{ objectName }}\naccess={{ access }}\nexpires={{ expiresOn }}\nmessage={{ message }}\nopen={{ openUrl }}\nto={{ email }}\ncompany={{ companyName }}\n" ,
-            'media-share-code.html' => "code={{ code }}\nminutes={{ expirationMinutes }}\nto={{ email }}\nobject={{ objectName }}\nsharer={{ sharerName }}\ncompany={{ companyName }}\n" ,
-        ] ;
-
-        return new MediaShareLinkNotifier
-        (
-            mailer    : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( $templates ) , [ 'autoescape' => 'html' ] ) ) , 'noreply@example.org' ) ,
-            links     : $links ,
-            timezone  : 'Europe/Paris' ,
-            variables : [ 'companyName' => 'Acme' ] ,
-            logger    : $logger
-        ) ;
+        return [ $mailer , $logger ] ;
     }
 
     /**

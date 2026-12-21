@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias ;
 
+use Closure ;
 use Throwable ;
 
 use oihana\api\init\AfterResponse ;
@@ -10,6 +11,7 @@ use oihana\api\mail\MailerService ;
 use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 
@@ -20,8 +22,12 @@ use Psr\Log\LoggerInterface ;
 use function oihana\api\mail\helpers\maskEmailsIn ;
 
 /**
- * Tells those who manage a closed folder, by mail, what an administrator who does not manage it did to it : someone added,
- * changed or removed, or the folder emptied. Nobody enters a closed folder without them knowing.
+ * Tells those who manage a closed folder, by mail, what was done to it :
+ *
+ * - {@see notify()} — what an administrator who does not manage it did : someone added, changed or removed, or the folder
+ *   emptied. Nobody enters a closed folder without them knowing ;
+ * - {@see notifyLink()} — a share link removed by such an administrator, or, when the catalogue asks for it
+ *   ({@see MediaSecurity::$notifyManagers}), one made or resumed by another who manages it.
  *
  * The mails leave after the response when it can wait ({@see AfterResponse}), else at once. What was done stays, whether
  * they leave or not : one that does not leave is logged.
@@ -32,12 +38,19 @@ use function oihana\api\mail\helpers\maskEmailsIn ;
  * // « Cette personne peut ouvrir et télécharger ses fichiers. »
  * ```
  *
+ * ```php
+ * $notifier->notifyLink( MediaClosedChange::LINK_ADDED , 'Contracts' , $managers , '73005' , 'jane.doe@example.org' , '2027-01-20T08:00:00Z' ) ;
+ * // « Lea Dubois a donné accès au dossier « Contracts » à une personne extérieure : jane.doe@example.org. »
+ * // « Son lien fonctionne jusqu’au 20 janvier 2027. »
+ * ```
+ *
  * The one whose access is changed or removed is told in the second person ({@see self::OWN_SENTENCES}).
  *
  * The template ({@see self::TEMPLATE} by default) reads the variables of {@see MailVariable} : `subject`, `change` (the
- * sentence), `access` (what the user added or changed may do ; empty for the other changes), `reason` (why he is told ;
- * empty for who no longer manages the folder), `actorName`, `objectName` (the folder), `openUrl` (the folder in the
- * application ; empty for who is removed), `firstName`, `lastName`, `email`, and `logoUrl`, `companyName`, `supportEmail`.
+ * sentence), `access` (what the user added or changed may do, or until when a link opens ; empty for the other changes),
+ * `reason` (why he is told ; empty for who no longer manages the folder), `actorName`, `objectName` (the folder),
+ * `openUrl` (the folder in the application ; empty for who is removed), `firstName`, `lastName`, `email`, and `logoUrl`,
+ * `companyName`, `supportEmail`.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -52,7 +65,7 @@ final readonly class MediaClosedNotifier
      * @param string                $openUrl       The link of a share in the application ; `{share}` is its key.
      * @param string                $template      The name of the template.
      * @param array<string, string> $subjects      The subjects, by {@see MediaClosedChange} : `%1$s` the folder, `%2$s` the
-     *                                             user.
+     *                                             user, or the address of who receives a link.
      * @param array<string, string> $ownSubjects   Those of the mail to the user himself ; one missing is said as to the others.
      * @param array<string, string> $sentences     What was done, by {@see MediaClosedChange}, and {@see self::EMPTIED_ONE} :
      *                                             `%1$s` who did it, `%2$s` the user, `%3$s` the folder, `%4$d` the number
@@ -64,6 +77,9 @@ final readonly class MediaClosedNotifier
      * @param array<string, string> $variables     The variables of every mail : `logoUrl`, `companyName`, `supportEmail`.
      * @param LoggerInterface|null  $logger        The logger of a mail that does not leave.
      * @param AfterResponse|null    $afterResponse The tasks left for after the response.
+     * @param string                $linkEnd       Until when a link opens the folder : `%s` the day.
+     * @param string                $locale        The locale the end of a link is written in.
+     * @param string|null           $timezone      The timezone it is written in ; that of PHP when null.
      */
     public function __construct
     (
@@ -80,15 +96,25 @@ final readonly class MediaClosedNotifier
         private MediaSharePhrases $phrases       = new MediaSharePhrases() ,
         private array             $variables     = [] ,
         private ?LoggerInterface  $logger        = null ,
-        private ?AfterResponse    $afterResponse = null
+        private ?AfterResponse    $afterResponse = null ,
+        private string            $linkEnd       = self::LINK_END ,
+        private string            $locale        = MediaShareNotifier::LOCALE ,
+        private ?string           $timezone      = null
     )
     {
     }
+
+    use MediaMailTrait ;
 
     /**
      * The key of the sentence of a folder emptied of one file.
      */
     public const string EMPTIED_ONE = 'emptiedOne' ;
+
+    /**
+     * Until when a link opens the folder, by default.
+     */
+    public const string LINK_END = 'Son lien fonctionne jusqu’au %s.' ;
 
     /**
      * What follows the reason when who did it does not read the folder, by default.
@@ -123,11 +149,14 @@ final readonly class MediaClosedNotifier
      */
     public const array SENTENCES =
     [
-        MediaClosedChange::ADDED   => '%1$s a donné accès au dossier « %3$s » à %2$s.' ,
-        MediaClosedChange::CHANGED => '%1$s a changé l’accès de %2$s au dossier « %3$s ».' ,
-        MediaClosedChange::EMPTIED => '%1$s a vidé le dossier « %3$s » : %4$d fichiers sont à la corbeille. Vous pouvez encore les restaurer.' ,
-        MediaClosedChange::REMOVED => '%1$s a retiré à %2$s l’accès au dossier « %3$s ».' ,
-        self::EMPTIED_ONE          => '%1$s a vidé le dossier « %3$s » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.' ,
+        MediaClosedChange::ADDED        => '%1$s a donné accès au dossier « %3$s » à %2$s.' ,
+        MediaClosedChange::CHANGED      => '%1$s a changé l’accès de %2$s au dossier « %3$s ».' ,
+        MediaClosedChange::EMPTIED      => '%1$s a vidé le dossier « %3$s » : %4$d fichiers sont à la corbeille. Vous pouvez encore les restaurer.' ,
+        MediaClosedChange::LINK_ADDED   => '%1$s a donné accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::LINK_REMOVED => '%1$s a retiré le lien qui donnait accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::LINK_RESUMED => '%1$s a rétabli le lien qui donne accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::REMOVED      => '%1$s a retiré à %2$s l’accès au dossier « %3$s ».' ,
+        self::EMPTIED_ONE               => '%1$s a vidé le dossier « %3$s » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.' ,
     ] ;
 
     /**
@@ -135,10 +164,13 @@ final readonly class MediaClosedNotifier
      */
     public const array SUBJECTS =
     [
-        MediaClosedChange::ADDED   => '%2$s a maintenant accès à « %1$s »' ,
-        MediaClosedChange::CHANGED => 'L’accès de %2$s à « %1$s » a changé' ,
-        MediaClosedChange::EMPTIED => 'Le dossier « %1$s » a été vidé' ,
-        MediaClosedChange::REMOVED => '%2$s n’a plus accès à « %1$s »' ,
+        MediaClosedChange::ADDED        => '%2$s a maintenant accès à « %1$s »' ,
+        MediaClosedChange::CHANGED      => 'L’accès de %2$s à « %1$s » a changé' ,
+        MediaClosedChange::EMPTIED      => 'Le dossier « %1$s » a été vidé' ,
+        MediaClosedChange::LINK_ADDED   => '%2$s a maintenant accès à « %1$s »' ,
+        MediaClosedChange::LINK_REMOVED => 'Le lien de %2$s vers « %1$s » a été retiré' ,
+        MediaClosedChange::LINK_RESUMED => '%2$s a de nouveau accès à « %1$s »' ,
+        MediaClosedChange::REMOVED      => '%2$s n’a plus accès à « %1$s »' ,
     ] ;
 
     /**
@@ -177,26 +209,16 @@ final readonly class MediaClosedNotifier
     )
     :void
     {
-        $told = [] ;
-
-        foreach ( $managers as $share )
-        {
-            $key = $this->shares->recipientOf( $share )[ 1 ] ?? null ;
-
-            if ( $key !== null && $key !== $actor )
-            {
-                $told[ $key ] = $share ;
-            }
-        }
+        $told = $this->othersOf( $managers , $actor ) ;
 
         if ( $told === [] )
         {
             return ;
         }
 
-        $name     = $this->nameOf( $actor ) ;
-        $who      = $user === null ? Char::EMPTY : $this->nameOf( $user ) ;
-        $reason   = $this->reads( $actor , $managers ) ? $this->reason : $this->reason . Char::SPACE . sprintf( $this->outside , $name ) ;
+        $name     = $this->calledOf( $actor ) ;
+        $who      = $user === null ? Char::EMPTY : $this->calledOf( $user ) ;
+        $reason   = $this->reasonOf( $actor , $name , $managers ) ;
         $sentence = $change === MediaClosedChange::EMPTIED && $count === 1 ? self::EMPTIED_ONE : $change ;
         $given    = in_array( $change , [ MediaClosedChange::ADDED , MediaClosedChange::CHANGED ] , true ) ? $role : null ;
 
@@ -231,6 +253,61 @@ final readonly class MediaClosedNotifier
             }
         } ;
 
+        $this->later( $send ) ;
+    }
+
+    /**
+     * Tells those who manage the folder what was done to a share link that opens it — but who did it.
+     *
+     * @param string       $change    What was done : {@see MediaClosedChange::LINK_ADDED}, `LINK_REMOVED` or `LINK_RESUMED`.
+     * @param string       $folder    The name of the folder.
+     * @param list<object> $managers  The shares of those who manage it ({@see MediaShares::managers()}).
+     * @param string       $actor     The key of the user who did it.
+     * @param string       $recipient The address of who receives the link.
+     * @param string|null  $expires   The end of the link ; null leaves it out.
+     *
+     * @return void
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    public function notifyLink( string $change , string $folder , array $managers , string $actor , string $recipient , ?string $expires = null ) :void
+    {
+        $told = $this->othersOf( $managers , $actor ) ;
+
+        if ( $told === [] )
+        {
+            return ;
+        }
+
+        $name      = $this->calledOf( $actor ) ;
+        $subject   = sprintf( $this->subjects[ $change ] ?? Char::EMPTY , $folder , $recipient ) ;
+        $variables =
+        [
+            MailVariable::ACCESS      => $expires === null ? Char::EMPTY : sprintf( $this->linkEnd , self::dayOf( $expires , $this->locale , $this->timezone ) ) ,
+            MailVariable::ACTOR_NAME  => $name ,
+            MailVariable::CHANGE      => sprintf( $this->sentences[ $change ] ?? Char::EMPTY , $name , $recipient , $folder , 0 ) ,
+            MailVariable::OBJECT_NAME => $folder ,
+            MailVariable::REASON      => $this->reasonOf( $actor , $name , $managers ) ,
+        ] ;
+
+        $this->later( function() use ( $subject , $told , $variables ) :void
+        {
+            foreach ( $told as $share )
+            {
+                $this->send( $share , $subject , $variables , false ) ;
+            }
+        } ) ;
+    }
+
+    /**
+     * Sends mails after the response when they can wait, else at once.
+     *
+     * @param Closure():void $send Sends them.
+     *
+     * @return void
+     */
+    private function later( Closure $send ) :void
+    {
         if ( $this->afterResponse?->isAvailable() === true )
         {
             $this->afterResponse->defer( $send ) ;
@@ -247,12 +324,37 @@ final readonly class MediaClosedNotifier
      *
      * @return string
      */
-    private function nameOf( string $key ) :string
+    private function calledOf( string $key ) :string
     {
         $user = $this->shares->user( $key ) ;
         $name = trim( self::text( $user , Schema::GIVEN_NAME ) . Char::SPACE . self::text( $user , Schema::FAMILY_NAME ) ) ;
 
         return $name === Char::EMPTY ? $key : $name ;
+    }
+
+    /**
+     * Returns the shares of those who are told : all who manage the folder but who did it.
+     *
+     * @param list<object> $managers The shares of those who manage it.
+     * @param string       $actor    The key of the user who did it.
+     *
+     * @return array<object> The shares, by key of user.
+     */
+    private function othersOf( array $managers , string $actor ) :array
+    {
+        $told = [] ;
+
+        foreach ( $managers as $share )
+        {
+            $key = $this->shares->recipientOf( $share )[ 1 ] ?? null ;
+
+            if ( $key !== null && $key !== $actor )
+            {
+                $told[ $key ] = $share ;
+            }
+        }
+
+        return $told ;
     }
 
     /**
@@ -273,6 +375,22 @@ final readonly class MediaClosedNotifier
     }
 
     /**
+     * Says why who manages the folder is told — and, when who did it does not read the folder, that he does not.
+     *
+     * @param string       $actor    The key of the user who did it.
+     * @param string       $name     His name.
+     * @param list<object> $managers The shares of those who manage the folder.
+     *
+     * @return string
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    private function reasonOf( string $actor , string $name , array $managers ) :string
+    {
+        return $this->reads( $actor , $managers ) ? $this->reason : $this->reason . Char::SPACE . sprintf( $this->outside , $name ) ;
+    }
+
+    /**
      * Sends the mail to one who managed the folder.
      *
      * @param object                $share     His share.
@@ -289,7 +407,7 @@ final readonly class MediaClosedNotifier
 
         if ( $email === null )
         {
-            $this->logger?->warning( sprintf( 'Who manages a closed folder through the share "%s" has no address : he is not told what an administrator did.' , $key ) ) ;
+            $this->logger?->warning( sprintf( 'Who manages a closed folder through the share "%s" has no address : he is not told what was done to it.' , $key ) ) ;
             return ;
         }
 
@@ -319,7 +437,7 @@ final readonly class MediaClosedNotifier
         }
         catch ( Throwable $error )
         {
-            $this->logger?->warning( sprintf( 'The mail that tells what an administrator did to a closed folder did not leave (share "%s") : %s' , $key , maskEmailsIn( $error->getMessage() ) ) ) ;
+            $this->logger?->warning( sprintf( 'The mail that tells what was done to a closed folder did not leave (share "%s") : %s' , $key , maskEmailsIn( $error->getMessage() ) ) ) ;
         }
     }
 

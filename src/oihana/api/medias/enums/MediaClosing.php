@@ -9,7 +9,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * to who may close it.
  *
  * ```json
- * "closing" : { "medias" : 12 , "others" : 3 , "published" : 1 , "shares" : 2 }
+ * "closing" : { "links" : 1 , "medias" : 12 , "others" : 3 , "published" : 1 , "shares" : 2 }
  * ```
  *
  * @author  Marc Alcaraz
@@ -18,6 +18,11 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaClosing
 {
     use ConstantsTrait ;
+
+    /**
+     * How many share links would be paused : those of the folder, and those of what it holds.
+     */
+    public const string LINKS = 'links' ;
 
     /**
      * How many media would be hidden from those the folder is not shared with : those it holds, at any depth, out of the

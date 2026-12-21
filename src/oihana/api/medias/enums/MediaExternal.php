@@ -16,7 +16,13 @@ class MediaExternal
     use ConstantsTrait ;
 
     /**
-     * A personal share link : its recipient alone opens it, with a code sent to his address.
+     * A personal share link to a closed folder, made by who manages it. Neither {@see self::CODE} nor {@see self::LINK}
+     * gives it.
+     */
+    public const string CLOSED = 'closed' ;
+
+    /**
+     * A personal share link to anything but a closed folder : its recipient alone opens it, with a code sent to his address.
      */
     public const string CODE = 'code' ;
 

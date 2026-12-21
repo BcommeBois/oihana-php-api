@@ -108,7 +108,7 @@ use function oihana\masking\maskEmailPartially ;
  * **A personal link** ({@see MediaShareLinks::recipientOf()}) asks for the options {@see self::CODES} and
  * {@see self::NOTIFIER} : without them, or when the cache does not answer, no code is sent nor checked, `503`.
  *
- * What lies in a closed folder, in the trash, or outside the folder shared is not there : `404`.
+ * What lies in another closed folder than the one shared, in the trash, or outside the folder shared is not there : `404`.
  *
  * ```php
  * new MediaSharePublicController
@@ -216,6 +216,11 @@ class MediaSharePublicController extends Controller
      * The option of the counter of the attempts : a {@see MediaShareLinkAttempts} instance, or its service in the container.
      */
     public const string ATTEMPTS = 'attempts' ;
+
+    /**
+     * The bind variable of the closed folder shared.
+     */
+    public const string BIND_CLOSED_IN = 'mediaSharePublicClosedIn' ;
 
     /**
      * The bind variable of the folder read.
@@ -481,7 +486,7 @@ class MediaSharePublicController extends Controller
 
         $key = self::text( $folder , Schema::_KEY ) ;
 
-        [ $medias , $files ] = $this->mediasUnder( $key ) ;
+        [ $medias , $files ] = $this->mediasUnder( $folder ) ;
 
         if ( $files === 0 )
         {
@@ -520,7 +525,7 @@ class MediaSharePublicController extends Controller
 
         try
         {
-            $zip    = $this->archiver->zip( $key , $this->foldersUnder( $key ) , $medias ) ;
+            $zip    = $this->archiver->zip( $key , $this->foldersUnder( $folder ) , $medias ) ;
             $chunks = $zip->chunks() ;
 
             $chunks->valid() ; // reads the first file : what fails here is still an answer
@@ -659,14 +664,14 @@ class MediaSharePublicController extends Controller
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
-        [ $link ] = $visit ;
+        [ $link , $object ] = $visit ;
 
         if ( !$this->passes( $request , $link ) )
         {
             return $this->locked( $request , $response , $link ) ;
         }
 
-        $media = $this->mediaIn( $link , self::argument( $args , Arango::ID ) ) ;
+        $media = $this->mediaIn( $link , $object , self::argument( $args , Arango::ID ) ) ;
 
         if ( $media === null )
         {
@@ -860,7 +865,7 @@ class MediaSharePublicController extends Controller
             Arango::CONDITIONS =>
             [
                 mediaFolderCondition( $key , $binds , self::BIND_FOLDER ) ,
-                ...self::readable( $binds ) ,
+                ...self::readable( $folder , $binds ) ,
             ] ,
             Arango::BINDS => $binds ,
         ] ;
@@ -887,9 +892,9 @@ class MediaSharePublicController extends Controller
                 Output::TOTAL   => $this->medias->count( $init ) ,
                 Output::OPTIONS =>
                 [
-                    MediaShareLinkField::ARCHIVE => MediaShareLinks::letsDownload( $link ) ? $this->archiver->measure( ...$this->mediasUnder( $key ) ) : null ,
+                    MediaShareLinkField::ARCHIVE => MediaShareLinks::letsDownload( $link ) ? $this->archiver->measure( ...$this->mediasUnder( $folder ) ) : null ,
                     MediaShareLinkField::FOLDER  => [ ...self::folderOf( $folder ) , MediaShareLinkField::PATH => $this->pathOf( self::text( $object , Schema::_KEY ) , $folder ) ] ,
-                    MediaShareLinkField::FOLDERS => $this->foldersOf( $key ) ,
+                    MediaShareLinkField::FOLDERS => $this->foldersOf( $folder ) ,
                 ] ,
             ]
         ) ;
@@ -1015,6 +1020,24 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Returns the condition of what lies in the same closed folder as a folder a visitor reads — in none, for one that is
+     * not closed.
+     *
+     * @param object       $folder The folder.
+     * @param array<mixed> $binds  The bind variables of the query, by reference.
+     *
+     * @return string
+     *
+     * @throws BindException
+     */
+    private static function beside( object $folder , array &$binds ) :string
+    {
+        $closedIn = MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        return equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === Char::EMPTY ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ;
+    }
+
+    /**
      * Returns the folder a request names, the one shared when it names none.
      *
      * @param Request|null $request The request.
@@ -1028,18 +1051,18 @@ class MediaSharePublicController extends Controller
         $shared = self::text( $object , Schema::_KEY ) ;
         $asked  = $request?->getQueryParams()[ MediaShareLinkField::FOLDER ] ?? $shared ;
 
-        return is_string( $asked ) && self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $shared , $asked ) : null ;
+        return is_string( $asked ) && self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $object , $asked ) : null ;
     }
 
     /**
-     * Returns a folder a link opens : the folder shared, or one under it, out of any closed folder.
+     * Returns a folder a link opens : the folder shared, or one under it, out of any other closed folder.
      *
-     * @param string $shared The key of the folder shared.
+     * @param object $shared The folder shared.
      * @param string $key    The key of the folder asked for.
      *
      * @return object|null Null when it is not there.
      */
-    private function folderIn( string $shared , string $key ) :?object
+    private function folderIn( object $shared , string $key ) :?object
     {
         $folder = $key === Char::EMPTY ? null : $this->folders->get
         ([
@@ -1048,7 +1071,9 @@ class MediaSharePublicController extends Controller
             Arango::VALUE        => $key ,
         ]) ;
 
-        return is_object( $folder ) && self::isOpen( $folder ) && ( $key === $shared || self::isUnder( $folder , $shared ) ) ? $folder : null ;
+        $root = self::text( $shared , Schema::_KEY ) ;
+
+        return is_object( $folder ) && self::isBeside( $folder , $shared ) && ( $key === $root || self::isUnder( $folder , $root ) ) ? $folder : null ;
     }
 
     /**
@@ -1066,19 +1091,19 @@ class MediaSharePublicController extends Controller
     /**
      * Returns the folders a folder holds, by name, the closed ones left out.
      *
-     * @param string $key The key of the folder.
+     * @param object $folder The folder, with the fields of {@see self::FOLDER_FIELDS}.
      *
      * @return list<array<string,mixed>>
      *
      * @throws BindException
      */
-    private function foldersOf( string $key ) :array
+    private function foldersOf( object $folder ) :array
     {
         $binds      = [] ;
         $conditions =
         [
-            mediaFolderCondition( $key , $binds , self::BIND_FOLDER ) ,
-            equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ,
+            mediaFolderCondition( self::text( $folder , Schema::_KEY ) , $binds , self::BIND_FOLDER ) ,
+            self::beside( $folder , $binds ) ,
         ] ;
 
         $folders = $this->folders->list
@@ -1093,20 +1118,20 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Returns the folders under a folder, at any depth, the closed ones left out.
+     * Returns the folders under a folder, at any depth, the closed ones left out, with what they hold.
      *
-     * @param string $key The key of the folder.
+     * @param object $folder The folder, with the fields of {@see self::FOLDER_FIELDS}.
      *
      * @return list<object> The folders, with the fields of {@see self::FOLDER_FIELDS}.
      *
      * @throws BindException
      */
-    private function foldersUnder( string $key ) :array
+    private function foldersUnder( object $folder ) :array
     {
         $binds   = [] ;
         $folders = $this->folders->list
         ([
-            Arango::CONDITIONS   => [ self::under( $key , $binds ) , equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ] ,
+            Arango::CONDITIONS   => [ self::under( self::text( $folder , Schema::_KEY ) , $binds ) , self::beside( $folder , $binds ) ] ,
             Arango::BINDS        => $binds ,
             Arango::QUERY_FIELDS => self::FOLDER_FIELDS ,
             Arango::SORT         => self::SORT ,
@@ -1130,15 +1155,16 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Whether a document lies in no closed folder.
+     * Whether a document lies in the same closed folder as another, or both in none.
      *
      * @param object $document The document.
+     * @param object $other    The other.
      *
      * @return bool
      */
-    private static function isOpen( object $document ) :bool
+    private static function isBeside( object $document , object $other ) :bool
     {
-        return MediaShareRights::keyOf( $document->{ MediaProp::CLOSED_IN } ?? null ) === Char::EMPTY ;
+        return MediaShareRights::keyOf( $document->{ MediaProp::CLOSED_IN } ?? null ) === MediaShareRights::keyOf( $other->{ MediaProp::CLOSED_IN } ?? null ) ;
     }
 
     /**
@@ -1213,14 +1239,15 @@ class MediaSharePublicController extends Controller
 
     /**
      * Returns a media a link opens : the one shared, or one that lies in the folder shared, at any depth ; hosted here,
-     * out of the trash and of any closed folder.
+     * out of the trash and of any other closed folder.
      *
-     * @param object $link The link.
-     * @param string $key  The key of the media.
+     * @param object $link   The link.
+     * @param object $shared Its object.
+     * @param string $key    The key of the media.
      *
      * @return object|null Null when it is not there.
      */
-    private function mediaIn( object $link , string $key ) :?object
+    private function mediaIn( object $link , object $shared , string $key ) :?object
     {
         $media = $key === Char::EMPTY ? null : $this->medias->get
         ([
@@ -1229,7 +1256,7 @@ class MediaSharePublicController extends Controller
             Arango::VALUE        => $key ,
         ]) ;
 
-        if ( !is_object( $media ) || !self::isOpen( $media ) || ( $media->{ MediaProp::TRASHED } ?? null ) !== null || self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
+        if ( !is_object( $media ) || !self::isBeside( $media , $shared ) || ( $media->{ MediaProp::TRASHED } ?? null ) !== null || self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
         {
             return null ;
         }
@@ -1243,19 +1270,19 @@ class MediaSharePublicController extends Controller
     /**
      * Returns the media a visitor reads under a folder, at any depth.
      *
-     * @param string $key The key of the folder.
+     * @param object $folder The folder, with the fields of {@see self::FOLDER_FIELDS}.
      *
      * @return array{0: list<object>, 1: int} The media — no more than one beyond what an archive holds —, and how many there
      *                                        are in all.
      *
      * @throws BindException
      */
-    private function mediasUnder( string $key ) :array
+    private function mediasUnder( object $folder ) :array
     {
         $binds = [] ;
         $init  =
         [
-            Arango::CONDITIONS => [ self::under( $key , $binds ) , ...self::readable( $binds ) ] ,
+            Arango::CONDITIONS => [ self::under( self::text( $folder , Schema::_KEY ) , $binds ) , ...self::readable( $folder , $binds ) ] ,
             Arango::BINDS      => $binds ,
         ] ;
 
@@ -1368,21 +1395,23 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Returns the conditions of the media a visitor reads : hosted here, out of the trash and of any closed folder.
+     * Returns the conditions of the media a visitor reads in a folder : hosted here, out of the trash and of any other
+     * closed folder.
      *
-     * @param array<mixed> $binds The bind variables of the query, by reference.
+     * @param object       $folder The folder.
+     * @param array<mixed> $binds  The bind variables of the query, by reference.
      *
      * @return list<string>
      *
      * @throws BindException
      */
-    private static function readable( array &$binds ) :array
+    private static function readable( object $folder , array &$binds ) :array
     {
         return
         [
             mediaTrashCondition() ,
-            equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ,
-            equal( key( MediaProp::NATURE    , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ,
+            self::beside( $folder , $binds ) ,
+            equal( key( MediaProp::NATURE , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ,
         ] ;
     }
 
@@ -1398,7 +1427,7 @@ class MediaSharePublicController extends Controller
     private function record( object $link , object $object , string $token ) :array
     {
         $type  = self::text( $link , MediaShareLinkField::TYPE ) ;
-        $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , self::text( $link , MediaShareLinkField::OBJECT ) ) : null ;
+        $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , $object , self::text( $link , MediaShareLinkField::OBJECT ) ) : null ;
 
         return
         [

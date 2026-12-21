@@ -159,12 +159,13 @@ final readonly class MediaShares
     [
         MediaShareObject::FOLDER =>
         [
-            Schema::_KEY         => Filter::DEFAULT ,
-            Schema::NAME         => Filter::DEFAULT ,
-            Schema::AUTHOR       => Filter::DEFAULT ,
-            MediaProp::ANCESTORS => Filter::DEFAULT ,
-            MediaProp::CATALOGUE => Filter::DEFAULT ,
-            MediaProp::CLOSED_IN => Filter::DEFAULT ,
+            Schema::_KEY           => Filter::DEFAULT ,
+            Schema::NAME           => Filter::DEFAULT ,
+            Schema::AUTHOR         => Filter::DEFAULT ,
+            MediaProp::ANCESTORS   => Filter::DEFAULT ,
+            MediaProp::CATALOGUE   => Filter::DEFAULT ,
+            MediaProp::CLOSED_DATE => Filter::DEFAULT ,
+            MediaProp::CLOSED_IN   => Filter::DEFAULT ,
         ] ,
         MediaShareObject::MEDIA =>
         [

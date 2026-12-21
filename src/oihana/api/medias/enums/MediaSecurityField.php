@@ -23,4 +23,10 @@ class MediaSecurityField
      * The most days a share with someone without an account lasts ; null for the one of the configuration.
      */
     public const string MAX_EXPIRES = 'maxExpires' ;
+
+    /**
+     * Whether the others who manage a closed folder are told by mail when a link to it is made, or resumed ; false by
+     * default.
+     */
+    public const string NOTIFY_MANAGERS = 'notifyManagers' ;
 }

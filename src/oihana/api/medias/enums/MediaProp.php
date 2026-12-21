@@ -43,6 +43,12 @@ class MediaProp
     public const string CLOSED = 'closed' ;
 
     /**
+     * The date a folder was last closed : a link let into it by who manages it holds for that closing only
+     * ({@see \oihana\api\medias\MediaShareLinks}). It is never served.
+     */
+    public const string CLOSED_DATE = 'closedDate' ;
+
+    /**
      * The nearest closed folder a media or a folder lies in : its key, null when there is none — a closed folder lies in
      * itself. Written by the API only, everywhere `ancestors` is ; read as a join (`_key`, `name`).
      */

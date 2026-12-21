@@ -843,16 +843,16 @@ final class MediaCataloguesTest extends TestCase
         $catalogues->protect( 'posters' , true ) ;
 
         $this->assertNotNull( $catalogues->secure( 'posters' , [ 'external' => [ 'link' ] ] ) ) ;
-        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => null ] , $this->model->documents[ 'posters' ][ 'security' ] ) ;
+        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => null , 'notifyManagers' => false ] , $this->model->documents[ 'posters' ][ 'security' ] ) ;
 
         $catalogues->secure( 'posters' , [ 'maxExpires' => 10 ] ) ;
 
-        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => 10 ] , $this->model->documents[ 'posters' ][ 'security' ] , 'a key not given is kept' ) ;
+        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => 10 , 'notifyManagers' => false ] , $this->model->documents[ 'posters' ][ 'security' ] , 'a key not given is kept' ) ;
 
         $catalogues->protect( 'posters' , false ) ;
         $catalogues->update( 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] , true ) ;
 
-        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => 10 ] , $this->model->documents[ 'posters' ][ 'security' ] , 'the rules change without it' ) ;
+        $this->assertSame( [ 'external' => [ 'link' ] , 'maxExpires' => 10 , 'notifyManagers' => false ] , $this->model->documents[ 'posters' ][ 'security' ] , 'the rules change without it' ) ;
 
         $catalogues->secure( 'posters' , [ 'external' => [] , 'maxExpires' => null ] ) ;
 

@@ -12,7 +12,7 @@ use oihana\api\medias\MediaShares ;
 /**
  * The share links of the tests, and what they open, on 2027-01-12 at 08:00.
  *
- * Lea (73005) and Paul (73006) make links. `posters` lets its media out by a link, personal or not, `invoices` does not,
+ * Lea (73005) and Paul (73006) make links. `posters` lets its media out by a link, personal or not, and its closed folders by a personal one, `invoices` does not,
  * `flyers` does by a link that is not personal, for ten days at most. In `posters` : the folder « Decks » (200), which holds « Oak » (210) and the closed « Prices » (220) ;
  * `deck.jpg` (100042), which Lea owns, lies in « Decks », `old.jpg` (100043) is in the trash, `far.jpg` (100045) has its
  * file elsewhere.
@@ -64,7 +64,7 @@ trait MediaShareLinksFixtureTrait
      */
     protected function openLinks( string $secret = 'a-secret-of-the-tests' ) :void
     {
-        $link = new MediaSecurity( [ 'link' , 'code' ] ) ;
+        $link = new MediaSecurity( [ 'link' , 'code' , 'closed' ] ) ;
 
         $this->catalogues = new Catalogues
         ([
@@ -77,11 +77,12 @@ trait MediaShareLinksFixtureTrait
         [
             'folder' => new MediaShareEndsModel
             ([
-                '200' => [ 'name' => 'Decks'  , 'catalogue' => 'posters'  , 'ancestors' => []        , 'closedIn' => null  ] ,
-                '201' => [ 'name' => 'Paid'   , 'catalogue' => 'invoices' , 'ancestors' => []        , 'closedIn' => null  ] ,
-                '202' => [ 'name' => 'Fairs'  , 'catalogue' => 'flyers'   , 'ancestors' => []        , 'closedIn' => null  ] ,
-                '210' => [ 'name' => 'Oak'    , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ] , 'closedIn' => null  ] ,
-                '220' => [ 'name' => 'Prices' , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ] , 'closedIn' => '220' ] ,
+                '200' => [ 'name' => 'Decks'  , 'catalogue' => 'posters'  , 'ancestors' => []                , 'closedIn' => null  ] ,
+                '201' => [ 'name' => 'Paid'   , 'catalogue' => 'invoices' , 'ancestors' => []                , 'closedIn' => null  ] ,
+                '202' => [ 'name' => 'Fairs'  , 'catalogue' => 'flyers'   , 'ancestors' => []                , 'closedIn' => null  ] ,
+                '210' => [ 'name' => 'Oak'    , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ]         , 'closedIn' => null  ] ,
+                '220' => [ 'name' => 'Prices' , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ]         , 'closedIn' => '220' , 'closedDate' => '2027-01-05T08:00:00.000Z' ] ,
+                '221' => [ 'name' => 'Oaks'   , 'catalogue' => 'posters'  , 'ancestors' => [ '200' , '220' ] , 'closedIn' => '220' ] ,
             ]) ,
             'media' => new MediaShareEndsModel
             ([
@@ -116,6 +117,26 @@ trait MediaShareLinksFixtureTrait
             new MediaShareLinkSigner( $secret , 'https://app.example.org/l/{token}' ) ,
             fn() :string => $this->now
         ) ;
+    }
+
+    /**
+     * Shares a closed folder with a user, who manages it by default, and returns the key of the share.
+     */
+    protected function enter( string $user , string $role = 'manage' , string $folder = '220' , ?string $expires = null ) :string
+    {
+        $key = $folder . '-' . $user ;
+
+        $this->edges->edges[ $key ] = [ '_key' => $key , '_from' => 'medias_folders/' . $folder , '_to' => 'users/' . $user , 'role' => $role , 'expires' => $expires , 'catalogue' => 'posters' ] ;
+
+        return $key ;
+    }
+
+    /**
+     * Makes a personal link to the closed folder « Prices », as Lea by default.
+     */
+    protected function linkToPrices( string $author = '73005' ) :object
+    {
+        return $this->link( 'folder' , '220' , [ 'email' => 'jane.doe@example.org' ] , $author ) ;
     }
 
     /**

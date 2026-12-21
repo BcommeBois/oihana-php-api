@@ -15,6 +15,10 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaClosedChange ;
+use oihana\api\medias\enums\MediaExternal ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
@@ -23,10 +27,13 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaAccess ;
+use oihana\api\medias\MediaClosedNotifier ;
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareNotifier ;
+use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\enums\Arango ;
@@ -56,6 +63,7 @@ use function oihana\core\container\resolveDependency ;
  * - {@see post()} makes one — `POST` on the same routes ;
  * - {@see patch()} changes its name, its end, its password or its downloads — `PATCH /medias/shares/links/{id}` ;
  * - {@see renew()} gives it another address — `POST /medias/shares/links/{id}/renew` ;
+ * - {@see resume()} lets a personal link into its folder closed since — `POST /medias/shares/links/{id}/resume` ;
  * - {@see notify()} sends a personal link to its recipient again — `POST /medias/shares/links/{id}/notify` ;
  * - {@see delete()} removes it — `DELETE /medias/shares/links/{id}` ;
  * - {@see mine()} reads the links the caller made — `GET /me/shares/links`.
@@ -67,6 +75,20 @@ use function oihana\core\container\resolveDependency ;
  * | holds the capability {@see mediaManageCapability()} of the catalogue | every link of the object | his own                | every one |
  * | may share the object ({@see MediaAccess::ceiling()})                 | his own                  | his own                | his own   |
  * | may not share the object any longer                                  | his own, by `mine()`     | none                   | his own   |
+ *
+ * In a **closed folder**, only a user it is shared with counts, whatever the capabilities :
+ *
+ * | Caller                                                  | Reads      | Makes, changes | Resumes   | Removes   |
+ * |:--------------------------------------------------------|:-----------|:---------------|:----------|:----------|
+ * | manages the folder                                      | every link | his own        | every one | every one |
+ * | administers the closed folders, and does not read it ¹  | every link | none           | none      | every one |
+ *
+ * ¹ {@see MediaCapability::CLOSED_ADMIN}.
+ *
+ * A link opens a closed folder when it is personal and the catalogue lets it ({@see MediaExternal::CLOSED}). Those who
+ * manage the folder are told by mail of a link an administrator removes ; and, when the catalogue asks for it
+ * ({@see MediaSecurity::$notifyManagers}), of one that another of them makes or resumes — with the option
+ * {@see self::CLOSED_NOTIFIER} ({@see MediaClosedNotifier}).
  *
  * The address of a link is served to its author only. A service (M2M) makes no link : nobody would answer for it.
  *
@@ -105,7 +127,8 @@ class MediaShareLinksController extends DocumentsController
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::LINKS}, {@see self::SHARES} and {@see self::TYPE} ;
      *                                       {@see self::NOTIFIER} to send a personal link to its recipient,
-     *                                       {@see self::AFTER_RESPONSE} to do it after the response.
+     *                                       {@see self::AFTER_RESPONSE} to do it after the response, and
+     *                                       {@see self::CLOSED_NOTIFIER} to tell those who manage a closed folder.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -122,11 +145,12 @@ class MediaShareLinksController extends DocumentsController
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
-        $afterResponse = resolveDependency( $init[ self::AFTER_RESPONSE ] ?? null , $container ) ;
-        $links         = resolveDependency( $init[ self::LINKS          ] ?? null , $container ) ;
-        $notifier      = resolveDependency( $init[ self::NOTIFIER       ] ?? null , $container ) ;
-        $shares        = resolveDependency( $init[ self::SHARES         ] ?? null , $container ) ;
-        $type          = $init[ self::TYPE ] ?? null ;
+        $afterResponse  = resolveDependency( $init[ self::AFTER_RESPONSE  ] ?? null , $container ) ;
+        $closedNotifier = resolveDependency( $init[ self::CLOSED_NOTIFIER ] ?? null , $container ) ;
+        $links          = resolveDependency( $init[ self::LINKS           ] ?? null , $container ) ;
+        $notifier       = resolveDependency( $init[ self::NOTIFIER        ] ?? null , $container ) ;
+        $shares         = resolveDependency( $init[ self::SHARES          ] ?? null , $container ) ;
+        $type           = $init[ self::TYPE ] ?? null ;
 
         if ( !$links instanceof MediaShareLinks || !$shares instanceof MediaShares )
         {
@@ -138,12 +162,13 @@ class MediaShareLinksController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the share links is a folder, a media, or none.' ) ;
         }
 
-        $this->afterResponse = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
-        $this->links         = $links ;
-        $this->notifier      = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
-        $this->readShares    = $shares ;
-        $this->shares        = $shares ;
-        $this->type          = is_string( $type ) ? $type : null ;
+        $this->afterResponse  = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->closedNotifier = $closedNotifier instanceof MediaClosedNotifier ? $closedNotifier : null ;
+        $this->links          = $links ;
+        $this->notifier       = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
+        $this->readShares     = $shares ;
+        $this->shares         = $shares ;
+        $this->type           = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -170,6 +195,12 @@ class MediaShareLinksController extends DocumentsController
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the mails to those who manage a closed folder : a {@see MediaClosedNotifier} instance, or its service
+     * in the container. Without it, nobody is told.
+     */
+    public const string CLOSED_NOTIFIER = 'closedNotifier' ;
 
     /**
      * The option of the links : a {@see MediaShareLinks} instance, or its service in the container.
@@ -225,6 +256,11 @@ class MediaShareLinksController extends DocumentsController
     public const string RENEW = 'renew' ;
 
     /**
+     * The method that lets a link into its folder closed since ({@see resume()}), for a route.
+     */
+    public const string RESUME = 'resume' ;
+
+    /**
      * The option of the shares : a {@see MediaShares} instance, or its service in the container.
      */
     public const string SHARES = 'shares' ;
@@ -239,6 +275,11 @@ class MediaShareLinksController extends DocumentsController
      * The tasks left for after the response ; null sends the mail at once.
      */
     protected ?AfterResponse $afterResponse = null ;
+
+    /**
+     * The mails to those who manage a closed folder ; null sends none.
+     */
+    protected ?MediaClosedNotifier $closedNotifier = null ;
 
     /**
      * The links.
@@ -263,6 +304,7 @@ class MediaShareLinksController extends DocumentsController
     /**
      * Removes a link : `DELETE /medias/shares/links/{id}`. Its address opens nothing any longer. The author of a link
      * always removes it, even when he may not share its object any longer.
+     * Those who manage a closed folder are told by mail when an administrator who does not read it removes one.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -278,20 +320,27 @@ class MediaShareLinksController extends DocumentsController
     {
         $link = $this->links->get( $this->keyOf( $args ) ) ;
 
-        if ( $link === null || !$this->removes( $request , $link , $denial ) )
+        if ( $link === null || !$this->removes( $request , $link , $denial , $outside ) )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
+        $folder = $outside === true ? $this->links->objectOf( $link ) : null ;
+
         $this->links->remove( [ $this->keyOf( $args ) ] ) ;
+
+        if ( $folder !== null )
+        {
+            $this->tellManagers( $request , MediaClosedChange::LINK_REMOVED , $folder , $link , true ) ;
+        }
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? true ;
     }
 
     /**
      * Reads the links of an object : `GET /medias/folders/{id}/shares/links`, `GET /medias/{id}/shares/links` — the
-     * oldest first, the ended ones too ({@see MediaShareLinks::present()}). Who manages the catalogue reads them all ;
-     * any other, his own.
+     * oldest first, the ended ones too ({@see MediaShareLinks::present()}). Who manages the catalogue — for a closed folder,
+     * who manages the folder, and who administers the closed ones — reads them all ; any other, his own.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -311,13 +360,15 @@ class MediaShareLinksController extends DocumentsController
 
         if ( $object === null )
         {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+            return $this->administersAt( $request , $type , $this->shares->object( $type , $key ) )
+                 ? $this->success( $request , $response , $this->links->present( $this->links->of( $type , $key ) , null ) )
+                 : $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
         $account = $this->account( $request ) ;
         $links   = $this->links->of( $type , $key ) ;
 
-        if ( $access?->manages !== true )
+        if ( !self::governs( $access ) )
         {
             $links = array_values( array_filter( $links , static fn( object $link ) :bool => $account !== null && MediaShareLinks::authorOf( $link ) === $account ) ) ;
         }
@@ -327,7 +378,7 @@ class MediaShareLinksController extends DocumentsController
 
     /**
      * Reads the links the caller made, the most recent first, the ended and the paused ones too :
-     * `GET /me/shares/links`. An object that now lies in a closed folder is not named.
+     * `GET /me/shares/links`. An object that lies in a closed folder is named only when he manages that folder.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -477,6 +528,8 @@ class MediaShareLinksController extends DocumentsController
      *
      * Anything else answers `422`. The answer is the link, with its address under `url` : `201`.
      *
+     * A closed folder takes a personal link only, from who manages it : else `409`, `closed` — as for what it holds.
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the object.
@@ -531,6 +584,8 @@ class MediaShareLinksController extends DocumentsController
             return $this->refused( $request , $response , $refusal ) ;
         }
 
+        $this->tellManagers( $request , MediaClosedChange::LINK_ADDED , $object , $link ) ;
+
         return $this->served( $request , $response , $notify === true ? $this->announce( $link , $message ) : $link , HttpStatusCode::CREATED ) ;
     }
 
@@ -564,6 +619,75 @@ class MediaShareLinksController extends DocumentsController
         }
 
         return $this->served( $request , $response , $this->links->renew( $link ) ) ;
+    }
+
+    /**
+     * Lets a personal link into its folder, closed since : `POST /medias/shares/links/{id}/resume`, without a body. Closing
+     * a folder pauses its links ; whoever manages the folder resumes one, whether he made it or not, and then answers for
+     * it ({@see MediaShareLinks::resume()}). `canResume` tells beforehand whether he may.
+     *
+     * The answer is the link : one that opens its folder already is not changed. What the closing alone did not pause
+     * answers `409` : `expired`, `exhausted`, `closed` for a link that never opens a closed folder, `paused` for any other.
+     * A link the caller reads without managing the folder answers `403`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the link.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the link without a response.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    public function resume( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $link    = $this->links->get( $this->keyOf( $args ) ) ;
+        $object  = $link === null ? null : $this->links->objectOf( $link ) ;
+        $account = $this->account( $request ) ;
+
+        if ( $link === null || $object === null || $this->sharable( $request , self::typeOf( $link ) , MediaShareRights::keyOf( $object ) , $denial , $access ) === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( $account === null || !self::governs( $access ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who manages the folder resumes its share links.' ) ;
+        }
+
+        try
+        {
+            $resumed = $this->links->resume( $link , $account ) ;
+        }
+        catch ( MediaShareRefusedException $refusal )
+        {
+            return $this->refused( $request , $response , $refusal ) ;
+        }
+
+        if ( $resumed !== $link )
+        {
+            $this->tellManagers( $request , MediaClosedChange::LINK_RESUMED , $object , $resumed ) ;
+        }
+
+        return $this->served( $request , $response , $resumed ) ;
+    }
+
+    /**
+     * Whether the caller administers a closed folder without reading it : the folder itself, never what it holds.
+     *
+     * @param Request|null $request The request.
+     * @param string       $type    The type of the object, one of {@see MediaShareObject}.
+     * @param object|null  $object  The object.
+     *
+     * @return bool
+     */
+    private function administersAt( ?Request $request , string $type , ?object $object ) :bool
+    {
+        return $object !== null
+            && $type === MediaShareObject::FOLDER
+            && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === MediaShareRights::keyOf( $object )
+            && $this->administersClosed( $request ) ;
     }
 
     /**
@@ -640,6 +764,18 @@ class MediaShareLinksController extends DocumentsController
     private function disabled( ?Request $request , ?Response $response ) :mixed
     {
         return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No share link is made : the media library has no secret for their addresses.' ) ;
+    }
+
+    /**
+     * Whether the caller governs every link of an object : he manages its catalogue — in a closed folder, that folder.
+     *
+     * @param MediaAccess|null $access What he may do with the object.
+     *
+     * @return bool
+     */
+    private static function governs( ?MediaAccess $access ) :bool
+    {
+        return $access !== null && ( $access->manages || ( $access->closed && $access->transfers() ) ) ;
     }
 
     /**
@@ -763,20 +899,25 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
-     * Whether the caller removes a link : he made it, or manages the catalogue of its object and reads it.
+     * Whether the caller removes a link : he made it, governs those of its object ({@see governs()}), or administers the
+     * closed folder it opens.
      *
      * @param Request|null $request The request.
      * @param object       $link    The link.
      * @param int|null     $denial  Set to `403` when he reads the object but may not remove the link.
+     * @param bool|null    $outside Set to whether he does it as who administers the closed folder, without reading it.
+     *
+     * @param-out bool $outside
      *
      * @return bool
      *
      * @throws BindException
      * @throws CasbinException
      */
-    private function removes( ?Request $request , object $link , ?int &$denial = null ) :bool
+    private function removes( ?Request $request , object $link , ?int &$denial = null , ?bool &$outside = null ) :bool
     {
         $denial  = null ;
+        $outside = false ;
         $account = $this->account( $request ) ;
 
         if ( $account !== null && MediaShareLinks::authorOf( $link ) === $account )
@@ -787,17 +928,19 @@ class MediaShareLinksController extends DocumentsController
         $type   = self::typeOf( $link ) ;
         $object = $this->links->objectOf( $link ) ;
 
-        if ( $object === null || !$this->reads( $request , $object , $type ) )
-        {
-            return false ;
-        }
+        $reads  = $object !== null && $this->reads( $request , $object , $type ) ;
 
-        if ( $this->accessOf( $request , $object , $type )->manages )
+        if ( $reads && self::governs( $this->accessOf( $request , $object , $type ) ) )
         {
             return true ;
         }
 
-        $denial = HttpStatusCode::FORBIDDEN ;
+        if ( $this->administersAt( $request , $type , $object ) )
+        {
+            return $outside = true ;
+        }
+
+        $denial = $reads ? HttpStatusCode::FORBIDDEN : null ;
 
         return false ;
     }
@@ -850,7 +993,7 @@ class MediaShareLinksController extends DocumentsController
 
         $access = $this->accessOf( $request , $object , $type ) ;
 
-        if ( $access->ceiling() === null && !$access->manages )
+        if ( $access->ceiling() === null && !self::governs( $access ) )
         {
             $denial = HttpStatusCode::FORBIDDEN ;
             return null ;
@@ -877,6 +1020,48 @@ class MediaShareLinksController extends DocumentsController
         $this->links->markMail( $link , MediaShareMailStatus::FAILED ) ;
 
         return false ;
+    }
+
+    /**
+     * Tells the others who manage a closed folder what was done to a link that opens it ({@see MediaClosedNotifier}) — when
+     * its catalogue asks for it, or in any case.
+     *
+     * @param Request|null $request The request.
+     * @param string       $change  What was done, one of {@see MediaClosedChange}.
+     * @param object       $folder  The object of the link : nobody is told of one that is not closed.
+     * @param object       $link    The link.
+     * @param bool         $always  Whether they are told whatever the catalogue says.
+     *
+     * @return void
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    private function tellManagers( ?Request $request , string $change , object $folder , object $link , bool $always = false ) :void
+    {
+        $account   = $this->account( $request ) ;
+        $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
+        $closedIn  = MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) ;
+        $expires   = $link->{ MediaShareLinkField::EXPIRES } ?? null ;
+        $name      = $folder->{ Schema::NAME } ?? null ;
+        $recipient = MediaShareLinks::recipientOf( $link ) ;
+
+        if ( $this->closedNotifier === null || $account === null || $closedIn === Char::EMPTY || $recipient === null )
+        {
+            return ;
+        }
+
+        if ( $always || ( is_string( $catalogue ) && $this->catalogues->get( $catalogue )?->security->notifyManagers === true ) )
+        {
+            $this->closedNotifier->notifyLink
+            (
+                $change ,
+                is_string( $name ) ? $name : Char::EMPTY ,
+                $this->shares->managers( [ $closedIn ] )[ $closedIn ] ?? [] ,
+                $account ,
+                $recipient ,
+                $change !== MediaClosedChange::LINK_REMOVED && is_string( $expires ) ? $expires : null
+            ) ;
+        }
     }
 
     /**

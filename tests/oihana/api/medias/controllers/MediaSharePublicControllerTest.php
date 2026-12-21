@@ -779,4 +779,75 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 429 , $closed->getStatusCode() , 'even the right one' ) ;
         $this->assertGreaterThan( 0 , (int) $closed->getHeaderLine( 'Retry-After' ) ) ;
     }
+
+    /**
+     * Opens the closed folder « Prices » (220) to Jane : it holds `price.png`, « Oaks » (221) with `oaks.png`, a closed
+     * « Disputes » (222) with `dispute.png`, and `gone.png` in the trash. Returns the token of her link, and what proves her
+     * code.
+     *
+     * @return array{string, array<string, string>}
+     */
+    private function openPrices() :array
+    {
+        $price = $this->medias->documents[ '100048' ] ;
+
+        $this->folders->documents[ '221' ] = [ 'name' => 'Oaks'     , 'isPartOf' => '220' , 'ancestors' => [ '100' , '200' , '220' ] , 'closedIn' => '220' ] ;
+        $this->folders->documents[ '222' ] = [ 'name' => 'Disputes' , 'isPartOf' => '220' , 'ancestors' => [ '100' , '200' , '220' ] , 'closedIn' => '222' ] ;
+        $this->folders->documents[ '231' ] = [ 'name' => 'Beside'   , 'isPartOf' => '200' , 'ancestors' => [ '100' , '200' ]         , 'closedIn' => '231' ] ;
+
+        $this->medias->documents[ '100051' ] = [ ...$price , 'name' => 'oaks.png'    , 'isPartOf' => '221' , 'ancestors' => [ '200' , '220' , '221' ] ] ;
+        $this->medias->documents[ '100052' ] = [ ...$price , 'name' => 'dispute.png' , 'isPartOf' => '222' , 'ancestors' => [ '200' , '220' , '222' ] , 'closedIn' => '222' ] ;
+        $this->medias->documents[ '100053' ] = [ ...$price , 'name' => 'gone.png'    , 'trashed' => '2027-01-10T08:00:00Z' ] ;
+        $this->medias->documents[ '100054' ] = [ ...$price , 'name' => 'beside.png'  , 'isPartOf' => '231' , 'ancestors' => [ '200' , '231' ]         , 'closedIn' => '231' ] ;
+
+        $this->enter( '73005' ) ;
+
+        $token = $this->tokenOf( $this->linkToPrices() ) ;
+
+        $this->assertSame( 200 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() ) ;
+
+        $pass = self::served( $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $this->lastCode() ] ) )[ 'pass' ] ?? null ;
+
+        $this->assertIsString( $pass ) ;
+
+        return [ $token , [ 'X-Share-Pass' => $pass ] ] ;
+    }
+
+    public function testAClosedFolderIsReadWithoutTheClosedOnesItHolds() :void
+    {
+        [ $token , $headers ] = $this->openPrices() ;
+
+        $list = fn( ?string $folder = null ) :Response => $this->ask( 'list' , [ 'token' => $token ] , $folder === null ? [] : [ 'folder' => $folder ] , headers : $headers ) ;
+        $read = self::json( $list() ) ;
+
+        $this->assertSame( [ 1 , [ 'price.png' ] ] , [ $read[ 'total' ] ?? null , array_column( (array) ( $read[ 'result' ] ?? [] ) , 'name' ) ] ) ;
+        $this->assertSame( [ [ '_key' => '221' , 'name' => 'Oaks' ] ] , $read[ 'folders' ] ?? null , 'nothing tells there is another' ) ;
+        $this->assertSame( [ '_key' => '220' , 'name' => 'Prices' , 'path' => [ [ '_key' => '220' , 'name' => 'Prices' ] ] ] , $read[ 'folder' ] ?? null , 'nor the folders above' ) ;
+        $this->assertSame( [ 2 , true ] , self::measured( $list() ) ) ;
+        $this->assertSame( [ 'oaks.png' ] , array_column( (array) ( self::json( $list( '221' ) )[ 'result' ] ?? [] ) , 'name' ) ) ;
+
+        foreach ( [ '222' , '231' , '200' , '210' , '100' ] as $folder )
+        {
+            $this->assertSame( 404 , $list( $folder )->getStatusCode() , $folder ) ;
+            $this->assertSame( 404 , $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => $folder ] , headers : $headers )->getStatusCode() , $folder ) ;
+        }
+    }
+
+    public function testAFileOfAClosedFolderIsReadAndNoOther() :void
+    {
+        [ $token , $headers ] = $this->openPrices() ;
+
+        foreach ( [ '100048' => 200 , '100051' => 200 , '100052' => 404 , '100053' => 404 , '100054' => 404 , '100042' => 404 , '100046' => 404 ] as $key => $status )
+        {
+            $this->assertSame( $status , $this->ask( 'content' , [ 'token' => $token , 'id' => (string) $key ] , headers : $headers )->getStatusCode() , (string) $key ) ;
+        }
+
+        $this->assertSame( 401 , $this->ask( 'content' , [ 'token' => $token , 'id' => '100048' ] )->getStatusCode() , 'without the code' ) ;
+
+        $this->assertSame( [ 'Oaks/oaks.png' , 'price.png' ] , $this->namesIn( (string) $this->ask( 'archive' , [ 'token' => $token ] , headers : $headers )->getBody() ) ) ;
+
+        $this->edges->edges = [] ;
+
+        $this->assertSame( 404 , $this->ask( 'content' , [ 'token' => $token , 'id' => '100048' ] , headers : $headers )->getStatusCode() , 'at once, even with the code given' ) ;
+    }
 }

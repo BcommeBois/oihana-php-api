@@ -23,6 +23,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
@@ -44,6 +45,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\core\container\resolveDependency ;
+use function oihana\core\date\now ;
 
 /**
  * The controller of the folders of the media library.
@@ -97,7 +99,8 @@ class MediaFoldersController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES} and
-     *                                       {@see self::FOLDERS}.
+     *                                       {@see self::FOLDERS} ; {@see self::LINKS} to count the share links that
+     *                                       closing a folder would pause.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -121,7 +124,10 @@ class MediaFoldersController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the folders needs the tree of the folders, as an instance or a service of the container.' ) ;
         }
 
+        $links = resolveDependency( $init[ self::LINKS ] ?? null , $container ) ;
+
         $this->folders = $folders ;
+        $this->links   = $links instanceof MediaShareLinks ? $links : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -158,6 +164,12 @@ class MediaFoldersController extends DocumentsController
     public const string FOLDERS = 'folders' ;
 
     /**
+     * The option of the share links : a {@see MediaShareLinks} instance, or its service in the container. Without them,
+     * {@see self::CLOSING} counts none.
+     */
+    public const string LINKS = 'links' ;
+
+    /**
      * The fields of a folder read before it is changed : those of the tree, who made it, and its path as served — which
      * tells the closed folders above it.
      */
@@ -189,6 +201,11 @@ class MediaFoldersController extends DocumentsController
      * The tree of the folders.
      */
     protected MediaFolders $folders ;
+
+    /**
+     * The share links ; null counts none.
+     */
+    protected ?MediaShareLinks $links = null ;
 
     /**
      * Removes a folder : `DELETE /medias/folders/{id}`.
@@ -535,7 +552,7 @@ class MediaFoldersController extends DocumentsController
 
     /**
      * Returns what closing a folder would do ({@see MediaClosing}) : the media it would hide, those of them the caller
-     * does not own, those that are published, and the shares it would pause.
+     * does not own, those that are published, the shares and the share links it would pause.
      *
      * @param Request|null $request The request.
      * @param stdClass     $folder  The folder, as served.
@@ -560,17 +577,17 @@ class MediaFoldersController extends DocumentsController
 
         $kept = array_filter( $medias , static fn( object $media ) :bool => ( $media->{ MediaProp::TRASHED } ?? null ) === null ) ;
 
+        $folders = array_map( MediaShareRights::keyOf( ... ) , $folders ) ;
+        $medias  = array_map( MediaShareRights::keyOf( ... ) , $medias  ) ;
+
         return
         [
+            MediaClosing::LINKS     => array_sum( $this->links?->countActive( MediaShareObject::FOLDER , [ $key , ...$folders ] ) ?? [] )
+                                     + array_sum( $this->links?->countActive( MediaShareObject::MEDIA  , $medias                ) ?? [] ) ,
             MediaClosing::MEDIAS    => count( $kept ) ,
             MediaClosing::OTHERS    => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::OWNER          } ?? null ) !== $account ) ) ,
             MediaClosing::PUBLISHED => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null     ) ) ,
-            MediaClosing::SHARES    => $this->readShares?->countPaused
-            (
-                $key ,
-                array_map( MediaShareRights::keyOf( ... ) , $folders ) ,
-                array_map( MediaShareRights::keyOf( ... ) , $medias )
-            ) ?? 0 ,
+            MediaClosing::SHARES    => $this->readShares?->countPaused( $key , $folders , $medias ) ?? 0 ,
         ] ;
     }
 
@@ -627,7 +644,7 @@ class MediaFoldersController extends DocumentsController
         if ( $closed )
         {
             $this->hold( $folder , $account ) ;
-            $this->model->update( [ Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] , Arango::VALUE => $key ] ) ;
+            $this->model->update( [ Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_DATE => now() , MediaProp::CLOSED_IN => $key ] , Arango::VALUE => $key ] ) ;
         }
         else
         {
@@ -843,6 +860,8 @@ class MediaFoldersController extends DocumentsController
 
         if ( $closed === true )
         {
+            $fields[ MediaProp::CLOSED_DATE ] = now() ;
+
             $this->hold( $folder , $this->account( $request ) ) ;
         }
 

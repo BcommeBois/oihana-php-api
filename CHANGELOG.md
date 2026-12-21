@@ -57,6 +57,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A personal share link may open a closed folder** (2026-12-21) — when the catalogue of the folder lets it, with `closed`
+  (`MediaExternal::CLOSED`) in `security.external` ; none does by default. Who manages the folder makes the link, always
+  personal. It opens the folder with what it holds, but not another closed folder that lies in it : the visitor is not told
+  there is one. No link is made to a single file, or to a folder, that lies in a closed folder.
+  - Someone who manages the folder answers for the link : who made it, or who resumed it. The link is paused as soon as he is
+    disabled or manages the folder no longer, and each time the folder is closed again. The account of its author then no
+    longer counts, and `orphans()` keeps the link while someone answers for it.
+  - `MediaShareLinks::resume()` and `MediaShareLinksController::resume()` — `POST /medias/shares/links/{id}/resume` — : whoever
+    manages the folder lets the link in again, at the same address. `409` with the reason `expired`, `exhausted`, `closed` or
+    `paused` when the closing alone did not pause it. `canResume`, on every link, tells beforehand who may.
+  - Who manages a closed folder reads, resumes and removes every link of it, as who manages the catalogue does elsewhere. Who
+    administers the closed folders without reading this one lists its links and removes them, and does nothing else.
+  - `can.shareCode` is true on a closed folder for who may make such a link, never on what it holds ; `can.shareLink` is false
+    on both.
+  - `MediaClosedNotifier::notifyLink()` : those who manage the folder are told by mail of a link an administrator removed ; and,
+    when the catalogue asks for it with `security.notifyManagers`, false by default, of a link another of them made or resumed.
+    New option of `MediaShareLinksController` : `CLOSED_NOTIFIER`.
+  - `closing` and the closed folders an administrator lists count the share links that open, under `links` : new option
+    `LINKS` of `MediaFoldersController`, new argument of `MediaClosedFolders`.
+
+  A link that is not personal still never opens a closed folder.
+
+  ⚠️ `POST /medias/shares/links/{id}/resume` is a new route, to register with its permission. A folder keeps the date it was
+  last closed, `closedDate`, never served.
+  ⚠️ A former version cannot read a catalogue whose `security` holds `closed` or `notifyManagers` : take them out before going
+  back.
 - **A personal share link, opened by a code sent by mail** (2026-12-21) — a link that names the address of its recipient,
   `email`, is opened by him alone : he asks for a code, gets it in his mailbox, and types it.
   - The link takes no password, and its address never changes : another reader has another link. A refusal is `422` with the

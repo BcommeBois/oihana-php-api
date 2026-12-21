@@ -8,6 +8,7 @@ use LogicException ;
 
 use oihana\api\medias\enums\MediaClosedField ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\exceptions\BindException ;
 
 use org\schema\constants\Schema ;
@@ -36,15 +37,17 @@ final readonly class MediaClosedFolders
     /**
      * Creates the closed folders.
      *
-     * @param MediaFolders $folders    The tree of the folders, with the model of the media and a transaction.
-     * @param MediaShares  $shares     The shares.
-     * @param Catalogues   $catalogues The register of the catalogues.
+     * @param MediaFolders         $folders    The tree of the folders, with the model of the media and a transaction.
+     * @param MediaShares          $shares     The shares.
+     * @param Catalogues           $catalogues The register of the catalogues.
+     * @param MediaShareLinks|null $links      The share links, to count those that open each folder ; null counts none.
      */
     public function __construct
     (
-        private MediaFolders $folders ,
-        private MediaShares  $shares ,
-        private Catalogues   $catalogues
+        private MediaFolders     $folders ,
+        private MediaShares      $shares ,
+        private Catalogues       $catalogues ,
+        private ?MediaShareLinks $links = null
     )
     {
     }
@@ -63,7 +66,8 @@ final readonly class MediaClosedFolders
      *     "folders"     : 3 ,
      *     "bytes"       : 5242880 ,
      *     "trash"       : 1 ,
-     *     "managers"    : 0
+     *     "managers"    : 0 ,
+     *     "links"       : 1
      * }
      * ```
      *
@@ -97,14 +101,16 @@ final readonly class MediaClosedFolders
             return [] ;
         }
 
-        $managers = $this->shares->managers( array_map( MediaShareRights::keyOf( ... ) , $closed ) ) ;
+        $keys     = array_map( MediaShareRights::keyOf( ... ) , $closed ) ;
+        $links    = $this->links?->countActive( MediaShareObject::FOLDER , $keys ) ?? [] ;
+        $managers = $this->shares->managers( $keys ) ;
         $weights  = $this->folders->weigh() ;
         $served   = [] ;
 
         foreach ( $closed as $folder )
         {
             $key      = MediaShareRights::keyOf( $folder ) ;
-            $served[] = self::present( $folder , $weights[ $key ] ?? [] , $held[ $key ] ?? 0 , count( $managers[ $key ] ?? [] ) ) ;
+            $served[] = self::present( $folder , $weights[ $key ] ?? [] , $held[ $key ] ?? 0 , count( $managers[ $key ] ?? [] ) , $links[ $key ] ?? 0 ) ;
         }
 
         mediaInCatalogue( $this->catalogues , $served ) ;
@@ -200,10 +206,11 @@ final readonly class MediaClosedFolders
      * @param array<string,int> $weight   What it holds ({@see MediaFolders::weigh()}).
      * @param int               $folders  How many folders it holds.
      * @param int               $managers How many manage it.
+     * @param int               $links    How many share links open it.
      *
      * @return object
      */
-    private static function present( object $folder , array $weight , int $folders , int $managers ) :object
+    private static function present( object $folder , array $weight , int $folders , int $managers , int $links ) :object
     {
         return (object)
         [
@@ -216,6 +223,7 @@ final readonly class MediaClosedFolders
             MediaClosedField::BYTES    => $weight[ MediaClosedField::BYTES ] ?? 0 ,
             MediaClosedField::TRASH    => $weight[ MediaClosedField::TRASH ] ?? 0 ,
             MediaClosedField::MANAGERS => $managers ,
+            MediaClosedField::LINKS    => $links ,
         ] ;
     }
 

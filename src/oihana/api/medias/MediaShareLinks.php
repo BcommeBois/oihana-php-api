@@ -55,7 +55,7 @@ use function oihana\core\strings\key ;
  * ({@see MediaShareLinkCodes}), in place of a password. The address never changes : another reader has another link.
  *
  * - {@see create()} makes a link, {@see update()} changes what its author chose, {@see renew()} gives it another address,
- *   {@see remove()} removes it ;
+ *   {@see resume()} lets it into its folder closed since, {@see remove()} removes it ;
  * - {@see of()} reads the links of an object, {@see by()} those a user made, {@see present()} serves them ;
  * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}) —,
  *   {@see unlocks()} checks its password, {@see sealOf()} seals the code of a personal one ;
@@ -66,11 +66,17 @@ use function oihana\core\strings\key ;
  *
  * A link opens nothing, without being removed, while one of these is true :
  *
- * - its object lies in a closed folder, or is a closed folder ;
+ * - its object lies in a closed folder, or is one it was not let into (see below) ;
  * - its object is a media of the trash ;
  * - the catalogue of its object does not let it out by such a link, personal or not ({@see MediaSecurity}) ;
  * - the account of its author is disabled, or gone ;
  * - it gave all the downloads it may give.
+ *
+ * A **closed folder** is opened by a personal link only, when its catalogue lets it ({@see MediaExternal::CLOSED}) and
+ * someone who manages the folder answers for the link : who made it there, or who resumed it. The account of its author
+ * then no longer counts. The link is paused once the one who answers for it is disabled or manages the folder no longer,
+ * and each time the folder is closed again : whoever manages it may {@see resume()} it. Such a link never opens another
+ * closed folder, even one that lies in its own.
  *
  * ```php
  * $links = new MediaShareLinks( $model , $shares , $catalogues , $signer ) ;
@@ -159,6 +165,8 @@ final readonly class MediaShareLinks
         MediaShareLinkField::DOWNLOADS     => Filter::DEFAULT  ,
         MediaShareLinkField::MAX_DOWNLOADS => Filter::DEFAULT  ,
         MediaShareLinkField::CAN_DOWNLOAD  => Filter::DEFAULT  ,
+        MediaShareLinkField::VOUCHED_BY    => Filter::DEFAULT  ,
+        MediaShareLinkField::CLOSED_DATE   => Filter::DEFAULT  ,
         Schema::AUTHOR                     => Filter::JOIN     ,
         Schema::CREATED                    => Filter::DATETIME ,
         Schema::MODIFIED                   => Filter::DATETIME ,
@@ -230,11 +238,37 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Counts the links that open objects now.
+     *
+     * @param string       $type The type of the objects, one of {@see MediaShareObject}.
+     * @param list<string> $keys Their keys.
+     *
+     * @return array<int> How many, by key of object ; an object without any is not named.
+     *
+     * @throws BindException
+     */
+    public function countActive( string $type , array $keys ) :array
+    {
+        $counts = [] ;
+
+        foreach ( $keys === [] ? [] : $this->ofAll( $type , $keys ) as $link )
+        {
+            if ( $this->statusOf( $link , $this->objectOf( $link ) ) === MediaShareStatus::ACTIVE )
+            {
+                $key            = self::text( $link , MediaShareLinkField::OBJECT ) ;
+                $counts[ $key ] = ( $counts[ $key ] ?? 0 ) + 1 ;
+            }
+        }
+
+        return $counts ;
+    }
+
+    /**
      * Makes a link to an object.
      *
      * 1. The catalogue of the object lets its media out by such a link, and a media has its file here : else
-     *    {@see MediaShareRefusal::NOT_ALLOWED}. A media of the trash : {@see MediaShareRefusal::TRASHED}. A closed
-     *    folder, or what it holds : {@see MediaShareRefusal::CLOSED}.
+     *    {@see MediaShareRefusal::NOT_ALLOWED}. A media of the trash : {@see MediaShareRefusal::TRASHED}. What
+     *    a closed folder holds, and the folder itself by a link that is not personal : {@see MediaShareRefusal::CLOSED}.
      * 2. Its end is a date to come, within the longest the configuration, the catalogue and the offers let : else
      *    {@see MediaShareRefusal::EXPIRES}. No end given takes the default one, or the longest when it comes first.
      * 3. Its password, if any, is {@see self::PASSWORD_MIN_LENGTH} characters at least and
@@ -244,6 +278,8 @@ final readonly class MediaShareLinks
      *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}.
      * 5. With `email`, it is personal : the address is one, and no password goes with it, else
      *    {@see MediaShareRefusal::EMAIL}.
+     *
+     * Its author answers for a link to a closed folder : the caller checks he manages it ({@see MediaAccess::ceiling()}).
      *
      * @param string                $type   The type of the object, one of {@see MediaShareObject}.
      * @param object                $object The object, as {@see MediaShares::object()} reads it.
@@ -261,7 +297,7 @@ final readonly class MediaShareLinks
     {
         $email = self::email( $fields[ MediaShareLinkField::EMAIL ] ?? null ) ;
 
-        $this->assertOpen( $object , $email === null ? MediaExternal::LINK : MediaExternal::CODE ) ;
+        $this->assertOpen( $type , $object , $email !== null ) ;
 
         if ( $email !== null )
         {
@@ -288,6 +324,7 @@ final readonly class MediaShareLinks
                 MediaShareLinkField::DOWNLOADS     => 0 ,
                 MediaShareLinkField::MAX_DOWNLOADS => $maxDownloads ,
                 MediaShareLinkField::CAN_DOWNLOAD  => $canDownload ,
+                ...( self::isClosed( $object ) ? self::vouch( $object , $author ) : [] ) ,
                 Schema::AUTHOR                     => $author ,
             ] ,
         ]) ;
@@ -472,7 +509,7 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Returns the links that nobody can hold again : their object, or their author, is gone.
+     * Returns the links that nobody can hold again : their object is gone, or their author and whoever answers for them.
      *
      * @return list<object> The links, with the fields of {@see self::FIELDS}.
      */
@@ -483,7 +520,8 @@ final readonly class MediaShareLinks
             array_filter
             (
                 $this->read( [] , [] ) ,
-                fn( object $link ) :bool => $this->objectOf( $link ) === null || $this->shares->user( self::authorOf( $link ) ) === null
+                fn( object $link ) :bool => $this->objectOf( $link ) === null
+                    || ( $this->shares->user( self::authorOf( $link ) ) === null && $this->shares->user( self::text( $link , MediaShareLinkField::VOUCHED_BY ) ) === null )
             )
         ) ;
     }
@@ -530,6 +568,7 @@ final readonly class MediaShareLinks
      *     "mailStatus"   : null ,
      *     "notified"     : null ,
      *     "status"       : "active" ,
+     *     "canResume"    : false ,
      *     "opened"       : 3 ,
      *     "lastOpened"   : "2026-12-22T14:03:00Z" ,
      *     "downloads"    : 1 ,
@@ -543,7 +582,8 @@ final readonly class MediaShareLinks
      *
      * @param list<object> $links  The links, with the fields of {@see self::FIELDS}.
      * @param string|null  $viewer The key of the user they are served to.
-     * @param bool         $reads  Whether he reads their objects now ; else what lies in a closed folder is not named.
+     * @param bool         $reads  Whether he reads their objects now ; else what lies in a closed folder is named
+     *                              only when he manages that folder.
      *
      * @return list<array<string, mixed>>
      */
@@ -554,7 +594,7 @@ final readonly class MediaShareLinks
         foreach ( $links as $link )
         {
             $object = $this->objectOf( $link ) ;
-            $hidden = $object === null || ( !$reads && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) !== Char::EMPTY ) ;
+            $hidden = $object === null || ( !$reads && self::isClosed( $object ) && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
 
             $served[] =
             [
@@ -574,6 +614,7 @@ final readonly class MediaShareLinks
                 MediaShareLinkField::MAIL_STATUS   => $this->shares->mailStatusOf( $link ) ,
                 MediaShareLinkField::NOTIFIED      => $link->{ MediaShareLinkField::NOTIFIED } ?? null ,
                 MediaShareLinkField::STATUS        => $this->statusOf( $link , $object ) ,
+                MediaShareLinkField::CAN_RESUME    => $viewer !== null && $object !== null && $this->isResumable( $link , $object ) && $this->manages( $viewer , $object ) ,
                 MediaShareLinkField::OPENED        => self::number( $link , MediaShareLinkField::OPENED ) ,
                 MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
                 MediaShareLinkField::DOWNLOADS     => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
@@ -659,6 +700,48 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Lets a personal link into its folder, closed since the link was made or since it was last resumed : the user now
+     * answers for it. The caller checks he manages the folder. A link that opens its folder already is left as it is.
+     *
+     * @param object $link The link, as {@see get()} reads it.
+     * @param string $user The key of the user.
+     *
+     * @return object The link.
+     *
+     * @throws BindException
+     * @throws MediaShareRefusedException When something else keeps the link from opening : {@see MediaShareRefusal::EXPIRED},
+     *                                    {@see MediaShareRefusal::EXHAUSTED}, {@see MediaShareRefusal::CLOSED} for a link
+     *                                    that never opens a closed folder, {@see MediaShareRefusal::PAUSED} for any other.
+     */
+    public function resume( object $link , string $user ) :object
+    {
+        $object = $this->objectOf( $link ) ;
+        $status = $this->statusOf( $link , $object ) ;
+
+        if ( $status === MediaShareStatus::ACTIVE )
+        {
+            return $link ;
+        }
+
+        if ( $object !== null && $this->isResumable( $link , $object ) )
+        {
+            return $this->write( $link , self::vouch( $object , $user ) ) ;
+        }
+
+        throw new MediaShareRefusedException
+        (
+            match ( true )
+            {
+                $status === MediaShareStatus::EXPIRED                                                     => MediaShareRefusal::EXPIRED   ,
+                $status === MediaShareStatus::EXHAUSTED                                                   => MediaShareRefusal::EXHAUSTED ,
+                $object !== null && $this->refusalOfLink( $link , $object ) === MediaShareRefusal::CLOSED => MediaShareRefusal::CLOSED    ,
+                default                                                                                   => MediaShareRefusal::PAUSED    ,
+            } ,
+            'The link is not resumed : it was not paused by the closing of its folder alone.'
+        ) ;
+    }
+
+    /**
      * Seals the code of a personal link ({@see MediaShareLinkSigner::code()}).
      *
      * @param object $link The link.
@@ -679,6 +762,8 @@ final readonly class MediaShareLinks
      * @param object|null $object Its object, as {@see objectOf()} reads it.
      *
      * @return string One of {@see MediaShareStatus}.
+     *
+     * @throws BindException
      */
     public function statusOf( object $link , ?object $object ) :string
     {
@@ -694,12 +779,9 @@ final readonly class MediaShareLinks
             return MediaShareStatus::EXHAUSTED ;
         }
 
-        $author = $this->shares->user( self::authorOf( $link ) ) ;
-
         $holds = $object !== null
-            && $this->refusalOf( $object , self::recipientOf( $link ) === null ? MediaExternal::LINK : MediaExternal::CODE ) === null
-            && $author !== null
-            && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
+            && $this->refusalOfLink( $link , $object ) === null
+            && $this->isAnswered( $link , $object ) ;
 
         return $holds ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED ;
     }
@@ -912,22 +994,23 @@ final readonly class MediaShareLinks
     /**
      * Refuses a link to an object it could not open now.
      *
-     * @param object $object The object.
-     * @param string $way    How it lets the object out, one of {@see MediaExternal}.
+     * @param string $type     The type of the object, one of {@see MediaShareObject}.
+     * @param object $object   The object.
+     * @param bool   $personal Whether the link names its recipient.
      *
      * @return void
      *
      * @throws MediaShareRefusedException
      */
-    private function assertOpen( object $object , string $way ) :void
+    private function assertOpen( string $type , object $object , bool $personal ) :void
     {
-        $reason = $this->refusalOf( $object , $way ) ;
+        $reason = $this->refusalOf( $type , $object , $personal ) ;
 
         if ( $reason !== null )
         {
             throw new MediaShareRefusedException( $reason , match ( $reason )
             {
-                MediaShareRefusal::CLOSED  => 'A closed folder, and what it holds, is not opened by a link.' ,
+                MediaShareRefusal::CLOSED  => 'A closed folder is opened by a personal link to the folder itself only.' ,
                 MediaShareRefusal::TRASHED => 'A media of the trash is not opened by a link.' ,
                 default                    => 'The catalogue does not let its media out by such a link, or the media has no file here.' ,
             }) ;
@@ -1053,6 +1136,59 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Whether someone answers for a link : its author, whose account is not disabled ; for a closed folder, a user who
+     * manages it and let the link into it since it was last closed.
+     *
+     * @param object $link   The link.
+     * @param object $object Its object.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     */
+    private function isAnswered( object $link , object $object ) :bool
+    {
+        if ( self::isClosed( $object ) )
+        {
+            return self::text( $link , MediaShareLinkField::CLOSED_DATE ) === self::text( $object , MediaProp::CLOSED_DATE )
+                && $this->manages( self::text( $link , MediaShareLinkField::VOUCHED_BY ) , $object ) ;
+        }
+
+        $author = $this->shares->user( self::authorOf( $link ) ) ;
+
+        return $author !== null && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
+    }
+
+    /**
+     * Whether an object is a closed folder, or lies in one.
+     *
+     * @param object $object The object.
+     *
+     * @return bool
+     */
+    private static function isClosed( object $object ) :bool
+    {
+        return MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) !== Char::EMPTY ;
+    }
+
+    /**
+     * Whether a link opens nothing only because nobody answers for it in its closed folder.
+     *
+     * @param object $link   The link.
+     * @param object $object Its object.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     */
+    private function isResumable( object $link , object $object ) :bool
+    {
+        return self::isClosed( $object )
+            && $this->refusalOfLink( $link , $object ) === null
+            && $this->statusOf( $link , $object ) === MediaShareStatus::PAUSED ;
+    }
+
+    /**
      * Returns a date some days later.
      *
      * @param DateTimeImmutable $moment The date.
@@ -1063,6 +1199,27 @@ final readonly class MediaShareLinks
     private static function later( DateTimeImmutable $moment , int $days ) :DateTimeImmutable
     {
         return $moment->setTimestamp( $moment->getTimestamp() + $days * self::DAY_SECONDS ) ;
+    }
+
+    /**
+     * Whether a user, not disabled, manages the closed folder an object lies in ({@see MediaShares::managers()}).
+     *
+     * @param string $user   The key of the user.
+     * @param object $object The object.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     */
+    private function manages( string $user , object $object ) :bool
+    {
+        $folder = MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        return $user !== Char::EMPTY && $folder !== Char::EMPTY && array_any
+        (
+            $this->shares->managers( [ $folder ] )[ $folder ] ?? [] ,
+            fn( object $share ) :bool => ( $this->shares->recipientOf( $share )[ 1 ] ?? null ) === $user
+        ) ;
     }
 
     /**
@@ -1156,25 +1313,49 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Returns why no link opens an object now.
+     * Returns why no link opens an object now. A closed folder is opened by a personal link to itself, never by one to what
+     * it holds.
      *
-     * @param object $object The object.
-     * @param string $way    How the link lets it out, one of {@see MediaExternal}.
+     * @param string $type     The type of the object, one of {@see MediaShareObject}.
+     * @param object $object   The object.
+     * @param bool   $personal Whether the link names its recipient.
      *
      * @return string|null One of {@see MediaShareRefusal} ; null when a link may open it.
      */
-    private function refusalOf( object $object , string $way ) :?string
+    private function refusalOf( string $type , object $object , bool $personal ) :?string
     {
+        $closed = self::isClosed( $object ) ;
+        $itself = $type === MediaShareObject::FOLDER && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === self::text( $object , Schema::_KEY ) ;
+        $way    = match ( true )
+        {
+            $closed   => MediaExternal::CLOSED ,
+            $personal => MediaExternal::CODE   ,
+            default   => MediaExternal::LINK   ,
+        } ;
+
         $allowed = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) )?->security->allows( $way ) === true ;
         $hosted  = ( $object->{ MediaProp::NATURE } ?? MediaNature::HOSTED ) === MediaNature::HOSTED ;
 
         return match ( true )
         {
-            MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) !== Char::EMPTY => MediaShareRefusal::CLOSED      ,
-            ( $object->{ MediaProp::TRASHED } ?? null ) !== null                                 => MediaShareRefusal::TRASHED     ,
-            !$allowed || !$hosted                                                                => MediaShareRefusal::NOT_ALLOWED ,
-            default                                                                              => null                           ,
+            $closed && !( $itself && $personal )                 => MediaShareRefusal::CLOSED      ,
+            ( $object->{ MediaProp::TRASHED } ?? null ) !== null => MediaShareRefusal::TRASHED     ,
+            !$allowed || !$hosted                                => MediaShareRefusal::NOT_ALLOWED ,
+            default                                              => null                           ,
         } ;
+    }
+
+    /**
+     * Returns why a link does not open its object now, whoever answers for it.
+     *
+     * @param object $link   The link.
+     * @param object $object Its object.
+     *
+     * @return string|null One of {@see MediaShareRefusal} ; null when it may open it.
+     */
+    private function refusalOfLink( object $link , object $object ) :?string
+    {
+        return $this->refusalOf( self::text( $link , MediaShareLinkField::TYPE ) , $object , self::recipientOf( $link ) !== null ) ;
     }
 
     /**
@@ -1241,6 +1422,25 @@ final readonly class MediaShareLinks
         }
 
         return self::zulu( $moment ) ;
+    }
+
+    /**
+     * Returns what is kept of who answers for a link to a closed folder : the user, and the closing he let it into.
+     *
+     * @param object $object The folder.
+     * @param string $user   The key of the user.
+     *
+     * @return array<string, string|null>
+     */
+    private static function vouch( object $object , string $user ) :array
+    {
+        $date = self::text( $object , MediaProp::CLOSED_DATE ) ;
+
+        return
+        [
+            MediaShareLinkField::VOUCHED_BY  => $user ,
+            MediaShareLinkField::CLOSED_DATE => $date === Char::EMPTY ? null : $date ,
+        ] ;
     }
 
     /**
