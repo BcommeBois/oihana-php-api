@@ -509,6 +509,21 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Whether the caller administers the closed folders without reading them : a user who holds
+     * {@see MediaCapability::CLOSED_ADMIN} — never a service, nobody would be named.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    protected function administersClosed( ?Request $request ) :bool
+    {
+        return $this->granted( $request , MediaCapability::CLOSED_ADMIN ) && $this->account( $request ) !== null ;
+    }
+
+    /**
      * Whether the caller of a request holds a capability, on the object of the controller.
      *
      * @param Request|null $request    The request.
@@ -548,15 +563,14 @@ trait CatalogueRuleTrait
     /**
      * Sets the register of the catalogues from the options of the controller.
      *
-     * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of the controller.
-     * @param string              $option    The option that holds the register : an instance, or its service.
+     * @param Container $container The DI container.
+     * @param array<string,mixed> $init The options of the controller.
+     * @param string $option The option that holds the register : an instance, or its service.
      *
      * @return void
      *
-     * @throws DependencyException
-     * @throws InvalidArgumentException If the register of the catalogues is missing.
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
     protected function initializeCatalogues( Container $container , array $init , string $option ) :void
     {

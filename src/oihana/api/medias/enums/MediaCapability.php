@@ -19,6 +19,14 @@ class MediaCapability
     use ConstantsTrait ;
 
     /**
+     * Administers the closed folders without reading them — a whole capability, not a prefix : it is checked as
+     * `PARAM:closed.admin`, for every catalogue, and for a user only. It lists the closed folders, never what they hold ;
+     * names, changes and removes the users they are shared with, but never himself ; empties them to the trash. Those who
+     * manage the folder are told by mail each time.
+     */
+    public const string CLOSED_ADMIN = 'closed.admin' ;
+
+    /**
      * Reads the original file of a media that has copies — an image of pixels of a catalogue that makes copies —, a
      * whole capability, not a prefix : it is checked as `FIELDS:content.original`, for every catalogue. Without it, only
      * the copies of such a media are read ; the original of a media without copies — of a catalogue without copies, or

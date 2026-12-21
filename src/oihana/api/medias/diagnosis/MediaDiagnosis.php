@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias\diagnosis ;
 
+use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
 
@@ -40,6 +41,9 @@ final readonly class MediaDiagnosis
      * @param list<object>|null            $misplaced  The media and the folders whose mark `closedIn` is not the nearest
      *                                                 closed folder of their path ({@see MediaFolders::misplaced()}) ; null
      *                                                 when they were not looked for.
+     * @param list<object>|null            $unmanaged  The closed folders no user manages any longer
+     *                                                 ({@see MediaClosedFolders::orphans()}) ; null when they were not
+     *                                                 looked for.
      */
     public function __construct
     (
@@ -53,7 +57,8 @@ final readonly class MediaDiagnosis
         public array $copies     = [] ,
         public ?array $links     = null ,
         public array $undated    = [] ,
-        public ?array $misplaced = null
+        public ?array $misplaced = null ,
+        public ?array $unmanaged = null
     )
     {
     }

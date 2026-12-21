@@ -89,6 +89,8 @@ final class MediaDoctor
      *                                                           name another, are alerts.
      * @param MediaFolders|null                  $folders        The tree of the folders, needed to check the marks of the
      *                                                           closed folders ; without it, they are not checked.
+     * @param MediaClosedFolders|null            $closed         The closed folders, to find those nobody manages ; null
+     *                                                           leaves them aside.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -104,7 +106,8 @@ final class MediaDoctor
         private readonly ?MediaRoomAlerter                $alerter        = null ,
         private readonly ?ListModel                       $properties     = null ,
         private readonly MediaTypes                       $types          = new MediaTypes() ,
-        private readonly ?MediaFolders                    $folders        = null
+        private readonly ?MediaFolders                    $folders        = null ,
+        private readonly ?MediaClosedFolders              $closed         = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -195,6 +198,7 @@ final class MediaDoctor
      *   that names a type of file the media library does not take — it admits no file of that type ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
+     * - a media or a folder whose mark of a closed folder is wrong, a closed folder nobody manages any longer ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
      *
      * A file no record holds is not an alert.
@@ -272,6 +276,11 @@ final class MediaDoctor
         if ( ( $diagnosis->misplaced ?? [] ) !== [] )
         {
             $alerts[] = sprintf( '%d media or folder(s) whose mark of a closed folder is wrong.' , count( $diagnosis->misplaced ) ) ;
+        }
+
+        if ( ( $diagnosis->unmanaged ?? [] ) !== [] )
+        {
+            $alerts[] = sprintf( '%d closed folder(s) nobody manages any longer : name someone.' , count( $diagnosis->unmanaged ) ) ;
         }
 
         foreach ( $room ? $diagnosis->catalogues : [] as $key => $catalogue )
@@ -355,7 +364,8 @@ final class MediaDoctor
             copies     : $this->copies() ,
             links      : $this->attacher?->broken() ,
             undated    : $this->undated() ,
-            misplaced  : $this->folders?->misplaced()
+            misplaced  : $this->folders?->misplaced() ,
+            unmanaged  : $this->closed?->orphans()
         ) ;
     }
 

@@ -33,6 +33,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     private const string CLOSED = 'doc.closedIn != null' ;
 
     /**
+     * The condition of the weight of the closed folders.
+     */
+    private const string ENCLOSED = 'doc.closedIn > null' ;
+
+    /**
      * Whether the next insert fails, as a database that is down.
      */
     public bool $fails = false ;
@@ -217,6 +222,25 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             return array_map( static fn( array $record ) :object => (object) $record , $this->ofCatalogue( $init ) ) ;
         }
 
+        if ( array_key_exists( Arango::COLLECT , $init ) && in_array( self::ENCLOSED , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
+        {
+            return $this->weights() ;
+        }
+
+        if ( array_key_exists( MediaFolders::BIND_CLOSED_IN , $binds ) )
+        {
+            return array_values( array_map
+            (
+                static fn( array $record ) :object => (object) $record ,
+                array_filter
+                (
+                    $this->records ,
+                    static fn( array $record ) :bool => ( $record[ MediaProp::CLOSED_IN ] ?? null ) === $binds[ MediaFolders::BIND_CLOSED_IN ]
+                                                     && ( $record[ MediaProp::TRASHED ] ?? null ) === null
+                )
+            )) ;
+        }
+
         if ( array_key_exists( MediaFolders::BIND_FOLDER , $binds ) )
         {
             return self::heldBy( $this->records , $init ) ;
@@ -366,6 +390,37 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             fn( array $record ) :bool => ( $record[ MediaProp::CATALOGUE ] ?? null ) === $binds[ MediaCatalogueDestroyer::BIND_CATALOGUE ]
                                        && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
         )) ;
+    }
+
+    /**
+     * The weight of each closed folder, as the query collects it.
+     *
+     * @return list<object>
+     */
+    private function weights() :array
+    {
+        $weights = [] ;
+
+        foreach ( $this->records as $record )
+        {
+            $key = $record[ MediaProp::CLOSED_IN ] ?? null ;
+
+            if ( !is_string( $key ) )
+            {
+                continue ;
+            }
+
+            $kept = ( $record[ MediaProp::TRASHED ] ?? null ) === null ;
+            $size = $record[ Schema::CONTENT_SIZE ] ?? 0 ;
+
+            $weights[ $key ] ??= [ 'closedIn' => $key , 'bytes' => 0 , 'medias' => 0 , 'trash' => 0 ] ;
+
+            $weights[ $key ][ 'bytes'  ] += $kept && is_int( $size ) ? $size : 0 ;
+            $weights[ $key ][ 'medias' ] += $kept ? 1 : 0 ;
+            $weights[ $key ][ 'trash'  ] += $kept ? 0 : 1 ;
+        }
+
+        return array_values( array_map( static fn( array $weight ) :object => (object) $weight , $weights ) ) ;
     }
 
     /**

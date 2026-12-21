@@ -247,4 +247,10 @@ final class MediaShareRecipientsControllerTest extends TestCase
         $this->assertSame( 200 , $this->statusFor( [ 'role' => 'manage' ] ) ) ;
         $this->assertSame( 200 , $this->statusFor( [] , true ) , 'the owner of a media' ) ;
     }
+
+    public function testWhoAdministersTheClosedFoldersReadsTheDirectory() :void
+    {
+        $this->assertSame( 403 , $this->ask( [] , [ 'search' => 'lea' ] )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->ask( [ 'closed.admin' ] , [ 'search' => 'lea' ] )->getStatusCode() ) ;
+    }
 }

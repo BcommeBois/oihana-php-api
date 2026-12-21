@@ -661,6 +661,56 @@ final readonly class MediaShares
     }
 
     /**
+     * Returns the shares that let someone manage folders : made to a user known and not disabled, and which still hold.
+     *
+     * @param list<string> $folders The keys of the folders.
+     *
+     * @return array<list<object>> The shares, with the fields of {@see self::FIELDS}, by key of folder ; a folder nobody
+     *                             manages is not named.
+     *
+     * @throws BindException
+     */
+    public function managers( array $folders ) :array
+    {
+        if ( $folders === [] )
+        {
+            return [] ;
+        }
+
+        $binds  = [] ;
+        $ids    = array_map( fn( string $key ) :string => $this->idOf( MediaShareObject::FOLDER , $key ) , $folders ) ;
+        $shares = self::objects
+        (
+            $this->shares->list
+            ([
+                Arango::CONDITIONS   => [ in( key( Schema::_FROM , AQL::DOC ) , aqlBind( $ids , $binds , self::BIND_FROM ) ) ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::FIELDS ,
+            ])
+        ) ;
+
+        $managers = [] ;
+
+        foreach ( $shares as $share )
+        {
+            $object = $this->objectOf( $share ) ;
+
+            if
+            (
+                $object !== null
+                && self::text( $share , MediaShareField::ROLE ) === MediaShareRole::MANAGE
+                && $this->statusOf( $share ) === MediaShareStatus::ACTIVE
+                && $this->isEnabled( $share )
+            )
+            {
+                $managers[ $object[ 1 ] ][] = $share ;
+            }
+        }
+
+        return $managers ;
+    }
+
+    /**
      * Keeps what became of the mail of a share : with `pending`, the date it was asked ; with `sent`, the date it left.
      * A mail that does not leave keeps the date of the last one that did.
      *
@@ -751,6 +801,18 @@ final readonly class MediaShares
         usort( $shares , static fn( object $a , object $b ) :int => strcmp( self::text( $a , Schema::CREATED ) ?? Char::EMPTY , self::text( $b , Schema::CREATED ) ?? Char::EMPTY ) ) ;
 
         return $shares ;
+    }
+
+    /**
+     * Returns a user, to name him or to write to him.
+     *
+     * @param string $key The key of the user.
+     *
+     * @return object|null The user, with the fields of {@see self::END_FIELDS} ; null when no user has the key.
+     */
+    public function user( string $key ) :?object
+    {
+        return $this->end( MediaShareRecipient::USER , $key ) ;
     }
 
     /**

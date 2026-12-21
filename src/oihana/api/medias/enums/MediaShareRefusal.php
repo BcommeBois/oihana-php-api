@@ -74,6 +74,11 @@ class MediaShareRefusal
     public const string TOO_MUCH = 'tooMuch' ;
 
     /**
+     * Who administers the closed folders without reading them would open one to himself. A route answers `403`.
+     */
+    public const string SELF = 'self' ;
+
+    /**
      * The media lies in the trash : what is thrown away is not shared. A route answers `409`.
      */
     public const string TRASHED = 'trashed' ;

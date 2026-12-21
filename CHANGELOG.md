@@ -27,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The closed folders are administered without being read** (2026-12-21) — a closed folder whose last manager is gone
+  was out of reach of the API. `PARAM:closed.admin` (`MediaCapability::CLOSED_ADMIN`), held by a user, never a service :
+  - `MediaClosedFoldersController` : `list()` and `get()` tell each closed folder — name, catalogue, path, `medias`,
+    `folders`, `bytes`, `trash`, `managers` (`MediaClosedField`) —, those nobody manages first, never the name of a
+    file ; `empty()` puts what it holds in the trash, once the body copies the name of the folder (`422`, `reason` =
+    `confirm` otherwise). The folder, its folders, its shares and a closed folder under it stay.
+  - `MediaSharesController` : he reads, adds, changes and removes the shares of a closed folder, not of what it holds.
+    Sharing it with himself, or changing his own share, answers `403`, `reason` = `self` (`MediaShareRefusal::SELF`).
+    `MediaShareRecipientsController` answers him.
+  - `MediaClosedNotifier`, option `CLOSED_NOTIFIER` of both controllers : those who managed the folder are told by mail
+    what he did, after the response when it can wait. Template `media-closed`, variables `MailVariable::ACTOR_NAME` and
+    `CHANGE`. Without it, nobody is told.
+  - `MediaDoctor` takes the closed folders (`closed`) : one that no active user manages is an alert, and
+    `command:medias:doctor` names it (`MediaDiagnosis::$unmanaged`).
+  - New : `MediaClosedFolders`, `MediaFolders::closed()`, `weigh()` and `sweep()`, `MediaShares::managers()` and `user()`.
+
 - **A media names its catalogue** (2026-12-21) — `inCatalogue` : its key, its name, its labels and its color, on every media
   served (`mediaInCatalogue()`). A media is read by its owner, its author, a contributor or through a share without its
   catalogue being read : the key alone could not be shown to him. The names come from the register, without a query.

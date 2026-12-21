@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias ;
 
+use Closure ;
 use LogicException ;
 use stdClass ;
 
@@ -293,5 +294,64 @@ final class MediaFoldersTest extends TestCase
         $this->expectException( LogicException::class ) ;
 
         $this->tree()->atomic( static fn() :string => 'done' , true ) ;
+    }
+
+    // ------------------------------------------------------------------ the closed folders, from outside
+
+    public function testTheClosedFoldersAndWhatTheyHoldAreRead() :void
+    {
+        $this->assertSame( [] , $this->tree()->closed() ) ;
+
+        $this->folders->folders[ 1 ][ MediaProp::CLOSED_IN ] = '101' ;
+        $this->folders->folders[ 2 ][ MediaProp::CLOSED_IN ] = '101' ;
+
+        $this->assertSame( [ '101' , '102' ] , array_column( $this->tree()->closed() , Schema::_KEY ) ) ;
+    }
+
+    public function testAClosedFolderIsWeighedOutOfTheTrash() :void
+    {
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , MediaProp::CLOSED_IN => '101' , Schema::CONTENT_SIZE => 100 ] ,
+            [ Schema::_KEY => '2' , MediaProp::CLOSED_IN => '101' , Schema::CONTENT_SIZE => 50 ] ,
+            [ Schema::_KEY => '3' , MediaProp::CLOSED_IN => '101' , Schema::CONTENT_SIZE => 7 , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ,
+            [ Schema::_KEY => '4' , Schema::CONTENT_SIZE => 9 ] ,
+        ] ;
+
+        $this->assertSame( [ 101 => [ 'bytes' => 150 , 'medias' => 2 , 'trash' => 1 ] ] , $this->tree()->weigh() ) ;
+    }
+
+    public function testAClosedFolderIsSweptIntoTheTrashAsOne() :void
+    {
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , MediaProp::CLOSED_IN => '101' ] ,
+            [ Schema::_KEY => '2' , MediaProp::CLOSED_IN => '102' ] ,
+            [ Schema::_KEY => '3' , MediaProp::CLOSED_IN => '101' , MediaProp::TRASHED => 'before' ] ,
+            [ Schema::_KEY => '4' ] ,
+        ] ;
+
+        $transactions = 0 ;
+
+        $tree = new MediaFolders( $this->folders , $this->records , static function( Closure $work ) use ( &$transactions ) :mixed { $transactions++ ; return $work() ; } ) ;
+
+        $this->assertSame( 1 , $tree->sweep( '101' , [ MediaProp::TRASHED => 'now' ] ) ) ;
+        $this->assertSame( 1 , $transactions ) ;
+        $this->assertSame( [ 'now' , null , 'before' , null ] , array_map( static fn( array $record ) :mixed => $record[ MediaProp::TRASHED ] ?? null , $this->records->records ) ) ;
+        $this->assertSame( 0 , $tree->sweep( '101' , [ MediaProp::TRASHED => 'later' ] ) , 'nothing left' ) ;
+    }
+
+    public function testSweepingNeedsATransaction() :void
+    {
+        $this->expectException( LogicException::class ) ;
+
+        $this->tree()->sweep( '101' , [] ) ;
+    }
+
+    public function testWeighingNeedsTheModelOfTheMedia() :void
+    {
+        $this->expectException( LogicException::class ) ;
+
+        new MediaFolders( $this->folders )->weigh() ;
     }
 }

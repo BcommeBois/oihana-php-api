@@ -263,6 +263,23 @@ class MediasDoctorCommand extends Kernel
             }
         }
 
+        if ( $diagnosis->unmanaged !== null )
+        {
+            $names = array_map
+            (
+                static fn( object $folder ) :string => sprintf( '%s « %s »' , MediaShareRights::keyOf( $folder ) , is_string( $folder->{ Schema::NAME } ?? null ) ? $folder->{ Schema::NAME } : '' ) ,
+                $diagnosis->unmanaged
+            ) ;
+
+            $io->section( sprintf( 'Closed folders nobody manages any longer : %d' , count( $names ) ) ) ;
+
+            if ( $names !== [] )
+            {
+                $io->writeln( '  ' . implode( ' · ' , array_slice( $names , 0 , self::LINES ) ) ) ;
+                $this->more( $io , count( $names ) ) ;
+            }
+        }
+
         if ( $diagnosis->undated !== [] )
         {
             $io->section( sprintf( 'Records of the trash without their day of purge — kept the days of their catalogue today : %d' , count( $diagnosis->undated ) ) ) ;

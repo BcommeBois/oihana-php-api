@@ -347,7 +347,7 @@ class MediaShareRecipientsController extends DocumentsController
 
     /**
      * Whether the caller may share something : a capability to send into a catalogue, or to manage one ; a share that
-     * lets him share in turn ({@see MediaShareRights::offers()}) ; a media he owns.
+     * lets him share in turn ({@see MediaShareRights::offers()}) ; a media he owns ; the closed folders he administers.
      *
      * @param Request|null $request The request.
      *
@@ -364,6 +364,11 @@ class MediaShareRecipientsController extends DocumentsController
             {
                 return true ;
             }
+        }
+
+        if ( $this->administersClosed( $request ) )
+        {
+            return true ;
         }
 
         [ $account , $rights ] = $this->callerOf( $request ) ;

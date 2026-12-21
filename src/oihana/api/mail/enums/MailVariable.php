@@ -25,6 +25,16 @@ class MailVariable
     use ConstantsTrait ;
 
     /**
+     * The name of who did what the e-mail tells.
+     */
+    public const string ACTOR_NAME = 'actorName' ;
+
+    /**
+     * What was done, in one sentence for the reader.
+     */
+    public const string CHANGE = 'change' ;
+
+    /**
      * The date the e-mail address was changed, formatted for the reader.
      */
     public const string CHANGED_AT = 'changedAt' ;

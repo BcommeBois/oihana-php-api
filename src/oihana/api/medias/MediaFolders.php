@@ -5,10 +5,12 @@ namespace oihana\api\medias ;
 use Closure ;
 use LogicException ;
 
+use oihana\api\medias\enums\MediaClosedField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
@@ -21,10 +23,14 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaFolderCondition ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\functions\strings\lower ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\notEqual ;
+use function oihana\arango\db\operators\ternary ;
+use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 
 /**
@@ -41,10 +47,12 @@ use function oihana\core\strings\key ;
  * - {@see nameTaken()} — whether a name is already taken among the folders of a parent, case and edge spaces ignored ;
  * - {@see isEmpty()} — whether a folder holds no folder and no media out of the trash ;
  * - {@see closedInOf()} — the closed folder what lies in a folder lies in ; {@see enclosed()} — what closing it closes ;
- *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is wrongly marked.
+ *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is wrongly marked ;
+ * - {@see closed()} — the closed folders and the folders they hold ; {@see weigh()} — how much each holds.
  *
- * And two writes : {@see carry()} — the path of everything a folder holds, once the folder has moved, was closed or was
- * opened —, and {@see settle()} — the mark of what was written while its folder was closed or opened.
+ * And three writes : {@see carry()} — the path of everything a folder holds, once the folder has moved, was closed or was
+ * opened —, {@see settle()} — the mark of what was written while its folder was closed or opened —, and
+ * {@see sweep()} — the media of a closed folder put in the trash.
  *
  * ```php
  * $folders = new MediaFolders( $foldersModel , $mediasModel ) ;
@@ -112,6 +120,15 @@ final class MediaFolders
      * The name of the bind variable of the parent : the folder whose content is counted.
      */
     public const string BIND_PARENT = 'mediaFoldersParent' ;
+
+    /**
+     * The fields of a closed folder, or of a folder one holds, read by {@see closed()} : its path named.
+     */
+    public const array CLOSED_FIELDS =
+    [
+        ...self::FIELDS ,
+        MediaProp::ANCESTORS => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
+    ] ;
 
     /**
      * The fields of a folder read by {@see find()}.
@@ -229,6 +246,26 @@ final class MediaFolders
         $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to carry the path of what a folder holds.' ) ;
 
         return $this->carryIn( $this->model , $folder , $ancestors , $from , $to ) + $this->carryIn( $medias , $folder , $ancestors , $from , $to ) ;
+    }
+
+    /**
+     * Returns the folders that lie in a closed folder, the closed ones among them, each with its path named
+     * ({@see self::CLOSED_FIELDS}).
+     *
+     * @return list<object>
+     */
+    public function closed() :array
+    {
+        $folders = self::objects
+        (
+            $this->model->list
+            ([
+                Arango::CONDITIONS   => [ greaterThan( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ] ,
+                Arango::QUERY_FIELDS => self::CLOSED_FIELDS ,
+            ])
+        ) ;
+
+        return array_values( array_filter( $folders , static fn( object $folder ) :bool => self::textOf( $folder , MediaProp::CLOSED_IN ) !== null ) ) ;
     }
 
     /**
@@ -498,6 +535,101 @@ final class MediaFolders
     }
 
     /**
+     * Puts in the trash every media of a closed folder that is not there yet, at any depth — but what lies in a closed
+     * folder under it. The folders stay. All of them, or none.
+     *
+     * @param string              $key    The key of the closed folder.
+     * @param array<string,mixed> $fields What is written on each media : when, by whom, and the day it is purged.
+     *
+     * @return int The number of media put in the trash ; 0 for a folder that is no longer closed.
+     *
+     * @throws BindException  If a bind variable is already bound to another value.
+     * @throws LogicException When the tree has no model of the media, or no transaction.
+     */
+    public function sweep( string $key , array $fields ) :int
+    {
+        $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to empty a folder.' ) ;
+
+        $swept = $this->atomic
+        (
+            static function() use ( $fields , $key , $medias ) :int
+            {
+                $binds = [] ;
+                $held  = $medias->list
+                ([
+                    Arango::CONDITIONS   => [ equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , aqlBind( $key , $binds , self::BIND_CLOSED_IN ) ) , mediaTrashCondition() ] ,
+                    Arango::BINDS        => $binds ,
+                    Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+                ]) ;
+
+                $documents = [] ;
+
+                foreach ( self::objects( $held ) as $media )
+                {
+                    $documents[ self::textOf( $media , Schema::_KEY ) ?? '' ] = $fields ;
+                }
+
+                $medias->updateMany( [ Arango::DOCUMENTS => $documents ] ) ;
+
+                return count( $documents ) ;
+            } ,
+            true
+        ) ;
+
+        return is_int( $swept ) ? $swept : 0 ;
+    }
+
+    /**
+     * Returns what each closed folder holds, in one reading, by key : its media out of the trash, their bytes, and its
+     * media in the trash. A folder that holds none is not named ; what lies in a closed folder under it is counted there.
+     *
+     * @return array<array{bytes: int, medias: int, trash: int}> By key of folder.
+     *
+     * @throws LogicException When the tree has no model of the media.
+     */
+    public function weigh() :array
+    {
+        $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to weigh the closed folders.' ) ;
+        $closed = key( MediaProp::CLOSED_IN , AQL::DOC ) ;
+        $kept   = mediaTrashCondition() ;
+
+        $rows = $medias->list
+        ([
+            Arango::CONDITIONS => [ greaterThan( $closed , AQL::NULL ) ] ,
+            Arango::COLLECT    =>
+            [
+                AQL::ASSIGN    => [ MediaProp::CLOSED_IN => $closed ] ,
+                AQL::AGGREGATE =>
+                [
+                    MediaClosedField::BYTES  => sum( ternary( $kept , key( Schema::CONTENT_SIZE , AQL::DOC ) , 0 ) ) ,
+                    MediaClosedField::MEDIAS => sum( ternary( $kept , 1 , 0 ) ) ,
+                    MediaClosedField::TRASH  => sum( ternary( $kept , 0 , 1 ) ) ,
+                ] ,
+            ] ,
+        ]) ;
+
+        $weights = [] ;
+
+        foreach ( $rows as $row )
+        {
+            $row = is_object( $row ) || is_array( $row ) ? toAssociativeArray( $row ) : [] ;
+            $key = $row[ MediaProp::CLOSED_IN ] ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $weights[ $key ] =
+                [
+                    MediaClosedField::BYTES  => self::integer( $row[ MediaClosedField::BYTES  ] ?? null ) ,
+                    MediaClosedField::MEDIAS => self::integer( $row[ MediaClosedField::MEDIAS ] ?? null ) ,
+                    MediaClosedField::TRASH  => self::integer( $row[ MediaClosedField::TRASH  ] ?? null ) ,
+                ] ;
+            }
+        }
+
+        return $weights ;
+    }
+
+    /**
      * Writes the path of what a folder holds, in one collection.
      *
      * @param ListModel&UpdateManyModel $model     The model of the folders or of the media.
@@ -592,6 +724,18 @@ final class MediaFolders
                 Arango::QUERY_FIELDS => [ ...self::PATH_FIELDS , ...$fields ] ,
             ])
         ) ;
+    }
+
+    /**
+     * Reads a number a query returns.
+     *
+     * @param mixed $value The value.
+     *
+     * @return int 0 when it is not a number.
+     */
+    private static function integer( mixed $value ) :int
+    {
+        return is_numeric( $value ) ? (int) $value : 0 ;
     }
 
     /**

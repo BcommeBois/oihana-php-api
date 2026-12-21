@@ -18,7 +18,7 @@ final class MediaShareEndsModel implements GetModel , ListModel
     /**
      * Creates the documents.
      *
-     * @param array<string, array<string, mixed>> $documents The documents, by key.
+     * @param array<array<string, mixed>> $documents The documents, by key.
      * @param list<array<string, string>>         $edges     The edges, each a start and an end.
      */
     public function __construct
@@ -51,7 +51,7 @@ final class MediaShareEndsModel implements GetModel , ListModel
         $key      = $init[ Arango::VALUE ] ?? null ;
         $property = $init[ Arango::KEY ] ?? Schema::_KEY ;
 
-        if ( $property !== Schema::_KEY )
+        if ( is_string( $property ) && $property !== Schema::_KEY )
         {
             $key = array_find_key( $this->documents , static fn( array $document ) :bool => ( $document[ $property ] ?? null ) === $key ) ;
             $key = $key === null ? null : (string) $key ;

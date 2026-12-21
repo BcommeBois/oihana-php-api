@@ -8,7 +8,13 @@ use ReflectionProperty ;
 
 use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\controllers\MediaSharesController ;
+use oihana\api\mail\EmailTemplateRenderer ;
+use oihana\api\mail\MailerService ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\MediaClosedFoldersController ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaClosedFolders ;
+use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
@@ -19,6 +25,14 @@ use org\schema\constants\Schema ;
 use PHPUnit\Framework\Attributes\CoversClass ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
+
+use Symfony\Component\Mailer\Envelope ;
+use Symfony\Component\Mailer\MailerInterface ;
+use Symfony\Component\Mime\Email ;
+use Symfony\Component\Mime\RawMessage ;
+
+use Twig\Environment ;
+use Twig\Loader\ArrayLoader ;
 
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
@@ -34,6 +48,7 @@ use tests\oihana\api\medias\MediaSharesModel ;
  * @package tests\oihana\api\medias\controllers
  * @author  Marc Alcaraz
  */
+#[CoversClass( MediaClosedFoldersController::class )]
 #[CoversClass( MediaFoldersController::class )]
 #[CoversClass( MediaSharesController::class )]
 final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
@@ -43,7 +58,19 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
      */
     private const array MANAGER = [ 'catalogue.posters' , 'manage.posters' , 'upload.posters' ] ;
 
+    /**
+     * The capabilities of who administers the closed folders : he reads no catalogue.
+     */
+    private const array ADMIN = [ 'closed.admin' ] ;
+
     private MediaSharesModel $edges ;
+
+    /**
+     * The mails sent to those who manage a closed folder : the address, and the text.
+     *
+     * @var list<array{string, string}>
+     */
+    private array $mails = [] ;
 
     private MediaShares $shares ;
 
@@ -72,7 +99,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
                 'user'   => new MediaShareEndsModel
                 ([
                     self::USER       => [ 'givenName' => 'Lea' , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
-                    self::OTHER_USER => [ 'givenName' => 'Zoe' , 'familyName' => 'Roux'   , 'status' => 'active' ] ,
+                    self::OTHER_USER => [ 'givenName' => 'Zoe' , 'familyName' => 'Roux'   , 'status' => 'active' , 'email' => 'zoe@example.org' ] ,
                 ]) ,
                 'role'   => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ,
             ] ,
@@ -118,11 +145,68 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         new ReflectionProperty( MediaSharesController::class , 'shares' )->setValue( $controller , $this->shares ) ;
         new ReflectionProperty( MediaSharesController::class , 'type'   )->setValue( $controller , $type ) ;
 
+        new ReflectionProperty( MediaSharesController::class , 'closedNotifier' )->setValue( $controller , $this->notifier() ) ;
+
         $response = $controller->{ $method }( $this->request( 'POST' , '/medias/shares' )->withParsedBody( $body ) , $this->response() , [ 'id' => $key ] ) ;
 
         $this->assertInstanceOf( Response::class , $response ) ;
 
         return $response ;
+    }
+
+    /**
+     * Asks a method of the closed folders, and returns its response.
+     *
+     * @param array<string, mixed>|null $body
+     * @param list<string>              $granted
+     */
+    private function askClosed( string $method , ?string $key = null , ?array $body = null , array $granted = self::ADMIN , bool $m2m = false ) :Response
+    {
+        $controller = $this->wired( MediaClosedFoldersController::class , $granted , $m2m ) ;
+        $source     = $this->controller( $granted ) ;
+        $catalogues = new ReflectionProperty( $source , 'catalogues' )->getValue( $source ) ;
+        $tree       = new MediaFolders( $this->folderRecords , $this->records , static fn( Closure $work ) :mixed => $work() ) ;
+
+        $this->assertInstanceOf( Catalogues::class , $catalogues ) ;
+
+        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues ) ) ;
+        new ReflectionProperty( MediaClosedFoldersController::class , 'model'    )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
+        new ReflectionProperty( MediaClosedFoldersController::class , 'notifier' )->setValue( $controller , $this->notifier() ) ;
+
+        $response = $controller->{ $method }( $this->request( 'POST' , '/medias/folders/closed' )->withParsedBody( $body ) , $this->response() , $key === null ? [] : [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * The mails to those who manage a closed folder, kept in {@see self::$mails}.
+     */
+    private function notifier() :MediaClosedNotifier
+    {
+        $keep   = function( RawMessage $message ) :void
+        {
+            if ( $message instanceof Email )
+            {
+                $this->mails[] = [ $message->getTo()[ 0 ]->getAddress() , (string) $message->getHtmlBody() ] ;
+            }
+        } ;
+        $mailer = new class( $keep ) implements MailerInterface
+        {
+            public function __construct( private readonly Closure $keep )
+            {
+            }
+
+            public function send( RawMessage $message , ?Envelope $envelope = null ) :void
+            {
+                ( $this->keep )( $message ) ;
+            }
+        } ;
+
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => '{{ objectName }} : {{ change }}' ] ) ) ) ;
+
+        return new MediaClosedNotifier( new MailerService( $mailer , $renderer , 'noreply@example.org' ) , $this->shares , 'https://app.example.org/{share}' ) ;
     }
 
     /**
@@ -532,5 +616,163 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
 
         $this->assertSame( 204 , $this->askShares( 'delete' , null , $last )->getStatusCode() ) ;
+    }
+
+    // ------------------------------------------------------------------ administered without being read
+
+    public function testTheClosedFoldersAreListedWithoutTheNameOfAFile() :void
+    {
+        $this->close( '101' ) ;
+        $this->close( '103' ) ;
+        $this->leave( '101' ) ;
+
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , Schema::NAME => 'secret.pdf' , Schema::CONTENT_SIZE => 100 , MediaProp::CLOSED_IN => '101' ] ,
+            [ Schema::_KEY => '2' , Schema::NAME => 'thrown.pdf' , Schema::CONTENT_SIZE => 50  , MediaProp::CLOSED_IN => '101' , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ,
+        ] ;
+
+        $response = $this->askClosed( 'list' ) ;
+        $folders  = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $folders ) ;
+        $this->assertSame( [ '101' , '103' ] , array_column( $folders , '_key' ) , 'those nobody manages first' ) ;
+        $this->assertSame( [ 0 , 1 ] , array_column( $folders , 'managers' ) ) ;
+
+        $this->assertIsArray( $folders[ 0 ] ) ;
+        $this->assertSame( [ 'Contracts' , 'posters' , 1 , 1 , 100 , 1 ] , array_map( static fn( string $name ) :mixed => $folders[ 0 ][ $name ] , [ 'name' , 'catalogue' , 'medias' , 'folders' , 'bytes' , 'trash' ] ) ) ;
+        $this->assertIsArray( $folders[ 0 ][ 'inCatalogue' ] ) ;
+        $this->assertSame( 'posters' , $folders[ 0 ][ 'inCatalogue' ][ '_key' ] ) ;
+        $this->assertStringNotContainsString( '.pdf' , (string) $response->getBody() ) ;
+
+        $this->assertSame( 200 , $this->askClosed( 'get' , '101' )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->askClosed( 'get' , '102' )->getStatusCode() , 'lies in a closed folder, is not one' ) ;
+        $this->assertSame( 404 , $this->askClosed( 'get' , '100' )->getStatusCode() , 'open' ) ;
+    }
+
+    public function testOnlyAUserWithTheCapabilityAdministersThem() :void
+    {
+        $this->close( '101' ) ;
+
+        foreach ( [ 'list' , 'get' , 'empty' ] as $method )
+        {
+            $this->assertSame( 403 , $this->askClosed( $method , '101' , [ 'name' => 'Contracts' ] , self::MANAGER )->getStatusCode() , $method . ', a manager of the catalogue' ) ;
+            $this->assertSame( 403 , $this->askClosed( $method , '101' , [ 'name' => 'Contracts' ] , m2m : true )->getStatusCode() , $method . ', a service' ) ;
+        }
+    }
+
+    public function testAFolderNobodyManagesReceivesSomeoneButNeverWhoAdministersIt() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+
+        $share = static fn( string $user , string $role = 'manage' ) :array => [ 'recipientType' => 'user' , 'recipient' => $user , 'role' => $role ] ;
+
+        $self = $this->askShares( 'post' , 'folder' , '101' , $share( self::USER ) , self::ADMIN ) ;
+
+        $this->assertSame( 403 , $self->getStatusCode() ) ;
+        $this->assertSame( 'self' , self::json( $self )[ 'reason' ] ?? null ) ;
+        $this->assertSame( [] , $this->edges->edges ) ;
+
+        $this->assertSame( 201 , $this->askShares( 'post' , 'folder' , '101' , $share( self::OTHER_USER ) , self::ADMIN )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->askShares( 'list' , 'folder' , '101' , null , self::ADMIN )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->mails , 'nobody managed it before' ) ;
+
+        $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '102' , null , self::ADMIN )->getStatusCode() , 'what it holds stays out of his sight' ) ;
+        $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '100' , null , self::ADMIN )->getStatusCode() , 'an open folder' ) ;
+        $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '101' , null , self::MANAGER )->getStatusCode() , 'a manager of the catalogue' ) ;
+        $this->assertSame( 404 , $this->ask( 'patch' , '101' , [ 'closed' => false ] , self::ADMIN )->getStatusCode() , 'he does not open it' ) ;
+    }
+
+    public function testAMemberWhoAdministersTheFoldersDoesNotRaiseHimself() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $his = $this->give( '101' , 'users/' . self::USER , [ 'role' => 'view' ] ) ;
+
+        $response = $this->askShares( 'patch' , null , $his , [ 'role' => 'manage' ] , self::ADMIN ) ;
+
+        $this->assertSame( 403 , $response->getStatusCode() ) ;
+        $this->assertSame( 'self' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'view' , $this->edges->edges[ $his ][ 'role' ] ?? null ) ;
+        $this->assertSame( [] , $this->mails ) ;
+    }
+
+    public function testThoseWhoManageTheFolderAreToldOfEachChange() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+
+        $zoe  = $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+        $gone = $this->give( '101' , 'users/9999' , [ 'role' => 'view' ] ) ;
+
+        $this->assertSame( 200 , $this->askShares( 'patch'  , null , $gone , [ 'role' => 'contribute' ] , self::ADMIN )->getStatusCode() ) ;
+        $this->assertSame( 204 , $this->askShares( 'delete' , null , $gone , null , self::ADMIN )->getStatusCode() ) ;
+        $this->assertSame( 409 , $this->askShares( 'delete' , null , $zoe  , null , self::ADMIN )->getStatusCode() , 'the last who manages it' ) ;
+
+        $this->assertCount( 2 , $this->mails ) ;
+        $this->assertSame( [ 'zoe@example.org' , 'zoe@example.org' ] , array_column( $this->mails , 0 ) ) ;
+        $this->assertStringContainsString( 'Contracts : Lea Dubois a changé' , $this->mails[ 0 ][ 1 ] ) ;
+        $this->assertStringContainsString( 'Lea Dubois a retiré' , $this->mails[ 1 ][ 1 ] ) ;
+    }
+
+    public function testAMemberWhoManagesTheFolderTellsNobody() :void
+    {
+        $this->close( '101' ) ;
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $gone = $this->give( '101' , 'users/9999' , [ 'role' => 'view' ] ) ;
+
+        $this->assertSame( 204 , $this->askShares( 'delete' , null , $gone , null , [ ...self::MANAGER , ...self::ADMIN ] )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->mails ) ;
+    }
+
+    public function testAClosedFolderIsEmptiedByItsNameOnly() :void
+    {
+        $this->close( '102' ) ;
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , Schema::CONTENT_SIZE => 100 , MediaProp::CLOSED_IN => '101' ] ,
+            [ Schema::_KEY => '2' , Schema::CONTENT_SIZE => 50  , MediaProp::CLOSED_IN => '102' ] ,
+        ] ;
+
+        foreach ( [ null , [] , [ 'name' => 'contracts' ] , [ 'name' => 'Contracts' , 'force' => true ] ] as $body )
+        {
+            $response = $this->askClosed( 'empty' , '101' , $body ) ;
+
+            $this->assertSame( 422 , $response->getStatusCode() ) ;
+            $this->assertSame( 'confirm' , self::json( $response )[ 'reason' ] ?? null ) ;
+        }
+
+        $this->assertNull( $this->records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertSame( 404 , $this->askClosed( 'empty' , '100' , [ 'name' => 'Clients' ] )->getStatusCode() , 'an open folder' ) ;
+
+        $response = $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( [ 1 , 0 , 1 ] , [ $result[ 'emptied' ] ?? null , $result[ 'medias' ] ?? null , $result[ 'trash' ] ?? null ] ) ;
+
+        $swept = $this->records->find( '1' ) ?? [] ;
+
+        $this->assertIsString( $swept[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertSame( self::USER , $swept[ MediaProp::TRASHED_BY ] ?? null ) ;
+        $this->assertArrayHasKey( MediaProp::PURGE_DATE , $swept ) ;
+        $this->assertNull( $this->records->find( '2' )[ MediaProp::TRASHED ] ?? null , 'the closed folder under it' ) ;
+        $this->assertTrue( $this->field( '101' , 'closed' ) , 'the folder stays' ) ;
+
+        $this->assertCount( 1 , $this->mails ) ;
+        $this->assertStringContainsString( '(1)' , $this->mails[ 0 ][ 1 ] ) ;
+
+        $this->assertSame( 200 , $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] )->getStatusCode() ) ;
+        $this->assertCount( 1 , $this->mails , 'nothing left : nothing to tell' ) ;
     }
 }

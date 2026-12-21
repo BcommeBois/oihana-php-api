@@ -15,6 +15,8 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
@@ -25,6 +27,7 @@ use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaAccess ;
+use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaShareNotifier ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
@@ -71,6 +74,7 @@ use function oihana\core\container\resolveDependency ;
  * | receives a share `manage` that covers it                        | the folder or the media shared, and all it holds | `manage` |
  * | receives a share `contribute` with `canShare` that covers it    | the same                       | `contribute` |
  * | the owner of a media (`owner`)                                  | that media                     | `view`   |
+ * | administers the closed folders ({@see MediaCapability::CLOSED_ADMIN}) | a closed folder, which he does not read | `manage` |
  *
  * Nobody gives through a share more than it gives him : `allFiles` with a share that holds it, and an end no later than
  * its own. The shares made so stay when that share ends or is removed.
@@ -78,6 +82,10 @@ use function oihana\core\container\resolveDependency ;
  * An object that does not exist, or that the caller cannot read, answers `404` ; one he may not share, `403`. A share the
  * caller could not have given — a role above his own — is neither changed nor removed by him : `403` ; nor is, through a
  * share, one that another made.
+ *
+ * Who administers the closed folders names, changes and removes the users of one, never himself : `403`, `reason` =
+ * `self` ({@see MediaShareRefusal::SELF}). Those who manage the folder are told by mail ({@see self::CLOSED_NOTIFIER}).
+ *
  * A refusal of the shares answers the status of {@see self::REFUSAL_STATUS}, and its reason under `reason`.
  *
  * The routes of an object name its type with {@see self::TYPE} ; those of a share need none.
@@ -139,13 +147,15 @@ class MediaSharesController extends DocumentsController
         }
 
         $afterResponse = resolveDependency( $init[ self::AFTER_RESPONSE ] ?? null , $container ) ;
+        $closed        = resolveDependency( $init[ self::CLOSED_NOTIFIER ] ?? null , $container ) ;
         $notifier      = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
 
-        $this->afterResponse = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
-        $this->notifier      = $notifier instanceof MediaShareNotifier ? $notifier : null ;
-        $this->readShares    = $shares ;
-        $this->shares        = $shares ;
-        $this->type          = is_string( $type ) ? $type : null ;
+        $this->afterResponse  = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->closedNotifier = $closed instanceof MediaClosedNotifier ? $closed : null ;
+        $this->notifier       = $notifier instanceof MediaShareNotifier ? $notifier : null ;
+        $this->readShares     = $shares ;
+        $this->shares         = $shares ;
+        $this->type           = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -161,6 +171,12 @@ class MediaSharesController extends DocumentsController
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the mails to those who manage a closed folder, when who does not read it changes who enters it : a
+     * {@see MediaClosedNotifier} instance, or its service in the container. Without it, nobody is told.
+     */
+    public const string CLOSED_NOTIFIER = 'closedNotifier' ;
 
     /**
      * The properties of a body that shares an object.
@@ -209,6 +225,7 @@ class MediaSharesController extends DocumentsController
         MediaShareRefusal::NOTIFY         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::RECIPIENT      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::RIGHTS         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::SELF           => HttpStatusCode::FORBIDDEN ,
         MediaShareRefusal::TOO_MUCH       => HttpStatusCode::FORBIDDEN ,
         MediaShareRefusal::TRASHED        => HttpStatusCode::CONFLICT ,
     ] ;
@@ -233,6 +250,11 @@ class MediaSharesController extends DocumentsController
      * The tasks left for after the response ; null leaves none.
      */
     protected ?AfterResponse $afterResponse = null ;
+
+    /**
+     * The mails to those who manage a closed folder ; null sends none.
+     */
+    protected ?MediaClosedNotifier $closedNotifier = null ;
 
     /**
      * The notifier ; null sends no mail.
@@ -265,12 +287,14 @@ class MediaSharesController extends DocumentsController
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $share = $this->governed( $request , $args , $denial ) ;
+        $share = $this->governed( $request , $args , $denial , outside : $outside ) ;
 
         if ( $share === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
+
+        $managers = $this->managersOf( $share , $outside ) ;
 
         try
         {
@@ -282,6 +306,7 @@ class MediaSharesController extends DocumentsController
         }
 
         $this->shares->remove( [ $this->keyOf( $args ) ] ) ;
+        $this->tellManagers( $request , MediaClosedChange::REMOVED , $share , $managers ) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? true ;
     }
@@ -409,12 +434,19 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
         }
 
-        $share = $this->governed( $request , $args , $denial , $access ) ;
+        $share = $this->governed( $request , $args , $denial , $access , $outside ) ;
 
         if ( $share === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
+
+        if ( $outside && $this->shares->recipientOf( $share ) === [ MediaShareRecipient::USER , $this->account( $request ) ] )
+        {
+            return $this->refusedSelf( $request , $response ) ;
+        }
+
+        $managers = $this->managersOf( $share , $outside ) ;
 
         try
         {
@@ -424,6 +456,8 @@ class MediaSharesController extends DocumentsController
         {
             return $this->refused( $request , $response , $refusal ) ;
         }
+
+        $this->tellManagers( $request , MediaClosedChange::CHANGED , $changed , $managers ) ;
 
         return $this->success( $request , $response , $this->shares->present( [ $changed ] )[ 0 ] ?? null ) ;
     }
@@ -478,12 +512,19 @@ class MediaSharesController extends DocumentsController
         }
 
         $type   = $this->type ?? MediaShareObject::FOLDER ;
-        $object = $this->sharable( $request , $type , $this->keyOf( $args ) , $denial , $access ) ;
+        $object = $this->sharable( $request , $type , $this->keyOf( $args ) , $denial , $access , $outside ) ;
 
         if ( $object === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
+
+        if ( $outside && $recipientType === MediaShareRecipient::USER && $recipient === $this->account( $request ) )
+        {
+            return $this->refusedSelf( $request , $response ) ;
+        }
+
+        $managers = $outside ? $this->shares->managers( [ $this->keyOf( $args ) ] )[ $this->keyOf( $args ) ] ?? [] : [] ;
 
         $notify  = $body[ MediaShareField::NOTIFY  ] ?? false ;
         $message = $body[ MediaShareField::MESSAGE ] ?? null ;
@@ -508,6 +549,8 @@ class MediaSharesController extends DocumentsController
         {
             return $this->refused( $request , $response , $refusal ) ;
         }
+
+        $this->tellManagers( $request , MediaClosedChange::ADDED , $share , $managers ) ;
 
         if ( $notify )
         {
@@ -563,19 +606,24 @@ class MediaSharesController extends DocumentsController
      * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the share.
      * @param int|null            $denial  Set to `403` when the share exists but is not the caller's to change.
      * @param MediaAccess|null    $access  Set to what the caller may do with the object of the share.
+     * @param bool|null           $outside Set to whether he administers its closed folder without reading it.
+     *
+     * @param-out bool $outside
      *
      * @return object|null The share ; null when it is not found, or not governed.
      *
      * @throws BindException
      * @throws CasbinException
      */
-    private function governed( ?Request $request , array $args , ?int &$denial = null , ?MediaAccess &$access = null ) :?object
+    private function governed( ?Request $request , array $args , ?int &$denial = null , ?MediaAccess &$access = null , ?bool &$outside = null ) :?object
     {
-        $denial = null ;
+        $denial  = null ;
+        $outside = false ;
+
         $share  = $this->shares->get( $this->keyOf( $args ) ) ;
         $object = $share === null ? null : $this->shares->objectOf( $share ) ;
 
-        if ( $share === null || $object === null || $this->sharable( $request , $object[ 0 ] , $object[ 1 ] , $denial , $access ) === null )
+        if ( $share === null || $object === null || $this->sharable( $request , $object[ 0 ] , $object[ 1 ] , $denial , $access , $outside ) === null )
         {
             return null ;
         }
@@ -609,6 +657,23 @@ class MediaSharesController extends DocumentsController
     private static function isMessage( mixed $message ) :bool
     {
         return is_string( $message ) && mb_strlen( $message ) <= MediaShareNotifier::MESSAGE_MAX_LENGTH ;
+    }
+
+    /**
+     * Returns the shares of those who manage the closed folder of a share, before who does not read it changes it.
+     *
+     * @param object    $share   The share.
+     * @param bool|null $outside Whether the caller administers the folder without reading it ; else nobody is told.
+     *
+     * @return list<object>
+     *
+     * @throws BindException
+     */
+    private function managersOf( object $share , ?bool $outside ) :array
+    {
+        $folder = $outside === true ? ( $this->shares->objectOf( $share )[ 1 ] ?? null ) : null ;
+
+        return $folder === null ? [] : ( $this->shares->managers( [ $folder ] )[ $folder ] ?? [] ) ;
     }
 
     /**
@@ -679,41 +744,80 @@ class MediaSharesController extends DocumentsController
     }
 
     /**
+     * Answers who administers the closed folders, and would open one to himself.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     *
+     * @return mixed
+     */
+    private function refusedSelf( ?Request $request , ?Response $response ) :mixed
+    {
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            self::REFUSAL_STATUS[ MediaShareRefusal::SELF ] ,
+            'Who administers the closed folders opens none to himself : name another user.' ,
+            [ Output::REASON => MediaShareRefusal::SELF ]
+        ) ;
+    }
+
+    /**
      * Returns an object the caller reads and may share, and what he may do with it — the highest role he gives
      * ({@see MediaAccess::ceiling()}), and what bounds it ({@see MediaAccess::offers()}). Who manages a closed folder
      * sees and removes the shares it pauses on what it holds ; a new one is refused ({@see MediaShareRefusal::CLOSED}).
+     * Who administers the closed folders shares one without reading it — the folder, never what it holds.
      *
      * @param Request|null     $request The request.
      * @param string           $type    The type of the object, one of {@see MediaShareObject}.
      * @param string           $key     Its key.
      * @param int|null         $denial  Set to `403` when he reads the object but may not share it.
      * @param MediaAccess|null $access  Set to what he may do with it.
+     * @param bool|null        $outside Set to whether he does it as who administers the closed folders, from outside.
+     *
+     * @param-out bool $outside
      *
      * @return object|null The object ; null when it is not found — or not read by the caller —, or not his to share.
      *
      * @throws BindException
      * @throws CasbinException When the capability cannot be checked.
      */
-    private function sharable( ?Request $request , string $type , string $key , ?int &$denial = null , ?MediaAccess &$access = null ) :?object
+    private function sharable( ?Request $request , string $type , string $key , ?int &$denial = null , ?MediaAccess &$access = null , ?bool &$outside = null ) :?object
     {
-        $access = null ;
-        $denial = null ;
+        $access  = null ;
+        $denial  = null ;
+        $outside = false ;
+
         $object = $key === '' ? null : $this->shares->object( $type , $key ) ;
 
-        if ( $object === null || !$this->reads( $request , $object , $type ) )
+        if ( $object === null )
         {
             return null ;
         }
 
-        $access = $this->accessOf( $request , $object , $type ) ;
-
-        if ( $access->ceiling() === null && !( $access->closed && $access->transfers() ) )
+        if ( $this->reads( $request , $object , $type ) )
         {
+            $access = $this->accessOf( $request , $object , $type ) ;
+
+            if ( $access->ceiling() !== null || ( $access->closed && $access->transfers() ) )
+            {
+                return $object ;
+            }
+
             $denial = HttpStatusCode::FORBIDDEN ;
-            return null ;
         }
 
-        return $object ;
+        if ( $type === MediaShareObject::FOLDER && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === $key && $this->administersClosed( $request ) )
+        {
+            $access  = MediaAccess::of( $type , (object) [] , true ) ;
+            $denial  = null ;
+            $outside = true ;
+
+            return $object ;
+        }
+
+        return null ;
     }
 
     /**
@@ -739,6 +843,40 @@ class MediaSharesController extends DocumentsController
         }
 
         return false ;
+    }
+
+    /**
+     * Tells those who managed a closed folder what who does not read it did to a share of it.
+     *
+     * @param Request|null $request  The request.
+     * @param string       $change   One of {@see MediaClosedChange}.
+     * @param object       $share    The share, as it is now — or was, once removed.
+     * @param list<object> $managers Their shares ({@see managersOf()}) ; none tells nobody.
+     *
+     * @return void
+     */
+    private function tellManagers( ?Request $request , string $change , object $share , array $managers ) :void
+    {
+        $actor = $managers === [] ? null : $this->account( $request ) ;
+
+        if ( $actor === null || $this->closedNotifier === null )
+        {
+            return ;
+        }
+
+        $object = $this->shares->objectOf( $share ) ;
+        $folder = $object === null ? null : ( $this->shares->object( ...$object )->{ Schema::NAME } ?? null ) ;
+        $role   = $share->{ MediaShareField::ROLE } ?? null ;
+
+        $this->closedNotifier->notify
+        (
+            $change ,
+            is_string( $folder ) ? $folder : '' ,
+            $managers ,
+            $actor ,
+            $this->shares->recipientOf( $share )[ 1 ] ?? null ,
+            is_string( $role ) ? $role : null
+        ) ;
     }
 
     /**
