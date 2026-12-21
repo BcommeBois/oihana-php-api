@@ -38,19 +38,23 @@ final class MeMediaSharesControllerTest extends TestCase
 
     private MediaSharesModel $edges ;
 
+    private MediaShareEndsModel $folders ;
+
+    private MediaShareEndsModel $medias ;
+
     private MediaShares $shares ;
 
     protected function setUp() :void
     {
         $this->edges = new MediaSharesModel() ;
 
-        $folders = new MediaShareEndsModel
+        $this->folders = new MediaShareEndsModel
         ([
             '200' => [ 'name' => 'Decks' , 'catalogue' => 'posters'  ] ,
             '201' => [ 'name' => 'Paid'  , 'catalogue' => 'invoices' ] ,
         ]) ;
 
-        $medias = new MediaShareEndsModel( [ '100042' => [ 'name' => 'deck.jpg' , 'catalogue' => 'posters' , 'owner' => '1203' , 'trashed' => null ] ] ) ;
+        $this->medias = new MediaShareEndsModel( [ '100042' => [ 'name' => 'deck.jpg' , 'catalogue' => 'posters' , 'owner' => '1203' , 'trashed' => null ] ] ) ;
 
         $users = new MediaShareEndsModel
         ([
@@ -61,7 +65,7 @@ final class MeMediaSharesControllerTest extends TestCase
         $this->shares = new MediaShares
         (
             $this->edges ,
-            [ 'folder' => $folders , 'media' => $medias , 'user' => $users , 'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ] ,
+            [ 'folder' => $this->folders , 'media' => $this->medias , 'user' => $users , 'role' => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ] ,
             [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
             new MediaShareEndsModel( edges : [ [ '_from' => 'users/' . self::USER , '_to' => 'roles/sellers' ] ] ) ,
             static fn() :string => '2027-01-12T08:00:00.000Z'
@@ -209,5 +213,17 @@ final class MeMediaSharesControllerTest extends TestCase
         $this->assertSame( 404 , $this->askOne( '404' )->getStatusCode() ) ;
         $this->assertSame( 404 , $this->askOne( '' )->getStatusCode() ) ;
         $this->assertSame( 401 , $this->askOne( '9000' , m2m : true )->getStatusCode() ) ;
+    }
+
+    public function testASharePausedByAClosedFolderIsNotTold() :void
+    {
+        $keys = array_keys( $this->edges->edges ) ;
+
+        $this->folders->documents[ '200' ][ 'closedIn' ] = '200' ;
+        $this->medias->documents[ '100042' ][ 'closedIn' ] = '200' ;
+
+        $this->assertSame( [ '200' ] , self::objects( $this->ask() ) , 'the folder shared with him stays, the media shared with his role goes' ) ;
+        $this->assertSame( 200 , $this->askOne( (string) $keys[ 0 ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->askOne( (string) $keys[ 1 ] )->getStatusCode() ) ;
     }
 }

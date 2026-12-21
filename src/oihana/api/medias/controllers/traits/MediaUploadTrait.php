@@ -14,6 +14,7 @@ use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\enums\http\HttpStatusCode ;
@@ -57,6 +58,11 @@ trait MediaUploadTrait
      * The tree of the folders, needed to put a media in a folder.
      */
     protected ?MediaFolders $folders = null ;
+
+    /**
+     * What a folder that is not one of the catalogue answers. A closed folder the caller does not enter answers the same.
+     */
+    private const string FOREIGN_FOLDER = 'The folder must be a folder of the catalogue.' ;
 
     /**
      * The way in, needed to receive a file.
@@ -140,13 +146,14 @@ trait MediaUploadTrait
      *    catalogue exists or not. With `$readable`, a share that lets the caller send into the folder is enough
      *    ({@see folderDenial()}) : `404` for a folder he does not read. The rules of the catalogue hold all the same.
      * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
-     *    catalogue. A choice on the data of the photo that names a data the media library does not know, or is neither
-     *    `keep` nor `drop`, answers `422` too.
+     *    catalogue. A closed folder asks for a share that lets the caller send into it, whatever his capability : `403`,
+     *    or the answer of a folder that is not there when he does not enter it. A choice on the data of the photo that
+     *    names a data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
      *    rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who calls,
-     *    `service` the service (M2M) that calls —, and the path of its folder, `ancestors` ({@see pathOf()}) ; then
-     *    removed, whatever happens.
+     *    `service` the service (M2M) that calls —, the path of its folder, `ancestors` ({@see pathOf()}), and
+     *    the closed folder it lies in, `closedIn` ; then removed, whatever happens.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
      * @param Request|null          $request    The request.
@@ -235,21 +242,30 @@ trait MediaUploadTrait
 
         $capable    = $authorizer !== null && $authorizer( mediaUploadCapability( $catalogue ) ) === true ;
 
-        if ( !$capable )
+        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+        $denial = match ( true )
         {
-            $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
-            $denial = $readable === null || $folder === null ? HttpStatusCode::FORBIDDEN : $this->folderDenial( $request , $this->tree() , $folder ) ;
+            $folder === null                => $capable ? null : HttpStatusCode::FORBIDDEN ,
+            !$capable && $readable === null => HttpStatusCode::FORBIDDEN ,
+            default                         => $this->folderDenial( $request , $this->tree() , $folder , $capable ) ,
+        } ;
 
-            if ( $denial !== null )
-            {
-                $failure = $this->fail( $request , $response , $denial , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
-                return null ;
-            }
+        if ( $denial !== null )
+        {
+            $failure = $this->fail
+            (
+                $request ,
+                $response ,
+                $denial ,
+                $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue )
+            ) ;
+
+            return null ;
         }
 
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue.' ) ;
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_FOLDER ) ;
             return null ;
         }
 
@@ -297,7 +313,8 @@ trait MediaUploadTrait
             return null ;
         }
 
-        $account = $this->account( $request ) ;
+        $account  = $this->account( $request ) ;
+        $closedIn = $folder === null ? null : $this->tree()->closedInOf( $folder ) ;
 
         $fields =
         [
@@ -306,6 +323,7 @@ trait MediaUploadTrait
             Schema::AUTHOR       => $account ,
             MediaProp::SERVICE   => $this->service() ,
             MediaProp::ANCESTORS => $this->pathOf( $fields ) ,
+            ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
         ] ;
 
         $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
@@ -356,6 +374,13 @@ trait MediaUploadTrait
         {
             $failure = $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The way in wrote no record.' ) ;
             return null ;
+        }
+
+        $key = $media->{ Schema::_KEY } ?? null ;
+
+        if ( !$reused && $folder !== null && is_string( $key ) )
+        {
+            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
         }
 
         return $media ;

@@ -357,12 +357,12 @@ final class MediaFoldersControllerTest extends TestCase
 
         $this->assertSame
         (
-            '(doc.catalogue IN @mediaFoldersCatalogues || doc._key IN @mediaFoldersCataloguesFolders || @mediaFoldersCataloguesFolder0 IN doc.ancestors[*])' ,
+            '((doc.closedIn == null && (doc.catalogue IN @mediaFoldersCatalogues || doc._key IN @mediaFoldersCataloguesFolders || @mediaFoldersCataloguesFolder0 IN doc.ancestors[*])) || doc.closedIn IN @mediaFoldersCataloguesClosed)' ,
             $init[ Arango::CONDITIONS ][ 0 ] ,
             'no branch of the accounts : a folder has no owner'
         ) ;
 
-        $this->assertSame( [ 'mediaFoldersCatalogues' => [ 'invoices' ] , 'mediaFoldersCataloguesFolders' => [ '20' ] , 'mediaFoldersCataloguesFolder0' => '20' ] , $init[ Arango::BINDS ] ) ;
+        $this->assertSame( [ 'mediaFoldersCatalogues' => [ 'invoices' ] , 'mediaFoldersCataloguesFolders' => [ '20' ] , 'mediaFoldersCataloguesFolder0' => '20' , 'mediaFoldersCataloguesClosed' => [ '20' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
     public function testAFolderReadThroughAShareHasItsPathCutAndSaysWhatTheCallerMayDo() :void
@@ -381,8 +381,8 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ '20' ] , $below->ancestors ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
 
-        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $shared->can ) ;
-        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $own->can ) ;
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'close' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'close' => false ] , $own->can ) ;
     }
 
     // ------------------------------------------------------------------ the writing through a share
@@ -438,7 +438,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
         $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false ] , $folder[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
     }
 
     public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void

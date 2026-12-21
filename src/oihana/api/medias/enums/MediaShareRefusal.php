@@ -20,6 +20,11 @@ class MediaShareRefusal
     public const string ALREADY_SHARED = 'alreadyShared' ;
 
     /**
+     * The object lies in a closed folder : only the folder itself is shared. A route answers `409`.
+     */
+    public const string CLOSED = 'closed' ;
+
+    /**
      * The share has ended : it is no longer announced. A route answers `409`.
      */
     public const string EXPIRED = 'expired' ;
@@ -28,6 +33,12 @@ class MediaShareRefusal
      * The end of the share cannot be read, is past, or lies beyond the longest a share may last. A route answers `422`.
      */
     public const string EXPIRES = 'expires' ;
+
+    /**
+     * The share is the last one that manages a closed folder without an end : it is neither removed, lowered nor
+     * bounded. A route answers `409`.
+     */
+    public const string LAST_MANAGER = 'lastManager' ;
 
     /**
      * The message of the mail is not a text, is too long, or goes without a mail. A route answers `422`.

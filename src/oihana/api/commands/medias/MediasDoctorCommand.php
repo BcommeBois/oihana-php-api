@@ -9,6 +9,7 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\enums\MediaLinkField ;
 use oihana\api\medias\enums\MediaPruneTarget ;
 use oihana\api\medias\diagnosis\FileIssue ;
@@ -247,6 +248,19 @@ class MediasDoctorCommand extends Kernel
         if ( $diagnosis->links !== null )
         {
             $this->links( $io , 'Broken links — their resource or their media is gone' , $diagnosis->links ) ;
+        }
+
+        if ( $diagnosis->misplaced !== null )
+        {
+            $keys = array_map( MediaShareRights::keyOf( ... ) , $diagnosis->misplaced ) ;
+
+            $io->section( sprintf( 'Media and folders whose mark of a closed folder is wrong : %d' , count( $keys ) ) ) ;
+
+            if ( $keys !== [] )
+            {
+                $io->writeln( '  ' . implode( ' · ' , array_slice( $keys , 0 , self::LINES ) ) ) ;
+                $this->more( $io , count( $keys ) ) ;
+            }
         }
 
         if ( $diagnosis->undated !== [] )

@@ -122,4 +122,18 @@ final class MediaLinksTest extends TestCase
 
         MediaLinks::fromConfig( [ 'links' => [ 'ttl' => '3600' ] ] ) ;
     }
+
+    public function testALinkBoundToAScopeOpensInThisScopeOnly() :void
+    {
+        $links  = new MediaLinks( 'a-fictitious-secret' ) ;
+        $open   = $links->sign( '/files/100042' , 600 ) ;
+        $closed = $links->sign( '/files/100042' , 600 , '101' ) ;
+
+        $this->assertTrue( $links->verify( $open ) ) ;
+        $this->assertFalse( $links->verify( $open , '101' ) , 'made before the folder was closed' ) ;
+        $this->assertTrue( $links->verify( $closed , '101' ) ) ;
+        $this->assertFalse( $links->verify( $closed , '102' ) , 'another closed folder' ) ;
+        $this->assertFalse( $links->verify( $closed ) , 'the folder is open again' ) ;
+        $this->assertStringNotContainsString( '101' , (string) preg_replace( '/(signature|expires)=[^&]*/' , '' , $closed ) , 'the address does not tell the folder' ) ;
+    }
 }

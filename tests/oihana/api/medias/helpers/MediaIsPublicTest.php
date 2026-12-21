@@ -54,6 +54,8 @@ final class MediaIsPublicTest extends TestCase
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'datePublished' => '' ] ) ) , 'an empty date' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'nature' => 'linked' ] ) ) , 'a file the API does not keep' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'trashed' => '2026-01-03T10:00:00+00:00' ] ) ) , 'in the trash' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'closedIn' => '101' ] ) ) , 'in a closed folder' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'closedIn' => (object) [ '_key' => '101' , 'name' => 'Contracts' ] ] ) ) , 'in a closed folder, as served' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'catalogue' => 'drafts' ] ) ) , 'of another catalogue' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , null ) ) ;
     }

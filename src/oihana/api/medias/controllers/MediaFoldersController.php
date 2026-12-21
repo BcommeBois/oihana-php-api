@@ -4,7 +4,9 @@ namespace oihana\api\medias\controllers ;
 
 use Closure ;
 use InvalidArgumentException ;
+use LogicException ;
 use ReflectionException ;
+use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -15,14 +17,18 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\enums\MediaClosing ;
+use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -55,6 +61,10 @@ use function oihana\core\container\resolveDependency ;
  * - {@see post()} makes a folder — a name, a catalogue, a parent ;
  * - {@see patch()} renames it, changes its description, or moves it under another parent of its catalogue ;
  * - {@see delete()} removes it, when it holds no folder and no media out of the trash.
+ *
+ * A folder is closed, and opened again, by `closed` ({@see post()}, {@see patch()}) : what it holds is then read and
+ * changed only by the users it is shared with itself ({@see MediaAccess}). Its reading with `?closing=true` tells who
+ * closes it what that would hide ({@see self::CLOSING}).
  *
  * All three ask for the capability {@see mediaManageCapability()} of the catalogue, or for a share that covers the folder
  * and lets the caller do it ({@see MediaAccess}). The folder shared itself is renamed through its share, never moved nor
@@ -128,6 +138,12 @@ class MediaFoldersController extends DocumentsController
     public const string CATALOGUES = 'catalogues' ;
 
     /**
+     * The parameter of the reading of a folder that adds, for who may close it, what closing it would do
+     * ({@see MediaClosing}) : `GET /medias/folders/{id}?closing=true`.
+     */
+    public const string CLOSING = 'closing' ;
+
+    /**
      * The properties a folder takes when it is made : its catalogue, and those it may change after.
      */
     public const array CREATE_FIELDS =
@@ -142,12 +158,14 @@ class MediaFoldersController extends DocumentsController
     public const string FOLDERS = 'folders' ;
 
     /**
-     * The fields of a folder read before it is changed : those of the tree, and who made it.
+     * The fields of a folder read before it is changed : those of the tree, who made it, and its path as served — which
+     * tells the closed folders above it.
      */
     public const array MANAGED_FIELDS =
     [
         ...MediaFolders::FIELDS ,
-        Schema::AUTHOR => Filter::DEFAULT ,
+        Schema::AUTHOR       => Filter::DEFAULT ,
+        MediaProp::ANCESTORS => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
     ] ;
 
     /**
@@ -157,10 +175,11 @@ class MediaFoldersController extends DocumentsController
     public const string SHARES = 'shares' ;
 
     /**
-     * The properties of a folder that change : its name, its description, its parent.
+     * The properties of a folder that change : its name, its description, its parent, and whether it is closed.
      */
     public const array UPDATE_FIELDS =
     [
+        MediaProp::CLOSED   ,
         Schema::DESCRIPTION ,
         Schema::IS_PART_OF  ,
         Schema::NAME        ,
@@ -175,7 +194,8 @@ class MediaFoldersController extends DocumentsController
      * Removes a folder : `DELETE /medias/folders/{id}`.
      *
      * Only an empty folder goes — no folder and no media out of the trash in it ; else `409`. A media of the trash
-     * keeps the key of the folder, and goes back to the root of its catalogue when restored. A folder that does not
+     * keeps the key of the folder, and goes back to the root of its catalogue when restored : a closed folder goes only
+     * once its trash is purged — else `409`, `reason` = `trashed`. A folder that does not
      * exist, or that the caller cannot read, answers `404` ; one he may not take from its parent
      * ({@see MediaAccess::leaves()}), `403`.
      *
@@ -205,6 +225,18 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The folder is not empty : it holds folders or media.' ) ;
         }
 
+        if ( $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::CONFLICT ,
+                'The trash holds media of the closed folder : they would lose what closes them.' ,
+                [ Output::REASON => MediaProp::TRASHED ]
+            ) ;
+        }
+
         $removed = $this->model->delete( [ Arango::VALUE => $key ] ) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $removed ;
@@ -213,15 +245,22 @@ class MediaFoldersController extends DocumentsController
     /**
      * Renames a folder, changes its description, or moves it : `PATCH /medias/folders/{id}`, a JSON body.
      *
-     * 1. The body holds only `name`, `description` and `isPartOf`, each a text or null ; anything else — its
-     *    catalogue among them — answers `422`. A name is never empty.
+     * 1. The body holds only `name`, `description` and `isPartOf`, each a text or null, and `closed`, true or false ;
+     *    anything else — its catalogue among them — answers `422`. A name is never empty.
      * 2. The folder : one that does not exist, or that the caller cannot read, answers `404` ; one he may not change
      *    ({@see MediaAccess::updates()}), `403`. To move it asks more : to take it from its parent
      *    ({@see MediaAccess::leaves()}), and to put it in the new one — without the capability of the catalogue, `404`
-     *    for a parent he does not read, `403` for one no share lets him send into, and for the root.
+     *    for a parent he does not read, `403` for one no share lets him send into, and for the root. A closed folder
+     *    asks for a share that manages it, whatever his capabilities.
      * 3. The new parent is a folder of the same catalogue, and never the folder itself or one of its descendants :
      *    else `422`.
      * 4. The name, new or kept, is free under the parent, new or kept : else `409`.
+     *
+     * 5. `closed` closes the folder, or opens it again : `403` without the capability {@see mediaManageCapability()} of
+     *    the catalogue — and, in a closed folder, a share that manages it —, and for a service, which could hold no share.
+     *    Closing gives the caller the share that manages the folder, without an end ({@see MediaShares::hold()}), and
+     *    marks all it holds ; the folder and its content change together, or not at all. A folder is not moved by the
+     *    same body : `422`.
      *
      * A body that names the parent writes the path of the folder, `ancestors` ; a folder that changes of parent
      * carries the path of everything it holds ({@see MediaFolders::carry()}).
@@ -255,25 +294,43 @@ class MediaFoldersController extends DocumentsController
         $key       = $this->keyOf( $args ) ;
         $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
         $catalogue = is_string( $catalogue ) ? $catalogue : '' ;
-        $parent    = array_key_exists( Schema::IS_PART_OF , $fields ) ? $fields[ Schema::IS_PART_OF ] : $this->parentOf( $folder ) ;
+        $placed    = array_key_exists( Schema::IS_PART_OF , $fields ) ;
+        $parent    = $placed ? $fields[ Schema::IS_PART_OF ] : $this->parentOf( $folder ) ;
+        $parent    = is_string( $parent ) ? $parent : null ;
         $name      = array_key_exists( Schema::NAME , $fields ) ? $fields[ Schema::NAME ] : ( $folder->{ Schema::NAME } ?? null ) ;
 
-        $placed = array_key_exists( Schema::IS_PART_OF , $fields ) ;
-        $moved  = $placed && $parent !== $this->parentOf( $folder ) ;
+        $moved = $placed && $parent !== $this->parentOf( $folder ) ;
 
-        if ( $moved && $access?->manages !== true )
+        $wasClosed = $this->isClosed( $folder ) ;
+        $closed    = ( $fields[ MediaProp::CLOSED ] ?? $wasClosed ) === true ;
+        $turned    = $closed !== $wasClosed ;
+
+        unset( $fields[ MediaProp::CLOSED ] ) ;
+
+        if ( $turned && $moved )
         {
-            $denial = $access?->leaves() === true ? $this->folderDenial( $request , $this->folders , $parent ) : HttpStatusCode::FORBIDDEN ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'A folder is not moved while it is closed or opened : ask one, then the other.' ) ;
+        }
+
+        if ( $turned && ( $access?->manages !== true || $this->account( $request ) === null ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' ) ;
+        }
+
+        if ( $moved )
+        {
+            $capable = $access?->manages === true || $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
+            $denial  = $access?->leaves() === true ? $this->folderDenial( $request , $this->folders , $parent , $capable ) : HttpStatusCode::FORBIDDEN ;
 
             if ( $denial !== null )
             {
-                return $this->fail( $request , $response , $denial , 'Moving the folder there is not allowed.' ) ;
+                return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PARENT : 'Moving the folder there is not allowed.' ) ;
             }
         }
 
         if ( $parent !== null && ( !$this->folders->belongsTo( $parent , $catalogue ) || $this->folders->isWithin( $parent , $key ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The parent must be a folder of the same catalogue, and never the folder itself or one of its descendants.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PARENT ) ;
         }
 
         if ( is_string( $name ) && $this->folders->nameTaken( $catalogue , $parent , $name , $key ) )
@@ -281,18 +338,15 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
         }
 
-        $ancestors = $placed ? $this->folders->ancestorsOf( $parent ) : [] ;
+        $this->folders->atomic
+        (
+            fn() :mixed => $this->write( $request , $folder , $fields , $parent , $placed , $moved , $turned ? $closed : null ) ,
+            $turned
+        ) ;
 
-        if ( $placed )
+        if ( $turned )
         {
-            $fields[ MediaProp::ANCESTORS ] = $ancestors ;
-        }
-
-        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
-
-        if ( $moved )
-        {
-            $this->folders->carry( $key , $ancestors ) ;
+            $this->forgetCaller( $request ) ;
         }
 
         return $this->success( $request , $response , $this->readFolder( $request , $key ) ) ;
@@ -301,11 +355,13 @@ class MediaFoldersController extends DocumentsController
     /**
      * Makes a folder : `POST /medias/folders`, a JSON body.
      *
-     * 1. The body holds `name` (required, not empty), `catalogue` (required), and maybe `description` and `isPartOf`
-     *    — the key of its parent, null or absent at the root of the catalogue. Anything else answers `422`.
+     * 1. The body holds `name` (required, not empty), `catalogue` (required), and maybe `description`, `isPartOf`
+     *    — the key of its parent, null or absent at the root of the catalogue — and `closed`, to make it closed at once.
+     *    Anything else answers `422`.
      * 2. The right : the capability {@see mediaManageCapability()} of the catalogue, or a share that lets the caller
      *    send into the parent. Without them, `403` — whether the catalogue exists or not —, or `404` for a parent he
-     *    does not read.
+     *    does not read. A closed parent asks for a share that lets him send into it ; a folder made closed, for the right
+     *    to close it ({@see patch()}).
      * 3. The parent is a folder of the same catalogue : else `422`.
      * 4. The name is free under the parent : else `409`.
      *
@@ -335,6 +391,10 @@ class MediaFoldersController extends DocumentsController
         $catalogue = $fields[ MediaProp::CATALOGUE ] ?? null ;
         $name      = $fields[ Schema::NAME ] ?? null ;
         $parent    = $fields[ Schema::IS_PART_OF ] ?? null ;
+        $parent    = is_string( $parent ) ? $parent : null ;
+        $closed    = ( $fields[ MediaProp::CLOSED ] ?? false ) === true ;
+
+        unset( $fields[ MediaProp::CLOSED ] ) ;
 
         if ( !is_string( $catalogue ) || !is_string( $name ) )
         {
@@ -343,19 +403,29 @@ class MediaFoldersController extends DocumentsController
 
         $denial = match ( true )
         {
-            !$this->catalogues->has( $catalogue )                            => HttpStatusCode::FORBIDDEN ,
-            $this->granted( $request , mediaManageCapability( $catalogue ) ) => null ,
-            default                                                          => $this->folderDenial( $request , $this->folders , $parent ) ,
+            !$this->catalogues->has( $catalogue ) => HttpStatusCode::FORBIDDEN ,
+            default                               => $this->folderDenial( $request , $this->folders , $parent , $this->granted( $request , mediaManageCapability( $catalogue ) ) ) ,
         } ;
 
         if ( $denial !== null )
         {
-            return $this->fail( $request , $response , $denial , sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue ) ) ;
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                $denial ,
+                $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PLACE : sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue )
+            ) ;
         }
 
         if ( !$this->folders->belongsTo( $parent , $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The parent must be a folder of the same catalogue.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE ) ;
+        }
+
+        if ( $closed && !$this->closesIn( $request , $catalogue , $parent ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' ) ;
         }
 
         if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )
@@ -363,17 +433,12 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
         }
 
-        $folder = $this->model->insert
-        ([
-            Arango::DOC =>
-            [
-                ...$fields ,
-                Schema::IS_PART_OF   => $parent ,
-                MediaProp::ANCESTORS => $this->folders->ancestorsOf( $parent ) ,
-                Schema::AUTHOR       => $this->account( $request ) ,
-                MediaProp::SERVICE   => $this->service() ,
-            ] ,
-        ]) ;
+        $folder = $this->folders->atomic( fn() :mixed => $this->make( $request , $fields , $parent , $closed ) , $closed ) ;
+
+        if ( $closed )
+        {
+            $this->forgetCaller( $request ) ;
+        }
 
         $key = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : null ;
 
@@ -405,6 +470,13 @@ class MediaFoldersController extends DocumentsController
 
         $this->cutAncestors( $request , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::FOLDER ) ;
+
+        $can = $result instanceof stdClass ? ( $result->{ MediaProp::CAN } ?? null ) : null ;
+
+        if ( $result instanceof stdClass && is_array( $can ) && ( $can[ MediaFolderCan::CLOSE ] ?? false ) === true && ( $request?->getQueryParams()[ self::CLOSING ] ?? null ) === 'true' )
+        {
+            $result->{ self::CLOSING } = $this->closing( $request , $result ) ;
+        }
     }
 
     /**
@@ -422,6 +494,168 @@ class MediaFoldersController extends DocumentsController
         parent::beforeModelCall( $request , $init ) ;
 
         $this->addCatalogueRule( $request , $init , self::BIND ) ;
+    }
+
+    /**
+     * What a parent that is not one answers, when a folder is moved. A closed folder the caller does not enter answers
+     * the same.
+     */
+    private const string FOREIGN_PARENT = 'The parent must be a folder of the same catalogue, and never the folder itself or one of its descendants.' ;
+
+    /**
+     * What a parent that is not one answers, when a folder is made. A closed folder the caller does not enter answers the
+     * same.
+     */
+    private const string FOREIGN_PLACE = 'The parent must be a folder of the same catalogue.' ;
+
+    /**
+     * Whether the caller makes a closed folder in a parent : a user who holds the capability of the catalogue, and in a
+     * closed parent, a share that manages it.
+     *
+     * @param Request|null $request   The request.
+     * @param string       $catalogue The key of the catalogue.
+     * @param string|null  $parent    The key of the parent ; null for the root.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function closesIn( ?Request $request , string $catalogue , ?string $parent ) :bool
+    {
+        if ( $this->account( $request ) === null || !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        {
+            return false ;
+        }
+
+        $folder = $parent === null ? null : $this->folders->find( $parent ) ;
+
+        return $folder === null || $this->accessOf( $request , $folder , MediaShareObject::FOLDER )->manages ;
+    }
+
+    /**
+     * Returns what closing a folder would do ({@see MediaClosing}) : the media it would hide, those of them the caller
+     * does not own, those that are published, and the shares it would pause.
+     *
+     * @param Request|null $request The request.
+     * @param stdClass     $folder  The folder, as served.
+     *
+     * @return array<string,int>
+     *
+     * @throws BindException
+     */
+    private function closing( ?Request $request , stdClass $folder ) :array
+    {
+        $key     = MediaShareRights::keyOf( $folder ) ;
+        $from    = MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) ;
+        $account = $this->account( $request ) ;
+        $fields  =
+        [
+            Schema::DATE_PUBLISHED => Filter::DEFAULT ,
+            Schema::OWNER          => Filter::DEFAULT ,
+            MediaProp::TRASHED     => Filter::DEFAULT ,
+        ] ;
+
+        [ $medias , $folders ] = $this->folders->enclosed( $key , $from === '' ? null : $from , $fields ) ;
+
+        $kept = array_filter( $medias , static fn( object $media ) :bool => ( $media->{ MediaProp::TRASHED } ?? null ) === null ) ;
+
+        return
+        [
+            MediaClosing::MEDIAS    => count( $kept ) ,
+            MediaClosing::OTHERS    => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::OWNER          } ?? null ) !== $account ) ) ,
+            MediaClosing::PUBLISHED => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null     ) ) ,
+            MediaClosing::SHARES    => $this->readShares?->countPaused
+            (
+                $key ,
+                array_map( MediaShareRights::keyOf( ... ) , $folders ) ,
+                array_map( MediaShareRights::keyOf( ... ) , $medias )
+            ) ?? 0 ,
+        ] ;
+    }
+
+    /**
+     * Whether a folder is closed itself.
+     *
+     * @param object $folder The folder.
+     *
+     * @return bool
+     */
+    private function isClosed( object $folder ) :bool
+    {
+        return ( $folder->{ MediaProp::CLOSED } ?? null ) === true ;
+    }
+
+    /**
+     * Writes a new folder — and closes it, when it is made closed.
+     *
+     * @param Request|null        $request The request.
+     * @param array<string,mixed> $fields  Its name, its catalogue, its description.
+     * @param string|null         $parent  The key of its parent.
+     * @param bool                $closed  Whether it is made closed.
+     *
+     * @return mixed The folder.
+     *
+     * @throws BindException
+     * @throws LogicException When it is made closed, and the controller has no shares.
+     */
+    private function make( ?Request $request , array $fields , ?string $parent , bool $closed ) :mixed
+    {
+        $account  = $this->account( $request ) ;
+        $closedIn = $this->folders->closedInOf( $parent ) ;
+
+        $folder = $this->model->insert
+        ([
+            Arango::DOC =>
+            [
+                ...$fields ,
+                Schema::IS_PART_OF   => $parent ,
+                MediaProp::ANCESTORS => $this->folders->ancestorsOf( $parent ) ,
+                ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
+                Schema::AUTHOR       => $account ,
+                MediaProp::SERVICE   => $this->service() ,
+            ] ,
+        ]) ;
+
+        $key = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : null ;
+
+        if ( !is_object( $folder ) || !is_string( $key ) )
+        {
+            return $folder ;
+        }
+
+        if ( $closed )
+        {
+            $this->hold( $folder , $account ) ;
+            $this->model->update( [ Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] , Arango::VALUE => $key ] ) ;
+        }
+        else
+        {
+            $this->folders->settle( MediaShareObject::FOLDER , $key , $parent , $closedIn ) ;
+        }
+
+        return $folder ;
+    }
+
+    /**
+     * Gives the one who closes a folder the share that manages it.
+     *
+     * @param object      $folder  The folder.
+     * @param string|null $account The key of the user.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws LogicException Without the shares, or a user : a folder nobody enters would be closed.
+     */
+    private function hold( object $folder , ?string $account ) :void
+    {
+        if ( $this->readShares === null || $account === null )
+        {
+            throw new LogicException( 'The controller of the folders needs the shares, and a user, to close a folder.' ) ;
+        }
+
+        $this->readShares->hold( $folder , $account ) ;
     }
 
     /**
@@ -467,14 +701,14 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Reads the body of a request : only the properties given, each a text or null — an empty text is null —, and a
-     * name never empty.
+     * Reads the body of a request : only the properties given, each a text or null — an empty text is null —, a name
+     * never empty, and `closed` true or false.
      *
      * @param Request|null $request The request.
      * @param list<string> $allowed The properties the body may hold.
      * @param string|null  $error   Set to the reason of the refusal.
      *
-     * @return array<string,string|null>|null The properties, trimmed ; null when the body is refused.
+     * @return array<string,string|bool|null>|null The properties, trimmed ; null when the body is refused.
      */
     private function readBody( ?Request $request , array $allowed , ?string &$error = null ) :?array
     {
@@ -500,6 +734,18 @@ class MediaFoldersController extends DocumentsController
 
         foreach ( $body as $field => $value )
         {
+            if ( $field === MediaProp::CLOSED )
+            {
+                if ( !is_bool( $value ) )
+                {
+                    $error = sprintf( 'The property "%s" must be true or false.' , MediaProp::CLOSED ) ;
+                    return null ;
+                }
+
+                $fields[ MediaProp::CLOSED ] = $value ;
+                continue ;
+            }
+
             if ( $value !== null && !is_string( $value ) )
             {
                 $error = sprintf( 'The property "%s" must be a text or null.' , $field ) ;
@@ -548,5 +794,68 @@ class MediaFoldersController extends DocumentsController
         $this->addCan( $request , $folder , MediaShareObject::FOLDER ) ;
 
         return $folder ;
+    }
+
+    /**
+     * Writes the change of a folder, with the path and the closed folder of all it holds.
+     *
+     * @param Request|null        $request The request.
+     * @param object              $folder  The folder, with the fields of {@see self::MANAGED_FIELDS}.
+     * @param array<string,mixed> $fields  The properties changed.
+     * @param string|null         $parent  The key of its parent, new or kept.
+     * @param bool                $placed  Whether the body names the parent.
+     * @param bool                $moved   Whether the parent changes.
+     * @param bool|null           $closed  True to close it, false to open it ; null leaves it as it is.
+     *
+     * @return null
+     *
+     * @throws BindException
+     * @throws LogicException When it is closed, and the controller has no shares.
+     */
+    private function write( ?Request $request , object $folder , array $fields , ?string $parent , bool $placed , bool $moved , ?bool $closed ) :null
+    {
+        $key       = MediaShareRights::keyOf( $folder ) ;
+        $from      = MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) ;
+        $from      = $from === '' ? null : $from ;
+        $ancestors = $placed || $closed !== null ? $this->folders->ancestorsOf( $parent ) : [] ;
+
+        $to = match ( true )
+        {
+            !$moved && $closed === null           => $from ,
+            $closed ?? $this->isClosed( $folder ) => $key ,
+            default                               => $this->folders->closedInOf( $parent ) ,
+        } ;
+
+        if ( $placed )
+        {
+            $fields[ MediaProp::ANCESTORS ] = $ancestors ;
+        }
+
+        if ( $closed !== null )
+        {
+            $fields[ MediaProp::CLOSED ] = $closed ;
+        }
+
+        if ( $to !== $from )
+        {
+            $fields[ MediaProp::CLOSED_IN ] = $to ;
+        }
+
+        if ( $closed === true )
+        {
+            $this->hold( $folder , $this->account( $request ) ) ;
+        }
+
+        if ( $fields !== [] )
+        {
+            $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+        }
+
+        if ( $moved || $closed !== null )
+        {
+            $this->folders->carry( $key , $ancestors , $from , $to ) ;
+        }
+
+        return null ;
     }
 }

@@ -138,6 +138,11 @@ final class MediaRecorder
     public const string BIND_CATALOGUE = 'mediaRecorderCatalogue' ;
 
     /**
+     * The bind variable of the closed folder the file enters, when a duplicate is looked for.
+     */
+    public const string BIND_CLOSED_IN = 'mediaRecorderClosedIn' ;
+
+    /**
      * The bind variable of the hash, when a duplicate is looked for.
      */
     public const string BIND_SHA256 = 'mediaRecorderSha256' ;
@@ -315,7 +320,7 @@ final class MediaRecorder
 
         if ( $rules->duplicates !== MediaDuplicates::ALLOW )
         {
-            $existing = $this->existing( $catalogue , $sha256 , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
+            $existing = $this->existing( $catalogue , $sha256 , $fields[ MediaProp::CLOSED_IN ] ?? null , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
 
             if ( $existing !== null )
             {
@@ -544,13 +549,15 @@ final class MediaRecorder
 
     /**
      * Returns the record of the catalogue that already holds a file, or null. A record in the trash is not one : a
-     * file sent again after it was thrown away gets a new record.
+     * file sent again after it was thrown away gets a new record. Neither is a record of a closed folder : a file sent
+     * elsewhere says nothing of it ; in a closed folder, only its own records count.
      *
      * @param string                    $catalogue The key of the catalogue.
      * @param string                    $sha256    The hash of the file.
+     * @param mixed                     $closedIn  The key of the closed folder the file enters ; null for none.
      * @param Closure(string):bool|null $reusable  Whether the record of a key may be returned ; null for any.
      */
-    private function existing( string $catalogue , string $sha256 , ?Closure $reusable = null ) :mixed
+    private function existing( string $catalogue , string $sha256 , mixed $closedIn = null , ?Closure $reusable = null ) :mixed
     {
         $binds = [] ;
 
@@ -560,6 +567,7 @@ final class MediaRecorder
             [
                 equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
                 equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256    , $binds , self::BIND_SHA256    ) ) ,
+                equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
                 mediaTrashCondition() ,
             ] ,
             Arango::BINDS => $binds ,

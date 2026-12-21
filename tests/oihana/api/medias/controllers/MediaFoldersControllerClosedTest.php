@@ -1,0 +1,536 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use Closure ;
+use ReflectionClass ;
+use ReflectionProperty ;
+
+use oihana\api\medias\controllers\MediaFoldersController ;
+use oihana\api\medias\controllers\MediaSharesController ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShares ;
+use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\DocumentsModel ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+
+use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaSharesModel ;
+
+/**
+ * Tests of the closed folders in {@see MediaFoldersController} and {@see MediaSharesController} : close a folder, open
+ * it again, and what its closing keeps from those it is not shared with.
+ *
+ * The tree : in `posters`, « Clients » (100) holds « Contracts » (101), which holds « 2026 » (102) ; « Fences » (103)
+ * lies at the root. The caller ({@see self::USER}) manages the catalogue unless a test says otherwise ; Zoe
+ * ({@see self::OTHER_USER}) is the other one.
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaFoldersController::class )]
+#[CoversClass( MediaSharesController::class )]
+final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
+{
+    /**
+     * The capabilities of a manager of the posters.
+     */
+    private const array MANAGER = [ 'catalogue.posters' , 'manage.posters' , 'upload.posters' ] ;
+
+    private MediaSharesModel $edges ;
+
+    private MediaShares $shares ;
+
+    /**
+     * The number of transactions.
+     */
+    private int $transactions = 0 ;
+
+    protected function setUp() :void
+    {
+        parent::setUp() ;
+
+        $clients   = $this->folderRecords->add( 'Clients'   , 'posters' ) ;
+        $contracts = $this->folderRecords->add( 'Contracts' , 'posters' , $clients ) ;
+
+        $this->folderRecords->add( '2026'   , 'posters' , $contracts ) ;
+        $this->folderRecords->add( 'Fences' , 'posters' ) ;
+
+        $this->edges  = new MediaSharesModel() ;
+        $this->shares = new MediaShares
+        (
+            $this->edges ,
+            [
+                'folder' => $this->folderRecords ,
+                'media'  => new MediaShareEndsModel() ,
+                'user'   => new MediaShareEndsModel
+                ([
+                    self::USER       => [ 'givenName' => 'Lea' , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
+                    self::OTHER_USER => [ 'givenName' => 'Zoe' , 'familyName' => 'Roux'   , 'status' => 'active' ] ,
+                ]) ,
+                'role'   => new MediaShareEndsModel( [ 'sellers' => [ 'name' => 'Sellers' ] ] ) ,
+            ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel() ,
+            static fn() :string => gmdate( 'Y-m-d\TH:i:s.000\Z' )
+        ) ;
+    }
+
+    /**
+     * Asks a method of the folders, and returns its response.
+     *
+     * @param array<string, mixed>|null $body
+     * @param list<string>              $granted
+     */
+    private function ask( string $method , ?string $key = null , ?array $body = null , array $granted = self::MANAGER , bool $m2m = false ) :Response
+    {
+        $request = $this->request( 'POST' , '/medias/folders' ) ;
+
+        if ( $body !== null )
+        {
+            $request = $request->withParsedBody( $body ) ;
+        }
+
+        $response = $this->folders( $granted , $m2m )->{ $method }( $request , $this->response() , $key === null ? [] : [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * Asks a method of the shares, and returns its response.
+     *
+     * @param array<string, mixed>|null $body
+     * @param list<string>              $granted
+     */
+    private function askShares( string $method , ?string $type , string $key , ?array $body = null , array $granted = self::MANAGER ) :Response
+    {
+        $controller = $this->wired( MediaSharesController::class , $granted ) ;
+
+        new ReflectionProperty( MediaSharesController::class , 'model'  )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
+        new ReflectionProperty( MediaSharesController::class , 'shares' )->setValue( $controller , $this->shares ) ;
+        new ReflectionProperty( MediaSharesController::class , 'type'   )->setValue( $controller , $type ) ;
+
+        $response = $controller->{ $method }( $this->request( 'POST' , '/medias/shares' )->withParsedBody( $body ) , $this->response() , [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * Closes a folder, as the caller.
+     */
+    private function close( string $key ) :void
+    {
+        $this->assertSame( 200 , $this->ask( 'patch' , $key , [ 'closed' => true ] )->getStatusCode() ) ;
+    }
+
+    /**
+     * Returns a field of a folder.
+     */
+    private function field( string $key , string $field ) :mixed
+    {
+        return array_find( $this->folderRecords->folders , static fn( array $folder ) :bool => $folder[ Schema::_KEY ] === $key )[ $field ] ?? null ;
+    }
+
+    /**
+     * The controller of the folders.
+     *
+     * @param list<string> $granted
+     */
+    private function folders( array $granted , bool $m2m = false ) :MediaFoldersController
+    {
+        $controller = $this->wired( MediaFoldersController::class , $granted , $m2m ) ;
+        $model      = $this->createStub( DocumentsModel::class ) ;
+
+        $model->method( 'delete' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folderRecords->delete( $init ) ) ;
+        $model->method( 'get'    )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folderRecords->get( $init ) ) ;
+        $model->method( 'insert' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folderRecords->insert( $init ) ) ;
+        $model->method( 'update' )->willReturnCallback( fn( array $init = [] ) :mixed => $this->folderRecords->update( $init ) ) ;
+
+        $atomic = function( Closure $work ) :mixed
+        {
+            $this->transactions++ ;
+            return $work() ;
+        } ;
+
+        new ReflectionProperty( MediaFoldersController::class , 'model'   )->setValue( $controller , $model ) ;
+        new ReflectionProperty( MediaFoldersController::class , 'folders' )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records , $atomic ) ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * Forgets the shares of the caller on a folder : he is someone else, who holds the same capabilities.
+     */
+    private function leave( string $folder ) :void
+    {
+        $this->edges->edges = array_filter
+        (
+            $this->edges->edges ,
+            static fn( array $edge ) :bool => $edge[ Schema::_FROM ] !== 'medias_folders/' . $folder || $edge[ Schema::_TO ] !== 'users/' . self::USER
+        ) ;
+    }
+
+    /**
+     * Gives a user, or a role, a share of a folder, and returns its key.
+     *
+     * @param array<string, mixed> $rights
+     */
+    private function give( string $folder , string $to , array $rights ) :string
+    {
+        $edge = $this->edges->insert
+        ([
+            Arango::DOC =>
+            [
+                Schema::_FROM        => 'medias_folders/' . $folder ,
+                Schema::_TO          => $to ,
+                MediaProp::CATALOGUE => 'posters' ,
+                'allFiles'           => false ,
+                'canShare'           => false ,
+                'expires'            => null ,
+                'author'             => self::OTHER_USER ,
+                ...$rights ,
+            ] ,
+        ]) ;
+
+        return is_object( $edge ) && is_string( $edge->{ Schema::_KEY } ?? null ) ? $edge->{ Schema::_KEY } : '' ;
+    }
+
+    /**
+     * Builds a controller with what both take : the capabilities, the catalogues, the shares, the accounts.
+     *
+     * @template T of object
+     *
+     * @param class-string<T> $class
+     * @param list<string>    $granted
+     *
+     * @return T
+     */
+    private function wired( string $class , array $granted , bool $m2m = false ) :object
+    {
+        $source     = $this->controller( $granted ) ;
+        $reflection = new ReflectionClass( $class ) ;
+        $controller = $reflection->newInstanceWithoutConstructor() ;
+
+        foreach ( [ 'baseUrl' , 'capabilityEnforcer' , 'capabilityObject' , 'catalogues' ] as $property )
+        {
+            $reflection->getProperty( $property )->setValue( $controller , new ReflectionProperty( $source , $property )->getValue( $source ) ) ;
+        }
+
+        $reflection->getProperty( 'readShares' )->setValue( $controller , $this->shares ) ;
+
+        return $this->withAccounts( $controller , $m2m ) ;
+    }
+
+    // ------------------------------------------------------------------ close
+
+    public function testAManagerClosesAFolderAndHoldsIt() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' ] ] ;
+
+        $response = $this->ask( 'patch' , '101' , [ 'closed' => true ] ) ;
+        $folder   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $folder ) ;
+        $this->assertTrue( $folder[ 'closed' ] ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => true , 'close' => true ] , $folder[ 'can' ] ) ;
+
+        $this->assertSame( 1 , $this->transactions , 'the folder and what it holds, together' ) ;
+        $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;
+        $this->assertSame( '101' , $this->field( '102' , 'closedIn' ) ) ;
+        $this->assertNull( $this->field( '100' , 'closedIn' ) ) ;
+        $this->assertSame( '101' , $this->records->find( '1' )[ 'closedIn' ] ?? null ) ;
+        $this->assertNull( $this->records->find( '2' )[ 'closedIn' ] ?? null ) ;
+
+        $edge = array_values( $this->edges->edges )[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'medias_folders/101' , 'users/' . self::USER , 'manage' , null ] , [ $edge[ '_from' ] ?? null , $edge[ '_to' ] ?? null , $edge[ 'role' ] ?? null , $edge[ 'expires' ] ?? null ] ) ;
+    }
+
+    public function testOnlyAUserWhoManagesTheCatalogueCloses() :void
+    {
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => true ] , [ 'catalogue.posters' ] )->getStatusCode() , 'a share that manages it is not enough' ) ;
+        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => true ] , m2m : true )->getStatusCode() , 'a service' ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => 'yes' ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => null ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => true , 'isPartOf' => null ] )->getStatusCode() , 'not moved by the same body' ) ;
+        $this->assertNull( $this->field( '101' , 'closed' ) ) ;
+        $this->assertSame( 0 , $this->transactions ) ;
+    }
+
+    public function testAFolderIsMadeClosed() :void
+    {
+        $response = $this->ask( 'post' , null , [ 'name' => 'Salaries' , 'catalogue' => 'posters' , 'closed' => true ] ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertTrue( $this->field( '104' , 'closed' ) ) ;
+        $this->assertSame( '104' , $this->field( '104' , 'closedIn' ) ) ;
+        $this->assertCount( 1 , $this->edges->edges ) ;
+
+        $this->assertSame( 403 , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'closed' => true ] , m2m : true )->getStatusCode() , 'a service would lose it at once' ) ;
+
+        $this->give( '100' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 403 , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'closed' => true ] , [ 'catalogue.posters' ] )->getStatusCode() ) ;
+    }
+
+    public function testAFolderMadeInAClosedOneLiesInIt() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->assertSame( 201 , $this->ask( 'post' , null , [ 'name' => '2027' , 'catalogue' => 'posters' , 'isPartOf' => '102' ] )->getStatusCode() ) ;
+        $this->assertSame( '101' , $this->field( '104' , 'closedIn' ) ) ;
+    }
+
+    public function testWhoMayCloseIsToldWhatItWouldHide() :void
+    {
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] , Schema::OWNER => self::USER ] ,
+            [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] , Schema::OWNER => self::OTHER_USER , Schema::DATE_PUBLISHED => '2027-01-02T10:00:00Z' ] ,
+            [ Schema::_KEY => '3' , MediaProp::ANCESTORS => [ '100' , '101' ] , Schema::OWNER => self::OTHER_USER , MediaProp::TRASHED => '2027-01-02T10:00:00Z' ] ,
+        ] ;
+
+        $this->give( '102' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
+        $this->give( '101' , 'roles/sellers' , [ 'role' => 'view' ] ) ;
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
+
+        $read = function( array $granted , array $query = [ 'closing' => 'true' ] ) :object
+        {
+            $init    = [] ;
+            $folder  = (object) [ Schema::_KEY => '101' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::CLOSED_IN => null ] ;
+            $request = $this->request( 'GET' , '/medias/folders/101' )->withQueryParams( $query ) ;
+
+            new ReflectionClass( MediaFoldersController::class )->getMethod( 'afterModelCall' )->invokeArgs( $this->folders( $granted ) , [ $request , &$init , &$folder ] ) ;
+
+            return $folder ;
+        } ;
+
+        $this->assertSame( [ 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 ] , $read( self::MANAGER )->closing ?? null ) ;
+        $this->assertObjectNotHasProperty( 'closing' , $read( self::MANAGER , [] ) , 'on request only' ) ;
+        $this->assertObjectNotHasProperty( 'closing' , $read( [ 'catalogue.posters' ] ) , 'to who may close it only' ) ;
+    }
+
+    // ------------------------------------------------------------------ what a closed folder keeps
+
+    public function testAnotherManagerOfTheCatalogueNoLongerFindsTheFolder() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch'  , '101' , [ 'name' => 'Mine' ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'patch'  , '101' , [ 'closed' => false ] )->getStatusCode() , 'nor opens it again' ) ;
+        $this->assertSame( 404 , $this->ask( 'patch'  , '102' , [ 'name' => 'Mine' ] )->getStatusCode() , 'nor what it holds' ) ;
+        $this->assertSame( 404 , $this->ask( 'delete' , '102' )->getStatusCode() ) ;
+
+        $this->give( '100' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
+        $this->give( '102' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 404 , $this->ask( 'patch' , '102' , [ 'name' => 'Mine' ] )->getStatusCode() , 'a share above, or below, opens nothing' ) ;
+    }
+
+    public function testAClosedFolderHeDoesNotEnterAnswersAsOneThatIsNotThere() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+
+        $body  = static fn( string $parent ) :array => [ 'name' => 'New' , 'catalogue' => 'posters' , 'isPartOf' => $parent ] ;
+        $close = $this->ask( 'post' , null , $body( '102' ) ) ;
+        $none  = $this->ask( 'post' , null , $body( '999' ) ) ;
+
+        $this->assertSame( 422 , $close->getStatusCode() ) ;
+        $this->assertSame( (string) $none->getBody() , (string) $close->getBody() ) ;
+
+        $close = $this->ask( 'patch' , '103' , [ 'isPartOf' => '101' ] ) ;
+        $none  = $this->ask( 'patch' , '103' , [ 'isPartOf' => '999' ] ) ;
+
+        $this->assertSame( 422 , $close->getStatusCode() ) ;
+        $this->assertSame( (string) $none->getBody() , (string) $close->getBody() ) ;
+    }
+
+    public function testAMemberWhoOnlySeesChangesNothingWhateverHisCapability() :void
+    {
+        $this->close( '101' ) ;
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'view' ] ) ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , '102' , [ 'name' => 'Mine' ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => false ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'post'  , null  , [ 'name' => 'New' , 'catalogue' => 'posters' , 'isPartOf' => '101' ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'patch' , '103' , [ 'isPartOf' => '101' ] )->getStatusCode() ) ;
+    }
+
+    // ------------------------------------------------------------------ open again, move, remove
+
+    public function testAFolderOpenedAgainGivesBackWhatItHolds() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->close( '101' ) ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => false ] , [ 'catalogue.posters' ] )->getStatusCode() , 'the share alone' ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'closed' => false ] )->getStatusCode() ) ;
+
+        $this->assertFalse( $this->field( '101' , 'closed' ) ) ;
+        $this->assertNull( $this->field( '101' , 'closedIn' ) ) ;
+        $this->assertNull( $this->field( '102' , 'closedIn' ) ) ;
+        $this->assertNull( $this->records->find( '1' )[ 'closedIn' ] ?? null ) ;
+        $this->assertCount( 1 , $this->edges->edges , 'his share stays' ) ;
+    }
+
+    public function testAClosedFolderInAClosedFolderOpensIntoTheOneAbove() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->close( '102' ) ;
+        $this->close( '100' ) ;
+
+        $this->assertSame( [ '102' , '100' ] , array_column( $this->records->records , 'closedIn' ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , '102' , [ 'closed' => false ] )->getStatusCode() ) ;
+
+        $this->assertSame( '100' , $this->field( '102' , 'closedIn' ) ) ;
+        $this->assertSame( [ '100' , '100' ] , array_column( $this->records->records , 'closedIn' ) ) ;
+    }
+
+    public function testAFolderThatHoldsAClosedOneMovesWithIt() :void
+    {
+        $this->close( '102' ) ;
+        $this->leave( '102' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'isPartOf' => '103' ] )->getStatusCode() ) ;
+        $this->assertSame( [ '103' , '101' ] , $this->field( '102' , 'ancestors' ) ) ;
+        $this->assertSame( '102' , $this->field( '102' , 'closedIn' ) , 'still closed' ) ;
+    }
+
+    public function testAClosedFolderMovesWithBothRights() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'isPartOf' => null ] , [ 'catalogue.posters' ] )->getStatusCode() , 'without a right on the folder it leaves' ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'isPartOf' => null ] )->getStatusCode() ) ;
+        $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;
+        $this->assertSame( '101' , $this->field( '102' , 'closedIn' ) ) ;
+        $this->assertSame( [ '101' ] , $this->field( '102' , 'ancestors' ) ) ;
+    }
+
+    public function testAFolderMovedIntoAClosedOneIsClosedWithIt() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '103' ] ] ;
+
+        $this->close( '101' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , '103' , [ 'isPartOf' => '101' ] )->getStatusCode() ) ;
+        $this->assertSame( '101' , $this->field( '103' , 'closedIn' ) ) ;
+        $this->assertSame( '101' , $this->records->find( '1' )[ 'closedIn' ] ?? null ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , '103' , [ 'isPartOf' => null ] )->getStatusCode() ) ;
+        $this->assertNull( $this->field( '103' , 'closedIn' ) ) ;
+        $this->assertNull( $this->records->find( '1' )[ 'closedIn' ] ?? null ) ;
+    }
+
+    public function testAClosedFolderWhoseTrashHoldsMediaStays() :void
+    {
+        $this->close( '102' ) ;
+
+        $this->records->records[] = [ Schema::_KEY => '1' , Schema::IS_PART_OF => '102' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] , MediaProp::CLOSED_IN => '102' , MediaProp::TRASHED => '2027-01-02T10:00:00Z' ] ;
+
+        $response = $this->ask( 'delete' , '102' ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( 'trashed' , self::json( $response )[ 'reason' ] ?? null ) ;
+
+        $this->records->records = [] ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , '102' )->getStatusCode() ) ;
+    }
+
+    // ------------------------------------------------------------------ its shares
+
+    public function testWhoManagesAClosedFolderSharesItWithUsersOnly() :void
+    {
+        $this->close( '101' ) ;
+
+        $zoe = [ 'recipientType' => 'user' , 'recipient' => self::OTHER_USER , 'role' => 'contribute' ] ;
+
+        $this->assertSame( 201 , $this->askShares( 'post' , 'folder' , '101' , $zoe )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->askShares( 'post' , 'folder' , '101' , [ 'recipientType' => 'role' , 'recipient' => 'sellers' , 'role' => 'view' ] )->getStatusCode() ) ;
+
+        $apart = $this->askShares( 'post' , 'folder' , '102' , $zoe ) ;
+
+        $this->assertSame( 409 , $apart->getStatusCode() , 'what it holds is not shared apart' ) ;
+        $this->assertSame( 'closed' , self::json( $apart )[ 'reason' ] ?? null ) ;
+
+        $this->leave( '101' ) ;
+
+        $this->assertSame( 404 , $this->askShares( 'list' , 'folder' , '101' )->getStatusCode() , 'another manager of the catalogue' ) ;
+
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'contribute' , 'canShare' => true ] ) ;
+
+        $this->assertSame( 403 , $this->askShares( 'post' , 'folder' , '101' , $zoe )->getStatusCode() , 'canShare is not to manage it' ) ;
+    }
+
+    public function testWhoManagesAClosedFolderChangesTheSharesOfTheOthers() :void
+    {
+        $this->close( '101' ) ;
+
+        $his = $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'contribute' ] ) ;
+
+        $this->assertSame( 200 , $this->askShares( 'patch'  , null , $his , [ 'role' => 'view' ] , [] )->getStatusCode() , 'made by another, without the capability' ) ;
+        $this->assertSame( 204 , $this->askShares( 'delete' , null , $his , null , [] )->getStatusCode() ) ;
+    }
+
+    public function testWhoManagesAClosedFolderSeesAndRemovesTheSharesItPauses() :void
+    {
+        $below = $this->give( '102' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $this->close( '101' ) ;
+
+        $listed = self::json( $this->askShares( 'list' , 'folder' , '102' ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $listed ) ;
+        $this->assertSame( [ 'paused' ] , array_column( $listed , 'status' ) ) ;
+        $this->assertSame( 204 , $this->askShares( 'delete' , null , $below , null , [] )->getStatusCode() ) ;
+
+        $below = $this->give( '102' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
+
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'contribute' , 'canShare' => true ] ) ;
+
+        $this->assertSame( 403 , $this->askShares( 'list'   , 'folder' , '102'  )->getStatusCode() , 'who only sends into it' ) ;
+        $this->assertSame( 403 , $this->askShares( 'delete' , null     , $below )->getStatusCode() ) ;
+    }
+
+    public function testTheLastOneWhoManagesAClosedFolderIsNotRemoved() :void
+    {
+        $this->close( '101' ) ;
+
+        $last = (string) array_key_first( $this->edges->edges ) ;
+
+        foreach ( [ [ 'delete' , null ] , [ 'patch' , [ 'role' => 'view' ] ] , [ 'patch' , [ 'expires' => gmdate( 'Y-m-d' , time() + 30 * 86400 ) ] ] ] as [ $method , $body ] )
+        {
+            $response = $this->askShares( $method , null , $last , $body ) ;
+
+            $this->assertSame( 409 , $response->getStatusCode() ) ;
+            $this->assertSame( 'lastManager' , self::json( $response )[ 'reason' ] ?? null ) ;
+        }
+
+        $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 204 , $this->askShares( 'delete' , null , $last )->getStatusCode() ) ;
+    }
+}

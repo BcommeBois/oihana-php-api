@@ -31,6 +31,11 @@ class MediaRejection
     public const string CATALOGUE_FULL = 'catalogueFull' ;
 
     /**
+     * The media lies in a closed folder : it is neither published nor linked to a resource.
+     */
+    public const string CLOSED = 'closed' ;
+
+    /**
      * The catalogue refuses a file it already holds.
      */
     public const string DUPLICATE = 'duplicate' ;

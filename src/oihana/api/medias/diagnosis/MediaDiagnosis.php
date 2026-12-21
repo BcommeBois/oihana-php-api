@@ -3,6 +3,7 @@
 namespace oihana\api\medias\diagnosis ;
 
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaFolders ;
 
 /**
  * What a {@see MediaDoctor} found : the room of each storage, of its copies and of each catalogue, where the records
@@ -36,6 +37,9 @@ final readonly class MediaDiagnosis
      *                                                 written — thrown away before it was. Counted, never a
      *                                                 disagreement : they are purged on the days their catalogue keeps
      *                                                 today ; a record of a catalogue no longer declared, never.
+     * @param list<object>|null            $misplaced  The media and the folders whose mark `closedIn` is not the nearest
+     *                                                 closed folder of their path ({@see MediaFolders::misplaced()}) ; null
+     *                                                 when they were not looked for.
      */
     public function __construct
     (
@@ -48,7 +52,8 @@ final readonly class MediaDiagnosis
         public bool  $verified   = false ,
         public array $copies     = [] ,
         public ?array $links     = null ,
-        public array $undated    = []
+        public array $undated    = [] ,
+        public ?array $misplaced = null
     )
     {
     }

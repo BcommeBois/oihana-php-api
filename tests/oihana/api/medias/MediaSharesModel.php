@@ -132,7 +132,7 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
 
             $kept = match ( true )
             {
-                array_key_exists( MediaShares::BIND_FROM , $binds ) && ( $edge[ Schema::_FROM ] ?? null ) !== $binds[ MediaShares::BIND_FROM ]                        => false ,
+                array_key_exists( MediaShares::BIND_FROM , $binds ) && !in_array( $edge[ Schema::_FROM ] ?? null , (array) $binds[ MediaShares::BIND_FROM ] , true )  => false ,
                 array_key_exists( MediaShares::BIND_TO   , $binds ) && !in_array( $edge[ Schema::_TO ] ?? null , (array) $binds[ MediaShares::BIND_TO ] , true )      => false ,
                 array_key_exists( MediaShares::BIND_NOW  , $binds ) && $expires !== null && $expires <= strtotime( (string) $binds[ MediaShares::BIND_NOW ] )         => false ,
                 array_key_exists( MediaShares::BIND_BEFORE , $binds ) && ( $expires === null || $expires >= strtotime( (string) $binds[ MediaShares::BIND_BEFORE ] ) ) => false ,

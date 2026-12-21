@@ -65,6 +65,11 @@ final readonly class MediaLinks
     public const int MAX_TTL = 604800 ;
 
     /**
+     * The algorithm of the secret of a scope.
+     */
+    private const string SCOPE_ALGORITHM = 'sha256' ;
+
+    /**
      * How long a link lives by default, in seconds : an hour.
      */
     public const int TTL = 3600 ;
@@ -143,12 +148,14 @@ final readonly class MediaLinks
      *
      * @param string $path The path of the route and its query, without the host.
      * @param int    $ttl  How long the link lives, in seconds — between one and {@see $maxTtl}.
+     * @param string $scope What the link is bound to : the closed folder of the media. It opens only while
+     *                      {@see verify()} is given the same.
      *
      * @return string The path and its query, with `exp` and `sig`.
      *
      * @throws InvalidArgumentException If no secret is set, or the duration is out of its bounds.
      */
-    public function sign( string $path , int $ttl ) :string
+    public function sign( string $path , int $ttl , string $scope = Char::EMPTY ) :string
     {
         if ( !$this->enabled() )
         {
@@ -160,19 +167,32 @@ final readonly class MediaLinks
             throw new InvalidArgumentException( sprintf( 'A link lives between one second and %d seconds, %d given.' , $this->maxTtl , $ttl ) ) ;
         }
 
-        return signUrl( $path , $this->secret , $ttl ) ;
+        return signUrl( $path , $this->secretOf( $scope ) , $ttl ) ;
     }
 
     /**
      * Whether the address of a link opens : signed with the secret, and not expired. A link without an expiry never
      * opens — every link this class makes has one.
      *
-     * @param string $path The path of the route and its query, without the host.
+     * @param string $path  The path of the route and its query, without the host.
+     * @param string $scope What the link must be bound to ({@see sign()}).
      *
      * @return bool
      */
-    public function verify( string $path ) :bool
+    public function verify( string $path , string $scope = Char::EMPTY ) :bool
     {
-        return $this->enabled() && $this->expiry( $path ) !== null && verifySignedUrl( $path , $this->secret ) ;
+        return $this->enabled() && $this->expiry( $path ) !== null && verifySignedUrl( $path , $this->secretOf( $scope ) ) ;
+    }
+
+    /**
+     * The secret that signs the links of a scope : the secret itself without one, else a secret made of both.
+     *
+     * @param string $scope The scope.
+     *
+     * @return string
+     */
+    private function secretOf( string $scope ) :string
+    {
+        return $scope === Char::EMPTY ? $this->secret : hash_hmac( self::SCOPE_ALGORITHM , $scope , $this->secret ) ;
     }
 }

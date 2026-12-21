@@ -14,12 +14,12 @@ use org\schema\constants\Schema ;
  * | Group    | Fields                                                     |
  * |:---------|:-----------------------------------------------------------|
  * | Identity | `_key`, `url` (built on `$path`), `name`, `description`    |
- * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue ; `ancestors` — its path |
+ * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue ; `ancestors` — its path ; `closed` ; `closedIn` — the closed folder it lies in, itself when it is closed |
  * | Origin   | `author` — the user who made it ; `service` — the service (M2M) that made it |
  * | Dates    | `created`, `modified`                                      |
  *
  * `author` and `service` are joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS` ; `ancestors`
- * is one too, {@see mediaFolderJoins()}.
+ * and `closedIn` are too, {@see mediaFolderJoins()}.
  *
  * ```php
  * AQL::FIELDS => mediaFolderFields( '/medias/folders' ) ,
@@ -45,6 +45,8 @@ function mediaFolderFields( string $path ) :array
         MediaProp::CATALOGUE => Filter::DEFAULT ,
         Schema::IS_PART_OF   => Filter::DEFAULT ,
         MediaProp::ANCESTORS => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
+        MediaProp::CLOSED    => Filter::BOOL ,
+        MediaProp::CLOSED_IN => [ Field::FILTER => Filter::JOIN , Field::ELSE => true ] ,
 
         Schema::AUTHOR       => Filter::JOIN ,
         MediaProp::SERVICE   => Filter::JOIN ,

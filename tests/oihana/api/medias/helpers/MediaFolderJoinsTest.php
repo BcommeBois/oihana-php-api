@@ -23,13 +23,25 @@ use function oihana\api\medias\helpers\mediaFolderJoins ;
  */
 final class MediaFolderJoinsTest extends TestCase
 {
-    public function testTheFoldersOfThePathAreJoinedByTheirKeyWithTheirNameOnly() :void
+    public function testTheFoldersOfThePathAreJoinedByTheirKeyWithTheirNameAndWhetherTheyAreClosed() :void
     {
         $join = mediaFolderJoins( 'folders.model' )[ MediaProp::ANCESTORS ] ;
 
         $this->assertSame( Schema::_KEY    , $join[ AQL::KEY   ] ) ;
         $this->assertSame( 'folders.model' , $join[ AQL::MODEL ] ) ;
+        $this->assertSame( [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT , MediaProp::CLOSED => Filter::BOOL ] , $join[ AQL::FIELDS ] ) ;
+    }
+
+    public function testTheClosedFolderIsJoinedByItsKeyWithItsNameOnly() :void
+    {
+        $join     = mediaFolderJoins( 'folders.model' )[ MediaProp::CLOSED_IN ] ;
+        $expected = [ Field::FILTER => Filter::JOIN , Field::ELSE => true ] ;
+
+        $this->assertSame( 'folders.model' , $join[ AQL::MODEL ] ) ;
         $this->assertSame( [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT ] , $join[ AQL::FIELDS ] ) ;
+        $this->assertSame( $expected , mediaFields( '/medias' )[ MediaProp::CLOSED_IN ] ) ;
+        $this->assertSame( $expected , mediaFolderFields( '/medias/folders' )[ MediaProp::CLOSED_IN ] ) ;
+        $this->assertSame( Filter::BOOL , mediaFolderFields( '/medias/folders' )[ MediaProp::CLOSED ] ) ;
     }
 
     public function testThePathOfAMediaAndOfAFolderKeepsItsOrderAndWhatItCannotJoin() :void

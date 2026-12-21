@@ -42,6 +42,11 @@ final class MediasControllerTest extends TestCase
     private const string OUT_OF_TRASH = 'doc.trashed == null' ;
 
     /**
+     * The condition that keeps what lies in no closed folder.
+     */
+    private const string OPEN = 'doc.closedIn == null' ;
+
+    /**
      * Builds the controller, with the catalogues `posters`, `datasheets` and `invoices`, and an enforcer that grants
      * the given capabilities on `/medias`.
      *
@@ -125,7 +130,7 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller( [ 'catalogue.datasheets' ] ) , $this->request() ) ;
 
-        $this->assertSame( [ self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ self::CONDITION , self::OPEN , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'mediasCatalogues' => [ 'datasheets' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -133,7 +138,7 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller() , $this->request() ) ;
 
-        $this->assertSame( [ self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ self::CONDITION , self::OPEN , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'mediasCatalogues' => [] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -146,7 +151,7 @@ final class MediasControllerTest extends TestCase
             [ Arango::CONDITIONS => [ 'doc.nature == @nature' ] , Arango::BINDS => [ 'nature' => 'hosted' ] ]
         ) ;
 
-        $this->assertSame( [ 'doc.nature == @nature' , self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'doc.nature == @nature' , self::CONDITION , self::OPEN , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
         $this->assertSame( [ 'nature' => 'hosted' , 'mediasCatalogues' => [ 'posters' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
@@ -154,14 +159,14 @@ final class MediasControllerTest extends TestCase
     {
         $init = $this->prepare( $this->controller() , $this->request() , [ Arango::CONDITIONS => 'doc.nature == "remote"' , Arango::BINDS => null ] ) ;
 
-        $this->assertSame( [ 'doc.nature == "remote"' , self::CONDITION , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'doc.nature == "remote"' , self::CONDITION , self::OPEN , self::OUT_OF_TRASH ] , $init[ Arango::CONDITIONS ] ) ;
     }
 
     public function testAQueryOfTheTrashKeepsTheTrash() :void
     {
         $init = $this->prepare( $this->controller() , $this->request() , [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ) ;
 
-        $this->assertSame( [ 'doc.trashed != null' , self::CONDITION ] , $init[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'doc.trashed != null' , self::CONDITION , self::OPEN ] , $init[ Arango::CONDITIONS ] ) ;
     }
 
     public function testTheRuleIsAddedOnce() :void

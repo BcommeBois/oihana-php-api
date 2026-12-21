@@ -120,9 +120,20 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         {
             if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
             {
-                if ( $readable !== null && !in_array( $folder[ 'catalogue' ] , $readable , true ) && !self::shared( $folder , $binds ) )
+                $closedIn = $folder[ MediaProp::CLOSED_IN ] ?? null ;
+
+                $read = $closedIn === null
+                      ? $readable === null || in_array( $folder[ 'catalogue' ] , $readable , true ) || self::shared( $folder , $binds )
+                      : $readable === null || in_array( $closedIn , (array) ( $binds[ MediaFoldersController::BIND . MediaFoldersController::BIND_CLOSED ] ?? [] ) , true ) ;
+
+                if ( !$read )
                 {
                     return null ;
+                }
+
+                if ( is_array( $fields[ MediaProp::ANCESTORS ] ?? null ) )
+                {
+                    $folder[ MediaProp::ANCESTORS ] = array_map( $this->joined( ... ) , (array) ( $folder[ MediaProp::ANCESTORS ] ?? [] ) ) ;
                 }
 
                 return (object) ( $fields === [] ? $folder : array_intersect_key( $folder , $fields ) ) ;
@@ -198,6 +209,18 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         $this->folders = MediaRecordsModel::updatedMany( $this->folders , $init ) ;
 
         return [] ;
+    }
+
+    /**
+     * Returns a folder of a path as a join serves it.
+     */
+    private function joined( mixed $key ) :mixed
+    {
+        $folder = array_find( $this->folders , fn( array $folder ) :bool => $folder[ Schema::_KEY ] === $key ) ;
+
+        return $folder === null
+             ? $key
+             : (object) [ Schema::_KEY => $key , Schema::NAME => $folder[ Schema::NAME ] ?? null , MediaProp::CLOSED => ( $folder[ MediaProp::CLOSED ] ?? false ) === true ] ;
     }
 
     /**

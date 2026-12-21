@@ -136,6 +136,7 @@ final readonly class MediaAttacher
         Schema::HEIGHT          => Filter::NUMBER   ,
         Schema::WIDTH           => Filter::NUMBER   ,
         MediaProp::CATALOGUE    => Filter::DEFAULT  ,
+        MediaProp::CLOSED_IN    => Filter::DEFAULT  ,
         MediaProp::TRASHED      => Filter::DATETIME ,
     ] ;
 
@@ -604,6 +605,11 @@ final readonly class MediaAttacher
         if ( !is_object( $record ) || ( $record->{ MediaProp::TRASHED } ?? null ) !== null )
         {
             throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'No media "%s" can be linked.' , $media ) ) ;
+        }
+
+        if ( ( $record->{ MediaProp::CLOSED_IN } ?? null ) !== null )
+        {
+            throw self::reject( MediaRejection::CLOSED , sprintf( 'The media "%s" lies in a closed folder : it is not linked to a resource.' , $media ) ) ;
         }
 
         $catalogue = self::text( $record->{ MediaProp::CATALOGUE       } ?? null ) ;

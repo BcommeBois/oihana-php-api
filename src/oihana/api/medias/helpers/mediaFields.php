@@ -23,12 +23,12 @@ use org\schema\constants\Schema ;
  *
  * The accounts a media names — `owner`, `author`, `contributor`, `service`, `trashedBy`, `publishedBy` — are kept by
  * their `_key` and read as joins : the model spreads {@see mediaAccountJoins()} in its `AQL::JOINS`. Its path,
- * `ancestors`, is read the same way : {@see mediaFolderJoins()}.
+ * `ancestors`, and the closed folder it lies in, `closedIn`, are read the same way : {@see mediaFolderJoins()}.
  *
  * | Group        | Fields                                                                                          |
  * | :--          | :--                                                                                             |
  * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
- * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `ancestors` (its path), `nature`        |
+ * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `ancestors` (its path), `closedIn` (its closed folder, null when there is none), `nature` |
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`              |
@@ -70,6 +70,7 @@ function mediaFields( string $path ) :array
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
         Schema::IS_PART_OF       => Filter::DEFAULT ,
         MediaProp::ANCESTORS     => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
+        MediaProp::CLOSED_IN     => [ Field::FILTER => Filter::JOIN , Field::ELSE => true ] ,
         MediaProp::NATURE        => Filter::DEFAULT ,
 
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,

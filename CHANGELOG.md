@@ -27,6 +27,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A folder of the media library can be closed : only the users it is shared with, one by one, enter it** (2026-12-21) —
+  until now, whoever read a catalogue read all its folders.
+  - `PATCH /medias/folders/{id}` takes `closed`, and `POST` makes a folder closed. It asks for the capability
+    `manage.<catalogue>` — and, to open the folder again, a share that manages it too ; a service closes nothing. Who
+    closes a folder receives the share that manages it, without an end. `GET /medias/folders/{id}?closing=true` tells him
+    before what it would hide (`MediaClosing`).
+  - What it holds keeps the key of its closed folder, `closedIn` : in it, neither a catalogue, a role, a share made above or
+    below, nor being the owner opens anything. The capability `manage` still adds to a share that manages the folder. To
+    any other caller, a closed folder answers as one that is not there. Folders and media are served with `closedIn`
+    (`_key`, `name`), a folder with `closed` and `can.close`, and the folders of a path with `closed`.
+  - The shares it no longer allows are kept, `paused` (`MediaShareStatus`), left out of `GET /me/shares`, and hold again
+    once the folder is opened. A closed folder is shared by who manages it, with users only ; its last share that manages it
+    without an end stays (`409`, `lastManager`), and what it holds is not shared apart (`409`, `closed`).
+  - Its media are not read at the public address, published, nor linked to a resource (`409`, `closed`) ; the media already
+    linked are hidden from the record of the resource, and their links kept. A signed link made before the closing no longer
+    opens, and a new one lives `MediaLinks::$ttl` at most. A duplicate is looked for apart in each closed folder. A media
+    restored goes back to its closed folder, never to the root, and a closed folder whose trash holds media is not removed
+    (`409`, `trashed`).
+  - The diagnosis lists the wrong marks (`MediaFolders::misplaced()`), and each is an alert.
+  - ⚠️ An application that serves the folders must give `MediaFolders` its `$atomic` — a transaction that holds the
+    folders, the media and the shares as `exclusive` —, without which closing throws ; index `closedIn` on the folders and
+    the media ; and give `MediaDoctor` its `$folders` to check the marks. Nothing is to migrate : a record without
+    `closedIn` lies in no closed folder. A controller that uses `CatalogueRuleTrait` reads one more condition.
+
 - **The mail of a new share leaves after the response, and a share tells what became of its mail** (2026-12-21) — `POST`
   on the shares of an object answered once the mail had left : a slow mail server kept the caller waiting, up to PHP's
   `default_socket_timeout` at each step of the exchange.

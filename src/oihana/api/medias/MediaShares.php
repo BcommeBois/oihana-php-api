@@ -166,6 +166,7 @@ final readonly class MediaShares
             Schema::AUTHOR       => Filter::DEFAULT ,
             MediaProp::ANCESTORS => Filter::DEFAULT ,
             MediaProp::CATALOGUE => Filter::DEFAULT ,
+            MediaProp::CLOSED_IN => Filter::DEFAULT ,
         ] ,
         MediaShareObject::MEDIA =>
         [
@@ -176,6 +177,7 @@ final readonly class MediaShares
             Schema::OWNER        => Filter::DEFAULT  ,
             MediaProp::ANCESTORS => Filter::DEFAULT  ,
             MediaProp::CATALOGUE => Filter::DEFAULT  ,
+            MediaProp::CLOSED_IN => Filter::DEFAULT  ,
             MediaProp::TRASHED   => Filter::DATETIME ,
         ] ,
         MediaShareRecipient::ROLE =>
@@ -254,9 +256,10 @@ final readonly class MediaShares
     /**
      * Shares an object with a recipient.
      *
-     * 1. A media of the trash is not shared : {@see MediaShareRefusal::TRASHED}.
+     * 1. A media of the trash is not shared : {@see MediaShareRefusal::TRASHED} ; nor is what a closed folder holds :
+     *    {@see MediaShareRefusal::CLOSED}.
      * 2. The recipient is a user — known, not disabled, not the author — or a role : else
-     *    {@see MediaShareRefusal::RECIPIENT}.
+     *    {@see MediaShareRefusal::RECIPIENT}. A closed folder is shared with a user only.
      * 3. The rights ({@see self::RIGHTS}) : a role, `allFiles` and `canShare` with contribute only, an end to come
      *    within the longest a share lasts ; else {@see MediaShareRefusal::RIGHTS} or {@see MediaShareRefusal::EXPIRES}.
      *    No end given takes the default one. A role above the ceiling : {@see MediaShareRefusal::TOO_MUCH}.
@@ -299,6 +302,18 @@ final readonly class MediaShares
             throw self::refuse( MediaShareRefusal::TRASHED , 'A media of the trash is not shared.' ) ;
         }
 
+        $closedIn = MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        if ( $closedIn !== Char::EMPTY && ( $type !== MediaShareObject::FOLDER || $closedIn !== MediaShareRights::keyOf( $object ) ) )
+        {
+            throw self::refuse( MediaShareRefusal::CLOSED , 'What a closed folder holds is not shared apart : share the folder.' ) ;
+        }
+
+        if ( $closedIn !== Char::EMPTY && $recipientType !== MediaShareRecipient::USER )
+        {
+            throw self::refuse( MediaShareRefusal::RECIPIENT , 'A closed folder is shared with users only, one by one.' ) ;
+        }
+
         $to     = $this->recipientId( $recipientType , $recipient , $author ) ;
         $fields = $this->bounded( $this->rights( $rights , [] , $ceiling ) , $offers , !array_key_exists( MediaShareField::EXPIRES , $rights ) ) ;
         $from   = $this->idOf( $type , self::text( $object , Schema::_KEY ) ?? Char::EMPTY ) ;
@@ -324,6 +339,86 @@ final readonly class MediaShares
         $key = is_object( $share ) ? self::text( $share , Schema::_KEY ) : null ;
 
         return ( $key === null ? null : $this->get( $key ) ) ?? ( is_object( $share ) ? $share : (object) [] ) ;
+    }
+
+    /**
+     * Refuses a change that leaves a closed folder without anyone to manage it : its last share that manages it — to a
+     * user not disabled, without an end, unless the shares always have one — is neither removed, lowered nor bounded.
+     *
+     * @param object                   $share   The share to change, as {@see get()} reads it.
+     * @param array<string,mixed>|null $changes The rights changed, by name ; null when the share is removed.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws MediaShareRefusedException When it is the last one : {@see MediaShareRefusal::LAST_MANAGER}.
+     */
+    public function assertManaged( object $share , ?array $changes = null ) :void
+    {
+        $object = $this->objectOf( $share ) ;
+
+        if ( $object === null || $object[ 0 ] !== MediaShareObject::FOLDER || !$this->keeps( $share ) )
+        {
+            return ;
+        }
+
+        if ( $changes !== null && $this->keeps( (object) [ ...get_object_vars( $share ) , ...$changes ] ) )
+        {
+            return ;
+        }
+
+        $folder = $this->end( MediaShareObject::FOLDER , $object[ 1 ] ) ;
+
+        if ( $folder === null || MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) !== $object[ 1 ] )
+        {
+            return ;
+        }
+
+        $key = self::text( $share , Schema::_KEY ) ;
+
+        if ( !array_any( $this->of( ...$object ) , fn( object $other ) :bool => self::text( $other , Schema::_KEY ) !== $key && $this->keeps( $other ) && $this->isEnabled( $other ) ) )
+        {
+            throw self::refuse( MediaShareRefusal::LAST_MANAGER , 'A closed folder keeps someone who manages it, without an end : share it with another one first.' ) ;
+        }
+    }
+
+    /**
+     * Counts the shares closing a folder would pause : those of what it holds, and those made on it to a role.
+     *
+     * @param string       $folder  The key of the folder.
+     * @param list<string> $folders The keys of the folders it holds.
+     * @param list<string> $medias  The keys of the media it holds.
+     *
+     * @return int
+     *
+     * @throws BindException
+     */
+    public function countPaused( string $folder , array $folders , array $medias ) :int
+    {
+        $ids =
+        [
+            ...array_map( fn( string $key ) :string => $this->idOf( MediaShareObject::FOLDER , $key ) , $folders ) ,
+            ...array_map( fn( string $key ) :string => $this->idOf( MediaShareObject::MEDIA  , $key ) , $medias  ) ,
+        ] ;
+
+        $binds  = [] ;
+        $paused = $ids === [] ? [] : self::objects
+        (
+            $this->shares->list
+            ([
+                Arango::CONDITIONS   => [ in( key( Schema::_FROM , AQL::DOC ) , aqlBind( $ids , $binds , self::BIND_FROM ) ) ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => self::FIELDS ,
+            ])
+        ) ;
+
+        $roles = array_filter
+        (
+            $this->of( MediaShareObject::FOLDER , $folder ) ,
+            fn( object $share ) :bool => ( $this->recipientOf( $share )[ 0 ] ?? null ) !== MediaShareRecipient::USER
+        ) ;
+
+        return count( array_filter( [ ...$paused , ...$roles ] , fn( object $share ) :bool => $this->statusOf( $share ) === MediaShareStatus::ACTIVE ) ) ;
     }
 
     /**
@@ -417,8 +512,10 @@ final readonly class MediaShares
      */
     public function grants( string $user ) :MediaShareRights
     {
-        $folders = [] ;
-        $media   = [] ;
+        $folders  = [] ;
+        $media    = [] ;
+        $personal = [] ;
+        $self     = $this->idOf( MediaShareRecipient::USER , $user ) ;
 
         foreach ( $this->received( $user ) as $share )
         {
@@ -440,6 +537,11 @@ final readonly class MediaShares
             if ( $object[ 0 ] === MediaShareObject::FOLDER )
             {
                 $folders[ $object[ 1 ] ][] = $grant ;
+
+                if ( self::text( $share , Schema::_TO ) === $self )
+                {
+                    $personal[ $object[ 1 ] ][] = $grant ;
+                }
             }
             else
             {
@@ -447,7 +549,54 @@ final readonly class MediaShares
             }
         }
 
-        return new MediaShareRights( $folders , $media ) ;
+        return new MediaShareRights( $folders , $media , $personal ) ;
+    }
+
+    /**
+     * Gives a user the share that manages a folder, without an end : the one who closes it. His share, if any, is raised
+     * to it.
+     *
+     * @param object $folder The folder : its key and its catalogue.
+     * @param string $user   The key of the user.
+     *
+     * @return void
+     *
+     * @throws BindException
+     */
+    public function hold( object $folder , string $user ) :void
+    {
+        $from   = $this->idOf( MediaShareObject::FOLDER , self::text( $folder , Schema::_KEY ) ?? Char::EMPTY ) ;
+        $to     = $this->idOf( MediaShareRecipient::USER , $user ) ;
+        $twin   = $this->between( $from , $to ) ;
+        $rights =
+        [
+            MediaShareField::ROLE      => MediaShareRole::MANAGE ,
+            MediaShareField::ALL_FILES => false ,
+            MediaShareField::CAN_SHARE => false ,
+            MediaShareField::EXPIRES   => null ,
+        ] ;
+
+        if ( $twin === null )
+        {
+            $this->shares->insert
+            ([
+                Arango::DOC =>
+                [
+                    Schema::_FROM        => $from ,
+                    Schema::_TO          => $to ,
+                    MediaProp::CATALOGUE => self::text( $folder , MediaProp::CATALOGUE ) ,
+                    ...$rights ,
+                    Schema::AUTHOR       => $user ,
+                ] ,
+            ]) ;
+
+            return ;
+        }
+
+        if ( ( $twin->{ MediaShareField::ROLE } ?? null ) !== MediaShareRole::MANAGE || self::text( $twin , MediaShareField::EXPIRES ) !== null )
+        {
+            $this->shares->update( [ Arango::DOC => $rights , Arango::VALUE => self::text( $twin , Schema::_KEY ) ] ) ;
+        }
     }
 
     /**
@@ -463,6 +612,22 @@ final readonly class MediaShares
     public function isFor( object $share , string $user ) :bool
     {
         return in_array( self::text( $share , Schema::_TO ) , $this->recipientsOf( $user ) , true ) ;
+    }
+
+    /**
+     * Returns whether a share is paused : its object lies in a closed folder, and it is not a share of that folder to a
+     * user.
+     *
+     * @param object $share The share.
+     *
+     * @return bool
+     */
+    public function isPaused( object $share ) :bool
+    {
+        $object = $this->objectOf( $share ) ;
+        $end    = $object === null ? null : $this->end( ...$object ) ;
+
+        return $end !== null && $this->pauses( $share , $end ) ;
     }
 
     /**
@@ -648,22 +813,28 @@ final readonly class MediaShares
     public function present( array $shares ) :array
     {
         $catalogues = [] ;
+        $ends       = [] ;
         $names      = [] ;
         $served     = [] ;
 
         foreach ( $shares as $share )
         {
+            $from   = self::text( $share , Schema::_FROM ) ;
+            $object = $this->named( $from , $names , $ends ) ;
+            $end    = $from === null ? null : ( $ends[ $from ] ?? null ) ;
+            $status = $this->statusOf( $share ) ;
+
             $served[] =
             [
                 Schema::_KEY                 => self::text( $share , Schema::_KEY ) ,
-                MediaShareField::OBJECT      => $this->named( self::text( $share , Schema::_FROM ) , $names ) ,
-                MediaShareField::RECIPIENT   => $this->named( self::text( $share , Schema::_TO ) , $names ) ,
+                MediaShareField::OBJECT      => $object ,
+                MediaShareField::RECIPIENT   => $this->named( self::text( $share , Schema::_TO ) , $names , $ends ) ,
                 MediaProp::CATALOGUE         => $this->catalogueOf( self::text( $share , MediaProp::CATALOGUE ) , $catalogues ) ,
                 MediaShareField::ROLE        => self::text( $share , MediaShareField::ROLE ) ,
                 MediaShareField::ALL_FILES   => ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
                 MediaShareField::CAN_SHARE   => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
                 MediaShareField::EXPIRES     => self::text( $share , MediaShareField::EXPIRES ) ,
-                MediaShareField::STATUS      => $this->statusOf( $share ) ,
+                MediaShareField::STATUS      => $status === MediaShareStatus::ACTIVE && $end !== null && $this->pauses( $share , $end ) ? MediaShareStatus::PAUSED : $status ,
                 MediaShareField::MAIL_STATUS => $this->mailStatusOf( $share ) ,
                 MediaShareField::NOTIFIED    => self::text( $share , MediaShareField::NOTIFIED ) ,
                 Schema::AUTHOR               => $share->{ Schema::AUTHOR } ?? null ,
@@ -799,7 +970,7 @@ final readonly class MediaShares
     }
 
     /**
-     * Returns whether a share still holds.
+     * Returns whether a share still holds, by its end alone ; {@see isPaused()} tells whether a closed folder pauses it.
      *
      * @param object $share The share.
      *
@@ -824,6 +995,7 @@ final readonly class MediaShares
      *
      * @return object The share changed.
      *
+     * @throws BindException
      * @throws MediaShareRefusedException When the change is refused.
      */
     public function update( object $share , array $changes , string $ceiling = MediaShareRole::MANAGE , array $offers = [] ) :object
@@ -839,6 +1011,8 @@ final readonly class MediaShares
         ] ;
 
         $fields = $this->bounded( $this->rights( $changes , $current , $ceiling ) , $offers ) ;
+
+        $this->assertManaged( $share , $fields ) ;
 
         $this->shares->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
@@ -1042,6 +1216,35 @@ final readonly class MediaShares
     }
 
     /**
+     * Whether the recipient of a share is a user known, and not disabled.
+     *
+     * @param object $share The share.
+     *
+     * @return bool
+     */
+    private function isEnabled( object $share ) :bool
+    {
+        $recipient = $this->recipientOf( $share ) ;
+        $user      = $recipient === null || $recipient[ 0 ] !== MediaShareRecipient::USER ? null : $this->end( ...$recipient ) ;
+
+        return $user !== null && ( $user->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
+    }
+
+    /**
+     * Whether a share lets a user manage its object for good : without an end, unless the shares always have one.
+     *
+     * @param object $share The share.
+     *
+     * @return bool
+     */
+    private function keeps( object $share ) :bool
+    {
+        return ( $this->recipientOf( $share )[ 0 ] ?? null ) === MediaShareRecipient::USER
+            && ( $share->{ MediaShareField::ROLE } ?? null ) === MediaShareRole::MANAGE
+            && ( self::text( $share , MediaShareField::EXPIRES ) === null || ( $this->internalExpires !== null && $this->statusOf( $share ) === MediaShareStatus::ACTIVE ) ) ;
+    }
+
+    /**
      * Returns the end kept by a share, written as the shares write it.
      *
      * @param mixed $expires The end stored.
@@ -1094,10 +1297,11 @@ final readonly class MediaShares
      *
      * @param string|null                       $id    The id of the end.
      * @param array<string, array<string,mixed>> $names The ends already named, by id.
+     * @param array<string, object|null>         $ends  The ends already read, by id.
      *
      * @return array<string, mixed>|null
      */
-    private function named( ?string $id , array &$names ) :?array
+    private function named( ?string $id , array &$names , array &$ends ) :?array
     {
         $end = $this->endOf( $id ) ;
 
@@ -1112,6 +1316,8 @@ final readonly class MediaShares
 
             $read   = $this->end( $type , $key ) ;
             $served = [ MediaShareField::TYPE => $type , Schema::_KEY => $key ] ;
+
+            $ends[ $id ] = $read ;
 
             $fields = $type === MediaShareRecipient::USER ? [ Schema::GIVEN_NAME , Schema::FAMILY_NAME ] : [ Schema::NAME ] ;
 
@@ -1141,6 +1347,22 @@ final readonly class MediaShares
     private static function objects( mixed $list ) :array
     {
         return is_array( $list ) ? array_values( array_filter( $list , is_object( ... ) ) ) : [] ;
+    }
+
+    /**
+     * Whether the closed folder an object lies in pauses a share made on it.
+     *
+     * @param object $share The share.
+     * @param object $end   Its object, with the fields of {@see self::END_FIELDS}.
+     *
+     * @return bool
+     */
+    private function pauses( object $share , object $end ) :bool
+    {
+        $closedIn = MediaShareRights::keyOf( $end->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        return $closedIn !== Char::EMPTY
+            && ( $this->objectOf( $share ) !== [ MediaShareObject::FOLDER , $closedIn ] || ( $this->recipientOf( $share )[ 0 ] ?? null ) !== MediaShareRecipient::USER ) ;
     }
 
     /**

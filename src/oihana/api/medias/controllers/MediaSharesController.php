@@ -201,8 +201,10 @@ class MediaSharesController extends DocumentsController
     public const array REFUSAL_STATUS =
     [
         MediaShareRefusal::ALREADY_SHARED => HttpStatusCode::CONFLICT ,
+        MediaShareRefusal::CLOSED         => HttpStatusCode::CONFLICT ,
         MediaShareRefusal::EXPIRED        => HttpStatusCode::CONFLICT ,
         MediaShareRefusal::EXPIRES        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::LAST_MANAGER   => HttpStatusCode::CONFLICT ,
         MediaShareRefusal::MESSAGE        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::NOTIFY         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::RECIPIENT      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
@@ -248,7 +250,8 @@ class MediaSharesController extends DocumentsController
     protected ?string $type = null ;
 
     /**
-     * Removes a share : `DELETE /medias/shares/{id}`.
+     * Removes a share : `DELETE /medias/shares/{id}`. The last one that manages a closed folder stays : `409`, `reason` =
+     * `lastManager` ({@see MediaShares::assertManaged()}).
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -267,6 +270,15 @@ class MediaSharesController extends DocumentsController
         if ( $share === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        try
+        {
+            $this->shares->assertManaged( $share ) ;
+        }
+        catch ( MediaShareRefusedException $refusal )
+        {
+            return $this->refused( $request , $response , $refusal ) ;
         }
 
         $this->shares->remove( [ $this->keyOf( $args ) ] ) ;
@@ -310,7 +322,7 @@ class MediaSharesController extends DocumentsController
      * ```
      *
      * Whoever may change the share may send its mail again. A share to a role answers `422` (`reason` : `notify`) ; an
-     * ended share, `409` (`expired`) ; a mail that does not leave, `502` — the share keeps its `notified`, and its
+     * ended share, `409` (`expired`), as one a closed folder pauses (`closed`) ; a mail that does not leave, `502` — the share keeps its `notified`, and its
      * `mailStatus` is `failed`. The answer is the share, with its new `notified`.
      *
      * @param Request|null        $request  The request.
@@ -358,6 +370,11 @@ class MediaSharesController extends DocumentsController
             return $this->unannounced( $request , $response , MediaShareRefusal::EXPIRED ) ;
         }
 
+        if ( $this->shares->isPaused( $share ) )
+        {
+            return $this->unannounced( $request , $response , MediaShareRefusal::CLOSED ) ;
+        }
+
         if ( !$this->tell( $share , is_string( $message ) ? $message : null ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' ) ;
@@ -370,7 +387,8 @@ class MediaSharesController extends DocumentsController
      * Changes the rights or the end of a share : `PATCH /medias/shares/{id}`, a JSON body.
      *
      * The body holds only `role`, `allFiles`, `canShare` and `expires` ; anything else answers `422`. An ended share is
-     * prolonged by a new `expires`.
+     * prolonged by a new `expires`. The last share that manages a closed folder is neither lowered nor given an end :
+     * `409`, `reason` = `lastManager`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -539,7 +557,7 @@ class MediaSharesController extends DocumentsController
     /**
      * Returns the share a route names, when it is the caller's to change : he may share its object, and could have given
      * it. Who manages the catalogue changes any share ; the owner of a media, those that let it be seen ; any other,
-     * who shares through a share, only those he made.
+     * who shares through a share, only those he made — but in a closed folder, who manages it changes them all.
      *
      * @param Request|null        $request The request.
      * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the share.
@@ -567,10 +585,11 @@ class MediaSharesController extends DocumentsController
         $author = MediaShareRights::keyOf( $share->{ Schema::AUTHOR } ?? null ) ;
 
         $his = $access?->manages === true
+            || ( $access?->closed === true && $access->transfers() )
             || ( $access?->possesses() === true && $role === MediaShareRole::VIEW )
             || ( $author !== '' && $author === $this->callerOf( $request )[ 0 ] ) ;
 
-        if ( !$his || $rank > ( MediaShareRole::RANKS[ $access?->ceiling() ?? MediaShareRole::VIEW ] ?? 0 ) )
+        if ( !$his || $rank > ( MediaShareRole::RANKS[ $access?->ceiling() ?? ( $access?->closed === true ? MediaShareRole::MANAGE : MediaShareRole::VIEW ) ] ?? 0 ) )
         {
             $denial = HttpStatusCode::FORBIDDEN ;
             return null ;
@@ -661,7 +680,8 @@ class MediaSharesController extends DocumentsController
 
     /**
      * Returns an object the caller reads and may share, and what he may do with it — the highest role he gives
-     * ({@see MediaAccess::ceiling()}), and what bounds it ({@see MediaAccess::offers()}).
+     * ({@see MediaAccess::ceiling()}), and what bounds it ({@see MediaAccess::offers()}). Who manages a closed folder
+     * sees and removes the shares it pauses on what it holds ; a new one is refused ({@see MediaShareRefusal::CLOSED}).
      *
      * @param Request|null     $request The request.
      * @param string           $type    The type of the object, one of {@see MediaShareObject}.
@@ -687,7 +707,7 @@ class MediaSharesController extends DocumentsController
 
         $access = $this->accessOf( $request , $object , $type ) ;
 
-        if ( $access->ceiling() === null )
+        if ( $access->ceiling() === null && !( $access->closed && $access->transfers() ) )
         {
             $denial = HttpStatusCode::FORBIDDEN ;
             return null ;
@@ -722,11 +742,11 @@ class MediaSharesController extends DocumentsController
     }
 
     /**
-     * Answers a mail refused : a share to a role, an ended share, words that cannot go.
+     * Answers a mail refused : a share to a role, an ended or a paused share, words that cannot go.
      *
      * @param Request|null  $request  The request.
      * @param Response|null $response The response.
-     * @param string        $reason   One of {@see MediaShareRefusal} : `notify`, `message` or `expired`.
+     * @param string        $reason   One of {@see MediaShareRefusal} : `notify`, `message`, `expired` or `closed`.
      *
      * @return mixed
      */
@@ -734,6 +754,7 @@ class MediaSharesController extends DocumentsController
     {
         $message = match ( $reason )
         {
+            MediaShareRefusal::CLOSED  => 'The object of the share lies in a closed folder : no mail announces it.' ,
             MediaShareRefusal::EXPIRED => 'The share has ended : no mail announces it.' ,
             MediaShareRefusal::MESSAGE => sprintf( 'The message goes with notify, as a text of %d characters at most.' , MediaShareNotifier::MESSAGE_MAX_LENGTH ) ,
             default                    => 'A mail goes to a user only : notify is true or false.' ,

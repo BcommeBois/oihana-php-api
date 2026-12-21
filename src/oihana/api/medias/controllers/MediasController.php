@@ -324,6 +324,12 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
+     * What a folder that is not one of the catalogue answers, when a media is filed. A closed folder the caller does not
+     * enter answers the same.
+     */
+    private const string FOREIGN_PLACE = 'The folder must be a folder of the catalogue of the media.' ;
+
+    /**
      * The method that returns a file without a token, {@see file()} : the method of its route.
      *
      * ```php
@@ -344,6 +350,7 @@ class MediasController extends DocumentsController
     [
         ...self::CONTENT_FIELDS ,
         Schema::DATE_PUBLISHED => Filter::DEFAULT ,
+        MediaProp::CLOSED_IN   => Filter::DEFAULT ,
         MediaProp::TRASHED     => Filter::DEFAULT ,
     ] ;
 
@@ -379,6 +386,7 @@ class MediasController extends DocumentsController
         Schema::CONTRIBUTOR   => Filter::DEFAULT ,
         Schema::OWNER         => Filter::DEFAULT ,
         MediaProp::ANCESTORS  => Filter::DEFAULT ,
+        MediaProp::CLOSED_IN  => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -395,6 +403,7 @@ class MediasController extends DocumentsController
         Schema::IS_PART_OF      => Filter::DEFAULT ,
         Schema::OWNER           => Filter::DEFAULT ,
         MediaProp::ANCESTORS    => Filter::DEFAULT ,
+        MediaProp::CLOSED_IN    => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -447,6 +456,7 @@ class MediasController extends DocumentsController
     [
         MediaRejection::ARCHIVED_CATALOGUE => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::CATALOGUE_FULL     => HttpStatusCode::INSUFFICIENT_STORAGE   ,
+        MediaRejection::CLOSED             => HttpStatusCode::CONFLICT               ,
         MediaRejection::DUPLICATE          => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_ADMITTED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
@@ -678,7 +688,8 @@ class MediasController extends DocumentsController
      *    of the links ({@see MediaLinks::verify()}), not expired. It opens any media out of the trash whose catalogue is
      *    still declared, in the size the link names — or its original, when the link names none ({@see link()} makes
      *    that link only for a caller who reads the original). The file is kept privately until the link expires :
-     *    `private, max-age=<seconds left>`.
+     *    `private, max-age=<seconds left>`. The link of a media of a closed folder is bound to that folder : one made
+     *    before the folder was closed, or once it is opened again, no longer opens.
      * 2. **The public key** : the media is read without a token by its publication ({@see mediaIsPublic()}). Its copies
      *    are read, and its original only when its catalogue makes no copies of it — as for a caller without
      *    `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
@@ -729,7 +740,7 @@ class MediasController extends DocumentsController
         {
             $path   = $this->publicPath( self::text( $media , Schema::_KEY ) ) ;
             $signed = $path === null ? null : $path . Char::QUESTION_MARK . $request->getUri()->getQuery() ;
-            $expiry = $rules === null || $signed === null || $this->links?->verify( $signed ) !== true ? null : $this->links->expiry( $signed ) ;
+            $expiry = $rules === null || $signed === null || $this->links?->verify( $signed , self::text( $media , MediaProp::CLOSED_IN ) ) !== true ? null : $this->links->expiry( $signed ) ;
 
             if ( $expiry === null )
             {
@@ -775,7 +786,8 @@ class MediasController extends DocumentsController
      * 4. The expiry : not a date, or not in the future, answers `422` ; later than {@see MediaLinks::$maxTtl} from now,
      *    `422`, `reason` = `tooLong`. A media the caller reads through a share only ({@see CatalogueRuleTrait}) bounds
      *    its link too : the link expires at the latest end of the shares that cover it — later answers `422`,
-     *    `reason` = `tooLong` ; without `expires`, the link lives until then at most.
+     *    `reason` = `tooLong` ; without `expires`, the link lives until then at most. In a closed folder, a link lives
+     *    {@see MediaLinks::$ttl} at most.
      * 5. Without a secret, `503` : no link is made.
      *
      * ```json
@@ -859,6 +871,8 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No link is made : the media library has no secret to sign them.' ) ;
         }
 
+        $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
+        $maxTtl   = $closedIn === Char::EMPTY ? $this->links->maxTtl : $this->links->ttl ;
         $ttl      = $this->links->ttl ;
         $shareEnd = $this->shareEnd( $request , $media ) ;
 
@@ -878,7 +892,7 @@ class MediasController extends DocumentsController
 
             $ttl = $timestamp - time() ;
 
-            if ( $ttl > $this->links->maxTtl || ( $shareEnd !== null && $timestamp > $shareEnd ) )
+            if ( $ttl > $maxTtl || ( $shareEnd !== null && $timestamp > $shareEnd ) )
             {
                 return $this->fail
                 (
@@ -887,7 +901,7 @@ class MediasController extends DocumentsController
                     self::REJECTION_STATUS[ MediaRejection::TOO_LONG ] ,
                     $shareEnd !== null && $timestamp > $shareEnd
                         ? sprintf( 'A link to a media read through a share expires at %s at the latest.' , formatDateTime( '@' . $shareEnd , format : DateFormat::ZULU ) )
-                        : sprintf( 'A link lives %d seconds at most.' , $this->links->maxTtl ) ,
+                        : sprintf( 'A link lives %d seconds at most.' , $maxTtl ) ,
                     [ Output::REASON => MediaRejection::TOO_LONG ]
                 ) ;
             }
@@ -901,7 +915,7 @@ class MediasController extends DocumentsController
             $path .= Char::QUESTION_MARK . http_build_query( [ MediaQuery::SIZE => $size ] ) ;
         }
 
-        $signed = $this->links->sign( $path , $ttl ) ;
+        $signed = $this->links->sign( $path , $ttl , $closedIn ) ;
         $expiry = $this->links->expiry( $signed ) ?? time() + $ttl ;
 
         $link =
@@ -964,11 +978,19 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Sending into the target catalogue is not allowed.' ) ;
         }
 
+        $folder = $folder === Char::EMPTY ? null : $folder ;
+        $denial = $folder === null || $this->folders === null ? null : $this->folderDenial( $request , $this->folders , $folder , true ) ;
+
+        if ( $denial !== null )
+        {
+            return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : 'Sending into the target folder is not allowed.' ) ;
+        }
+
         $key = $this->keyOf( $args ) ;
 
         try
         {
-            $mover->move( $key , $catalogue , $folder === Char::EMPTY ? null : $folder ) ;
+            $mover->move( $key , $catalogue , $folder ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -1006,12 +1028,15 @@ class MediasController extends DocumentsController
      * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`. Who
      *    manages the catalogue, or sends into it, files a media anywhere in it ; any other, only in a folder a share
      *    lets him send into : `404` for a folder he does not read, `403` for the others and for the root. Its path,
-     *    `ancestors`, is written with it ({@see pathOf()}) ; never by hand. The folder it is already in changes nothing.
+     *    `ancestors`, is written with it ({@see pathOf()}), and the closed folder it lies in, `closedIn` ; never by hand.
+     *    A closed folder asks for a share that lets the caller send into it, whatever his capabilities. The folder it is
+     *    already in changes nothing.
      * 5. The publication, `published` : `true` or `false` — anything else answers `422`. It asks for the capability
      *    {@see mediaPublishCapability()} of the catalogue — without it, `403` —, and to publish, a public catalogue —
      *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
      *    manages it is enough : such a catalogue holds no capability that publishes
      *    ({@see \oihana\api\medias\MediaCatalogueRights::withdraw()}), and its media published stay so until then.
+     *    A media of a closed folder is not published : `409`, `reason` = `closed`.
      *    A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) is not published for the first
      *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Publishing writes `datePublished`
      *    and `publishedBy` — a media already published keeps them —, unpublishing removes them. Neither is ever
@@ -1148,6 +1173,18 @@ class MediasController extends DocumentsController
                 ) ;
             }
 
+            if ( $published && self::text( $media , MediaProp::CLOSED_IN ) !== Char::EMPTY )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    self::REJECTION_STATUS[ MediaRejection::CLOSED ] ,
+                    'A media of a closed folder is not published.' ,
+                    [ Output::REASON => MediaRejection::CLOSED ]
+                ) ;
+            }
+
             if ( $published && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null && $current->admits( self::text( $media , Schema::ENCODING_FORMAT ) ) !== true )
             {
                 return $this->fail
@@ -1163,24 +1200,34 @@ class MediasController extends DocumentsController
             $fields = [ ...$fields , ...$this->publication( $request , $media , $published ) ] ;
         }
 
-        if ( $filed && !$access->manages && !$this->granted( $request , mediaUploadCapability( $catalogue ) ) )
+        $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+
+        if ( $filed )
         {
-            $denial = $this->folderDenial( $request , $this->tree() , $fields[ Schema::IS_PART_OF ] ) ;
+            $capable = $access->manages || $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) ;
+            $denial  = $folder === null && $capable ? null : $this->folderDenial( $request , $this->tree() , $folder , $capable ) ;
 
             if ( $denial !== null )
             {
-                return $this->fail( $request , $response , $denial , 'Filing the media there is not allowed.' ) ;
+                return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PLACE : 'Filing the media there is not allowed.' ) ;
             }
         }
 
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue of the media.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE ) ;
         }
+
+        $closedIn = $filed && $folder !== null ? $this->tree()->closedInOf( $folder ) : null ;
 
         if ( array_key_exists( Schema::IS_PART_OF , $fields ) )
         {
             $fields[ MediaProp::ANCESTORS ] = $this->pathOf( $fields ) ;
+        }
+
+        if ( $filed && $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
+        {
+            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
         }
 
         $key    = $this->keyOf( $args ) ;
@@ -1189,6 +1236,11 @@ class MediasController extends DocumentsController
         if ( $fields !== [] )
         {
             $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+        }
+
+        if ( $filed && $folder !== null )
+        {
+            $this->tree()->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
         }
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
@@ -1302,7 +1354,8 @@ class MediasController extends DocumentsController
      * Takes a media out of the trash : `POST /medias/trash/{id}`.
      *
      * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
-     * root of its catalogue (`isPartOf` null, `ancestors` empty). A media that is not in the trash, or that the caller cannot
+     * root of its catalogue (`isPartOf` null, `ancestors` empty) — or, in a closed folder, to that folder : a media thrown
+     * away there never comes back out of it. A media that is not in the trash, or that the caller cannot
      * read, answers `404` ; one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
      *
      * @param Request|null        $request  The request.
@@ -1331,8 +1384,11 @@ class MediasController extends DocumentsController
 
         if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
         {
-            $fields[ Schema::IS_PART_OF   ] = null ;
-            $fields[ MediaProp::ANCESTORS ] = [] ;
+            $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
+            $closedIn = $closedIn === Char::EMPTY ? null : $closedIn ;
+
+            $fields[ Schema::IS_PART_OF   ] = $closedIn ;
+            $fields[ MediaProp::ANCESTORS ] = $closedIn === null ? [] : ( $this->folders?->ancestorsOf( $closedIn ) ?? [ $closedIn ] ) ;
         }
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;

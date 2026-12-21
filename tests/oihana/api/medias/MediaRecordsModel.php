@@ -28,6 +28,11 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
     /**
+     * The condition that keeps the records of the closed folders.
+     */
+    private const string CLOSED = 'doc.closedIn != null' ;
+
+    /**
      * Whether the next insert fails, as a database that is down.
      */
     public bool $fails = false ;
@@ -66,6 +71,19 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         if ( array_key_exists( MediaCatalogueDestroyer::BIND_CATALOGUE , $binds ) )
         {
             return count( $this->ofCatalogue( $init ) ) ;
+        }
+
+        if ( array_key_exists( MediaFolders::BIND_CLOSED_IN , $binds ) )
+        {
+            return count
+            (
+                array_filter
+                (
+                    $this->records ,
+                    fn( array $record ) :bool => ( $record[ MediaProp::CLOSED_IN ] ?? null ) === $binds[ MediaFolders::BIND_CLOSED_IN ]
+                                               && ( $record[ MediaProp::TRASHED ] ?? null ) !== null
+                )
+            ) ;
         }
 
         if ( array_key_exists( MediaFolders::BIND_PARENT , $binds ) )
@@ -204,6 +222,15 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             return self::heldBy( $this->records , $init ) ;
         }
 
+        if ( in_array( self::CLOSED , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
+        {
+            return array_map
+            (
+                static fn( array $record ) :object => (object) $record ,
+                array_values( array_filter( $this->records , static fn( array $record ) :bool => ( $record[ MediaProp::CLOSED_IN ] ?? null ) !== null ) )
+            ) ;
+        }
+
         if ( array_key_exists( MediaPurger::BIND_NOW , $binds ) )
         {
             return $this->dated( $binds[ MediaPurger::BIND_NOW ] , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ;
@@ -225,6 +252,7 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             (
                 $record[ MediaProp::CATALOGUE ] === ( $binds[ MediaRecorder::BIND_CATALOGUE ] ?? null )
                 && $record[ Schema::SHA256 ] === ( $binds[ MediaRecorder::BIND_SHA256 ] ?? null )
+                && ( $record[ MediaProp::CLOSED_IN ] ?? null ) === ( $binds[ MediaRecorder::BIND_CLOSED_IN ] ?? null )
                 && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
             )
             {
@@ -358,7 +386,7 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             array_map
             (
                 static fn( array $document ) :object => (object) $document ,
-                array_filter( $documents , static fn( array $document ) :bool => in_array( $folder , (array) ( $document[ MediaProp::ANCESTORS ] ?? [] ) , true ) )
+                array_filter( $documents , static fn( array $document ) :bool => $folder === null || in_array( $folder , (array) ( $document[ MediaProp::ANCESTORS ] ?? [] ) , true ) )
             )
         ) ;
     }

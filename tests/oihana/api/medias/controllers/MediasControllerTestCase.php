@@ -264,7 +264,13 @@ abstract class MediasControllerTestCase extends TestCase
                         continue ;
                     }
 
-                    if ( $readable !== null && !in_array( $record[ 'catalogue' ] , $readable , true ) && !self::shared( $record , $binds ) )
+                    $closedIn = $record[ MediaProp::CLOSED_IN ] ?? null ;
+
+                    $read = $closedIn === null
+                          ? $readable === null || in_array( $record[ 'catalogue' ] , $readable , true ) || self::shared( $record , $binds )
+                          : $readable === null || in_array( $closedIn , (array) ( $binds[ MediasController::BIND . MediasController::BIND_CLOSED ] ?? [] ) , true ) ;
+
+                    if ( !$read )
                     {
                         return null ;
                     }

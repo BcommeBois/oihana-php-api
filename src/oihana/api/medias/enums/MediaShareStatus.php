@@ -23,4 +23,10 @@ class MediaShareStatus
      * The end of the share is past : it opens nothing, and goes with the purge once kept long enough.
      */
     public const string EXPIRED = 'expired' ;
+
+    /**
+     * The share is kept but opens nothing : its object lies in a closed folder, which is open only to the users it is
+     * shared with itself. It opens again once the folder is opened, or the object put elsewhere.
+     */
+    public const string PAUSED = 'paused' ;
 }

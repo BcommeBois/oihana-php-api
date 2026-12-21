@@ -102,4 +102,41 @@ final class MediaShareRightsTest extends TestCase
         $this->assertSame( '20' , MediaShareRights::keyOf( [ '_key' => '20' ] ) ) ;
         $this->assertSame( ''   , MediaShareRights::keyOf( null ) ) ;
     }
+
+    public function testAClosedFolderOpensToTheSharesMadeToTheUserHimselfOnly() :void
+    {
+        $manage = new MediaShareGrant( 'manage' ) ;
+        $rights = new MediaShareRights( [ '20' => [ $manage , new MediaShareGrant( 'view' ) ] , '30' => [ new MediaShareGrant( 'view' ) ] ] , [] , [ '20' => [ $manage ] ] ) ;
+
+        $this->assertSame( [ $manage ] , $rights->closed( '20' ) ) ;
+        $this->assertSame( [] , $rights->closed( '30' ) , 'through a role' ) ;
+        $this->assertSame( [ '20' ] , $rights->personal() ) ;
+    }
+
+    public function testTheNearestClosedFolderOfAPathIsTheDeepest() :void
+    {
+        $folder = static fn( string $key , bool $closed ) :object => (object) [ '_key' => $key , 'closed' => $closed ] ;
+
+        $this->assertSame( '20' , MediaShareRights::closedAbove( [ $folder( '10' , true ) , $folder( '20' , true ) , $folder( '30' , false ) ] ) ) ;
+        $this->assertSame( ''   , MediaShareRights::closedAbove( [ $folder( '10' , false ) ] ) ) ;
+        $this->assertSame( ''   , MediaShareRights::closedAbove( [ '10' ] ) , 'a key alone tells nothing' ) ;
+        $this->assertSame( ''   , MediaShareRights::closedAbove( [] ) ) ;
+    }
+
+    public function testThePathStartsAfterTheLastFolderHeDoesNotEnter() :void
+    {
+        $folder = static fn( string $key , bool $closed = false ) :object => (object) [ '_key' => $key , 'closed' => $closed ] ;
+        $keys   = static fn( array $path ) :array => array_map( static fn( mixed $folder ) :string => MediaShareRights::keyOf( $folder ) , $path ) ;
+        $grants = [ new MediaShareGrant( 'view' ) ] ;
+        $rights = new MediaShareRights( [ '20' => $grants ] , [] , [ '20' => $grants ] ) ;
+        $path   = [ $folder( '10' ) , $folder( '20' , true ) , $folder( '30' ) ] ;
+
+        $this->assertSame( [ '10' , '20' , '30' ] , $keys( $rights->cut( $path , '20' , true ) ) , 'a reader of the catalogue who enters it' ) ;
+        $this->assertSame( [ '20' , '30' ]        , $keys( $rights->cut( $path , '20' ) ) , 'shared the closed folder only' ) ;
+
+        $nested = [ $folder( '10' , true ) , $folder( '20' , true ) , $folder( '30' ) ] ;
+
+        $this->assertSame( [ '20' , '30' ] , $keys( $rights->cut( $nested , '20' , true ) ) , 'he does not enter the closed folder above' ) ;
+        $this->assertSame( [ '20' , '30' ] , $rights->cut( [ '10' , '20' , '30' ] , '20' ) , 'as keys, the mark of the record tells the closed one' ) ;
+    }
 }

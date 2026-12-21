@@ -16,6 +16,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\enums\MediaCan ;
@@ -69,6 +70,14 @@ use function oihana\core\strings\predicates ;
  *       OR doc.owner == @<bind>Me OR doc.author == @<bind>Me OR @<bind>Me IN doc.contributor[*] )
  * ```
  *
+ * What lies in a closed folder is out of all of it : only the shares made on that folder, to the caller himself, open it —
+ * whatever catalogue, role, share above or account he has. A caller who enters none reads the first line only :
+ *
+ * ```aql
+ * FILTER doc.closedIn == null
+ * FILTER ( ( doc.closedIn == null && <the rule above> ) || doc.closedIn IN @<bind>Closed )
+ * ```
+ *
  * The shares and the accounts of a media open the writing too : {@see accessOf()} says what a caller may do with a record,
  * from the capability of its catalogue, the shares that cover it and his accounts ({@see MediaAccess}). The gate of the
  * writing ({@see readManaged()}) and the `can` map of the records served ({@see addCan()}) both read it.
@@ -85,6 +94,11 @@ use function oihana\core\strings\predicates ;
  */
 trait CatalogueRuleTrait
 {
+    /**
+     * The end of the name of the bind of the closed folders the caller may enter.
+     */
+    public const string BIND_CLOSED = 'Closed' ;
+
     /**
      * The end of the name of the bind of the folders shared : one per folder, numbered from 0.
      */
@@ -166,8 +180,9 @@ trait CatalogueRuleTrait
         $catalogue = $record->{ MediaProp::CATALOGUE } ?? null ;
 
         $manages ??= is_string( $catalogue ) && $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
+        $closedIn  = MediaShareRights::keyOf( $record->{ MediaProp::CLOSED_IN } ?? null ) ;
 
-        [ $account , $rights ] = $manages ? [ null , null ] : $this->callerOf( $request ) ;
+        [ $account , $rights ] = $manages && $closedIn === '' ? [ null , null ] : $this->callerOf( $request ) ;
 
         return MediaAccess::of( $type , $record , $manages , $account , $rights ) ;
     }
@@ -189,6 +204,7 @@ trait CatalogueRuleTrait
     protected function addCan( ?Request $request , mixed $result , string $type ) :void
     {
         $capabilities = [] ;
+        $user         = null ;
 
         foreach ( is_array( $result ) ? $result : [ $result ] as $record )
         {
@@ -211,13 +227,16 @@ trait CatalogueRuleTrait
 
             if ( $type === MediaShareObject::FOLDER )
             {
+                $user ??= $this->account( $request ) ?? '' ;
+
                 $record->{ MediaProp::CAN } =
                 [
-                    MediaFolderCan::UPLOAD => $this->catalogues->get( $catalogue )?->active === true && ( $uploads || $access->receives() ) ,
-                    MediaFolderCan::CREATE => $manages || $access->receives() ,
+                    MediaFolderCan::UPLOAD => $this->catalogues->get( $catalogue )?->active === true && ( ( $uploads && !$access->closed ) || $access->receives() ) ,
+                    MediaFolderCan::CREATE => ( $manages && !$access->closed ) || $access->receives() ,
                     MediaFolderCan::UPDATE => $access->updates() ,
                     MediaFolderCan::DELETE => $access->leaves() ,
                     MediaFolderCan::SHARE  => $access->ceiling() !== null ,
+                    MediaFolderCan::CLOSE  => $access->manages && $user !== '' ,
                 ] ;
 
                 continue ;
@@ -280,11 +299,30 @@ trait CatalogueRuleTrait
 
             if ( $branches !== [] )
             {
-                $rule = predicates( [ $rule , ...$branches ] , Logic::OR , true ) ;
+                $rule = predicates( [ $rule , ...$branches ] , Logic::OR , true ) ?? $rule ;
             }
         }
 
-        $conditions[] = $rule ;
+        $open    = equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ;
+        $entered = $this->grants( $request )?->personal() ?? [] ;
+
+        if ( $entered === [] )
+        {
+            $conditions[] = $rule ;
+            $conditions[] = $open ;
+        }
+        else
+        {
+            $conditions[] = predicates
+            (
+                [
+                    predicates( [ $open , $rule ] , Logic::AND , true ) ?? $open ,
+                    in( key( MediaProp::CLOSED_IN , AQL::DOC ) , aqlBind( $entered , $binds , $bind . self::BIND_CLOSED ) ) ,
+                ] ,
+                Logic::OR ,
+                true
+            ) ;
+        }
 
         $init[ Arango::BINDS      ] = $binds ;
         $init[ Arango::CONDITIONS ] = $conditions ;
@@ -357,7 +395,8 @@ trait CatalogueRuleTrait
 
     /**
      * Cuts the path of the records a caller reads through the shares only : from the first folder shared downwards,
-     * with `ancestorsTruncated` set when folders are hidden. A record of a catalogue he reads keeps its whole path.
+     * with `ancestorsTruncated` set when folders are hidden. A record of a catalogue he reads keeps its whole path — in a
+     * closed folder, from the last folder he does not enter downwards.
      *
      * @param Request|null $request The current request.
      * @param mixed        $result  A record, a list of records, or anything else (left as it is).
@@ -386,14 +425,16 @@ trait CatalogueRuleTrait
         foreach ( $records as $record )
         {
             $ancestors = $record->{ MediaProp::ANCESTORS } ?? null ;
+            $closedIn  = MediaShareRights::keyOf( $record->{ MediaProp::CLOSED_IN } ?? null ) ;
+            $reads     = in_array( $record->{ MediaProp::CATALOGUE } ?? null , $readable , true ) ;
 
-            if ( !is_array( $ancestors ) || in_array( $record->{ MediaProp::CATALOGUE } ?? null , $readable , true ) )
+            if ( !is_array( $ancestors ) || ( $reads && $closedIn === '' ) )
             {
                 continue ;
             }
 
             $grants ??= $this->grants( $request ) ?? new MediaShareRights() ;
-            $cut      = $grants->cut( array_values( $ancestors ) ) ;
+            $cut      = $grants->cut( array_values( $ancestors ) , $closedIn , $reads ) ;
 
             if ( count( $cut ) < count( $ancestors ) )
             {
@@ -404,27 +445,35 @@ trait CatalogueRuleTrait
     }
 
     /**
-     * Returns why a caller without the capability of the catalogue does not put something in a folder ; null when a
-     * share lets him ({@see MediaAccess::receives()}).
+     * Returns why a caller does not put something in a folder ; null when he may. Without the capability of the
+     * catalogue, a share must let him ({@see MediaAccess::receives()}) ; in a closed folder, whatever he holds.
      *
      * @param Request|null $request The current request.
      * @param MediaFolders $folders The tree of the folders.
      * @param string|null  $key     The key of the folder ; null for the root of the catalogue, which no share opens.
+     * @param bool         $capable Whether he holds the capability that puts it anywhere in the catalogue.
      *
      * @return int|null `404` for a folder he does not read, or that does not exist ; `403` for one he only reads, and
-     *                  for the root ; null when he may.
+     *                  for the root ; null when he may. With the capability, `422` for a closed folder he does not enter
+     *                  — the answer of a folder that does not exist — ; null for any that is not there : the folder is
+     *                  checked after.
      *
      * @throws BindException
      * @throws CasbinException
      */
-    protected function folderDenial( ?Request $request , MediaFolders $folders , ?string $key ) :?int
+    protected function folderDenial( ?Request $request , MediaFolders $folders , ?string $key , bool $capable = false ) :?int
     {
         if ( $key === null )
         {
-            return HttpStatusCode::FORBIDDEN ;
+            return $capable ? null : HttpStatusCode::FORBIDDEN ;
         }
 
         $folder = $folders->find( $key ) ;
+
+        if ( $capable && ( $folder === null || MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) === '' ) )
+        {
+            return null ;
+        }
 
         if ( $folder === null )
         {
@@ -436,7 +485,27 @@ trait CatalogueRuleTrait
             return null ;
         }
 
-        return $this->reads( $request , $folder , MediaShareObject::FOLDER ) ? HttpStatusCode::FORBIDDEN : HttpStatusCode::NOT_FOUND ;
+        if ( $this->reads( $request , $folder , MediaShareObject::FOLDER ) )
+        {
+            return HttpStatusCode::FORBIDDEN ;
+        }
+
+        return $capable ? HttpStatusCode::UNPROCESSABLE_ENTITY : HttpStatusCode::NOT_FOUND ;
+    }
+
+    /**
+     * Forgets what the shares open to the caller of a request : read again when asked, once the request made a share.
+     *
+     * @param Request|null $request The current request.
+     *
+     * @return void
+     */
+    protected function forgetCaller( ?Request $request ) :void
+    {
+        if ( $request !== null && $this->callers !== null )
+        {
+            unset( $this->callers[ $request ] ) ;
+        }
     }
 
     /**
@@ -615,14 +684,16 @@ trait CatalogueRuleTrait
      */
     protected function reads( ?Request $request , object $record , string $type ) :bool
     {
-        return in_array( $record->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true )
+        $open = MediaShareRights::keyOf( $record->{ MediaProp::CLOSED_IN } ?? null ) === '' ;
+
+        return ( $open && in_array( $record->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
             || $this->accessOf( $request , $record , $type , false )->reads() ;
     }
 
     /**
      * Returns the moment a media read through the shares alone stops being read : the latest end of the shares that
      * cover it. Null when it is read otherwise — by its catalogue, as its owner, author or contributor — or through a
-     * share without an end.
+     * share without an end. In a closed folder, only the shares made on it to the caller count.
      *
      * @param Request|null $request The current request.
      * @param object       $media   The media, with its key, catalogue, path, owner, author and contributors.
@@ -634,6 +705,13 @@ trait CatalogueRuleTrait
      */
     protected function shareEnd( ?Request $request , object $media ) :?int
     {
+        $closedIn = MediaShareRights::keyOf( $media->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        if ( $closedIn !== '' )
+        {
+            return self::latest( array_map( static fn( MediaShareGrant $grant ) :?string => $grant->expires , $this->grants( $request )?->closed( $closedIn ) ?? [] ) ) ;
+        }
+
         if ( in_array( $media->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
         {
             return null ;
@@ -665,6 +743,18 @@ trait CatalogueRuleTrait
             is_array( $ancestors ) ? array_values( $ancestors ) : []
         ) ?? [] ;
 
+        return self::latest( $ends ) ;
+    }
+
+    /**
+     * Returns the latest of the ends of shares.
+     *
+     * @param list<?string> $ends The ends ; null for a share without one.
+     *
+     * @return int|null A timestamp ; null without a share, or when one of them has no end.
+     */
+    private static function latest( array $ends ) :?int
+    {
         if ( $ends === [] || in_array( null , $ends , true ) )
         {
             return null ;

@@ -87,6 +87,8 @@ final class MediaDoctor
      * @param MediaTypes                         $types          The types of file the media library takes : what the
      *                                                           configuration could not give, and the catalogues that
      *                                                           name another, are alerts.
+     * @param MediaFolders|null                  $folders        The tree of the folders, needed to check the marks of the
+     *                                                           closed folders ; without it, they are not checked.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -101,7 +103,8 @@ final class MediaDoctor
         private readonly ?MediaCopier                     $copier         = null ,
         private readonly ?MediaRoomAlerter                $alerter        = null ,
         private readonly ?ListModel                       $properties     = null ,
-        private readonly MediaTypes                       $types          = new MediaTypes()
+        private readonly MediaTypes                       $types          = new MediaTypes() ,
+        private readonly ?MediaFolders                    $folders        = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -266,6 +269,11 @@ final class MediaDoctor
             $alerts[] = sprintf( '%d file(s) that no longer give their hash.' , count( $diagnosis->corrupt ) ) ;
         }
 
+        if ( ( $diagnosis->misplaced ?? [] ) !== [] )
+        {
+            $alerts[] = sprintf( '%d media or folder(s) whose mark of a closed folder is wrong.' , count( $diagnosis->misplaced ) ) ;
+        }
+
         foreach ( $room ? $diagnosis->catalogues : [] as $key => $catalogue )
         {
             $share = $catalogue->share() ;
@@ -346,7 +354,8 @@ final class MediaDoctor
             verified   : $verify ,
             copies     : $this->copies() ,
             links      : $this->attacher?->broken() ,
-            undated    : $this->undated()
+            undated    : $this->undated() ,
+            misplaced  : $this->folders?->misplaced()
         ) ;
     }
 

@@ -22,7 +22,7 @@ use function oihana\arango\db\binds\aqlBindRef ;
  * `AQL::EDGES` of its model, under the name of the property.
  *
  * - it walks the links of the resource ({@see MediaLinkField}), and keeps those of the property — on the link ;
- * - it keeps the media the caller reads : of a catalogue bound to {@see MediaRelation::BIND}, out of the trash. A media
+ * - it keeps the media the caller reads : of a catalogue bound to {@see MediaRelation::BIND}, out of the trash and of any closed folder. A media
  *   it does not keep is absent, without an error : a property of one media is then `null` ;
  * - it sorts them by their place, then by the key of the link.
  *
@@ -37,7 +37,7 @@ use function oihana\arango\db\binds\aqlBindRef ;
  *
  * ```aql
  * LET photos = ( FOR vertex, edge IN OUTBOUND doc shop_has_media OPTIONS {…}
- *                FILTER (vertex.catalogue IN @mediaRelationCatalogues && vertex.trashed == null) && edge.property == 'photos'
+ *                FILTER (vertex.catalogue IN @mediaRelationCatalogues && vertex.closedIn == null && vertex.trashed == null) && edge.property == 'photos'
  *                SORT edge.position ASC, edge._key ASC RETURN … )
  * ```
  *
@@ -71,6 +71,7 @@ function mediaPropertyRelation( string $edges , string $property , string $path 
         AQL::WHERE      =>
         [
             [ MediaProp::CATALOGUE , FilterComparator::IN , aqlBindRef( MediaRelation::BIND ) ] ,
+            [ MediaProp::CLOSED_IN , FilterComparator::EQ , null ] ,
             [ MediaProp::TRASHED   , FilterComparator::EQ , null ] ,
         ] ,
         AQL::SORT       =>

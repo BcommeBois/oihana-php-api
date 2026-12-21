@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias ;
 
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
 
 use org\schema\constants\Schema ;
@@ -12,6 +13,9 @@ use org\schema\constants\Schema ;
  *
  * A share of a folder covers the folder and all it holds, at any depth : a record is covered when its key is shared,
  * or when a folder of its path (`ancestors`) is.
+ *
+ * A closed folder is open to the shares made on it to the user himself only ({@see closed()}) ; the others open nothing of
+ * what it holds.
  *
  * ```php
  * $rights = $shares->grants( '73012' ) ;
@@ -31,11 +35,14 @@ final readonly class MediaShareRights
      *
      * @param array<array-key, list<MediaShareGrant>> $folders The keys of the folders shared, each with what its shares give.
      * @param array<array-key, list<MediaShareGrant>> $media   The keys of the media shared, each with what its shares give.
+     * @param array<array-key, list<MediaShareGrant>> $personal Among the folders, those shared with the user himself — not
+     *                                                          through a role —, each with what these shares give.
      */
     public function __construct
     (
         private array $folders = [] ,
-        private array $media   = []
+        private array $media   = [] ,
+        private array $personal = []
     )
     {
     }
@@ -60,6 +67,38 @@ final readonly class MediaShareRights
     }
 
     /**
+     * Returns what the shares of a closed folder give : those made on it, to the user himself.
+     *
+     * @param string $folder The key of the closed folder.
+     *
+     * @return list<MediaShareGrant> Empty when he does not enter it.
+     */
+    public function closed( string $folder ) :array
+    {
+        return $this->personal[ $folder ] ?? [] ;
+    }
+
+    /**
+     * Returns the key of the nearest closed folder of a path.
+     *
+     * @param list<mixed> $ancestors The path, as folders served — a key alone does not tell whether its folder is closed.
+     *
+     * @return string The key ; empty when no folder of the path is closed.
+     */
+    public static function closedAbove( array $ancestors ) :string
+    {
+        foreach ( array_reverse( $ancestors ) as $folder )
+        {
+            if ( self::isClosed( $folder ) )
+            {
+                return self::keyOf( $folder ) ;
+            }
+        }
+
+        return '' ;
+    }
+
+    /**
      * Returns what the shares that cover a record give : its own, then those of the folders of its path. Empty when no
      * share covers it.
      *
@@ -77,24 +116,34 @@ final readonly class MediaShareRights
     }
 
     /**
-     * Returns the path a reader through the shares may see : from the first folder shared downwards ; `[]` when no
-     * folder of the path is shared.
+     * Returns the path a reader may see : from the last folder he does not read downwards. Through the shares, that is
+     * from the first folder shared ; a closed folder is seen only by who enters it, whatever he reads above.
      *
-     * @param list<mixed> $ancestors The path, as keys or as folders served (`{ "_key" , "name" }`).
+     * @param list<mixed> $ancestors The path, as keys or as folders served (`{ "_key" , "name" , "closed" }`).
+     * @param string      $closedIn  The key of the closed folder the record lies in ; empty when there is none.
+     * @param bool        $readable  Whether he reads the catalogue.
      *
      * @return list<mixed> The path cut, its folders served as they came.
      */
-    public function cut( array $ancestors ) :array
+    public function cut( array $ancestors , string $closedIn = '' , bool $readable = false ) :array
     {
+        $closed = '' ;
+        $seen   = $readable ;
+        $start  = 0 ;
+
         foreach ( $ancestors as $index => $folder )
         {
-            if ( array_key_exists( self::keyOf( $folder ) , $this->folders ) )
+            $key    = self::keyOf( $folder ) ;
+            $seen   = $seen || array_key_exists( $key , $this->folders ) ;
+            $closed = self::isClosed( $folder ) || ( $key !== '' && $key === $closedIn ) ? $key : $closed ;
+
+            if ( $closed === '' ? !$seen : $this->closed( $closed ) === [] )
             {
-                return array_slice( $ancestors , $index ) ;
+                $start = $index + 1 ;
             }
         }
 
-        return [] ;
+        return array_slice( $ancestors , $start ) ;
     }
 
     /**
@@ -168,5 +217,27 @@ final readonly class MediaShareRights
             array_merge( ...array_values( $this->folders ) , ...array_values( $this->media ) ) ,
             static fn( MediaShareGrant $grant ) :bool => $grant->offer() !== null
         ) ;
+    }
+
+    /**
+     * Returns the keys of the folders shared with the user himself : the closed ones he enters are among them.
+     *
+     * @return list<string>
+     */
+    public function personal() :array
+    {
+        return array_map( strval( ... ) , array_keys( $this->personal ) ) ;
+    }
+
+    /**
+     * Whether a folder of a path is served as closed.
+     *
+     * @param mixed $folder The folder, or its key.
+     *
+     * @return bool
+     */
+    private static function isClosed( mixed $folder ) :bool
+    {
+        return is_object( $folder ) ? ( $folder->{ MediaProp::CLOSED } ?? null ) === true : is_array( $folder ) && ( $folder[ MediaProp::CLOSED ] ?? null ) === true ;
     }
 }

@@ -71,6 +71,7 @@ final class MediaAttacherTest extends TestCase
             '5' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 200 , 'height' => 150 , 'contentSize' => 512  ] ,
             '6' => [ 'catalogue' => 'sheets'  , 'encodingFormat' => 'application/pdf' , 'contentSize' => 2048 ] ,
             '7' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/svg+xml' , 'contentSize' => 512 ] ,
+            '8' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'closedIn' => '101' ] ,
             '9' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'trashed' => '2027-01-02T10:00:00+01:00' ] ,
         ] ;
 
@@ -317,5 +318,11 @@ final class MediaAttacherTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->attacher->links( $this->shops , '12/13' ) ;
+    }
+
+    public function testAMediaOfAClosedFolderIsNotLinked() :void
+    {
+        $this->refused( MediaRejection::CLOSED , fn() => $this->attacher->attach( $this->shops , '1' , 'photos' , '8' ) ) ;
+        $this->refused( MediaRejection::CLOSED , fn() => $this->attacher->replace( $this->shops , '1' , 'logo' , '8' ) ) ;
     }
 }

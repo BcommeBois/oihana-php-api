@@ -14,6 +14,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
 use oihana\controllers\Controller ;
@@ -103,6 +104,7 @@ class MeMediaSharesController extends Controller
      * | a share to the caller or to one of his roles, holding    | `200`, the share served, `status` : `active`   |
      * | the same, ended but still kept                           | `200`, `status` : `expired`                    |
      * | no share has the key (removed, purged, its object gone)  | `404`                                          |
+     * | a share to the caller a closed folder pauses             | `404`                                          |
      * | a share to someone else                                  | `403`, `reason` : `notRecipient`, nothing more |
      * | a caller who is no user                                  | `401`                                          |
      *
@@ -145,11 +147,19 @@ class MeMediaSharesController extends Controller
             ) ;
         }
 
-        return $this->success( $request , $response , $this->shares->present( [ $share ] )[ 0 ] ?? null ) ;
+        $served = $this->shares->present( [ $share ] )[ 0 ] ?? null ;
+
+        if ( ( $served[ MediaShareField::STATUS ] ?? null ) === MediaShareStatus::PAUSED )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        return $this->success( $request , $response , $served ) ;
     }
 
     /**
-     * Reads the shares the caller receives : `GET /me/shares[?type=folder|media][&catalogue=<key>]`.
+     * Reads the shares the caller receives : `GET /me/shares[?type=folder|media][&catalogue=<key>]` — without those a
+     * closed folder pauses.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -185,6 +195,15 @@ class MeMediaSharesController extends Controller
             is_string( $catalogue ) && $catalogue !== '' ? $catalogue : null
         ) ;
 
-        return $this->success( $request , $response , $this->shares->present( $shares ) ) ;
+        $served = array_values
+        (
+            array_filter
+            (
+                $this->shares->present( $shares ) ,
+                static fn( array $share ) :bool => ( $share[ MediaShareField::STATUS ] ?? null ) !== MediaShareStatus::PAUSED
+            )
+        ) ;
+
+        return $this->success( $request , $response , $served ) ;
     }
 }

@@ -2,9 +2,11 @@
 
 namespace oihana\api\medias ;
 
+use Closure ;
 use LogicException ;
 
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -37,9 +39,12 @@ use function oihana\core\strings\key ;
  * - {@see belongsTo()} — whether a key names a folder of a catalogue (null : the root, always) ;
  * - {@see isWithin()} — whether a folder lies under another, or is that one : a folder never goes under itself ;
  * - {@see nameTaken()} — whether a name is already taken among the folders of a parent, case and edge spaces ignored ;
- * - {@see isEmpty()} — whether a folder holds no folder and no media out of the trash.
+ * - {@see isEmpty()} — whether a folder holds no folder and no media out of the trash ;
+ * - {@see closedInOf()} — the closed folder what lies in a folder lies in ; {@see enclosed()} — what closing it closes ;
+ *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is wrongly marked.
  *
- * And one write : {@see carry()} — the path of everything a folder holds, once the folder has moved.
+ * And two writes : {@see carry()} — the path of everything a folder holds, once the folder has moved, was closed or was
+ * opened —, and {@see settle()} — the mark of what was written while its folder was closed or opened.
  *
  * ```php
  * $folders = new MediaFolders( $foldersModel , $mediasModel ) ;
@@ -58,11 +63,22 @@ final class MediaFolders
      *
      * @param CountModel&GetModel&ListModel&UpdateManyModel $model  The model of the folders.
      * @param (CountModel&ListModel&UpdateManyModel)|null     $medias The model of the media ; needed by {@see isEmpty()} and {@see carry()} only.
+     * @param (Closure(Closure():mixed):mixed)|null            $atomic Runs a work in one transaction, all or none, and
+     *                                                                 returns what the work returns ; needed to close or
+     *                                                                 open a folder. It holds the folders, the media and
+     *                                                                 their shares for itself (`exclusive`) : a file sent
+     *                                                                 meanwhile waits, and is settled after
+     *                                                                 ({@see settle()}).
+     *
+     * ```php
+     * fn( Closure $work ) :mixed => $database->withTransaction( $work , exclusive : [ 'medias' , 'folders' , 'shares' ] )
+     * ```
      */
     public function __construct
     (
         private readonly CountModel&GetModel&ListModel&UpdateManyModel   $model ,
-        private readonly ( CountModel&ListModel&UpdateManyModel )|null   $medias = null
+        private readonly ( CountModel&ListModel&UpdateManyModel )|null   $medias = null ,
+        private readonly ?Closure                                         $atomic = null
     )
     {
     }
@@ -71,6 +87,11 @@ final class MediaFolders
      * The name of the bind variable of the catalogue, in the count of the names.
      */
     public const string BIND_CATALOGUE = 'mediaFoldersCatalogue' ;
+
+    /**
+     * The name of the bind variable of a closed folder.
+     */
+    public const string BIND_CLOSED_IN = 'mediaFoldersClosedIn' ;
 
     /**
      * The name of the bind variable of the folder left out of the count of the names : the one renamed or moved.
@@ -102,6 +123,8 @@ final class MediaFolders
         Schema::IS_PART_OF   => Filter::DEFAULT ,
         MediaProp::ANCESTORS => Filter::DEFAULT ,
         MediaProp::CATALOGUE => Filter::DEFAULT ,
+        MediaProp::CLOSED    => Filter::BOOL ,
+        MediaProp::CLOSED_IN => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -111,6 +134,7 @@ final class MediaFolders
     [
         Schema::_KEY         => Filter::DEFAULT ,
         MediaProp::ANCESTORS => Filter::DEFAULT ,
+        MediaProp::CLOSED_IN => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -142,6 +166,26 @@ final class MediaFolders
     }
 
     /**
+     * Runs a work in one transaction, all or none ; as it is when the tree has none ({@see __construct()}).
+     *
+     * @param Closure():mixed $work     The work.
+     * @param bool            $required Whether the work is refused without a transaction.
+     *
+     * @return mixed What the work returns.
+     *
+     * @throws LogicException When a transaction is required and the tree has none.
+     */
+    public function atomic( Closure $work , bool $required = false ) :mixed
+    {
+        if ( $this->atomic === null )
+        {
+            return $required ? throw new LogicException( 'The tree of the folders needs a transaction to close a folder or to open it.' ) : $work() ;
+        }
+
+        return ( $this->atomic )( $work ) ;
+    }
+
+    /**
      * Whether a key names a folder of a catalogue. Null names the root of the catalogue, which always is.
      *
      * @param string|null $key       The key of the folder, or null.
@@ -167,19 +211,64 @@ final class MediaFolders
      * to `[ '200' ]`. One reading and one writing by collection ; the writing is all or none, and changes no
      * `modified` : nothing of the content was edited.
      *
+     * What lay in the same closed folder as the folder moved (`$from`) lies in the one it goes to (`$to`) ; what lies in
+     * a closed folder under it keeps it.
+     *
      * @param string       $folder    The key of the folder moved.
      * @param list<string> $ancestors Its new path, from the root to its new parent.
+     * @param string|null  $from      The key of the closed folder it lay in ; null for none.
+     * @param string|null  $to        The key of the closed folder it lies in now ; null for none.
      *
      * @return int The number of folders and media whose path is written.
      *
      * @throws BindException  If a bind variable is already bound to another value.
      * @throws LogicException When the tree has no model of the media.
      */
-    public function carry( string $folder , array $ancestors ) :int
+    public function carry( string $folder , array $ancestors , ?string $from = null , ?string $to = null ) :int
     {
         $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to carry the path of what a folder holds.' ) ;
 
-        return $this->carryIn( $this->model , $folder , $ancestors ) + $this->carryIn( $medias , $folder , $ancestors ) ;
+        return $this->carryIn( $this->model , $folder , $ancestors , $from , $to ) + $this->carryIn( $medias , $folder , $ancestors , $from , $to ) ;
+    }
+
+    /**
+     * Returns the key of the closed folder a folder lies in : the folder itself when it is closed, else the nearest one
+     * above it.
+     *
+     * @param string|null $folder The key of the folder ; null for the root of the catalogue.
+     *
+     * @return string|null Null when there is none, or no folder has this key.
+     */
+    public function closedInOf( ?string $folder ) :?string
+    {
+        $closedIn = $folder === null ? null : self::textOf( $this->find( $folder ) , MediaProp::CLOSED_IN ) ;
+
+        return $closedIn === '' ? null : $closedIn ;
+    }
+
+    /**
+     * Returns the media and the folders closing a folder would close : what it holds, at any depth, but what already lies
+     * in a closed folder under it.
+     *
+     * @param string              $folder The key of the folder.
+     * @param string|null         $from   The key of the closed folder it lies in ; null for none.
+     * @param array<string,mixed> $fields The fields of a media to read, besides those of the path.
+     *
+     * @return array{0: list<object>, 1: list<object>} The media, the trash included, then the folders.
+     *
+     * @throws BindException  If a bind variable is already bound to another value.
+     * @throws LogicException When the tree has no model of the media.
+     */
+    public function enclosed( string $folder , ?string $from = null , array $fields = [] ) :array
+    {
+        $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to read what a folder holds.' ) ;
+        $loose  = static fn( object $document ) :bool => ( $document->{ MediaProp::CLOSED_IN } ?? null ) === $from ;
+
+        return
+        [
+            array_values( array_filter( $this->held( $medias , $folder , $fields ) , $loose ) ) ,
+            array_values( array_filter( $this->held( $this->model , $folder ) , $loose ) ) ,
+        ] ;
     }
 
     /**
@@ -243,6 +332,28 @@ final class MediaFolders
     }
 
     /**
+     * Whether the trash holds media of a closed folder : those thrown away from it, or from a folder under it.
+     *
+     * @param string $key The key of the closed folder.
+     *
+     * @return bool
+     *
+     * @throws BindException  If a bind variable is already bound to another value.
+     * @throws LogicException When the tree has no model of the media.
+     */
+    public function isTrashing( string $key ) :bool
+    {
+        $medias = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to read the trash of a folder.' ) ;
+        $binds  = [] ;
+
+        return $medias->count
+        ([
+            Arango::CONDITIONS => [ equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , aqlBind( $key , $binds , self::BIND_CLOSED_IN ) ) , mediaTrashCondition( true ) ] ,
+            Arango::BINDS      => $binds ,
+        ]) > 0 ;
+    }
+
+    /**
      * Whether a folder lies under another, or is that one : the other is in its path ({@see ancestorsOf()}).
      *
      * @param string $folder   The key of the folder.
@@ -287,32 +398,125 @@ final class MediaFolders
     }
 
     /**
+     * Returns the media and the folders whose mark `closedIn` is not the nearest closed folder of their path, or whose
+     * folder is closed without its own mark : one read outside its closed folder, or hidden for nothing.
+     *
+     * @return list<object> Each with its key, its path and its mark.
+     *
+     * @throws BindException  If a bind variable is already bound to another value.
+     * @throws LogicException When the tree has no model of the media.
+     */
+    public function misplaced() :array
+    {
+        $medias  = $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to check the closed folders.' ) ;
+        $folders = self::objects( $this->model->list( [ Arango::QUERY_FIELDS => [ ...self::PATH_FIELDS , MediaProp::CLOSED => Filter::BOOL ] ] ) ) ;
+        $closed  = [] ;
+
+        foreach ( $folders as $folder )
+        {
+            $key = $folder->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $key ) && ( $folder->{ MediaProp::CLOSED } ?? null ) === true )
+            {
+                $closed[ $key ] = $folder ;
+            }
+        }
+
+        $marked = $medias->list
+        ([
+            Arango::CONDITIONS   => [ notEqual( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ] ,
+            Arango::QUERY_FIELDS => self::PATH_FIELDS ,
+        ]) ;
+
+        $documents = [ ...$folders , ...self::objects( $marked ) ] ;
+
+        foreach ( array_keys( $closed ) as $key )
+        {
+            foreach ( $this->held( $medias , (string) $key ) as $media )
+            {
+                if ( ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null )
+                {
+                    $documents[] = $media ;
+                }
+            }
+        }
+
+        $misplaced = [] ;
+
+        foreach ( $documents as $document )
+        {
+            $path     = self::keysOf( $document->{ MediaProp::ANCESTORS } ?? null ) ?? [] ;
+            $key      = $document->{ Schema::_KEY } ?? null ;
+            $key      = is_string( $key ) ? $key : '' ;
+            $nearest  = isset( $closed[ $key ] ) && $closed[ $key ] === $document ? $key : null ;
+
+            foreach ( $nearest === null ? array_reverse( $path ) : [] as $ancestor )
+            {
+                if ( isset( $closed[ $ancestor ] ) )
+                {
+                    $nearest = $ancestor ;
+                    break ;
+                }
+            }
+
+            if ( $nearest !== ( $document->{ MediaProp::CLOSED_IN } ?? null ) )
+            {
+                $misplaced[ spl_object_id( $document ) ] = $document ;
+            }
+        }
+
+        return array_values( $misplaced ) ;
+    }
+
+    /**
+     * Settles a media or a folder just written in a folder : when this folder was closed, or opened, since it was read,
+     * the mark `closedIn` of what was written is corrected.
+     *
+     * @param string      $type     The type of what was written, one of {@see MediaShareObject}.
+     * @param string      $key      Its key.
+     * @param string|null $folder   The key of its folder ; null for the root of the catalogue.
+     * @param string|null $closedIn The mark it was written with.
+     *
+     * @return string|null The mark it has now.
+     *
+     * @throws LogicException When the tree has no model of the media.
+     */
+    public function settle( string $type , string $key , ?string $folder , ?string $closedIn ) :?string
+    {
+        $current = $this->closedInOf( $folder ) ;
+
+        if ( $current !== $closedIn )
+        {
+            $model = $type === MediaShareObject::FOLDER
+                   ? $this->model
+                   : ( $this->medias ?? throw new LogicException( 'The tree of the folders needs the model of the media to settle one.' ) ) ;
+
+            $model->updateMany( [ Arango::DOCUMENTS => [ $key => [ MediaProp::CLOSED_IN => $current ] ] , Arango::TOUCH => false ] ) ;
+        }
+
+        return $current ;
+    }
+
+    /**
      * Writes the path of what a folder holds, in one collection.
      *
      * @param ListModel&UpdateManyModel $model     The model of the folders or of the media.
      * @param string                    $folder    The key of the folder moved.
      * @param list<string>              $ancestors Its new path.
+     * @param string|null               $from      The closed folder it lay in.
+     * @param string|null               $to        The closed folder it lies in now.
      *
      * @return int The number of documents written.
      *
      * @throws BindException If a bind variable is already bound to another value.
      */
-    private function carryIn( ListModel&UpdateManyModel $model , string $folder , array $ancestors ) :int
+    private function carryIn( ListModel&UpdateManyModel $model , string $folder , array $ancestors , ?string $from , ?string $to ) :int
     {
-        $binds = [] ;
-
-        $held = $model->list
-        ([
-            Arango::CONDITIONS   => [ in( aqlBind( $folder , $binds , self::BIND_FOLDER ) , key( MediaProp::ANCESTORS , AQL::DOC ) ) ] ,
-            Arango::BINDS        => $binds ,
-            Arango::QUERY_FIELDS => self::PATH_FIELDS ,
-        ]) ;
-
         $documents = [] ;
 
-        foreach ( $held as $document )
+        foreach ( $this->held( $model , $folder ) as $document )
         {
-            $fields = is_object( $document ) ? get_object_vars( $document ) : [] ;
+            $fields = get_object_vars( $document ) ;
             $key    = $fields[ Schema::_KEY ] ?? null ;
             $path   = self::keysOf( $fields[ MediaProp::ANCESTORS ] ?? null ) ;
             $index  = $path === null ? false : array_search( $folder , $path , true ) ;
@@ -323,6 +527,11 @@ final class MediaFolders
             }
 
             $documents[ $key ] = [ MediaProp::ANCESTORS => [ ...$ancestors , ...array_slice( $path , $index ) ] ] ;
+
+            if ( $from !== $to && ( $fields[ MediaProp::CLOSED_IN ] ?? null ) === $from )
+            {
+                $documents[ $key ][ MediaProp::CLOSED_IN ] = $to ;
+            }
         }
 
         if ( $documents === [] )
@@ -360,6 +569,32 @@ final class MediaFolders
     }
 
     /**
+     * Returns what a folder holds in one collection, at any depth, the trash included.
+     *
+     * @param ListModel           $model  The model of the folders or of the media.
+     * @param string              $folder The key of the folder.
+     * @param array<string,mixed> $fields The fields to read, besides {@see self::PATH_FIELDS}.
+     *
+     * @return list<object>
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    private function held( ListModel $model , string $folder , array $fields = [] ) :array
+    {
+        $binds = [] ;
+
+        return self::objects
+        (
+            $model->list
+            ([
+                Arango::CONDITIONS   => [ in( aqlBind( $folder , $binds , self::BIND_FOLDER ) , key( MediaProp::ANCESTORS , AQL::DOC ) ) ] ,
+                Arango::BINDS        => $binds ,
+                Arango::QUERY_FIELDS => [ ...self::PATH_FIELDS , ...$fields ] ,
+            ])
+        ) ;
+    }
+
+    /**
      * Returns a list of keys, or null when the value is not one.
      *
      * @param mixed $value The value.
@@ -382,6 +617,18 @@ final class MediaFolders
         }
 
         return $value ;
+    }
+
+    /**
+     * Keeps the objects of a list.
+     *
+     * @param array<mixed> $list What a model returns.
+     *
+     * @return list<object>
+     */
+    private static function objects( array $list ) :array
+    {
+        return array_values( array_filter( $list , is_object( ... ) ) ) ;
     }
 
     /**

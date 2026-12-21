@@ -559,4 +559,118 @@ final class MediaSharesTest extends TestCase
         $this->assertFalse( $this->shares()->owns( '4711' ) ) ;
         $this->assertFalse( $this->shares()->owns( '' ) ) ;
     }
+
+    // ------------------------------------------------------------------ the closed folders
+
+    public function testAClosedFolderIsSharedWithUsersOnlyAndWhatItHoldsIsNot() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->folders->documents[ '200' ][ 'closedIn' ] = '200' ;
+        $this->folders->documents[ '202' ] = [ 'name' => 'Old' , 'catalogue' => 'posters' , 'closedIn' => '200' ] ;
+        $this->medias->documents[ '100042' ][ 'closedIn' ] = '200' ;
+
+        $this->assertRefused( MediaShareRefusal::RECIPIENT , fn() => $this->shareDecks( $shares , 'role' , 'sellers' ) ) ;
+        $this->assertRefused( MediaShareRefusal::CLOSED , fn() => $shares->create( 'folder' , $this->object( $shares , 'folder' , '202' ) , 'user' , '4711' , [ 'role' => 'view' ] , '73005' ) ) ;
+        $this->assertRefused( MediaShareRefusal::CLOSED , fn() => $shares->create( 'media' , $this->object( $shares , 'media' , '100042' ) , 'user' , '4711' , [ 'role' => 'view' ] , '73005' ) ) ;
+
+        $this->assertSame( 'medias_folders/200' , $this->shareDecks( $shares , 'user' , '4711' )->_from ) ;
+    }
+
+    public function testClosingPausesTheSharesBelowAndThoseOfARole() :void
+    {
+        $shares = $this->shares() ;
+        $user   = $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $role   = $this->shareDecks( $shares , 'role' , 'sellers' ) ;
+        $media  = $shares->create( 'media' , $this->object( $shares , 'media' , '100042' ) , 'user' , '4711' , [ 'role' => 'view' ] , '73005' ) ;
+
+        $this->assertSame( 2 , $shares->countPaused( '200' , [] , [ '100042' ] ) , 'told before' ) ;
+        $this->assertSame( 1 , $shares->countPaused( '200' , [] , [] ) ) ;
+
+        $this->folders->documents[ '200' ][ 'closedIn' ] = '200' ;
+        $this->medias->documents[ '100042' ][ 'closedIn' ] = '200' ;
+
+        $this->assertSame( [ 'active' , 'paused' , 'paused' ] , array_column( $shares->present( [ $user , $role , $media ] ) , 'status' ) ) ;
+        $this->assertFalse( $shares->isPaused( $user ) ) ;
+        $this->assertTrue( $shares->isPaused( $role ) ) ;
+        $this->assertTrue( $shares->isPaused( $media ) ) ;
+        $this->assertCount( 3 , $this->edges->edges , 'none is removed' ) ;
+
+        $this->folders->documents[ '200' ][ 'closedIn' ] = null ;
+
+        $this->assertFalse( $shares->isPaused( $role ) , 'the folder opened again' ) ;
+    }
+
+    public function testTheGrantsTellTheSharesMadeToTheUserHimself() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->shareDecks( $shares , 'role' , 'sellers' , [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( [] , $shares->grants( '4711' )->closed( '200' ) , 'through his role' ) ;
+
+        $this->shareDecks( $shares , 'user' , '4711' ) ;
+
+        $this->assertCount( 1 , $shares->grants( '4711' )->closed( '200' ) ) ;
+        $this->assertSame( [ '200' ] , $shares->grants( '4711' )->personal() ) ;
+    }
+
+    public function testWhoClosesAFolderHoldsItWithoutAnEnd() :void
+    {
+        $shares = $this->shares( 30 ) ;
+        $folder = $this->object( $shares , 'folder' , '200' ) ;
+
+        $shares->hold( $folder , '73005' ) ;
+
+        $edge = array_values( $this->edges->edges )[ 0 ] ;
+
+        $this->assertSame( [ 'medias_folders/200' , 'users/73005' , 'manage' , null ] , [ $edge[ '_from' ] , $edge[ '_to' ] , $edge[ 'role' ] , $edge[ 'expires' ] ] , 'even when the shares always end' ) ;
+
+        $shares->hold( $folder , '73005' ) ;
+
+        $this->assertCount( 1 , $this->edges->edges , 'once' ) ;
+
+        $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $shares->hold( $folder , '4711' ) ;
+
+        $edge = array_values( $this->edges->edges )[ 1 ] ;
+
+        $this->assertCount( 2 , $this->edges->edges ) ;
+        $this->assertSame( [ 'manage' , null ] , [ $edge[ 'role' ] , $edge[ 'expires' ] ] , 'his share is raised' ) ;
+    }
+
+    public function testTheLastOneWhoManagesAClosedFolderStays() :void
+    {
+        $shares = $this->shares() ;
+        $folder = $this->object( $shares , 'folder' , '200' ) ;
+
+        $shares->hold( $folder , '73005' ) ;
+
+        $last = $shares->of( 'folder' , '200' )[ 0 ] ;
+
+        $shares->assertManaged( $last ) ; // an open folder needs nobody
+
+        $this->folders->documents[ '200' ][ 'closedIn' ] = '200' ;
+
+        $this->assertRefused( MediaShareRefusal::LAST_MANAGER , fn() => $shares->assertManaged( $last ) ) ;
+        $this->assertRefused( MediaShareRefusal::LAST_MANAGER , fn() => $shares->assertManaged( $last , [ 'role' => 'view' ] ) ) ;
+        $this->assertRefused( MediaShareRefusal::LAST_MANAGER , fn() => $shares->assertManaged( $last , [ 'expires' => '2027-03-31T23:59:59Z' ] ) ) ;
+
+        $shares->assertManaged( $last , [ 'role' => 'manage' ] ) ;
+
+        $bounded = $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'manage' , 'expires' => '2027-03-31' ] ) ;
+
+        $this->assertRefused( MediaShareRefusal::LAST_MANAGER , fn() => $shares->assertManaged( $last ) ) ;
+
+        $shares->assertManaged( $bounded ) ; // it kept nothing for good
+
+        $shares->hold( $folder , '4712' ) ;
+
+        $this->assertRefused( MediaShareRefusal::LAST_MANAGER , fn() => $shares->assertManaged( $last ) ) ; // Hugo is disabled
+
+        $shares->hold( $folder , '4713' ) ;
+        $shares->assertManaged( $last ) ;
+
+        $this->assertCount( 4 , $this->edges->edges ) ;
+    }
 }

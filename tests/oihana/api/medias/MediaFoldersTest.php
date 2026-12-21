@@ -7,6 +7,7 @@ use stdClass ;
 
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareObject ;
 use oihana\arango\enums\Arango ;
 
 use org\schema\constants\Schema ;
@@ -184,5 +185,113 @@ final class MediaFoldersTest extends TestCase
         $this->expectException( LogicException::class ) ;
 
         new MediaFolders( $this->folders )->isEmpty( '103' ) ;
+    }
+
+    // ------------------------------------------------------------------ the closed folders
+
+    /**
+     * Closes a folder as the controller does, and marks what it holds.
+     */
+    private function close( string $key , ?string $from = null ) :void
+    {
+        $this->folders->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] ] ) ;
+
+        $folder = $this->folders->get( [ Arango::VALUE => $key ] ) ;
+        $path   = array_filter( (array) ( $folder->ancestors ?? [] ) , is_string( ... ) ) ;
+
+        $this->tree()->carry( $key , array_values( $path ) , $from , $key ) ;
+    }
+
+    public function testClosingAFolderMarksAllItHoldsTheTrashIncluded() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::TRASHED => '2027-01-12T09:30:00.000Z' ] ;
+        $this->records->records[] = [ Schema::_KEY => '3' , MediaProp::ANCESTORS => [ '100' ] ] ;
+
+        $this->close( '101' ) ;
+
+        $this->assertSame( '101' , $this->folders->folders[ 2 ][ MediaProp::CLOSED_IN ] ?? null ) ;
+        $this->assertSame( [ '101' , '101' , null ] , array_map( static fn( array $record ) :mixed => $record[ MediaProp::CLOSED_IN ] ?? null , $this->records->records ) ) ;
+        $this->assertSame( [ '100' , '101' , '102' ] , $this->records->records[ 0 ][ MediaProp::ANCESTORS ] , 'the path stays' ) ;
+
+        $this->assertSame( '101' , $this->tree()->closedInOf( '102' ) ) ;
+        $this->assertSame( '101' , $this->tree()->closedInOf( '101' ) ) ;
+        $this->assertNull( $this->tree()->closedInOf( '100' ) ) ;
+        $this->assertNull( $this->tree()->closedInOf( null ) ) ;
+        $this->assertNull( $this->tree()->closedInOf( '999' ) ) ;
+        $this->assertTrue( $this->tree()->isTrashing( '101' ) ) ;
+        $this->assertFalse( $this->tree()->isTrashing( '102' ) ) ;
+        $this->assertSame( [] , $this->tree()->misplaced() ) ;
+    }
+
+    public function testAClosedFolderInAClosedFolderKeepsItsOwnMark() :void
+    {
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' , '102' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->close( '102' ) ;
+
+        [ $medias , $folders ] = $this->tree()->enclosed( '100' ) ;
+
+        $this->assertSame( [ '2' ]   , array_column( $medias  , Schema::_KEY ) , 'the media of the folder already closed is left out' ) ;
+        $this->assertSame( [ '101' ] , array_column( $folders , Schema::_KEY ) ) ;
+
+        $this->close( '100' ) ;
+
+        $this->assertSame( [ '102' , '100' ] , array_column( $this->records->records , MediaProp::CLOSED_IN ) ) ;
+        $this->assertSame( [] , $this->tree()->misplaced() ) ;
+
+        $this->folders->update( [ Arango::VALUE => '100' , Arango::DOC => [ MediaProp::CLOSED => false , MediaProp::CLOSED_IN => null ] ] ) ;
+        $this->tree()->carry( '100' , [] , '100' , null ) ;
+
+        $this->assertSame( '102' , $this->records->records[ 0 ][ MediaProp::CLOSED_IN ] , 'still closed' ) ;
+        $this->assertNull( $this->records->records[ 1 ][ MediaProp::CLOSED_IN ] ) ;
+        $this->assertSame( [] , $this->tree()->misplaced() ) ;
+    }
+
+    public function testAMarkThatIsNotTheNearestClosedFolderIsMisplaced() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+        $this->records->records[] = [ Schema::_KEY => '2' , MediaProp::ANCESTORS => [ '103' ] , MediaProp::CLOSED_IN => '101' ] ;
+        $this->records->records[] = [ Schema::_KEY => '3' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' ] ;
+
+        $this->folders->update( [ Arango::VALUE => '102' , Arango::DOC => [ MediaProp::CLOSED_IN => null ] ] ) ;
+
+        $keys = array_column( $this->tree()->misplaced() , Schema::_KEY ) ;
+        sort( $keys ) ;
+
+        $this->assertSame( [ '1' , '2' , '102' ] , $keys , 'one read by all, one hidden for nothing, a folder without its mark' ) ;
+    }
+
+    public function testAMediaWrittenWhileItsFolderWasClosedIsSettled() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ '100' , '101' ] ] ;
+
+        $this->assertSame( '101' , $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , null ) ) ;
+        $this->assertSame( '101' , $this->records->records[ 0 ][ MediaProp::CLOSED_IN ] ?? null ) ;
+
+        $count = count( $this->records->manies ) ;
+
+        $this->tree()->settle( MediaShareObject::MEDIA , '1' , '101' , '101' ) ;
+
+        $this->assertCount( $count , $this->records->manies , 'already right : nothing is written' ) ;
+    }
+
+    public function testClosingNeedsATransaction() :void
+    {
+        $ran  = 0 ;
+        $tree = new MediaFolders( $this->folders , $this->records , static function( callable $work ) use ( &$ran ) :mixed { $ran++ ; return $work() ; } ) ;
+
+        $this->assertSame( 'done' , $tree->atomic( static fn() :string => 'done' , true ) ) ;
+        $this->assertSame( 1 , $ran ) ;
+        $this->assertSame( 'done' , $this->tree()->atomic( static fn() :string => 'done' ) , 'any other write goes without' ) ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $this->tree()->atomic( static fn() :string => 'done' , true ) ;
     }
 }

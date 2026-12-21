@@ -8,7 +8,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * What the caller may do with a folder : the keys of its `can` map, as the routes of the folders serve it.
  *
  * ```json
- * "can" : { "upload" : true , "create" : false , "update" : false , "delete" : false , "share" : false }
+ * "can" : { "upload" : true , "create" : false , "update" : false , "delete" : false , "share" : false , "close" : false }
  * ```
  *
  * @author  Marc Alcaraz
@@ -17,6 +17,12 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaFolderCan
 {
     use ConstantsTrait ;
+
+    /**
+     * Whether the caller may close it, or open it again : the capability `manage.<key>` — and, in a closed folder, a
+     * share that manages it. A service (M2M) never does.
+     */
+    public const string CLOSE = 'close' ;
 
     /**
      * Whether the caller may make a folder in it : the capability `manage.<key>`.

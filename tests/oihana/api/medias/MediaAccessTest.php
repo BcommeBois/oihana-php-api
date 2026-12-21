@@ -135,4 +135,82 @@ final class MediaAccessTest extends TestCase
         $this->assertTrue( $access->possesses() ) ;
         $this->assertTrue( $access->reads() ) ;
     }
+
+    // ------------------------------------------------------------------ in a closed folder
+
+    /**
+     * What the caller holds : the closed folder 20, shared with him by the grant given, and all the folders by a role.
+     */
+    private static function entered( ?MediaShareGrant $grant ) :MediaShareRights
+    {
+        $role = new MediaShareGrant( 'manage' , true , true ) ;
+
+        return new MediaShareRights
+        (
+            [ '10' => [ $role ] , '20' => $grant === null ? [ $role ] : [ $role , $grant ] ] ,
+            [ '1'  => [ $role ] ] ,
+            $grant === null ? [] : [ '20' => [ $grant ] ]
+        ) ;
+    }
+
+    public function testInAClosedFolderNothingOpensButAShareMadeOnItToTheCaller() :void
+    {
+        $media = (object) [ '_key' => '1' , 'owner' => self::ME , 'author' => self::ME , 'ancestors' => [ '10' , '20' ] , 'closedIn' => '20' ] ;
+
+        $out = MediaAccess::of( 'media' , $media , true , self::ME , self::entered( null ) ) ;
+
+        $this->assertFalse( $out->reads() , 'neither the capability, nor a role, nor its owner' ) ;
+        $this->assertFalse( $out->updates() ) ;
+        $this->assertFalse( $out->leaves() ) ;
+        $this->assertFalse( $out->purges() ) ;
+        $this->assertFalse( $out->transfers() ) ;
+        $this->assertNull( $out->ceiling() ) ;
+
+        $view = MediaAccess::of( 'media' , $media , true , self::ME , self::entered( new MediaShareGrant( 'view' ) ) ) ;
+
+        $this->assertTrue( $view->reads() ) ;
+        $this->assertFalse( $view->updates() , 'its owner, who only sees the folder now' ) ;
+
+        $contribute = MediaAccess::of( 'media' , $media , false , self::ME , self::entered( new MediaShareGrant( 'contribute' , false , true ) ) ) ;
+
+        $this->assertTrue( $contribute->updates() , 'his own' ) ;
+        $this->assertTrue( $contribute->leaves() ) ;
+        $this->assertNull( $contribute->ceiling() , 'what a closed folder holds is not shared apart' ) ;
+
+        $manage = new MediaShareGrant( 'manage' ) ;
+
+        $this->assertTrue(  MediaAccess::of( 'media' , $media , true  , self::ME , self::entered( $manage ) )->manages , 'the capability and the share' ) ;
+        $this->assertFalse( MediaAccess::of( 'media' , $media , false , self::ME , self::entered( $manage ) )->manages , 'the share alone' ) ;
+        $this->assertFalse( MediaAccess::of( 'media' , $media , true  , null     , null )->reads() , 'a service' ) ;
+    }
+
+    public function testAClosedFolderIsSharedByWhoManagesItOnly() :void
+    {
+        $folder = (object) [ '_key' => '20' , 'ancestors' => [ '10' ] , 'closed' => true , 'closedIn' => '20' ] ;
+
+        $this->assertNull( MediaAccess::of( 'folder' , $folder , true , self::ME , self::entered( new MediaShareGrant( 'contribute' , true , true ) ) )->ceiling() , 'canShare does not count' ) ;
+        $this->assertSame( 'manage' , MediaAccess::of( 'folder' , $folder , false , self::ME , self::entered( new MediaShareGrant( 'manage' ) ) )->ceiling() ) ;
+
+        $below = (object) [ '_key' => '30' , 'ancestors' => [ '10' , '20' ] , 'closedIn' => '20' ] ;
+
+        $this->assertNull( MediaAccess::of( 'folder' , $below , true , self::ME , self::entered( new MediaShareGrant( 'manage' ) ) )->ceiling() , 'a folder it holds' ) ;
+    }
+
+    public function testAClosedFolderLeavesItsPlaceWithBothRights() :void
+    {
+        $manage = new MediaShareGrant( 'manage' ) ;
+        $path   = static fn( bool $closed ) :array => [ (object) [ '_key' => '10' , 'closed' => $closed ] ] ;
+        $folder = static fn( bool $under = false ) :object => (object) [ '_key' => '20' , 'ancestors' => $path( $under ) , 'closedIn' => '20' ] ;
+        $alone  = new MediaShareRights( [ '20' => [ $manage ] ] , [] , [ '20' => [ $manage ] ] ) ;
+
+        $this->assertTrue(  MediaAccess::of( 'folder' , $folder() , true  , self::ME , $alone )->leaves() , 'the capability, and the share' ) ;
+        $this->assertFalse( MediaAccess::of( 'folder' , $folder() , false , self::ME , $alone )->leaves() , 'nothing on the folder it leaves' ) ;
+        $this->assertTrue(  MediaAccess::of( 'folder' , $folder() , false , self::ME , self::entered( $manage ) )->leaves() , 'a share above it' ) ;
+        $this->assertFalse( MediaAccess::of( 'folder' , $folder() , true  , self::ME , self::entered( null ) )->leaves() , 'he does not enter it' ) ;
+        $this->assertFalse( MediaAccess::of( 'folder' , $folder( true ) , true , self::ME , self::entered( $manage ) )->leaves() , 'out of a closed folder he does not enter' ) ;
+
+        $both = new MediaShareRights( [] , [] , [ '10' => [ $manage ] , '20' => [ $manage ] ] ) ;
+
+        $this->assertTrue( MediaAccess::of( 'folder' , $folder( true ) , true , self::ME , $both )->leaves() ) ;
+    }
 }

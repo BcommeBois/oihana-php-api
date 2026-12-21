@@ -51,11 +51,11 @@ final class MediaPropertyRelationTest extends TestCase
         $this->assertStringContainsString( "edge.property == 'photos' " , $aql ) ;
     }
 
-    public function testItKeepsTheMediaTheCallerReadsOutOfTheTrash() :void
+    public function testItKeepsTheMediaTheCallerReadsOutOfTheTrashAndOfTheClosedFolders() :void
     {
         $this->assertStringContainsString
         (
-            "FILTER (vertex.catalogue IN @" . MediaRelation::BIND . " && vertex.trashed == null) && edge.property == 'photos' " ,
+            "FILTER (vertex.catalogue IN @" . MediaRelation::BIND . " && vertex.closedIn == null && vertex.trashed == null) && edge.property == 'photos' " ,
             $this->render()
         ) ;
     }

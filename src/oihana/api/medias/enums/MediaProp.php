@@ -37,6 +37,18 @@ class MediaProp
     public const string CATALOGUE = 'catalogue' ;
 
     /**
+     * Whether a folder is closed : what it holds is read only by the users it is shared with, one by one — never by the
+     * catalogue, a role, nor a share made above it or below it.
+     */
+    public const string CLOSED = 'closed' ;
+
+    /**
+     * The nearest closed folder a media or a folder lies in : its key, null when there is none — a closed folder lies in
+     * itself. Written by the API only, everywhere `ancestors` is ; read as a join (`_key`, `name`).
+     */
+    public const string CLOSED_IN = 'closedIn' ;
+
+    /**
      * Where the file lives, one of {@see MediaNature}.
      */
     public const string NATURE = 'nature' ;

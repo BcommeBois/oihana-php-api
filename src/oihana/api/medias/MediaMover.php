@@ -100,6 +100,11 @@ final readonly class MediaMover
     public const string BIND_CATALOGUE = 'mediaMoverCatalogue' ;
 
     /**
+     * The bind variable of the closed folder the media goes to, when a duplicate is looked for.
+     */
+    public const string BIND_CLOSED_IN = 'mediaMoverClosedIn' ;
+
+    /**
      * The bind variable of the key of the media read.
      */
     public const string BIND_KEY = 'mediaMoverKey' ;
@@ -131,6 +136,7 @@ final readonly class MediaMover
         Schema::SHA256           => Filter::DEFAULT ,
         Schema::WIDTH            => Filter::NUMBER  ,
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
+        MediaProp::CLOSED_IN     => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -201,7 +207,7 @@ final readonly class MediaMover
         }
 
         $this->assertFile( $media , $rules ) ;
-        $this->assertNoDuplicate( $media , $rules ) ;
+        $this->assertNoDuplicate( $media , $rules , $this->folders?->closedInOf( $folder ) ) ;
         $this->assertRoom( $media , $rules ) ;
 
         if ( $folder !== null && $this->folders?->belongsTo( $folder , $catalogue ) !== true )
@@ -255,7 +261,8 @@ final readonly class MediaMover
     }
 
     /**
-     * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`. Its shares
+     * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`, and the closed
+     * folder it lies in, `closedIn`. Its shares
      * are removed : those who govern the target decide who sees it.
      *
      * @param string      $key       The key of the media.
@@ -270,8 +277,9 @@ final readonly class MediaMover
      */
     public function move( string $key , string $catalogue , ?string $folder = null ) :array
     {
-        $media = $this->check( $key , $catalogue , $folder ) ;
-        $rules = $this->catalogues->get( $catalogue ) ;
+        $media    = $this->check( $key , $catalogue , $folder ) ;
+        $rules    = $this->catalogues->get( $catalogue ) ;
+        $closedIn = $this->folders?->closedInOf( $folder ) ;
 
         $fields =
         [
@@ -281,6 +289,11 @@ final readonly class MediaMover
             ...( $rules === null ? [] : $this->dropped( $media , $rules ) ) ,
         ] ;
 
+        if ( $closedIn !== ( $media->{ MediaProp::CLOSED_IN } ?? null ) )
+        {
+            $fields[ MediaProp::CLOSED_IN ] = $closedIn ;
+        }
+
         if ( $rules?->public !== true )
         {
             $fields[ Schema::DATE_PUBLISHED   ] = null ;
@@ -288,6 +301,8 @@ final readonly class MediaMover
         }
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
 
         $this->shares?->removeOf( MediaShareObject::MEDIA , $key ) ;
 
@@ -376,12 +391,13 @@ final readonly class MediaMover
     }
 
     /**
-     * Refuses a file the target already holds, unless it allows duplicates.
+     * Refuses a file the target already holds, unless it allows duplicates. A closed folder counts apart : its records
+     * for a media that goes there, none of them for any other.
      *
      * @throws BindException
      * @throws MediaRejectedException
      */
-    private function assertNoDuplicate( object $media , Catalogue $rules ) :void
+    private function assertNoDuplicate( object $media , Catalogue $rules , ?string $closedIn ) :void
     {
         $sha256 = self::text( $media->{ Schema::SHA256 } ?? null ) ;
 
@@ -398,6 +414,7 @@ final readonly class MediaMover
             [
                 equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $rules->key , $binds , self::BIND_CATALOGUE ) ) ,
                 equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256    ) ) ,
+                equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
                 mediaTrashCondition() ,
             ] ,
             Arango::BINDS        => $binds ,

@@ -10,7 +10,7 @@ use org\schema\constants\Schema ;
 
 /**
  * Whether a media is read without a token by its publication : its catalogue is public, the media is published
- * (`datePublished`), its file is kept by the API (`hosted`), and it is out of the trash.
+ * (`datePublished`), its file is kept by the API (`hosted`), and it is out of the trash and of any closed folder.
  *
  * ```php
  * mediaIsPublic( $posters , $media ) ; // true : a published poster, out of the trash
@@ -41,5 +41,6 @@ function mediaIsPublic( ?Catalogue $catalogue , array|object|null $media ) :bool
     return ( $media[ MediaProp::NATURE ] ?? null ) === MediaNature::HOSTED
         && ( $media[ MediaProp::CATALOGUE ] ?? null ) === $catalogue->key
         && is_string( $published ) && $published !== Char::EMPTY
+        && ( $media[ MediaProp::CLOSED_IN ] ?? null ) === null
         && ( $media[ MediaProp::TRASHED ] ?? null ) === null ;
 }

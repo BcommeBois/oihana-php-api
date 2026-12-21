@@ -8,6 +8,7 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaDoctor ;
+use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -504,5 +505,23 @@ final class MediaDoctorTest extends TestCase
         $this->assertCount( 2 , $links->edges ) ;
         $this->assertCount( 1 , $doctor->pruneLinks( true ) ?? [] ) ;
         $this->assertCount( 1 , $links->edges ) ;
+    }
+
+    public function testAWrongMarkOfAClosedFolderIsAnAlert() :void
+    {
+        $folders = new MediaFoldersModel() ;
+        $records = new MediaRecordsModel() ;
+        $key     = $folders->add( 'Contracts' , 'posters' ) ;
+
+        $folders->update( [ 'value' => $key , 'doc' => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $key ] ] ) ;
+
+        $records->records[] = [ Schema::_KEY => '1' , MediaProp::ANCESTORS => [ $key ] ] ;
+
+        $doctor    = new MediaDoctor( new Catalogues( [] ) , new Storages( [ 'disk' => $this->storage ] ) , $this->model , folders : new MediaFolders( $folders , $records ) ) ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertSame( [ '1' ] , array_column( $diagnosis->misplaced ?? [] , Schema::_KEY ) ) ;
+        $this->assertSame( [ '1 media or folder(s) whose mark of a closed folder is wrong.' ] , $doctor->alerts( $diagnosis ) ) ;
+        $this->assertNull( $this->doctor()->diagnose()->misplaced , 'without the folders, not looked for' ) ;
     }
 }

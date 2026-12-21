@@ -166,12 +166,12 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
     // ------------------------------------------------------------------ the rule
 
-    public function testACallerWhoReadsEveryCatalogueKeepsTheRuleOfToday() :void
+    public function testACallerWhoReadsEveryCatalogueReadsTheClosedFoldersSharedWithHimOnly() :void
     {
         $init = $this->prepare( $this->sharing( [ 'catalogue.posters' , 'catalogue.datasheets' , 'catalogue.invoices' ] ) ) ;
 
-        $this->assertSame( self::CONDITION , $init[ Arango::CONDITIONS ][ 0 ] ) ;
-        $this->assertSame( [ 'mediasCatalogues' ] , array_keys( $init[ Arango::BINDS ] ) ) ;
+        $this->assertSame( '((doc.closedIn == null && doc.catalogue IN @mediasCatalogues) || doc.closedIn IN @mediasCataloguesClosed)' , $init[ Arango::CONDITIONS ][ 0 ] ) ;
+        $this->assertSame( [ 'mediasCatalogues' , 'mediasCataloguesClosed' ] , array_keys( $init[ Arango::BINDS ] ) ) ;
     }
 
     public function testWithoutTheSharesTheRuleReadsTheCataloguesOnly() :void
@@ -188,13 +188,13 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->assertSame
         (
-            '(doc.catalogue IN @mediasCatalogues || @mediasCataloguesFolder0 IN doc.ancestors[*] || doc.owner == @mediasCataloguesMe || doc.author == @mediasCataloguesMe || @mediasCataloguesMe IN doc.contributor[*])' ,
+            '((doc.closedIn == null && (doc.catalogue IN @mediasCatalogues || @mediasCataloguesFolder0 IN doc.ancestors[*] || doc.owner == @mediasCataloguesMe || doc.author == @mediasCataloguesMe || @mediasCataloguesMe IN doc.contributor[*])) || doc.closedIn IN @mediasCataloguesClosed)' ,
             $init[ Arango::CONDITIONS ][ 0 ]
         ) ;
 
         $this->assertSame
         (
-            [ 'mediasCatalogues' => [ 'datasheets' ] , 'mediasCataloguesFolder0' => '20' , 'mediasCataloguesMe' => self::USER ] ,
+            [ 'mediasCatalogues' => [ 'datasheets' ] , 'mediasCataloguesFolder0' => '20' , 'mediasCataloguesMe' => self::USER , 'mediasCataloguesClosed' => [ '20' ] ] ,
             $init[ Arango::BINDS ]
         ) ;
     }
