@@ -49,6 +49,12 @@ class MediaProp
     public const string CLOSED_IN = 'closedIn' ;
 
     /**
+     * Served only : the catalogue of the media, named — its key, its name, its labels and its color —, whether the
+     * caller reads it or not. {@see self::CATALOGUE} stays its key.
+     */
+    public const string IN_CATALOGUE = 'inCatalogue' ;
+
+    /**
      * Where the file lives, one of {@see MediaNature}.
      */
     public const string NATURE = 'nature' ;

@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media names its catalogue** (2026-12-21) — `inCatalogue` : its key, its name, its labels and its color, on every media
+  served (`mediaInCatalogue()`). A media is read by its owner, its author, a contributor or through a share without its
+  catalogue being read : the key alone could not be shown to him. The names come from the register, without a query.
+  `catalogue` stays the key.
 - **A folder of the media library can be closed : only the users it is shared with, one by one, enter it** (2026-12-21) —
   until now, whoever read a catalogue read all its folders.
   - `PATCH /medias/folders/{id}` takes `closed`, and `POST` makes a folder closed. It asks for the capability

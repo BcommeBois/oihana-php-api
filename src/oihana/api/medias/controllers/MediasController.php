@@ -79,6 +79,7 @@ use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
+use function oihana\api\medias\helpers\mediaInCatalogue ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
@@ -2020,7 +2021,8 @@ class MediasController extends DocumentsController
 
     /**
      * Prepares the records served : their position out, their copies in ({@see present()}), their path cut
-     * ({@see cutAncestors()}), and what the caller may do with each ({@see addCan()}).
+     * ({@see cutAncestors()}), their catalogue named ({@see mediaInCatalogue()}), and what the caller may do with each
+     * ({@see addCan()}).
      *
      * @param Request|null $request The request.
      * @param mixed        $result  A record, a list of records, or anything else, left as it is.
@@ -2034,6 +2036,7 @@ class MediasController extends DocumentsController
     {
         $this->present( $request , $result ) ;
         $this->cutAncestors( $request , $result ) ;
+        mediaInCatalogue( $this->catalogues , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
     }
 

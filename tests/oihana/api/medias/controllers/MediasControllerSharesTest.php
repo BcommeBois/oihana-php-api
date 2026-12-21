@@ -249,6 +249,19 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
     }
 
+    /**
+     * The caller owns a media of `posters`, a catalogue he does not read : its key stays, its name goes with it.
+     */
+    public function testTheCatalogueIsNamedToWhoDoesNotReadIt() :void
+    {
+        $served = $this->present( $this->sharing() , [ (object) [ '_key' => '1' , 'catalogue' => 'posters' , 'ancestors' => [] , 'owner' => self::USER ] ] ) ;
+
+        $this->assertIsArray( $served ) ;
+        $this->assertInstanceOf( stdClass::class , $served[ 0 ] ) ;
+        $this->assertSame( 'posters' , $served[ 0 ]->catalogue ) ;
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'Posters' , 'alternateName' => null , 'color' => null ] , $served[ 0 ]->inCatalogue ?? null ) ;
+    }
+
     public function testACountIsLeftAsItIs() :void
     {
         $this->assertSame( 3 , $this->present( $this->sharing() , 3 ) ) ;
