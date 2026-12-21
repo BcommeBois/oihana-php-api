@@ -17,7 +17,10 @@ use Psr\Http\Server\RequestHandlerInterface as RequestHandler;
 use function oihana\core\container\resolveDependency;
 
 /**
- * The LogStatus class.
+ * Writes a line in the log for every answer : its method, its status and its address.
+ *
+ * The routes of {@see self::$ignoreLogRoutes} are left out : their addresses may hold a secret, the token of a share link
+ * among them. Only a server error on one of them is written, with the pattern of the route instead of the address.
  */
 class LogStatus extends Controller implements MiddlewareInterface
 {
@@ -80,7 +83,7 @@ class LogStatus extends Controller implements MiddlewareInterface
             }
             else
             {
-                $this->logger->error( $message ) ;
+                $this->logger->error( $this->isIgnored( $request ) ? sprintf( '%s %s %s' , $method , $code , $this->getRoute( $request )?->getPattern() ) : $message ) ;
             }
         }
 
@@ -89,20 +92,34 @@ class LogStatus extends Controller implements MiddlewareInterface
         return $response ;
     }
 
+    /**
+     * Whether the route of a request is one of those the log leaves out.
+     *
+     * @param Request $request The request.
+     *
+     * @return bool
+     */
+    protected function isIgnored( Request $request ) :bool
+    {
+        if( !isset( $this->ignoreLogRoutes ) )
+        {
+            return false ;
+        }
+
+        $route = (string) $this->getRoute( $request )?->getPattern() ;
+
+        return array_any( $this->ignoreLogRoutes , static fn( mixed $pattern ) :bool => is_string( $pattern ) && fnmatch( $pattern , $route ) ) ;
+    }
+
+    /**
+     * Whether an answer that is no server error is written in the log.
+     *
+     * @param Request $request The request.
+     *
+     * @return bool
+     */
     protected function validateRoute( Request $request ) :bool
     {
-        if( isset( $this->ignoreLogRoutes ) )
-        {
-            $route = $this->getRoute( $request )->getPattern() ;
-            foreach( $this->ignoreLogRoutes as $pattern )
-            {
-                if( fnmatch( $pattern , $route ) )
-                {
-                    return false ;
-                }
-            }
-            return $request->getMethod() != HttpMethod::OPTIONS ;
-        }
-        return false ;
+        return isset( $this->ignoreLogRoutes ) && !$this->isIgnored( $request ) && $request->getMethod() != HttpMethod::OPTIONS ;
     }
 }

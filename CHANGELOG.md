@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The `Referrer-Policy` a controller sets is kept** (2026-12-21) — `SecurityHeaders`, the outermost middleware, wrote its
+  own value over it : the visitor of a share link was answered `strict-origin-when-cross-origin` where
+  `MediaSharePublicController` asks for `no-referrer`. The middleware now gives its value to a response that holds none ; the
+  other headers are unchanged.
+- **A server error on an ignored route no longer writes its address in the log** (2026-12-21) — `LogStatus` leaves the
+  routes of `ignoreRoutes` out, but wrote the whole address of a `5xx`. An address may hold a secret, as the token of a
+  share link : the line now gives the pattern of the route, `GET 503 /links/{token}`.
 - **A cached table of routes never serves other routes than its own** (2026-12-21) — Slim numbers the routes in the order
   they are registered, keeps only these numbers in its cache file, and reads that file without checking that it goes with
   the routes. After a change of the routes, or when one of them failed to build, an address was answered by the controller

@@ -73,6 +73,16 @@ final class LogStatusTest extends TestCase
         $this->assertSame( [] , $this->lines() ) ;
     }
 
+    /**
+     * The address of an ignored route may hold a secret : its server errors name the route, not the address.
+     */
+    public function testAServerErrorOnAnIgnoredRouteDoesNotWriteItsAddress() :void
+    {
+        $this->middleware()->process( $this->request( '/logs/api.log' ) , $this->handler( HttpStatusCode::SERVICE_UNAVAILABLE ) ) ;
+
+        $this->assertSame( [ [ LogLevel::ERROR , 'GET 503 /logs/{id}' ] ] , $this->lines() ) ;
+    }
+
     public function testAPreflightIsNotLogged() :void
     {
         $this->middleware()->process( $this->request( method : 'OPTIONS' ) , $this->handler( HttpStatusCode::NO_CONTENT ) ) ;

@@ -45,7 +45,7 @@ use function oihana\middleware\helpers\security\withDefaultSecurityBaseline ;
  * Headers emitted by default :
  * - `X-Frame-Options: DENY`
  * - `X-Content-Type-Options: nosniff`
- * - `Referrer-Policy: strict-origin-when-cross-origin`
+ * - `Referrer-Policy: strict-origin-when-cross-origin`, unless the response already holds one
  * - `Cross-Origin-Opener-Policy: same-origin`
  * - `Cross-Origin-Resource-Policy: same-site`
  * - `Content-Security-Policy` (composed from {@see self::CSP_DIRECTIVES})
@@ -297,7 +297,8 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      * The Content-Security-Policy is resolved from the response — HTML
      * responses receive {@see self::$cspDirectivesHtml} when configured,
      * every other response keeps the strict {@see self::$cspDirectives}. The Cross-Origin-Resource-Policy is resolved
-     * from the path of the request ({@see self::resolveCorpPolicy()}).
+     * from the path of the request ({@see self::resolveCorpPolicy()}). The Referrer-Policy a controller has set on the
+     * response is kept.
      *
      * @param ResponseInterface $response The outgoing response.
      * @param Request|null      $request  The request it answers ; null keeps {@see self::$corpPolicy}.
@@ -306,11 +307,13 @@ class SecurityHeaders extends Controller implements MiddlewareInterface
      */
     protected function buildOverrides( ResponseInterface $response , ?Request $request = null ) : array
     {
+        $referrerPolicy = $response->getHeaderLine( HttpHeader::REFERRER_POLICY ) ;
+
         $overrides =
         [
             SecurityHeadersOption::HSTS            => null ,
             SecurityHeadersOption::FRAME_OPTIONS   => $this->frameOptionsPolicy ,
-            SecurityHeadersOption::REFERRER_POLICY => $this->referrerPolicyValue ,
+            SecurityHeadersOption::REFERRER_POLICY => $referrerPolicy !== Char::EMPTY ? $referrerPolicy : $this->referrerPolicyValue ,
             SecurityHeadersOption::COOP            => $this->coopPolicy ,
             SecurityHeadersOption::CORP            => $this->resolveCorpPolicy( $request ) ,
         ] ;

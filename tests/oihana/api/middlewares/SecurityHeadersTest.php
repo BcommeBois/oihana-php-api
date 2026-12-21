@@ -610,6 +610,28 @@ class SecurityHeadersTest extends TestCase
         ) ;
     }
 
+    /**
+     * A response that already says what its address may tell others keeps it ; the other headers stay those of the
+     * middleware.
+     *
+     * @return void
+     * @throws ReflectionException
+     */
+    public function testAResponseKeepsTheReferrerPolicyItHolds() :void
+    {
+        $handler = $this->createMock( RequestHandlerInterface::class ) ;
+        $handler->method( 'handle' )->willReturn
+        (
+            new Response( 404 )->withHeader( HttpHeader::REFERRER_POLICY , ReferrerPolicy::NO_REFERRER )
+                               ->withHeader( HttpHeader::X_FRAME_OPTIONS , FrameOptions::SAME_ORIGIN    )
+        ) ;
+
+        $response = $this->createMiddleware()->process( $this->createRequest() , $handler ) ;
+
+        $this->assertSame( [ ReferrerPolicy::NO_REFERRER ] , $response->getHeader( HttpHeader::REFERRER_POLICY ) ) ;
+        $this->assertSame( [ FrameOptions::DENY ] , $response->getHeader( HttpHeader::X_FRAME_OPTIONS ) ) ;
+    }
+
     // =========================================================================
     // Permissions-Policy — denied features composition
     // =========================================================================
