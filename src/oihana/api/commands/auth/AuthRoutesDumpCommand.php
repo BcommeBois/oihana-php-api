@@ -7,7 +7,6 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\arango\auth\traits\models\PermissionsModelTrait;
-use oihana\api\enums\Definition;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
@@ -33,9 +32,9 @@ use function oihana\api\init\initRoutes;
 /**
  * Dumps the registered Slim routes in a machine- or human-readable form.
  *
- * Walks the route collector after a fresh `initRoutes()` boot (the route
- * cache is cleared on each invocation so the dump always reflects the
- * current `definitions/routes.php` state) and emits one row per
+ * Walks the route collector after a fresh `initRoutes()` boot (no route
+ * cache is read, so the dump always reflects the current
+ * `definitions/routes.php` state) and emits one row per
  * `(method, path)` pair. Optional flags filter the rows and can join
  * each row with the matching Casbin permission resolved from the
  * `permissions` Arango collection.
@@ -201,7 +200,7 @@ class AuthRoutesDumpCommand extends Kernel
     }
 
     /**
-     * Boots the Slim routes (clears cache + re-runs `initRoutes`) and
+     * Boots the Slim routes ({@see initRoutes()}, without a cache) and
      * walks the route collector. Returns one normalized row per
      * `(method, path)` pair, skipping the configured passthrough
      * prefixes. The path placeholders `{x:regex}` are normalized to
@@ -221,14 +220,6 @@ class AuthRoutesDumpCommand extends Kernel
      */
     protected function scanRoutes( array $methodsFilter , ?string $pathFilter , bool $withPermissions , SymfonyStyle $io ) :array
     {
-        $appPath   = (string) $this->container->get( Definition::APP_PATH ) ;
-        $cacheFile = $appPath . 'cache/routes.php' ;
-
-        if( file_exists( $cacheFile ) )
-        {
-            unlink( $cacheFile ) ;
-        }
-
         try
         {
             initRoutes( $this->container ) ;

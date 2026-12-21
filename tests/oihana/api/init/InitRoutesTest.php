@@ -15,6 +15,7 @@ use Slim\App;
 use Slim\Factory\AppFactory;
 
 use function oihana\api\init\initRoutes;
+use function oihana\files\deleteDirectory;
 
 /**
  * A logger that keeps the warnings it receives.
@@ -64,6 +65,69 @@ class InitRoutesTest extends TestCase
         $this->assertSame( 'initRoutes: 1 route(s) failed: route:missing' , $logger->warnings[ 1 ] ) ;
     }
 
+    /**
+     * 🚨 A route that fails renumbers the ones after it : the table of the whole list must not serve them.
+     */
+    public function testARouteThatFailsDoesNotSendAnAddressToAnother() :void
+    {
+        $directory = sys_get_temp_dir() . '/init-routes-test-' . bin2hex( random_bytes( 6 ) ) ;
+
+        mkdir( $directory ) ;
+
+        try
+        {
+            foreach( [ false , true , false ] as $broken )
+            {
+                $app       = AppFactory::create() ;
+                $logger    = new InitRoutesLogger() ;
+                $container = new Container
+                ([
+                    LoggerInterface::class => $logger ,
+                    App::class             => $app ,
+                    'routes'               => [ 'route:a' , 'route:b' , 'route:c' ] ,
+                    'route:a'              => fn() => fn() => $app->get( '/a' , 'a' ) ,
+                    'route:b'              => fn() => fn() => $broken ? throw new \RuntimeException( 'broken' ) : $app->get( '/b' , 'b' ) ,
+                    'route:c'              => fn() => fn() => $app->get( '/c' , 'c' ) ,
+                ]) ;
+
+                initRoutes( $container , $directory . '/routes.php' ) ;
+
+                $results = $app->getRouteResolver()->computeRoutingResults( '/c' , 'GET' ) ;
+
+                $this->assertSame( '/c' , $app->getRouteResolver()->resolveRoute( (string) $results->getRouteIdentifier() )->getPattern() ) ;
+                $this->assertCount( $broken ? 2 : 0 , $logger->warnings ) ;
+            }
+
+            $this->assertCount( 2 , glob( $directory . '/routes.*.php' ) ?: [] , 'the whole list, and the one without the broken route' ) ;
+        }
+        finally
+        {
+            deleteDirectory( $directory ) ;
+        }
+    }
+
+    public function testWithoutACacheNoTableIsKept() :void
+    {
+        $app = AppFactory::create() ;
+
+        initRoutes( new Container( [ App::class => $app , LoggerInterface::class => new InitRoutesLogger() , 'routes' => [ 'route:a' ] , 'route:a' => fn() => fn() => $app->get( '/a' , 'a' ) ] ) ) ;
+
+        $this->assertNull( $app->getRouteCollector()->getCacheFile() ) ;
+        $this->assertSame( 1 , $app->getRouteResolver()->computeRoutingResults( '/a' , 'GET' )->getRouteStatus() ) ;
+    }
+
+    public function testACacheThatCannotBeWrittenIsLoggedAndTheRoutesAnswer() :void
+    {
+        $app    = AppFactory::create() ;
+        $logger = new InitRoutesLogger() ;
+
+        initRoutes( new Container( [ App::class => $app , LoggerInterface::class => $logger , 'routes' => [ 'route:a' ] , 'route:a' => fn() => fn() => $app->get( '/a' , 'a' ) ] ) , sys_get_temp_dir() . '/missing-' . bin2hex( random_bytes( 6 ) ) . '/routes.php' ) ;
+
+        $this->assertCount( 1 , $logger->warnings ) ;
+        $this->assertStringStartsWith( 'initRoutes failed, ' , $logger->warnings[ 0 ] ) ;
+        $this->assertSame( 1 , $app->getRouteResolver()->computeRoutingResults( '/a' , 'GET' )->getRouteStatus() ) ;
+    }
+
     public function testAnEmptyRouteListIsLogged() :void
     {
         $logger    = new InitRoutesLogger() ;
@@ -107,7 +171,7 @@ class InitRoutesTest extends TestCase
             $container->set( $id , fn() => function() use ( $built , $id ) { $built->append( $id ) ; } ) ;
         }
 
-        initRoutes( $container , sys_get_temp_dir() . '/init-routes-test-' . getmypid() . '.php' ) ;
+        initRoutes( $container ) ;
 
         return [ $logger , $built->getArrayCopy() ] ;
     }

@@ -26,9 +26,14 @@ use function oihana\core\container\resolveDependency;
  * is meant to : a healthy tree builds every route and logs nothing, and a line in the log is always a
  * real defect to fix.
  *
- * @param Container $container  The DI container reference.
- * @param string    $cache      The cache file path.
- * @param string    $definition The container entry listing the routes to build.
+ * With a cache, the table of the routes is written once and read by the next requests. It is the one of the routes this
+ * very request built : a route added, or one that fails, never sends an address to another controller. A table that
+ * cannot be written is logged, and the API goes on without it.
+ *
+ * @param Container   $container  The DI container reference.
+ * @param string|null $cache      The path of the cached table, without the fingerprint of the routes the file is named
+ *                                after ({@see cacheRoutes()}) ; null keeps none.
+ * @param string      $definition The container entry listing the routes to build.
  *
  * @return void
  *
@@ -38,7 +43,7 @@ use function oihana\core\container\resolveDependency;
 function initRoutes
 (
     Container $container  ,
-    string    $cache      = 'routes.php' ,
+    ?string   $cache      = null ,
     string    $definition = 'routes'
 )
 : void
@@ -85,8 +90,17 @@ function initRoutes
             throw new Exception( 'the routes definition not exist in the DI container.' ) ;
         }
 
-        $collector = $container->get( App::class )->getRouteCollector() ;
-        $collector->setCacheFile( $cache ) ;
+        if( $cache !== null )
+        {
+            $app = $container->get( App::class ) ;
+
+            if( !$app instanceof App )
+            {
+                throw new Exception( 'the App definition return an invalid App instance.' ) ;
+            }
+
+            cacheRoutes( $app->getRouteCollector() , $cache ) ;
+        }
     }
     catch ( Exception $exception )
     {

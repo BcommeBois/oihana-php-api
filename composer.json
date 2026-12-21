@@ -108,9 +108,11 @@
             "src/oihana/api/helpers/zitadel/zitadelStateIsActive.php" ,
             "src/oihana/api/helpers/zitadel/zitadelStateIsDisabled.php" ,
             "src/oihana/api/init/applicationMiddlewares.php" ,
+            "src/oihana/api/init/cacheRoutes.php" ,
             "src/oihana/api/init/eagerLoad.php" ,
             "src/oihana/api/init/initMiddlewares.php" ,
             "src/oihana/api/init/initRoutes.php" ,
+            "src/oihana/api/init/routesFingerprint.php" ,
             "src/oihana/api/mail/helpers/buildSmtpDsn.php" ,
             "src/oihana/api/mail/helpers/getMailer.php"
         ]
@@ -132,6 +134,7 @@
         "firebase/php-jwt"           : "^7.0" ,
         "guzzlehttp/guzzle"          : "^7.10" ,
         "middlewares/trailing-slash" : "^2.1" ,
+        "nikic/fast-route"           : "^1.3" ,
         "php-di/slim-bridge"         : "^3.4" ,
         "psr/simple-cache"           : "^3.0" ,
         "slim/csrf"                  : "^1.5.2" ,

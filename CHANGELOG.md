@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A cached table of routes never serves other routes than its own** (2026-12-21) — Slim numbers the routes in the order
+  they are registered, keeps only these numbers in its cache file, and reads that file without checking that it goes with
+  the routes. After a change of the routes, or when one of them failed to build, an address was answered by the controller
+  of **another** route, while `Authorized` still checked the rights on the address asked. `initRoutes()` now names the file
+  after the fingerprint of the routes it has just built : `cache/routes.php` gives `cache/routes.<fingerprint>.php`. Two
+  new functions :
+  - `routesFingerprint()` : the methods, the address, the number and the order of every route, and the base path ;
+  - `cacheRoutes()` : writes the table when it is missing, aside then put in place at once — a request that read it while it
+    was being written got a `500` —, and gives it to the collector.
+
+  The tables of the former routes stay in the directory : a deployment removes `routes.*.php`, and the former `routes.php`.
+  A route registered after `initRoutes()` is not in the table, and answers `404`.
+  ⚠️ The `$cache` of `initRoutes()` is `null` by default, no table kept, where it was `routes.php` in the current directory.
+  `auth:routes:dump`, `auth:generate:permissions` and `auth:test:service:probe` no longer remove the table of the API :
+  they never read it. `nikic/fast-route`, which Slim already installs, is now required by name.
 - **The permissions of the `superadmin` role are not taken away through the API** (2026-12-19) —
   `AuthEdgesController::PROTECT_SUPERADMIN_ROLE` (`false` by default) : set, `DELETE` refuses an edge whose source
   is the `superadmin` role, `403` with the reason `superadmin_immutable_via_api`, whatever the permissions of the

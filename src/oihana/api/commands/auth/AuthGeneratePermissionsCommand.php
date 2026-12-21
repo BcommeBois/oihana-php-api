@@ -22,7 +22,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use oihana\api\commands\auth\traits\AuthSeedTrait;
-use oihana\api\enums\Definition;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
@@ -381,7 +380,7 @@ class AuthGeneratePermissionsCommand extends Kernel
     }
 
     /**
-     * Refreshes the Slim route collector and walks every registered
+     * Registers the Slim routes and walks every registered
      * route to derive a list of permissions. Routes matching the
      * configured passthrough prefixes are excluded, as are `/count`
      * read-only sub-routes (covered by the parent `:list` permission).
@@ -397,15 +396,6 @@ class AuthGeneratePermissionsCommand extends Kernel
      */
     protected function scanRoutes( SymfonyStyle $io ) :array
     {
-        // Clear the route cache so a fresh registration runs.
-        $appPath   = (string) $this->container->get( Definition::APP_PATH ) ;
-        $cacheFile = $appPath . 'cache/routes.php' ;
-
-        if( file_exists( $cacheFile ) )
-        {
-            unlink( $cacheFile ) ;
-        }
-
         try
         {
             initRoutes( $this->container ) ;

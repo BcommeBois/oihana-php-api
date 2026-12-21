@@ -10,7 +10,6 @@ use GuzzleHttp\Client;
 
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
-use oihana\api\enums\Definition;
 use oihana\arango\models\enums\filters\FilterComparator;
 use oihana\arango\models\enums\filters\FilterParam;
 use oihana\commands\enums\ExitCode;
@@ -697,7 +696,7 @@ class AuthTestServiceProbeCommand extends Kernel
     }
 
     /**
-     * Boots Slim routes (clears cache + re-runs `initRoutes`) and
+     * Boots Slim routes ({@see initRoutes()}, without a cache) and
      * walks the route collector. Returns one row per `(method, path)`
      * pair after method + path filtering, with the matching seeded
      * Casbin permission joined.
@@ -718,14 +717,6 @@ class AuthTestServiceProbeCommand extends Kernel
      */
     protected function scanRoutes( array $methodsFilter , ?string $pathFilter , SymfonyStyle $io ) :array
     {
-        $appPath   = (string) $this->container->get( Definition::APP_PATH ) ;
-        $cacheFile = $appPath . 'cache/routes.php' ;
-
-        if( file_exists( $cacheFile ) )
-        {
-            unlink( $cacheFile ) ;
-        }
-
         try
         {
             initRoutes( $this->container ) ;
