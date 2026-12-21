@@ -39,6 +39,11 @@ class MediaCan
     public const string SHARE = 'share' ;
 
     /**
+     * Whether the caller makes a personal share link to the media, opened by a code sent to its recipient.
+     */
+    public const string SHARE_CODE = 'shareCode' ;
+
+    /**
      * Whether the caller makes a share link to the media.
      */
     public const string SHARE_LINK = 'shareLink' ;

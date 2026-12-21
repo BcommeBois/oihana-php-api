@@ -44,7 +44,8 @@ use function oihana\core\arrays\omit;
  *
  * 🚨 The body of a write is copied into `object` **without its secret fields**
  * ({@see self::DEFAULT_SENSITIVE_FIELDS}) : a password or a verification code
- * must never land in the audit trail, whatever the route.
+ * must never land in the audit trail, whatever the route. A route may take another field that must not be kept, as the
+ * address of someone without an account : {@see self::PATH_SENSITIVE_FIELDS}.
  *
  * @package oihana\api\middlewares
  * @author  Marc Alcaraz
@@ -63,6 +64,7 @@ class AuditLog extends Controller implements MiddlewareInterface
      *                             - {@see self::USERS_MODEL}: Documents model for users (resolve _key from identifier)
      *                             - {@see self::ENABLED}: bool
      *                             - {@see self::EXCLUDE_PATHS}: list of glob patterns
+     *                             - {@see self::PATH_SENSITIVE_FIELDS}: body fields removed too, by glob pattern of path
      *                             - {@see self::PURGE_AFTER}: int (days)
      *                             - {@see self::SENSITIVE_FIELDS}: body fields removed before storage
      *
@@ -87,6 +89,13 @@ class AuditLog extends Controller implements MiddlewareInterface
         $this->sensitiveFields = is_array( $sensitiveFields )
                                ? array_values( array_filter( $sensitiveFields , is_string( ... ) ) )
                                : self::DEFAULT_SENSITIVE_FIELDS ;
+
+        $pathSensitiveFields = $init[ self::PATH_SENSITIVE_FIELDS ] ?? null ;
+
+        foreach( is_array( $pathSensitiveFields ) ? $pathSensitiveFields : [] as $pattern => $fields )
+        {
+            $this->pathSensitiveFields[ (string) $pattern ] = is_array( $fields ) ? array_values( array_filter( $fields , is_string( ... ) ) ) : [] ;
+        }
     }
 
     /**
@@ -110,6 +119,12 @@ class AuditLog extends Controller implements MiddlewareInterface
      * Initialization key for excluded path patterns (glob-style, e.g. '/logs*').
      */
     public const string EXCLUDE_PATHS = 'excludePaths' ;
+
+    /**
+     * Initialization key for the body fields removed on some paths only, on top of the {@see self::SENSITIVE_FIELDS} : the
+     * lists of fields, by pattern of path (glob-style, e.g. '/medias/*').
+     */
+    public const string PATH_SENSITIVE_FIELDS = 'pathSensitiveFields' ;
 
     /**
      * Initialization key for the purge delay in days (0 = no purge).
@@ -138,6 +153,13 @@ class AuditLog extends Controller implements MiddlewareInterface
      * @var string[]
      */
     protected array $excludePaths = [] ;
+
+    /**
+     * The body fields removed on some paths only, by pattern of path.
+     *
+     * @var array<string, list<string>>
+     */
+    protected array $pathSensitiveFields = [] ;
 
     /**
      * Number of days before an audit log is eligible for TTL purge (0 = no purge).
@@ -241,7 +263,7 @@ class AuditLog extends Controller implements MiddlewareInterface
 
                 if( is_array( $body ) )
                 {
-                    $doc[ Schema::OBJECT ] = omit( $body , $this->sensitiveFields ) ;
+                    $doc[ Schema::OBJECT ] = omit( $body , $this->sensitiveFieldsOf( $path ) ) ;
                 }
             }
 
@@ -312,4 +334,25 @@ class AuditLog extends Controller implements MiddlewareInterface
         } ;
     }
 
+    /**
+     * Returns the body fields removed from the audited copy of a write on a path.
+     *
+     * @param string $path The request path.
+     *
+     * @return list<string>
+     */
+    private function sensitiveFieldsOf( string $path ) :array
+    {
+        $fields = $this->sensitiveFields ;
+
+        foreach( $this->pathSensitiveFields as $pattern => $others )
+        {
+            if( fnmatch( $pattern , $path ) )
+            {
+                array_push( $fields , ...$others ) ;
+            }
+        }
+
+        return array_values( $fields ) ;
+    }
 }

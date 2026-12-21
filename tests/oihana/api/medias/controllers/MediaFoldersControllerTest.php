@@ -382,8 +382,8 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ '20' ] , $below->ancestors ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
 
-        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
-        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
     }
 
     // ------------------------------------------------------------------ the writing through a share
@@ -439,7 +439,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
         $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
     }
 
     public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void
@@ -484,10 +484,11 @@ final class MediaFoldersControllerTest extends TestCase
         $catalogues = new Catalogues
         ([
             new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'link' ] ) ) ,
+            new Catalogue( 'flyers'   , 'Flyers'   , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'code' ] ) ) ,
             new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
         ]) ;
 
-        $can = function( array $folder , array $granted , bool $m2m = false ) use ( $catalogues ) :bool
+        $can = function( array $folder , array $granted , bool $m2m = false , string $right = 'shareLink' ) use ( $catalogues ) :bool
         {
             $reflection = new ReflectionClass( MediaFoldersController::class ) ;
             $controller = $this->controller( $granted , $m2m ) ;
@@ -498,13 +499,19 @@ final class MediaFoldersControllerTest extends TestCase
             $reflection->getProperty( 'catalogues' )->setValue( $controller , $catalogues ) ;
             $reflection->getMethod( 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$result ] ) ;
 
-            return ( (array) ( $result->can ?? [] ) )[ 'shareLink' ] ?? false ;
+            return ( (array) ( $result->can ?? [] ) )[ $right ] ?? false ;
         } ;
 
         $poster  = [ '_key' => '100' , 'catalogue' => 'posters'  ] ;
         $invoice = [ '_key' => '101' , 'catalogue' => 'invoices' ] ;
 
+        $flyers  = [ '_key' => '102' , 'catalogue' => 'flyers' ] ;
+        $manager = [ 'catalogue.flyers' , 'manage.flyers' ] ;
+
         $this->assertTrue ( $can( $poster , self::MANAGER ) ) ;
+        $this->assertFalse( $can( $poster , self::MANAGER , right : 'shareCode' ) , 'the catalogue lets no personal link' ) ;
+        $this->assertTrue ( $can( $flyers , $manager , right : 'shareCode' ) ) ;
+        $this->assertFalse( $can( $flyers , $manager ) , 'personal links only' ) ;
         $this->assertFalse( $can( $poster , [ 'catalogue.posters' ] ) , 'a reader' ) ;
         $this->assertFalse( $can( $poster , self::MANAGER , true ) , 'a service' ) ;
         $this->assertFalse( $can( [ ...$poster , 'closedIn' => '100' ] , self::MANAGER ) , 'a closed folder' ) ;

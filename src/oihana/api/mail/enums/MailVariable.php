@@ -45,6 +45,11 @@ class MailVariable
     public const string CHANGED_AT = 'changedAt' ;
 
     /**
+     * The code the recipient types to open what is shared with him.
+     */
+    public const string CODE = 'code' ;
+
+    /**
      * The name of the company that sends the e-mail.
      */
     public const string COMPANY_NAME = 'companyName' ;
@@ -68,6 +73,11 @@ class MailVariable
      * The number of hours a link stays valid.
      */
     public const string EXPIRATION_HOURS = 'expirationHours' ;
+
+    /**
+     * The number of minutes a code stays valid.
+     */
+    public const string EXPIRATION_MINUTES = 'expirationMinutes' ;
 
     /**
      * The date a link stops being valid, formatted for the reader.

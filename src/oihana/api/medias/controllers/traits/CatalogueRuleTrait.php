@@ -226,8 +226,10 @@ trait CatalogueRuleTrait
 
             $user    ??= $this->account( $request ) ?? '' ;
             $access    = $this->accessOf( $request , $record , $type , $manages ) ;
-            $linkable  = $user !== '' && !$access->closed && $access->ceiling() !== null
-                      && $this->catalogues->get( $catalogue )?->security->allows( MediaExternal::LINK ) === true ;
+            $linkable  = $user !== '' && !$access->closed && $access->ceiling() !== null ;
+            $security  = $this->catalogues->get( $catalogue )?->security ;
+            $codes     = $linkable && $security?->allows( MediaExternal::CODE ) === true ;
+            $links     = $linkable && $security?->allows( MediaExternal::LINK ) === true ;
 
             if ( $type === MediaShareObject::FOLDER )
             {
@@ -238,7 +240,8 @@ trait CatalogueRuleTrait
                     MediaFolderCan::UPDATE     => $access->updates() ,
                     MediaFolderCan::DELETE     => $access->leaves() ,
                     MediaFolderCan::SHARE      => $access->ceiling() !== null ,
-                    MediaFolderCan::SHARE_LINK => $linkable ,
+                    MediaFolderCan::SHARE_CODE => $codes ,
+                    MediaFolderCan::SHARE_LINK => $links ,
                     MediaFolderCan::CLOSE      => $access->manages && $user !== '' ,
                 ] ;
 
@@ -255,7 +258,8 @@ trait CatalogueRuleTrait
                 MediaCan::RESTORE    => $trashed && $access->leaves() ,
                 MediaCan::PURGE      => $trashed && $access->purges() ,
                 MediaCan::SHARE      => !$trashed && $access->ceiling() !== null ,
-                MediaCan::SHARE_LINK => !$trashed && $hosted && $linkable ,
+                MediaCan::SHARE_CODE => !$trashed && $hosted && $codes ,
+                MediaCan::SHARE_LINK => !$trashed && $hosted && $links ,
                 MediaCan::LINK       => !$trashed && $hosted ,
             ] ;
         }

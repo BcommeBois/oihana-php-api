@@ -101,6 +101,12 @@ class MediaConfig
     public const string CHOWN = 'chown' ;
 
     /**
+     * How long the code that opens a personal share link lives, in seconds, in the table of the shares
+     * ({@see \oihana\api\medias\MediaShareLinkCodes::TTL} when absent).
+     */
+    public const string CODE_TTL = 'codeTtl' ;
+
+    /**
      * When a catalogue makes the copies of its images, one of {@see MediaCopies}.
      */
     public const string COPIES = 'copies' ;

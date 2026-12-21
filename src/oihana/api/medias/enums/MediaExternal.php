@@ -16,6 +16,11 @@ class MediaExternal
     use ConstantsTrait ;
 
     /**
+     * A personal share link : its recipient alone opens it, with a code sent to his address.
+     */
+    public const string CODE = 'code' ;
+
+    /**
      * A share link : whoever holds its address opens it, with its password when it has one.
      */
     public const string LINK = 'link' ;

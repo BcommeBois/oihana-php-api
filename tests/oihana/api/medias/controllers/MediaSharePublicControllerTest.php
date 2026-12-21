@@ -14,6 +14,7 @@ use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkAttempts ;
+use oihana\api\medias\MediaShareLinkCodes ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
 use oihana\files\storage\DiskStorage ;
@@ -30,6 +31,7 @@ use Slim\Psr7\Response as SlimResponse ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCountersTrait ;
 use tests\oihana\api\medias\MediaPublicModel ;
+use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 
 use function oihana\files\deleteDirectory ;
@@ -48,7 +50,13 @@ use function oihana\files\deleteDirectory ;
 final class MediaSharePublicControllerTest extends TestCase
 {
     use MediaCountersTrait ,
+        MediaShareLinkMailsTrait ,
         MediaShareLinksFixtureTrait ;
+
+    /**
+     * Whether the controller sends and checks codes.
+     */
+    private bool $codes = true ;
 
     /**
      * The files of the test : the storage and the work.
@@ -195,10 +203,12 @@ final class MediaSharePublicControllerTest extends TestCase
                 MediaSharePublicController::ARCHIVER   => new MediaArchiver( $catalogues , $this->storages , $copier , maxFiles : $maxFiles ) ,
                 MediaSharePublicController::ATTEMPTS   => new MediaShareLinkAttempts( $this->memcached() , 3 , 86400 ) ,
                 MediaSharePublicController::CATALOGUES => $catalogues ,
+                MediaSharePublicController::CODES      => $this->codes ? new MediaShareLinkCodes( $this->memcached() ) : null ,
                 MediaSharePublicController::COPIER     => $copier ,
                 MediaSharePublicController::FOLDERS    => $this->folders ,
                 MediaSharePublicController::LINKS      => $this->links ,
                 MediaSharePublicController::MEDIAS     => $this->medias ,
+                MediaSharePublicController::NOTIFIER   => $this->linkNotifier( $this->links ) ,
                 MediaSharePublicController::STORAGES   => $this->storages ,
                 MediaSharePublicController::URL        => 'https://api.example.org/links/' ,
             ]
@@ -285,7 +295,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 200 , $read->getStatusCode() ) ;
         $this->assertSame
         (
-            [ 'passwordRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'type' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
+            [ 'passwordRequired' => false , 'codeRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'type' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
             self::served( $read ) ,
             'neither the name of the link, nor its author, nor the catalogue'
         ) ;
@@ -630,6 +640,141 @@ final class MediaSharePublicControllerTest extends TestCase
         }
 
         $closed = $this->ask( 'open' , [ 'token' => $token ] , body : $right ) ;
+
+        $this->assertSame( 429 , $closed->getStatusCode() , 'even the right one' ) ;
+        $this->assertGreaterThan( 0 , (int) $closed->getHeaderLine( 'Retry-After' ) ) ;
+    }
+
+    public function testAPersonalLinkSaysWhereItsCodeGoesAndSendsNone() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->assertSame( [ 'codeRequired' => true , 'email' => 'j•••@example.org' ] , self::served( $this->ask( 'get' , [ 'token' => $token ] ) ) ) ;
+        $this->assertSame( [] , $this->sent , 'reading the link sends nothing' ) ;
+
+        $locked = $this->ask( 'list' , [ 'token' => $token ] ) ;
+
+        $this->assertSame( [ 401 , 'code' ] , [ $locked->getStatusCode() , self::json( $locked )[ 'reason' ] ?? null ] ) ;
+        $this->assertSame( 401 , $this->ask( 'content' , [ 'token' => $token , 'id' => '100042' ] )->getStatusCode() ) ;
+        $this->assertSame( 401 , $this->ask( 'archive' , [ 'token' => $token ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'open' , [ 'token' => $token ] , body : [ 'password' => 'oak-and-pine' ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'opened' ] ?? null ) ;
+    }
+
+    public function testTheCodeSentOpensThePersonalLinkOnce() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+        $asked = $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $this->assertSame( 200 , $asked->getStatusCode() ) ;
+        $this->assertSame( [ 'email' => 'j•••@example.org' , 'ttl' => 900 , 'retryAfter' => 60 ] , self::served( $asked ) ) ;
+        $this->assertCount( 1 , $this->sent ) ;
+
+        $code  = $this->lastCode() ;
+        $wrong = $code === '000000' ? '000001' : '000000' ;
+
+        $this->assertStringNotContainsString( $code , (string) json_encode( $this->counters ) , 'the cache keeps no code' ) ;
+
+        $refused = $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $wrong ] ) ;
+
+        $this->assertSame( [ 401 , 'code' ] , [ $refused->getStatusCode() , self::json( $refused )[ 'reason' ] ?? null ] ) ;
+
+        $opened = $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => substr( $code , 0 , 3 ) . ' ' . substr( $code , 3 ) ] ) ;
+        $served = self::served( $opened ) ;
+        $pass   = $served[ 'pass' ] ?? null ;
+
+        $this->assertSame( 200 , $opened->getStatusCode() ) ;
+        $this->assertIsString( $pass ) ;
+        $this->assertSame( [ false , false , 'folder' ] , [ $served[ 'passwordRequired' ] ?? null , $served[ 'codeRequired' ] ?? null , $served[ 'type' ] ?? null ] ) ;
+        $this->assertStringNotContainsString( 'jane.doe' , (string) $opened->getBody() ) ;
+        $this->assertSame( 401 , $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $code ] )->getStatusCode() , 'used already' ) ;
+
+        $headers = [ 'X-Share-Pass' => $pass ] ;
+
+        $this->assertSame( 200 , $this->ask( 'list' , [ 'token' => $token ] , headers : $headers )->getStatusCode() ) ;
+        $this->assertFalse( self::served( $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) )[ 'codeRequired' ] ?? null ) ;
+        $this->assertSame( 1 , $this->records->links[ '9001' ][ 'opened' ] ?? null , 'the code accepted counts, reading again does not' ) ;
+
+        $this->now = '2027-01-12T16:00:00Z' ;
+
+        $this->assertSame( [ 'codeRequired' => true , 'email' => 'j•••@example.org' ] , self::served( $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) ) , 'eight hours later' ) ;
+    }
+
+    public function testCodesAreNotSentWithoutEnd() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() ) ;
+
+        $again = $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $this->assertSame( 429 , $again->getStatusCode() ) ;
+        $this->assertGreaterThan( 0 , (int) $again->getHeaderLine( 'Retry-After' ) ) ;
+        $this->assertCount( 1 , $this->sent ) ;
+    }
+
+    public function testACodeWhoseMailDoesNotLeaveIsToldAndAnotherMayBeAsked() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->mailDown = true ;
+
+        $this->assertSame( 502 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() ) ;
+
+        $this->mailDown = false ;
+
+        $this->assertSame( 200 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() ) ;
+    }
+
+    public function testNoCodeIsSentForAnyOtherLink() :void
+    {
+        $this->assertSame( 404 , $this->ask( 'code' , [ 'token' => $this->tokenOf( $this->link() ) ] )->getStatusCode() , 'a link anyone opens' ) ;
+        $this->assertSame( 404 , $this->ask( 'code' , [ 'token' => $this->tokenOf( $this->link( fields : [ 'password' => 'oak-and-pine' ] ) ) ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'code' , [ 'token' => '9001-' . str_repeat( 'A' , 43 ) ] )->getStatusCode() ) ;
+
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->links->remove( [ '9003' ] ) ;
+
+        $this->assertSame( 404 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() , 'removed' ) ;
+        $this->assertSame( [] , $this->sent ) ;
+    }
+
+    public function testAPersonalLinkStaysClosedWithoutTheCache() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $right = [ 'code' => $this->lastCode() ] ;
+
+        $this->cacheDown = true ;
+
+        $this->assertSame( 503 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() ) ;
+        $this->assertSame( 503 , $this->ask( 'open' , [ 'token' => $token ] , body : $right )->getStatusCode() ) ;
+
+        $this->cacheDown = false ;
+        $this->codes     = false ;
+
+        $this->assertSame( 503 , $this->ask( 'code' , [ 'token' => $token ] )->getStatusCode() , 'a controller without codes' ) ;
+        $this->assertSame( 503 , $this->ask( 'open' , [ 'token' => $token ] , body : $right )->getStatusCode() ) ;
+    }
+
+    public function testTooManyWrongCodesCloseTheEntry() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $right = $this->lastCode() ;
+        $wrong = [ 'code' => $right === '000000' ? '000001' : '000000' ] ;
+
+        for ( $i = 0 ; $i < 3 ; $i++ )
+        {
+            $this->assertSame( 401 , $this->ask( 'open' , [ 'token' => $token ] , body : $wrong )->getStatusCode() ) ;
+        }
+
+        $closed = $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $right ] ) ;
 
         $this->assertSame( 429 , $closed->getStatusCode() , 'even the right one' ) ;
         $this->assertGreaterThan( 0 , (int) $closed->getHeaderLine( 'Retry-After' ) ) ;

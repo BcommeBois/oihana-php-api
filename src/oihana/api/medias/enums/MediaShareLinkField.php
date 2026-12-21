@@ -26,6 +26,16 @@ class MediaShareLinkField
     public const string CAN_DOWNLOAD = 'canDownload' ;
 
     /**
+     * The code that opens a personal link, as its recipient types it. It is never kept.
+     */
+    public const string CODE = 'code' ;
+
+    /**
+     * Whether the link asks for a code sent by mail, for who opens it.
+     */
+    public const string CODE_REQUIRED = 'codeRequired' ;
+
+    /**
      * How many files were downloaded through the link.
      */
     public const string DOWNLOADS = 'downloads' ;
@@ -34,6 +44,12 @@ class MediaShareLinkField
      * How many downloads the link still gives, for who opens it ; null without a cap.
      */
     public const string DOWNLOADS_LEFT = 'downloadsLeft' ;
+
+    /**
+     * The address of the recipient of a personal link, who opens it with a code sent there ; null for a link anyone who
+     * holds its address opens. Served whole to who made the link, partly hidden to who opens it.
+     */
+    public const string EMAIL = 'email' ;
 
     /**
      * The end of the link : it always has one.
@@ -56,6 +72,16 @@ class MediaShareLinkField
     public const string HAS_PASSWORD = 'hasPassword' ;
 
     /**
+     * The date a mail was last asked for the link, before it left.
+     */
+    public const string MAIL_ASKED = MediaShareField::MAIL_ASKED ;
+
+    /**
+     * What became of the last mail of the link, one of {@see MediaShareMailStatus} ; null when none was asked.
+     */
+    public const string MAIL_STATUS = MediaShareField::MAIL_STATUS ;
+
+    /**
      * The date the link was last opened ; null when it never was.
      */
     public const string LAST_OPENED = 'lastOpened' ;
@@ -64,6 +90,11 @@ class MediaShareLinkField
      * The most downloads the link gives ; null without a cap.
      */
     public const string MAX_DOWNLOADS = 'maxDownloads' ;
+
+    /**
+     * The date the last mail of the link left.
+     */
+    public const string NOTIFIED = MediaShareField::NOTIFIED ;
 
     /**
      * The object the link opens : kept as its key, served with its type, its key and its name.
@@ -96,6 +127,11 @@ class MediaShareLinkField
     public const string PATH = 'path' ;
 
     /**
+     * The seconds before another code may be asked for.
+     */
+    public const string RETRY_AFTER = 'retryAfter' ;
+
+    /**
      * What makes the address of the link its own : drawn at random, and drawn again to give it a new address. Without
      * the secret of the configuration it opens nothing ; it is never served.
      */
@@ -110,6 +146,11 @@ class MediaShareLinkField
      * The token of the link, the last part of its address.
      */
     public const string TOKEN = 'token' ;
+
+    /**
+     * How long the code sent lives, in seconds.
+     */
+    public const string TTL = 'ttl' ;
 
     /**
      * The type of the object, one of {@see MediaShareObject}.

@@ -40,6 +40,11 @@ class MediaFolderCan
     public const string SHARE = 'share' ;
 
     /**
+     * Whether the caller makes a personal share link to the folder, opened by a code sent to its recipient.
+     */
+    public const string SHARE_CODE = 'shareCode' ;
+
+    /**
      * Whether the caller makes a share link to the folder.
      */
     public const string SHARE_LINK = 'shareLink' ;

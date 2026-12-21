@@ -49,6 +49,10 @@ final class MediaShareLinksTest extends TestCase
             'a cap that is no number'           => [ 'folder' , '200'    , [ 'maxDownloads' => '3' ]                        , 'downloads'  ] ,
             'a cap on a link that lets see'     => [ 'folder' , '200'    , [ 'maxDownloads' => 3 , 'canDownload' => false ] , 'downloads'  ] ,
             'downloads neither let nor not'     => [ 'folder' , '200'    , [ 'canDownload' => null ]                        , 'downloads'  ] ,
+            'an address that is none'           => [ 'folder' , '200'    , [ 'email'    => 'jane.doe' ]                     , 'email'      ] ,
+            'an address not a text'             => [ 'folder' , '200'    , [ 'email'    => [] ]                             , 'email'      ] ,
+            'an address and a password'         => [ 'folder' , '200'    , [ 'email'    => 'jane.doe@example.org' , 'password' => 'oak-and-pine' ] , 'email' ] ,
+            'no personal link in the catalogue' => [ 'folder' , '202'    , [ 'email'    => 'jane.doe@example.org' ]         , 'notAllowed' ] ,
             'a name not a text'                 => [ 'folder' , '200'    , [ 'name'     => 12 ]                             , 'name'       ] ,
         ] ;
     }
@@ -323,5 +327,68 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertFalse( $this->links->enabled() ) ;
         $this->assertNull( $this->links->visit( $token ) ) ;
+    }
+
+    public function testAPersonalLinkNamesItsRecipientAndNeverChangesHim() :void
+    {
+        $link   = $this->link( fields : [ 'email' => ' jane.doe@example.org ' ] ) ;
+        $served = $this->links->present( [ $link ] , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertSame( 'jane.doe@example.org' , $served[ 'email' ] ?? null ) ;
+        $this->assertFalse( $served[ 'hasPassword' ] ?? null ) ;
+        $this->assertNull( $served[ 'mailStatus' ] ?? null ) ;
+        $this->assertTrue( MediaShareLinks::isLocked( $link ) ) ;
+        $this->assertSame( 'email' , self::reason( fn() :object => $this->links->update( $link , [ 'password' => 'oak-and-pine' ] ) ) ) ;
+        $this->assertSame( 'jane.doe@example.org' , MediaShareLinks::recipientOf( $this->links->update( $link , [ 'name' => 'Oak Street' , 'password' => null ] ) ) ) ;
+        $this->assertNull( MediaShareLinks::recipientOf( $this->link() ) ) ;
+    }
+
+    public function testACatalogueLetsOneKindOfLinkWithoutTheOther() :void
+    {
+        $personal = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+        $open     = $this->tokenOf( $this->link() ) ;
+
+        $this->assertNotNull( $this->links->visit( $personal ) ) ;
+
+        $this->ends[ 'folder' ]->documents[ '200' ][ 'catalogue' ] = 'flyers' ;
+
+        $this->assertNull( $this->links->visit( $personal ) , 'paused' ) ;
+        $this->assertNotNull( $this->links->visit( $open ) ) ;
+    }
+
+    public function testAnotherAddressCutsTheCodeAndForgetsTheMail() :void
+    {
+        $link = $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ;
+        $pass = $this->links->pass( $link ) ;
+        $seal = $this->links->sealOf( $link , '482913' ) ;
+
+        $this->links->markMail( $link , 'sent' ) ;
+
+        $this->assertSame( [ false ] , $this->records->touches , 'a mail is no change' ) ;
+        $this->assertTrue( $this->links->passes( $link , $pass ) ) ;
+        $this->assertSame( $seal , $this->links->sealOf( $link , '482913' ) ) ;
+
+        $renewed = $this->links->renew( $link ) ;
+        $served  = $this->links->present( [ $renewed ] , null )[ 0 ] ?? [] ;
+
+        $this->assertFalse( $this->links->passes( $renewed , $pass ) ) ;
+        $this->assertNotSame( $seal , $this->links->sealOf( $renewed , '482913' ) ) ;
+        $this->assertSame( [ null , null ] , [ $served[ 'mailStatus' ] ?? null , $served[ 'notified' ] ?? null ] ) ;
+        $this->assertSame( 'jane.doe@example.org' , $served[ 'email' ] ?? null ) ;
+    }
+
+    public function testAMailThatNeverLeftIsToldAsFailed() :void
+    {
+        $link = $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ;
+
+        $this->links->markMail( $link , 'pending' ) ;
+
+        $status = fn() :mixed => $this->links->present( [ $this->links->get( '9001' ) ?? $link ] , null )[ 0 ][ 'mailStatus' ] ?? null ;
+
+        $this->assertSame( 'pending' , $status() ) ;
+
+        $this->now = '2027-01-12T08:06:00Z' ;
+
+        $this->assertSame( 'failed' , $status() ) ;
     }
 }

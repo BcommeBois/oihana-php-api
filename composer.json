@@ -163,6 +163,7 @@
         "oihana/php-http"            : "dev-main" ,
         "oihana/php-init"            : "dev-main" ,
         "oihana/php-logging"         : "dev-main" ,
+        "oihana/php-masking"         : "dev-main" ,
         "oihana/php-memcached"       : "dev-main" ,
         "oihana/php-middleware"      : "dev-main" ,
         "oihana/php-models"          : "dev-main" ,

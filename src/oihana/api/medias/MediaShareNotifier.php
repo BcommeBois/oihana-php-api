@@ -2,7 +2,6 @@
 
 namespace oihana\api\medias ;
 
-use IntlDateFormatter ;
 use Throwable ;
 
 use oihana\api\mail\enums\MailVariable ;
@@ -11,6 +10,7 @@ use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 
 use org\schema\constants\Schema ;
@@ -79,6 +79,8 @@ final readonly class MediaShareNotifier
     )
     {
     }
+
+    use MediaMailTrait ;
 
     /**
      * The locale the end of a share is written in, by default.
@@ -192,7 +194,7 @@ final readonly class MediaShareNotifier
                     ...$this->variables ,
                     MailVariable::ACCESS       => $access ,
                     MailVariable::EMAIL        => $email ,
-                    MailVariable::EXPIRES_ON   => $this->dayOf( self::string( $served[ MediaShareField::EXPIRES ] ?? null ) ) ,
+                    MailVariable::EXPIRES_ON   => self::dayOf( self::string( $served[ MediaShareField::EXPIRES ] ?? null ) , $this->locale , $this->timezone ) ,
                     MailVariable::FIRST_NAME   => $first ,
                     MailVariable::LAST_NAME    => $last ,
                     MailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
@@ -215,65 +217,5 @@ final readonly class MediaShareNotifier
         $this->shares->markMail( $key , MediaShareMailStatus::SENT ) ;
 
         return true ;
-    }
-
-    /**
-     * Writes the end of a share for the reader : `31 mars 2027`.
-     *
-     * @param string $end The end, in UTC ; empty for none.
-     *
-     * @return string Empty without an end ; the end as it came when it cannot be read.
-     */
-    private function dayOf( string $end ) :string
-    {
-        $timestamp = $end === Char::EMPTY ? false : strtotime( $end ) ;
-
-        if ( $timestamp === false )
-        {
-            return $end ;
-        }
-
-        $day = new IntlDateFormatter( $this->locale , IntlDateFormatter::LONG , IntlDateFormatter::NONE , $this->timezone )->format( $timestamp ) ;
-
-        return is_string( $day ) ? $day : $end ;
-    }
-
-    /**
-     * Keeps an array served.
-     *
-     * @param mixed $value The value.
-     *
-     * @return array<mixed>
-     */
-    private static function map( mixed $value ) :array
-    {
-        return is_array( $value ) ? $value : [] ;
-    }
-
-    /**
-     * Names an account served : its given and its family names, or its name.
-     *
-     * @param mixed $account The account, as a join serves it.
-     *
-     * @return string
-     */
-    private static function nameOf( mixed $account ) :string
-    {
-        $account = is_object( $account ) ? (array) $account : self::map( $account ) ;
-        $name    = trim( self::string( $account[ Schema::GIVEN_NAME ] ?? null ) . Char::SPACE . self::string( $account[ Schema::FAMILY_NAME ] ?? null ) ) ;
-
-        return $name !== Char::EMPTY ? $name : self::string( $account[ Schema::NAME ] ?? null ) ;
-    }
-
-    /**
-     * Keeps a text.
-     *
-     * @param mixed $value The value.
-     *
-     * @return string Empty when it is not a text.
-     */
-    private static function string( mixed $value ) :string
-    {
-        return is_string( $value ) ? $value : Char::EMPTY ;
     }
 }

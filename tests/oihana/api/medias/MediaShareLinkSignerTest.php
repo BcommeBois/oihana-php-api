@@ -107,4 +107,19 @@ final class MediaShareLinkSignerTest extends TestCase
         $this->assertFalse( $signer->passes( (string) $signer->token( $link ) , $link , self::NOW ) , 'a token is no pass' ) ;
         $this->assertFalse( $signer->passes( '' , $link , self::NOW ) ) ;
     }
+
+    public function testTheSealOfACodeIsThatOfItsLinkAndOfNoOther() :void
+    {
+        $signer = new MediaShareLinkSigner( 'secret' ) ;
+        $seal   = $signer->code( self::link() , '482913' ) ;
+
+        $this->assertIsString( $seal ) ;
+        $this->assertStringNotContainsString( '482913' , $seal ) ;
+        $this->assertSame( $seal , $signer->code( self::link() , '482913' ) ) ;
+        $this->assertNotSame( $seal , $signer->code( self::link() , '482914' ) ) ;
+        $this->assertNotSame( $seal , $signer->code( self::link( '9002' ) , '482913' ) ) ;
+        $this->assertNotSame( $seal , $signer->code( self::link( salt : 'bb' ) , '482913' ) ) ;
+        $this->assertNotSame( $seal , new MediaShareLinkSigner( 'other' )->code( self::link() , '482913' ) ) ;
+        $this->assertNull( new MediaShareLinkSigner()->code( self::link() , '482913' ) ) ;
+    }
 }

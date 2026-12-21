@@ -26,8 +26,9 @@ use function oihana\core\encoding\base64UrlEncode ;
  * The address is thus made again whenever its maker asks for it, and the base holds nothing that opens a link : a copy
  * of it without the secret gives no address. Another salt gives a link another address ; another secret, to all of them.
  *
- * Once the password of a link is given, a **pass** proves it for the readings that follow : it says when it ends, and
- * is signed with the link, its salt and the hash of its password — it falls with any of them.
+ * Once the password of a link is given — or the code of a personal one —, a **pass** proves it for the readings that
+ * follow : it says when it ends, and is signed with the link, its salt and the hash of its password — it falls with any of
+ * them.
  *
  * ```php
  * $signer = MediaShareLinkSigner::fromConfig( $config[ 'medias' ] ?? null ) ;
@@ -173,6 +174,20 @@ final readonly class MediaShareLinkSigner
     }
 
     /**
+     * The seal of the code that opens a personal link : what is kept of it. A code is short, and would be found again from
+     * a plain hash ; without the secret, nothing is found from its seal. It falls with the address of the link.
+     *
+     * @param object $link The link : its key and its salt.
+     * @param string $code The code.
+     *
+     * @return string|null Null without a secret.
+     */
+    public function code( object $link , string $code ) :?string
+    {
+        return $this->enabled() ? $this->sign( MediaShareLinkField::CODE , self::text( $link , Schema::_KEY ) , self::text( $link , MediaShareLinkField::SALT ) , $code ) : null ;
+    }
+
+    /**
      * Whether links are made : a secret is set.
      *
      * @return bool
@@ -210,7 +225,7 @@ final readonly class MediaShareLinkSigner
     }
 
     /**
-     * The pass of a link whose password was given.
+     * The pass of a link whose password, or whose code, was given.
      *
      * @param object $link The link : its key, its salt and the hash of its password.
      * @param int    $now  The current Unix timestamp.

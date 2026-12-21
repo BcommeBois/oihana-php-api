@@ -10,6 +10,7 @@ use oihana\api\medias\enums\MediaExternal ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareStatus ;
@@ -50,11 +51,14 @@ use function oihana\core\strings\key ;
  * password, let see only, or give a number of downloads and no more. An object has as many links as its sharers make : one
  * by reader, each removed without cutting the others.
  *
+ * A **personal** link names the address of its recipient (`email`) : he alone opens it, with a code sent there
+ * ({@see MediaShareLinkCodes}), in place of a password. The address never changes : another reader has another link.
+ *
  * - {@see create()} makes a link, {@see update()} changes what its author chose, {@see renew()} gives it another address,
  *   {@see remove()} removes it ;
  * - {@see of()} reads the links of an object, {@see by()} those a user made, {@see present()} serves them ;
  * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}) —,
- *   {@see unlocks()} checks its password ;
+ *   {@see unlocks()} checks its password, {@see sealOf()} seals the code of a personal one ;
  * - {@see opened()} counts an opening ; {@see takeDownload()} counts a download, unless the link has none left, and
  *   {@see giveBackDownload()} gives it back when nothing was sent ;
  * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} and {@see forget()} those of an
@@ -64,7 +68,7 @@ use function oihana\core\strings\key ;
  *
  * - its object lies in a closed folder, or is a closed folder ;
  * - its object is a media of the trash ;
- * - the catalogue of its object lets nothing out by a link ({@see MediaSecurity}) ;
+ * - the catalogue of its object does not let it out by such a link, personal or not ({@see MediaSecurity}) ;
  * - the account of its author is disabled, or gone ;
  * - it gave all the downloads it may give.
  *
@@ -145,6 +149,10 @@ final readonly class MediaShareLinks
         Schema::NAME                       => Filter::DEFAULT  ,
         MediaShareLinkField::EXPIRES       => Filter::DEFAULT  ,
         MediaShareLinkField::PASSWORD      => Filter::DEFAULT  ,
+        MediaShareLinkField::EMAIL         => Filter::DEFAULT  ,
+        MediaShareLinkField::MAIL_ASKED    => Filter::DEFAULT  ,
+        MediaShareLinkField::MAIL_STATUS   => Filter::DEFAULT  ,
+        MediaShareLinkField::NOTIFIED      => Filter::DEFAULT  ,
         MediaShareLinkField::SALT          => Filter::DEFAULT  ,
         MediaShareLinkField::OPENED        => Filter::DEFAULT  ,
         MediaShareLinkField::LAST_OPENED   => Filter::DEFAULT  ,
@@ -155,6 +163,11 @@ final readonly class MediaShareLinks
         Schema::CREATED                    => Filter::DATETIME ,
         Schema::MODIFIED                   => Filter::DATETIME ,
     ] ;
+
+    /**
+     * The longest address of a recipient, in characters.
+     */
+    public const int EMAIL_MAX_LENGTH = 254 ;
 
     /**
      * The longest name of a link, in characters.
@@ -177,7 +190,7 @@ final readonly class MediaShareLinks
     public const int SALT_BYTES = 16 ;
 
     /**
-     * The properties a body may give a link.
+     * The properties a body may give a link, and change. The recipient of a personal link is given once, when it is made.
      */
     public const array WRITES =
     [
@@ -187,6 +200,18 @@ final readonly class MediaShareLinks
         MediaShareLinkField::PASSWORD      ,
         Schema::NAME                       ,
     ] ;
+
+    /**
+     * Returns the address of the page a link opens.
+     *
+     * @param object $link The link.
+     *
+     * @return string|null Null without a secret.
+     */
+    public function addressOf( object $link ) :?string
+    {
+        return $this->signer->address( $link ) ;
+    }
 
     /**
      * Returns the links a user made, the most recent first.
@@ -207,7 +232,7 @@ final readonly class MediaShareLinks
     /**
      * Makes a link to an object.
      *
-     * 1. The catalogue of the object lets its media out by a link, and a media has its file here : else
+     * 1. The catalogue of the object lets its media out by such a link, and a media has its file here : else
      *    {@see MediaShareRefusal::NOT_ALLOWED}. A media of the trash : {@see MediaShareRefusal::TRASHED}. A closed
      *    folder, or what it holds : {@see MediaShareRefusal::CLOSED}.
      * 2. Its end is a date to come, within the longest the configuration, the catalogue and the offers let : else
@@ -217,10 +242,12 @@ final readonly class MediaShareLinks
      *    {@see self::NAME_MAX_LENGTH} characters at most : else {@see MediaShareRefusal::NAME}.
      * 4. It lets download unless `canDownload` is false, and as many times as asked unless `maxDownloads` caps them ; one
      *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}.
+     * 5. With `email`, it is personal : the address is one, and no password goes with it, else
+     *    {@see MediaShareRefusal::EMAIL}.
      *
      * @param string                $type   The type of the object, one of {@see MediaShareObject}.
      * @param object                $object The object, as {@see MediaShares::object()} reads it.
-     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
+     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}, and `email`.
      * @param string                $author The key of the user who makes it.
      * @param list<MediaShareGrant> $offers What bounds him, when he shares without the capability of the catalogue
      *                                      ({@see MediaAccess::offers()}) ; empty bounds nothing more.
@@ -232,7 +259,14 @@ final readonly class MediaShareLinks
      */
     public function create( string $type , object $object , array $fields , string $author , array $offers = [] ) :object
     {
-        $this->assertOpen( $type , $object ) ;
+        $email = self::email( $fields[ MediaShareLinkField::EMAIL ] ?? null ) ;
+
+        $this->assertOpen( $object , $email === null ? MediaExternal::LINK : MediaExternal::CODE ) ;
+
+        if ( $email !== null )
+        {
+            self::assertNoPassword( $fields ) ;
+        }
 
         [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , true , null ) ;
 
@@ -247,6 +281,7 @@ final readonly class MediaShareLinks
                 Schema::NAME                       => self::name( $fields[ Schema::NAME ] ?? null ) ,
                 MediaShareLinkField::EXPIRES       => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
                 MediaShareLinkField::PASSWORD      => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
+                MediaShareLinkField::EMAIL         => $email ,
                 MediaShareLinkField::SALT          => self::salt() ,
                 MediaShareLinkField::OPENED        => 0 ,
                 MediaShareLinkField::LAST_OPENED   => null ,
@@ -363,6 +398,32 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Keeps what became of the mail of a link, without touching its date of change.
+     *
+     * @param object $link   The link.
+     * @param string $status One of {@see MediaShareMailStatus}.
+     *
+     * @return void
+     */
+    public function markMail( object $link , string $status ) :void
+    {
+        $fields = [ MediaShareLinkField::MAIL_STATUS => $status ] ;
+        $dated  = match ( $status )
+        {
+            MediaShareMailStatus::PENDING => MediaShareLinkField::MAIL_ASKED ,
+            MediaShareMailStatus::SENT    => MediaShareLinkField::NOTIFIED ,
+            default                       => null ,
+        } ;
+
+        if ( $dated !== null )
+        {
+            $fields[ $dated ] = self::zulu( $this->moment() ) ;
+        }
+
+        $this->count( $link , $fields ) ;
+    }
+
+    /**
      * Returns the object of a link.
      *
      * @param object $link The link.
@@ -428,7 +489,7 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * The pass that proves the password of a link was given ({@see MediaShareLinkSigner::pass()}).
+     * The pass that proves the password of a link, or its code, was given ({@see MediaShareLinkSigner::pass()}).
      *
      * @param object $link The link.
      *
@@ -440,7 +501,7 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Whether a link is read : it asks for no password, or the pass given proves it.
+     * Whether a link is read : it asks for neither a password nor a code, or the pass given proves it.
      *
      * @param object      $link The link.
      * @param string|null $pass The pass ; null without one.
@@ -465,6 +526,9 @@ final readonly class MediaShareLinks
      *     "url"          : "https://app.example.org/l/9001-8PqU0c5mV…" ,
      *     "expires"      : "2027-01-20T09:12:00Z" ,
      *     "hasPassword"  : true ,
+     *     "email"        : null ,
+     *     "mailStatus"   : null ,
+     *     "notified"     : null ,
      *     "status"       : "active" ,
      *     "opened"       : 3 ,
      *     "lastOpened"   : "2026-12-22T14:03:00Z" ,
@@ -505,7 +569,10 @@ final readonly class MediaShareLinks
                 Schema::NAME                       => $link->{ Schema::NAME } ?? null ,
                 Schema::URL                        => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
                 MediaShareLinkField::EXPIRES       => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
-                MediaShareLinkField::HAS_PASSWORD  => self::isLocked( $link ) ,
+                MediaShareLinkField::HAS_PASSWORD  => self::hasPassword( $link ) ,
+                MediaShareLinkField::EMAIL         => self::recipientOf( $link ) ,
+                MediaShareLinkField::MAIL_STATUS   => $this->shares->mailStatusOf( $link ) ,
+                MediaShareLinkField::NOTIFIED      => $link->{ MediaShareLinkField::NOTIFIED } ?? null ,
                 MediaShareLinkField::STATUS        => $this->statusOf( $link , $object ) ,
                 MediaShareLinkField::OPENED        => self::number( $link , MediaShareLinkField::OPENED ) ,
                 MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
@@ -568,7 +635,8 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Gives a link another address : the former one opens nothing any longer, and the passes given fall.
+     * Gives a link another address : the former one opens nothing any longer, and the passes given fall. No mail told the
+     * new one : the state of the last mail is forgotten.
      *
      * @param object $link The link.
      *
@@ -578,7 +646,29 @@ final readonly class MediaShareLinks
      */
     public function renew( object $link ) :object
     {
-        return $this->write( $link , [ MediaShareLinkField::SALT => self::salt() ] ) ;
+        return $this->write
+        (
+            $link ,
+            [
+                MediaShareLinkField::SALT        => self::salt() ,
+                MediaShareLinkField::MAIL_ASKED  => null ,
+                MediaShareLinkField::MAIL_STATUS => null ,
+                MediaShareLinkField::NOTIFIED    => null ,
+            ]
+        ) ;
+    }
+
+    /**
+     * Seals the code of a personal link ({@see MediaShareLinkSigner::code()}).
+     *
+     * @param object $link The link.
+     * @param string $code The code.
+     *
+     * @return string|null Null without a secret.
+     */
+    public function sealOf( object $link , string $code ) :?string
+    {
+        return $this->signer->code( $link , $code ) ;
     }
 
     /**
@@ -607,7 +697,7 @@ final readonly class MediaShareLinks
         $author = $this->shares->user( self::authorOf( $link ) ) ;
 
         $holds = $object !== null
-            && $this->refusalOf( $object ) === null
+            && $this->refusalOf( $object , self::recipientOf( $link ) === null ? MediaExternal::LINK : MediaExternal::CODE ) === null
             && $author !== null
             && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
 
@@ -640,13 +730,14 @@ final readonly class MediaShareLinks
      */
     public function unlocks( object $link , string $password ) :bool
     {
-        return self::isLocked( $link ) && password_verify( $password , self::text( $link , MediaShareLinkField::PASSWORD ) ) ;
+        return self::hasPassword( $link ) && password_verify( $password , self::text( $link , MediaShareLinkField::PASSWORD ) ) ;
     }
 
     /**
      * Changes the name, the end, the password or the downloads of a link ; what is not given is kept. A null password
      * removes it, a null name and a null cap too ; an end is never null. The downloads already given stay counted : a cap
-     * raised opens the link again. Another password, or none, makes the passes given fall.
+     * raised opens the link again. Another password, or none, makes the passes given fall. A personal link takes no
+     * password.
      *
      * @param object                $link   The link, as {@see get()} reads it.
      * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
@@ -668,6 +759,11 @@ final readonly class MediaShareLinks
         if ( array_key_exists( MediaShareLinkField::EXPIRES , $fields ) )
         {
             $changes[ MediaShareLinkField::EXPIRES ] = $this->until( $fields[ MediaShareLinkField::EXPIRES ] , self::text( $link , MediaProp::CATALOGUE ) , $offers ) ;
+        }
+
+        if ( self::recipientOf( $link ) !== null )
+        {
+            self::assertNoPassword( $fields ) ;
         }
 
         if ( array_key_exists( MediaShareLinkField::PASSWORD , $fields ) )
@@ -739,9 +835,21 @@ final readonly class MediaShareLinks
      *
      * @return bool
      */
-    public static function isLocked( object $link ) :bool
+    public static function hasPassword( object $link ) :bool
     {
         return self::text( $link , MediaShareLinkField::PASSWORD ) !== Char::EMPTY ;
+    }
+
+    /**
+     * Whether a link asks for something before it is read : a password, or the code of a personal one.
+     *
+     * @param object $link The link.
+     *
+     * @return bool
+     */
+    public static function isLocked( object $link ) :bool
+    {
+        return self::hasPassword( $link ) || self::recipientOf( $link ) !== null ;
     }
 
     /**
@@ -771,18 +879,49 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Refuses a link to an object it could not open now.
+     * Returns the address of the recipient of a personal link.
      *
-     * @param string $type   The type of the object, one of {@see MediaShareObject}.
-     * @param object $object The object.
+     * @param object $link The link.
+     *
+     * @return string|null Null for a link anyone who holds its address opens.
+     */
+    public static function recipientOf( object $link ) :?string
+    {
+        $email = self::text( $link , MediaShareLinkField::EMAIL ) ;
+
+        return $email === Char::EMPTY ? null : $email ;
+    }
+
+    /**
+     * Refuses a password on a personal link : its code takes its place.
+     *
+     * @param array<string,mixed> $fields What the body gives.
      *
      * @return void
      *
      * @throws MediaShareRefusedException
      */
-    private function assertOpen( string $type , object $object ) :void
+    private static function assertNoPassword( array $fields ) :void
     {
-        $reason = $this->refusalOf( $object ) ;
+        if ( ( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) !== null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::EMAIL , 'A personal link has no password : a code sent to its recipient opens it.' ) ;
+        }
+    }
+
+    /**
+     * Refuses a link to an object it could not open now.
+     *
+     * @param object $object The object.
+     * @param string $way    How it lets the object out, one of {@see MediaExternal}.
+     *
+     * @return void
+     *
+     * @throws MediaShareRefusedException
+     */
+    private function assertOpen( object $object , string $way ) :void
+    {
+        $reason = $this->refusalOf( $object , $way ) ;
 
         if ( $reason !== null )
         {
@@ -790,7 +929,7 @@ final readonly class MediaShareLinks
             {
                 MediaShareRefusal::CLOSED  => 'A closed folder, and what it holds, is not opened by a link.' ,
                 MediaShareRefusal::TRASHED => 'A media of the trash is not opened by a link.' ,
-                default                    => 'The catalogue lets nothing out by a link, or the media has no file here.' ,
+                default                    => 'The catalogue does not let its media out by such a link, or the media has no file here.' ,
             }) ;
         }
     }
@@ -857,6 +996,32 @@ final readonly class MediaShareLinks
         }
 
         return [ $can , $most ] ;
+    }
+
+    /**
+     * Reads the address of the recipient of a personal link.
+     *
+     * @param mixed $email The address ; null for a link that is not personal.
+     *
+     * @return string|null
+     *
+     * @throws MediaShareRefusedException When it is not an address.
+     */
+    private static function email( mixed $email ) :?string
+    {
+        if ( $email === null )
+        {
+            return null ;
+        }
+
+        $address = is_string( $email ) ? filter_var( trim( $email ) , FILTER_VALIDATE_EMAIL ) : false ;
+
+        if ( !is_string( $address ) || strlen( $address ) > self::EMAIL_MAX_LENGTH )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::EMAIL , 'The recipient of a personal link is an email address, or null.' ) ;
+        }
+
+        return $address ;
     }
 
     /**
@@ -994,12 +1159,13 @@ final readonly class MediaShareLinks
      * Returns why no link opens an object now.
      *
      * @param object $object The object.
+     * @param string $way    How the link lets it out, one of {@see MediaExternal}.
      *
      * @return string|null One of {@see MediaShareRefusal} ; null when a link may open it.
      */
-    private function refusalOf( object $object ) :?string
+    private function refusalOf( object $object , string $way ) :?string
     {
-        $allowed = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) )?->security->allows( MediaExternal::LINK ) === true ;
+        $allowed = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) )?->security->allows( $way ) === true ;
         $hosted  = ( $object->{ MediaProp::NATURE } ?? MediaNature::HOSTED ) === MediaNature::HOSTED ;
 
         return match ( true )

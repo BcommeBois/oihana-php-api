@@ -234,9 +234,9 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->present( $this->sharing( [ 'catalogue.datasheets' , 'catalogue.invoices' , 'manage.invoices' ] ) , [ $mine , $managed , $shared ] ) ;
 
-        $this->assertSame( [ 'update' => true  , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareLink' => false , 'link' => true  ] , $mine->can    , 'its owner, without managing' ) ;
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => true  , 'purge' => true  , 'share' => false , 'shareLink' => false , 'link' => false ] , $managed->can , 'in the trash' ) ;
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareLink' => false , 'link' => false ] , $shared->can  , 'neither his nor covered by a share that writes' ) ;
+        $this->assertSame( [ 'update' => true  , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareCode' => false , 'shareLink' => false , 'link' => true  ] , $mine->can    , 'its owner, without managing' ) ;
+        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => true  , 'purge' => true  , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'link' => false ] , $managed->can , 'in the trash' ) ;
+        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'link' => false ] , $shared->can  , 'neither his nor covered by a share that writes' ) ;
     }
 
     public function testTheAccountsServedAsDocumentsAreRead() :void
@@ -248,8 +248,8 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->present( $this->sharing() , [ $owned , $aided ] ) ;
 
-        $this->assertSame( [ 'update' => true , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareLink' => false , 'link' => true ] , $owned->can ) ;
-        $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareLink' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareCode' => false , 'shareLink' => false , 'link' => true ] , $owned->can ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
     }
 
     /**

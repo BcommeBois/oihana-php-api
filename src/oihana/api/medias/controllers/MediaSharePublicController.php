@@ -23,9 +23,12 @@ use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\exceptions\MediaShareCodesUnavailableException ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaShareLinkAttempts ;
+use oihana\api\medias\MediaShareLinkCodes ;
+use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\Storages ;
@@ -54,6 +57,8 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use Random\RandomException ;
+
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaFolderCondition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
@@ -66,19 +71,22 @@ use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\strings\key ;
+use function oihana\masking\maskEmailPartially ;
 
 /**
  * What a visitor without an account reads with a share link ({@see MediaShareLinks}). No route here asks for a token of
- * identity : the token of the link, in the address, is the only key — and its password, when it has one.
+ * identity : the token of the link, in the address, is the only key — and its password, when it has one, or
+ * the code sent to the recipient of a personal link.
  *
- * - {@see get()} reads what the link opens — `GET /links/{token}` —, or says that a password is asked for ;
- * - {@see open()} takes the password — `POST /links/{token}/open` — and gives a pass ;
+ * - {@see get()} reads what the link opens — `GET /links/{token}` —, or says that a password or a code is asked for ;
+ * - {@see code()} sends a code to the recipient of a personal link — `POST /links/{token}/code` ;
+ * - {@see open()} takes the password, or the code — `POST /links/{token}/open` — and gives a pass ;
  * - {@see list()} reads what the folder holds, by pages — `GET /links/{token}/medias?folder=` ;
  * - {@see content()} reads a file — `GET /links/{token}/medias/{id}/content?size=&download=1` ;
  * - {@see archive()} downloads the folder, or one under it, in a zip archive — `GET /links/{token}/archive?folder=`.
  *
- * The pass goes in the header {@see self::PASS_HEADER} of the calls that follow. Without it, a link with a password
- * answers `401` on {@see list()}, {@see content()} and {@see archive()}.
+ * The pass goes in the header {@see self::PASS_HEADER} of the calls that follow. Without it, a link with a password,
+ * and a personal one, answer `401` on {@see list()}, {@see content()} and {@see archive()}.
  *
  * **One refusal**, `404`, for a link unknown, removed, ended, exhausted or paused : nothing tells which, nor that it ever
  * was. The link is read again on every call : what is removed opens nothing at once, and the files ask to be checked again
@@ -97,6 +105,9 @@ use function oihana\core\strings\key ;
  * **A link that caps its downloads** gives a file as a download only, whole and counted before it is sent : `403` without
  * `download=1`, but for the smaller copies of an image.
  *
+ * **A personal link** ({@see MediaShareLinks::recipientOf()}) asks for the options {@see self::CODES} and
+ * {@see self::NOTIFIER} : without them, or when the cache does not answer, no code is sent nor checked, `503`.
+ *
  * What lies in a closed folder, in the trash, or outside the folder shared is not there : `404`.
  *
  * ```php
@@ -107,10 +118,12 @@ use function oihana\core\strings\key ;
  *         MediaSharePublicController::ARCHIVER   => MediaArchiver::class ,
  *         MediaSharePublicController::ATTEMPTS   => MediaShareLinkAttempts::class ,
  *         MediaSharePublicController::CATALOGUES => Catalogues::class ,
+ *         MediaSharePublicController::CODES      => MediaShareLinkCodes::class ,
  *         MediaSharePublicController::COPIER     => MediaCopier::class ,
  *         MediaSharePublicController::FOLDERS    => 'medias:folders' ,
  *         MediaSharePublicController::LINKS      => MediaShareLinks::class ,
  *         MediaSharePublicController::MEDIAS     => 'medias' ,
+ *         MediaSharePublicController::NOTIFIER   => MediaShareLinkNotifier::class ,
  *         MediaSharePublicController::STORAGES   => Storages::class ,
  *         MediaSharePublicController::URL        => 'https://api.example.org/links' ,
  *     ]
@@ -145,10 +158,12 @@ class MediaSharePublicController extends Controller
         $archiver   = resolveDependency( $init[ self::ARCHIVER   ] ?? null , $container ) ;
         $attempts   = resolveDependency( $init[ self::ATTEMPTS   ] ?? null , $container ) ;
         $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
+        $codes      = resolveDependency( $init[ self::CODES      ] ?? null , $container ) ;
         $copier     = resolveDependency( $init[ self::COPIER     ] ?? null , $container ) ;
         $folders    = resolveDependency( $init[ self::FOLDERS    ] ?? null , $container ) ;
         $links      = resolveDependency( $init[ self::LINKS      ] ?? null , $container ) ;
         $medias     = resolveDependency( $init[ self::MEDIAS     ] ?? null , $container ) ;
+        $notifier   = resolveDependency( $init[ self::NOTIFIER   ] ?? null , $container ) ;
         $storages   = resolveDependency( $init[ self::STORAGES   ] ?? null , $container ) ;
         $url        = $init[ self::URL ] ?? null ;
 
@@ -175,10 +190,12 @@ class MediaSharePublicController extends Controller
         $this->archiver   = $archiver ;
         $this->attempts   = $attempts ;
         $this->catalogues = $catalogues ;
+        $this->codes      = $codes instanceof MediaShareLinkCodes ? $codes : null ;
         $this->copier     = $copier ;
         $this->folders    = $folders ;
         $this->links      = $links ;
         $this->medias     = $medias ;
+        $this->notifier   = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
         $this->storages   = $storages ;
         $this->url        = rtrim( $url , Char::SLASH ) ;
     }
@@ -224,6 +241,17 @@ class MediaSharePublicController extends Controller
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The method that sends a code ({@see code()}), for a route.
+     */
+    public const string CODE = 'code' ;
+
+    /**
+     * The option of the codes of the personal links : a {@see MediaShareLinkCodes} instance, or its service in the
+     * container.
+     */
+    public const string CODES = 'codes' ;
 
     /**
      * The method that reads a file ({@see content()}), for a route.
@@ -307,7 +335,13 @@ class MediaSharePublicController extends Controller
     public const string NO_INDEX = 'noindex, nofollow' ;
 
     /**
-     * The method that takes a password ({@see open()}), for a route.
+     * The option of what writes to the recipient of a personal link : a {@see MediaShareLinkNotifier} instance, or its
+     * service in the container.
+     */
+    public const string NOTIFIER = 'notifier' ;
+
+    /**
+     * The method that takes a password, or a code ({@see open()}), for a route.
      */
     public const string OPEN = 'open' ;
 
@@ -323,7 +357,7 @@ class MediaSharePublicController extends Controller
     ] ;
 
     /**
-     * The header of the pass a password gave.
+     * The header of the pass a password, or a code, gave.
      */
     public const string PASS_HEADER = 'X-Share-Pass' ;
 
@@ -363,6 +397,11 @@ class MediaSharePublicController extends Controller
     protected Catalogues $catalogues ;
 
     /**
+     * The codes of the personal links ; null opens none.
+     */
+    protected ?MediaShareLinkCodes $codes = null ;
+
+    /**
      * The model of the folders.
      */
     protected GetModel&ListModel $folders ;
@@ -376,6 +415,11 @@ class MediaSharePublicController extends Controller
      * The model of the media.
      */
     protected CountModel&GetModel&ListModel $medias ;
+
+    /**
+     * What writes to the recipient of a personal link ; null sends no code.
+     */
+    protected ?MediaShareLinkNotifier $notifier = null ;
 
     /**
      * The absolute address of these routes, before the token.
@@ -420,7 +464,7 @@ class MediaSharePublicController extends Controller
 
         if ( !$this->passes( $request , $link ) )
         {
-            return $this->locked( $request , $response ) ;
+            return $this->locked( $request , $response , $link ) ;
         }
 
         if ( !MediaShareLinks::letsDownload( $link ) )
@@ -498,6 +542,89 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Sends a code to the recipient of a personal link : `POST /links/{token}/code`, without a body. The page of the visitor
+     * asks for it when he clicks, never by itself.
+     *
+     * ```json
+     * { "email" : "j•••@example.org" , "ttl" : 900 , "retryAfter" : 60 }
+     * ```
+     *
+     * `ttl` is the life of the code, `retryAfter` the wait before another one, in seconds. A new code replaces the former
+     * one. The mail is sent before the answer, which tells the truth : `502` when it did not leave, and another code may be
+     * asked for at once.
+     *
+     * A code a minute at most, and {@see MediaShareLinkCodes::SENDS} an hour : `429` with `Retry-After`. A link that is not
+     * personal has no code : `404`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `token`.
+     *
+     * @return mixed The response, or the record without a response.
+     *
+     * @throws RandomException When no code can be drawn.
+     */
+    public function code( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
+    {
+        $response = $response === null ? null : self::guarded( $response ) ;
+        $link     = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) )[ 0 ] ?? null ;
+        $email    = $link === null ? null : MediaShareLinks::recipientOf( $link ) ;
+
+        if ( $link === null || $email === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( $this->codes === null || $this->notifier === null )
+        {
+            return $this->unavailable( $request , $response ) ;
+        }
+
+        $key  = self::text( $link , Schema::_KEY ) ;
+        $code = MediaShareLinkCodes::draw() ;
+
+        try
+        {
+            $wait = $this->codes->ask( $key ) ;
+
+            if ( $wait > 0 )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response?->withHeader( HttpHeader::RETRY_AFTER , (string) $wait ) ,
+                    HttpStatusCode::TOO_MANY_REQUESTS ,
+                    'Too many codes sent for this link : try again later.'
+                ) ;
+            }
+
+            $this->codes->keep( $key , $this->links->sealOf( $link , $code ) ?? throw new MediaShareCodesUnavailableException( 'No secret seals the codes of the share links.' ) ) ;
+        }
+        catch ( MediaShareCodesUnavailableException $error )
+        {
+            return $this->unavailable( $request , $response , $error ) ;
+        }
+
+        if ( !$this->notifier->sendCode( $link , $code , $this->codes->ttl ) )
+        {
+            $this->codes->forget( $key ) ;
+
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the code did not leave.' ) ;
+        }
+
+        return $this->success
+        (
+            $request ,
+            $response ,
+            [
+                MediaShareLinkField::EMAIL       => maskEmailPartially( $email ) ,
+                MediaShareLinkField::TTL         => $this->codes->ttl ,
+                MediaShareLinkField::RETRY_AFTER => MediaShareLinkCodes::PAUSE ,
+            ]
+        ) ;
+    }
+
+    /**
      * Reads a file : `GET /links/{token}/medias/{id}/content`.
      *
      * - `size` names a copy of an image ; without it, the largest one, or the original of a catalogue that makes none ;
@@ -536,7 +663,7 @@ class MediaSharePublicController extends Controller
 
         if ( !$this->passes( $request , $link ) )
         {
-            return $this->locked( $request , $response ) ;
+            return $this->locked( $request , $response , $link ) ;
         }
 
         $media = $this->mediaIn( $link , self::argument( $args , Arango::ID ) ) ;
@@ -613,14 +740,18 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Reads what a link opens : `GET /links/{token}`. Counts an opening, unless a password is asked for.
+     * Reads what a link opens : `GET /links/{token}`. Counts an opening, unless a password or a code is asked for.
      *
      * ```json
      * { "passwordRequired" : true }
      * ```
      * ```json
+     * { "codeRequired" : true , "email" : "j•••@example.org" }
+     * ```
+     * ```json
      * {
      *     "passwordRequired" : false ,
+     *     "codeRequired"     : false ,
      *     "expires"          : "2027-01-20T09:12:00Z" ,
      *     "canDownload"      : true ,
      *     "downloadsLeft"    : null ,
@@ -629,8 +760,11 @@ class MediaSharePublicController extends Controller
      * }
      * ```
      *
-     * A link to a file gives `media` instead of `folder`. A link with a password, read with its pass, says
-     * `passwordRequired` false : nothing more is asked for.
+     * A link to a file gives `media` instead of `folder`. A link read with its pass says `passwordRequired` and
+     * `codeRequired` false : nothing more is asked for.
+     *
+     * A personal link says to which address the code goes, partly hidden. Reading it sends no code : a mailbox that checks
+     * the links it receives would ask for one each time ({@see code()}).
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -653,7 +787,16 @@ class MediaSharePublicController extends Controller
 
         if ( !$this->passes( $request , $link ) )
         {
-            return $this->success( $request , $response , [ MediaShareLinkField::PASSWORD_REQUIRED => true ] ) ;
+            $email = MediaShareLinks::recipientOf( $link ) ;
+
+            return $this->success
+            (
+                $request ,
+                $response ,
+                $email === null
+                    ? [ MediaShareLinkField::PASSWORD_REQUIRED => true ]
+                    : [ MediaShareLinkField::CODE_REQUIRED => true , MediaShareLinkField::EMAIL => maskEmailPartially( $email ) ]
+            ) ;
         }
 
         if ( !MediaShareLinks::isLocked( $link ) )
@@ -697,7 +840,7 @@ class MediaSharePublicController extends Controller
 
         if ( !$this->passes( $request , $link ) )
         {
-            return $this->locked( $request , $response ) ;
+            return $this->locked( $request , $response , $link ) ;
         }
 
         $folder = $this->folderAsked( $request , $link , $object ) ;
@@ -753,10 +896,13 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Takes the password of a link : `POST /links/{token}/open`, a JSON body. Counts an opening.
+     * Takes the password of a link, or the code of a personal one : `POST /links/{token}/open`, a JSON body. Counts an opening.
      *
      * ```json
      * { "password" : "oak-and-pine" }
+     * ```
+     * ```json
+     * { "code" : "482913" }
      * ```
      *
      * The answer is what {@see get()} serves, with `pass` : the proof to send in {@see self::PASS_HEADER}, good until
@@ -764,7 +910,10 @@ class MediaSharePublicController extends Controller
      *
      * A wrong password answers `401`, one that is no text `422`. After too many wrong ones on the same link, wherever they
      * come from, `429` with `Retry-After` — the password is not even read ({@see MediaShareLinkAttempts}). A link without
-     * a password is opened by any.
+     * either is opened by any.
+     *
+     * A wrong code is answered as a wrong password. It falls after {@see MediaShareLinkCodes::TRIES} wrong tries, once used,
+     * and at its end : the answer, `401`, does not tell which. Without the cache that keeps the codes, `503`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -788,12 +937,14 @@ class MediaSharePublicController extends Controller
         if ( MediaShareLinks::isLocked( $link ) )
         {
             $body     = $request?->getParsedBody() ;
-            $password = is_array( $body ) ? ( $body[ MediaShareLinkField::PASSWORD ] ?? null ) : null ;
+            $body     = is_array( $body ) ? $body : [] ;
             $key      = self::text( $link , Schema::_KEY ) ;
+            $personal = MediaShareLinks::recipientOf( $link ) !== null ;
+            $secret   = $personal ? MediaShareLinkCodes::read( $body[ MediaShareLinkField::CODE ] ?? null ) : ( $body[ MediaShareLinkField::PASSWORD ] ?? null ) ;
 
-            if ( !is_string( $password ) || $password === Char::EMPTY )
+            if ( !is_string( $secret ) || $secret === Char::EMPTY )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The link is opened with its password.' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::askedFor( $link ) ) ;
             }
 
             if ( !$this->attempts->take( $key ) )
@@ -803,13 +954,22 @@ class MediaSharePublicController extends Controller
                     $request ,
                     $response?->withHeader( HttpHeader::RETRY_AFTER , (string) $this->attempts->retryAfter() ) ,
                     HttpStatusCode::TOO_MANY_REQUESTS ,
-                    'Too many wrong passwords on this link : try again later.'
+                    'Too many wrong tries on this link : try again later.'
                 ) ;
             }
 
-            if ( !$this->links->unlocks( $link , $password ) )
+            try
             {
-                return $this->locked( $request , $response ) ;
+                $right = $personal ? $this->usesCode( $link , $secret ) : $this->links->unlocks( $link , $secret ) ;
+            }
+            catch ( MediaShareCodesUnavailableException $error )
+            {
+                return $this->unavailable( $request , $response , $error ) ;
+            }
+
+            if ( !$right )
+            {
+                return $this->locked( $request , $response , $link ) ;
             }
 
             $this->attempts->giveBack( $key ) ;
@@ -838,6 +998,20 @@ class MediaSharePublicController extends Controller
         $value = $args[ $name ] ?? null ;
 
         return is_string( $value ) ? $value : Char::EMPTY ;
+    }
+
+    /**
+     * Says what opens a link that asks for something.
+     *
+     * @param object $link The link.
+     *
+     * @return string
+     */
+    private static function askedFor( object $link ) :string
+    {
+        return MediaShareLinks::recipientOf( $link ) === null
+             ? 'The link is opened with its password.'
+             : 'The link is opened with the code sent to its recipient.' ;
     }
 
     /**
@@ -1016,22 +1190,24 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Answers that the password is asked for : none was given, it was wrong, or its pass does not hold any longer.
+     * Answers that the password, or the code, is asked for : none was given, it was wrong, or its pass does not hold any
+     * longer.
      *
      * @param Request|null  $request  The request.
      * @param Response|null $response The response.
+     * @param object        $link     The link.
      *
      * @return mixed
      */
-    private function locked( ?Request $request , ?Response $response ) :mixed
+    private function locked( ?Request $request , ?Response $response , object $link ) :mixed
     {
         return $this->fail
         (
             $request ,
             $response ,
             HttpStatusCode::UNAUTHORIZED ,
-            'The link is opened with its password.' ,
-            [ Output::REASON => MediaShareLinkField::PASSWORD ]
+            self::askedFor( $link ) ,
+            [ Output::REASON => MediaShareLinks::recipientOf( $link ) === null ? MediaShareLinkField::PASSWORD : MediaShareLinkField::CODE ]
         ) ;
     }
 
@@ -1127,7 +1303,7 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Whether a request reads a link : it asks for no password, or the header holds its pass.
+     * Whether a request reads a link : it asks for neither a password nor a code, or the header holds its pass.
      *
      * @param Request|null $request The request.
      * @param object       $link    The link.
@@ -1227,6 +1403,7 @@ class MediaSharePublicController extends Controller
         return
         [
             MediaShareLinkField::PASSWORD_REQUIRED => false ,
+            MediaShareLinkField::CODE_REQUIRED     => false ,
             MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
             MediaShareLinkField::CAN_DOWNLOAD      => MediaShareLinks::letsDownload( $link ) ,
             MediaShareLinkField::DOWNLOADS_LEFT    => MediaShareLinks::downloadsLeft( $link ) ,
@@ -1287,6 +1464,22 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Answers that no code is sent nor checked for now ; the log says why.
+     *
+     * @param Request|null                             $request  The request.
+     * @param Response|null                            $response The response.
+     * @param MediaShareCodesUnavailableException|null $error    The error ; null when the controller has no codes.
+     *
+     * @return mixed
+     */
+    private function unavailable( ?Request $request , ?Response $response , ?MediaShareCodesUnavailableException $error = null ) :mixed
+    {
+        $this->logger?->error( $error?->getMessage() ?? 'The personal share links open nothing : the controller of a visitor has neither codes nor a notifier.' ) ;
+
+        return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No code is sent nor checked for now.' ) ;
+    }
+
+    /**
      * Returns the condition of what lies under a folder, at any depth.
      *
      * @param string       $key   The key of the folder.
@@ -1316,6 +1509,28 @@ class MediaSharePublicController extends Controller
         $this->logger?->error( 'The archive of a share link cannot be made : ' . $error ) ;
 
         return $this->fail( $request , $response , $status ) ;
+    }
+
+    /**
+     * Uses the code of a personal link.
+     *
+     * @param object $link The link.
+     * @param string $code The code given.
+     *
+     * @return bool Whether it was the code.
+     *
+     * @throws MediaShareCodesUnavailableException When the codes cannot be checked.
+     */
+    private function usesCode( object $link , string $code ) :bool
+    {
+        $seal = $this->links->sealOf( $link , $code ) ;
+
+        if ( $this->codes === null || $seal === null )
+        {
+            throw new MediaShareCodesUnavailableException( 'The controller of a visitor has no codes, or no secret seals them.' ) ;
+        }
+
+        return $this->codes->uses( self::text( $link , Schema::_KEY ) , $seal ) ;
     }
 
     /**

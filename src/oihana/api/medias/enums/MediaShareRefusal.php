@@ -41,6 +41,16 @@ class MediaShareRefusal
     public const string DOWNLOAD_ONLY = 'downloadOnly' ;
 
     /**
+     * The address of the recipient of a personal link is not one, or a password goes with it. A route answers `422`.
+     */
+    public const string EMAIL = 'email' ;
+
+    /**
+     * The link gave all its downloads : it is no longer announced. A route answers `409`.
+     */
+    public const string EXHAUSTED = 'exhausted' ;
+
+    /**
      * The share has ended : it is no longer announced. A route answers `409`.
      */
     public const string EXPIRED = 'expired' ;
@@ -73,7 +83,7 @@ class MediaShareRefusal
     public const string NOTIFY = 'notify' ;
 
     /**
-     * The catalogue of the object lets nothing out by a link ({@see MediaExternal::LINK}).
+     * The catalogue of the object does not let its media out by such a link ({@see MediaExternal}).
      */
     public const string NOT_ALLOWED = 'notAllowed' ;
 
@@ -87,6 +97,11 @@ class MediaShareRefusal
      * The password of a link is not a text, is too short or too long — or, given to open it, is not its own.
      */
     public const string PASSWORD = 'password' ;
+
+    /**
+     * The link opens nothing for now : it is not announced. A route answers `409`.
+     */
+    public const string PAUSED = 'paused' ;
 
     /**
      * The recipient is unknown, disabled, or the caller himself. A route answers `422`.

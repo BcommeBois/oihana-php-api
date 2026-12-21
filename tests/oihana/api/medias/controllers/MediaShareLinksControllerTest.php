@@ -5,7 +5,9 @@ namespace tests\oihana\api\medias\controllers ;
 use InvalidArgumentException ;
 use ReflectionClass ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\medias\controllers\MediaShareLinksController ;
+use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
 use oihana\auth\CapabilityEnforcerInterface ;
@@ -22,6 +24,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 
 /**
@@ -36,6 +39,7 @@ use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 final class MediaShareLinksControllerTest extends TestCase
 {
     use MediaAccountsStubTrait ,
+        MediaShareLinkMailsTrait ,
         MediaShareLinksFixtureTrait ;
 
     /**
@@ -47,6 +51,16 @@ final class MediaShareLinksControllerTest extends TestCase
      * The capabilities of a reader of the posters.
      */
     private const array READER = [ 'catalogue.posters' ] ;
+
+    /**
+     * The tasks left for after the response.
+     */
+    private ?AfterResponse $afterResponse = null ;
+
+    /**
+     * What sends the links.
+     */
+    private ?MediaShareLinkNotifier $notifier = null ;
 
     protected function setUp() :void
     {
@@ -95,11 +109,13 @@ final class MediaShareLinksControllerTest extends TestCase
                 $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
         ) ;
 
+        $reflection->getProperty( 'afterResponse'      )->setValue( $controller , $this->afterResponse ) ;
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'links'              )->setValue( $controller , $this->links ) ;
+        $reflection->getProperty( 'notifier'           )->setValue( $controller , $this->notifier ) ;
         $reflection->getProperty( 'readShares'         )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'type'               )->setValue( $controller , $type ) ;
@@ -258,5 +274,144 @@ final class MediaShareLinksControllerTest extends TestCase
 
         $this->assertSame( 503 , $this->ask( 'post' , self::MANAGER , 'folder' , '200' )[ 0 ] ) ;
         $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    /**
+     * Makes a personal link to « Decks » through the controller.
+     *
+     * @param array<string, mixed> $body
+     *
+     * @return array{0: int, 1: array<mixed>}
+     */
+    private function invite( array $body = [] ) :array
+    {
+        [ $status , $json ] = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'email' => 'jane.doe@example.org' , ...$body ] ) ;
+
+        return [ $status , [ 'reason' => $json[ 'reason' ] ?? null , ...(array) ( $json[ 'result' ] ?? [] ) ] ] ;
+    }
+
+    public function testAPersonalLinkIsMadeAndSentWhenAsked() :void
+    {
+        $this->notifier = $this->linkNotifier( $this->links ) ;
+
+        [ $status , $link ] = $this->invite() ;
+
+        $this->assertSame( [ 201 , 'jane.doe@example.org' , null ] , [ $status , $link[ 'email' ] ?? null , $link[ 'mailStatus' ] ?? null ] ) ;
+        $this->assertSame( [] , $this->sent , 'no mail was asked for' ) ;
+
+        [ $status , $link ] = $this->invite( [ 'notify' => true , 'message' => 'The plans' ] ) ;
+
+        $this->assertSame( [ 201 , 'sent' ] , [ $status , $link[ 'mailStatus' ] ?? null ] ) ;
+        $this->assertCount( 1 , $this->sent ) ;
+        $this->assertStringContainsString( "message=The plans\n" , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+        $this->assertStringNotContainsString( 'The plans' , (string) json_encode( $this->records->links ) , 'the words are not kept' ) ;
+    }
+
+    public function testTheMailOfANewLinkLeavesAfterTheResponse() :void
+    {
+        $this->afterResponse = new AfterResponse( release : static function() :void {} ) ;
+        $this->notifier      = $this->linkNotifier( $this->links ) ;
+
+        $this->assertSame( 'pending' , $this->invite( [ 'notify' => true ] )[ 1 ][ 'mailStatus' ] ?? null ) ;
+        $this->assertSame( [] , $this->sent , 'the response does not wait for the mail' ) ;
+
+        $this->afterResponse->run() ;
+
+        $this->assertCount( 1 , $this->sent ) ;
+        $this->assertSame( 'sent' , $this->records->links[ '9001' ][ 'mailStatus' ] ?? null ) ;
+    }
+
+    public function testWhatAPersonalLinkDoesNotTakeIsRefused() :void
+    {
+        foreach
+        (
+            [
+                [ [ 'email' => 'jane.doe' ]                                      , 'email'   ] ,
+                [ [ 'password' => 'oak-and-pine' ]                               , 'email'   ] ,
+                [ [ 'email' => null , 'notify' => true ]                         , 'notify'  ] ,
+                [ [ 'notify' => 'yes' ]                                          , 'notify'  ] ,
+                [ [ 'message' => 'The plans' ]                                   , 'message' ] ,
+                [ [ 'notify' => true , 'message' => str_repeat( 'é' , 501 ) ]    , 'message' ] ,
+            ]
+            as [ $body , $reason ]
+        )
+        {
+            [ $status , $link ] = $this->invite( $body ) ;
+
+            $this->assertSame( [ 422 , $reason ] , [ $status , $link[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertSame( [] , $this->records->links ) ;
+        $this->assertSame( 201 , $this->invite( [ 'notify' => false ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , null , '9001' , [ 'email' => 'john.doe@example.org' ] )[ 0 ] , 'another recipient has another link' ) ;
+    }
+
+    public function testAPersonalLinkIsSentAgainByItsAuthor() :void
+    {
+        $this->notifier = $this->linkNotifier( $this->links ) ;
+
+        $this->invite() ;
+
+        [ $status , $json ] = $this->ask( 'notify' , self::MANAGER , null , '9001' , [ 'message' => 'Again' ] ) ;
+
+        $this->assertSame( [ 200 , 'sent' ] , [ $status , ( (array) ( $json[ 'result' ] ?? [] ) )[ 'mailStatus' ] ?? null ] ) ;
+        $this->assertCount( 1 , $this->sent ) ;
+        $this->assertSame( 200 , $this->ask( 'notify' , self::MANAGER , null , '9001' )[ 0 ] , 'an empty body' ) ;
+        $this->assertSame( 422 , $this->ask( 'notify' , self::MANAGER , null , '9001' , [ 'notify' => true ] )[ 0 ] , 'a property the route does not take' ) ;
+
+        $this->records->links[ '9001' ][ 'author' ] = '73006' ;
+
+        $this->assertSame( 403 , $this->ask( 'notify' , self::MANAGER , null , '9001' )[ 0 ] , 'the link of another' ) ;
+        $this->assertSame( 404 , $this->ask( 'notify' , self::MANAGER , null , '9999' )[ 0 ] ) ;
+        $this->assertCount( 2 , $this->sent ) ;
+    }
+
+    public function testALinkThatOpensNothingIsNotSent() :void
+    {
+        $this->notifier = $this->linkNotifier( $this->links ) ;
+
+        $this->invite( [ 'maxDownloads' => 1 ] ) ;
+
+        $again = function( array $granted = self::MANAGER ) :array
+        {
+            [ $status , $json ] = $this->ask( 'notify' , $granted , null , '9001' ) ;
+
+            return [ $status , $json[ 'reason' ] ?? null ] ;
+        } ;
+
+        $this->records->links[ '9001' ][ 'downloads' ] = 1 ;
+
+        $this->assertSame( [ 409 , 'exhausted' ] , $again() ) ;
+
+        $this->records->links[ '9001' ][ 'downloads' ] = 0 ;
+
+        $this->ends[ 'folder' ]->documents[ '200' ][ 'catalogue' ] = 'flyers' ;
+
+        $this->assertSame( [ 409 , 'paused' ] , $again( [ 'catalogue.flyers' , 'manage.flyers' ] ) ) ;
+
+        $this->ends[ 'folder' ]->documents[ '200' ][ 'catalogue' ] = 'posters' ;
+
+        $this->now = '2027-03-01T08:00:00Z' ;
+
+        $this->assertSame( [ 409 , 'expired' ] , $again() ) ;
+        $this->assertSame( [] , $this->sent ) ;
+
+        $this->now = '2027-01-12T08:00:00Z' ;
+
+        $this->link() ;
+
+        [ $status , $json ] = $this->ask( 'notify' , self::MANAGER , null , '9002' ) ;
+
+        $this->assertSame( [ 422 , 'notify' ] , [ $status , $json[ 'reason' ] ?? null ] , 'a link without a recipient' ) ;
+    }
+
+    public function testAMailThatDoesNotLeaveIsTold() :void
+    {
+        $this->assertSame( 'failed' , $this->invite( [ 'notify' => true ] )[ 1 ][ 'mailStatus' ] ?? null , 'without a notifier' ) ;
+
+        $this->mailDown = true ;
+        $this->notifier = $this->linkNotifier( $this->links ) ;
+
+        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , '9001' )[ 0 ] ) ;
     }
 }

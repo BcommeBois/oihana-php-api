@@ -12,8 +12,8 @@ use oihana\api\medias\MediaShares ;
 /**
  * The share links of the tests, and what they open, on 2027-01-12 at 08:00.
  *
- * Lea (73005) and Paul (73006) make links. `posters` lets its media out by a link, `invoices` does not, `flyers` does for
- * ten days at most. In `posters` : the folder « Decks » (200), which holds « Oak » (210) and the closed « Prices » (220) ;
+ * Lea (73005) and Paul (73006) make links. `posters` lets its media out by a link, personal or not, `invoices` does not,
+ * `flyers` does by a link that is not personal, for ten days at most. In `posters` : the folder « Decks » (200), which holds « Oak » (210) and the closed « Prices » (220) ;
  * `deck.jpg` (100042), which Lea owns, lies in « Decks », `old.jpg` (100043) is in the trash, `far.jpg` (100045) has its
  * file elsewhere.
  *
@@ -64,7 +64,7 @@ trait MediaShareLinksFixtureTrait
      */
     protected function openLinks( string $secret = 'a-secret-of-the-tests' ) :void
     {
-        $link = new MediaSecurity( [ 'link' ] ) ;
+        $link = new MediaSecurity( [ 'link' , 'code' ] ) ;
 
         $this->catalogues = new Catalogues
         ([

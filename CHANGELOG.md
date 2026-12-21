@@ -49,6 +49,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A personal share link, opened by a code sent by mail** (2026-12-21) — a link that names the address of its recipient,
+  `email`, is opened by him alone : he asks for a code, gets it in his mailbox, and types it.
+  - The link takes no password, and its address never changes : another reader has another link. A refusal is `422` with the
+    reason `email`. A catalogue lets such links out with `code` (`MediaExternal::CODE`) in `security.external`, apart from
+    `link` ; none does by default. `can.shareCode`, on every folder and media, tells who makes one.
+  - `MediaShareLinkCodes` : six digits, good for a quarter of an hour (`[medias.shares]`, `codeTtl`), used once. Another code
+    replaces the former one ; five wrong tries make it fall. A link sends one a minute, and five an hour. Memcached keeps a
+    seal of the code, signed with the secret of the links, never the code.
+  - `MediaShareLinkNotifier` : the invitation (`media-share-link`), sent when `notify` asks for it with the words of
+    `message`, and the mail of the code (`media-share-code`), which names neither the folder nor the file. New variables :
+    `code` and `expirationMinutes`.
+  - `MediaShareLinksController` takes `email`, `notify` and `message` when a link is made ; `notify()` —
+    `POST /medias/shares/links/{id}/notify` — sends it again, for its author. A link that opens nothing now answers `409` :
+    `expired`, `exhausted` or `paused`. The link tells what became of its mail : `mailStatus` and `notified`. A new address
+    (`renew()`) forgets them, and makes the code and the passes fall. New options : `NOTIFIER` and `AFTER_RESPONSE`.
+  - `MediaSharePublicController::code()` — `POST /links/{token}/code` — sends a code, before it answers : `502` when the mail
+    did not leave. `get()` tells `codeRequired` and the address, partly hidden (`maskEmailPartially()` of
+    `oihana/php-masking`, now required) ; `open()` takes `code`. A wrong, an ended and a used code answer the same `401`, with
+    the reason `code`. New options : `CODES` and `NOTIFIER`. Without them, or without Memcached, `503`.
+  - `AuditLog::PATH_SENSITIVE_FIELDS` : the fields of a body left out of the audit on some paths only, as the address of a
+    recipient.
+
+  ⚠️ The new route of the visitor is kept out of the authentication, of the audit and of the log as the others are. The links
+  already made do not change ; the answer to a visitor holds `codeRequired`, false for them.
 - **A share link lets see only, caps its downloads, and gives a whole folder in an archive** (2026-12-21) :
   - `canDownload` : false, the visitor sees the images, the sounds, the videos and the PDF, and saves nothing — `403`
     with the reason `viewOnly`. It is a sign, not a lock : what a browser shows can be saved.

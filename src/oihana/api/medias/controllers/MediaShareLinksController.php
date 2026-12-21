@@ -11,16 +11,22 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaShareGrant ;
+use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShareNotifier ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\enums\Arango ;
@@ -50,18 +56,23 @@ use function oihana\core\container\resolveDependency ;
  * - {@see post()} makes one — `POST` on the same routes ;
  * - {@see patch()} changes its name, its end, its password or its downloads — `PATCH /medias/shares/links/{id}` ;
  * - {@see renew()} gives it another address — `POST /medias/shares/links/{id}/renew` ;
+ * - {@see notify()} sends a personal link to its recipient again — `POST /medias/shares/links/{id}/notify` ;
  * - {@see delete()} removes it — `DELETE /medias/shares/links/{id}` ;
  * - {@see mine()} reads the links the caller made — `GET /me/shares/links`.
  *
  * Who does what :
  *
- * | Caller                                                               | Reads                    | Changes, renews | Removes   |
- * |:---------------------------------------------------------------------|:-------------------------|:----------------|:----------|
- * | holds the capability {@see mediaManageCapability()} of the catalogue | every link of the object | his own         | every one |
- * | may share the object ({@see MediaAccess::ceiling()})                 | his own                  | his own         | his own   |
- * | may not share the object any longer                                  | his own, by `mine()`     | none            | his own   |
+ * | Caller                                                               | Reads                    | Changes, renews, sends | Removes   |
+ * |:---------------------------------------------------------------------|:-------------------------|:-----------------------|:----------|
+ * | holds the capability {@see mediaManageCapability()} of the catalogue | every link of the object | his own                | every one |
+ * | may share the object ({@see MediaAccess::ceiling()})                 | his own                  | his own                | his own   |
+ * | may not share the object any longer                                  | his own, by `mine()`     | none                   | his own   |
  *
  * The address of a link is served to its author only. A service (M2M) makes no link : nobody would answer for it.
+ *
+ * A link with the address of its recipient, `email`, is **personal** : he alone opens it, with a code sent there. The API
+ * sends it to him when asked (`notify`), with the option {@see self::NOTIFIER} ({@see MediaShareLinkNotifier}) — after the
+ * response with {@see self::AFTER_RESPONSE}. Without a notifier no mail leaves, and the link says so (`mailStatus`).
  *
  * An object that does not exist, or that the caller cannot read, answers `404` ; one he may not share, `403`. A refusal of
  * the links answers the status of {@see self::REFUSAL_STATUS}, and its reason under `reason`. Without a secret in the
@@ -92,7 +103,9 @@ class MediaShareLinksController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
-     *                                       {@see self::LINKS}, {@see self::SHARES} and {@see self::TYPE}.
+     *                                       {@see self::LINKS}, {@see self::SHARES} and {@see self::TYPE} ;
+     *                                       {@see self::NOTIFIER} to send a personal link to its recipient,
+     *                                       {@see self::AFTER_RESPONSE} to do it after the response.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -109,9 +122,11 @@ class MediaShareLinksController extends DocumentsController
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
-        $links  = resolveDependency( $init[ self::LINKS  ] ?? null , $container ) ;
-        $shares = resolveDependency( $init[ self::SHARES ] ?? null , $container ) ;
-        $type   = $init[ self::TYPE ] ?? null ;
+        $afterResponse = resolveDependency( $init[ self::AFTER_RESPONSE ] ?? null , $container ) ;
+        $links         = resolveDependency( $init[ self::LINKS          ] ?? null , $container ) ;
+        $notifier      = resolveDependency( $init[ self::NOTIFIER       ] ?? null , $container ) ;
+        $shares        = resolveDependency( $init[ self::SHARES         ] ?? null , $container ) ;
+        $type          = $init[ self::TYPE ] ?? null ;
 
         if ( !$links instanceof MediaShareLinks || !$shares instanceof MediaShares )
         {
@@ -123,14 +138,33 @@ class MediaShareLinksController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the share links is a folder, a media, or none.' ) ;
         }
 
-        $this->links      = $links ;
-        $this->readShares = $shares ;
-        $this->shares     = $shares ;
-        $this->type       = is_string( $type ) ? $type : null ;
+        $this->afterResponse = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->links         = $links ;
+        $this->notifier      = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
+        $this->readShares    = $shares ;
+        $this->shares        = $shares ;
+        $this->type          = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
         MediaAccountTrait ;
+
+    /**
+     * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
+     * container. Without it, the mail of a new link leaves before the response.
+     */
+    public const string AFTER_RESPONSE = 'afterResponse' ;
+
+    /**
+     * What the body of a new link takes : what it may change later, its recipient, and whether he is told.
+     */
+    public const array CREATE_FIELDS =
+    [
+        ...MediaShareLinks::WRITES ,
+        MediaShareLinkField::EMAIL ,
+        MediaShareField::MESSAGE   ,
+        MediaShareField::NOTIFY    ,
+    ] ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -148,6 +182,22 @@ class MediaShareLinksController extends DocumentsController
     public const string MINE = 'mine' ;
 
     /**
+     * The option of the notifier : a {@see MediaShareLinkNotifier} instance, or its service in the container. Without it,
+     * no mail leaves.
+     */
+    public const string NOTIFIER = 'notifier' ;
+
+    /**
+     * The method that sends a personal link to its recipient again ({@see notify()}), for a route.
+     */
+    public const string NOTIFY = 'notify' ;
+
+    /**
+     * What the body of a mail sent again takes.
+     */
+    public const array NOTIFY_FIELDS = [ MediaShareField::MESSAGE ] ;
+
+    /**
      * The status of each refusal of the links.
      *
      * @var array<string, int>
@@ -156,10 +206,16 @@ class MediaShareLinksController extends DocumentsController
     [
         MediaShareRefusal::CLOSED      => HttpStatusCode::CONFLICT             ,
         MediaShareRefusal::DOWNLOADS   => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::EMAIL       => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::EXHAUSTED   => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::EXPIRED     => HttpStatusCode::CONFLICT             ,
         MediaShareRefusal::EXPIRES     => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::MESSAGE     => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::NAME        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::NOT_ALLOWED => HttpStatusCode::FORBIDDEN            ,
+        MediaShareRefusal::NOTIFY      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::PASSWORD    => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::PAUSED      => HttpStatusCode::CONFLICT             ,
         MediaShareRefusal::TRASHED     => HttpStatusCode::CONFLICT             ,
     ] ;
 
@@ -180,9 +236,19 @@ class MediaShareLinksController extends DocumentsController
     public const string TYPE = 'type' ;
 
     /**
+     * The tasks left for after the response ; null sends the mail at once.
+     */
+    protected ?AfterResponse $afterResponse = null ;
+
+    /**
      * The links.
      */
     protected MediaShareLinks $links ;
+
+    /**
+     * The notifier ; null sends no mail.
+     */
+    protected ?MediaShareLinkNotifier $notifier = null ;
 
     /**
      * The shares, which read an object.
@@ -285,6 +351,61 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
+     * Sends a personal link to its recipient again : `POST /medias/shares/links/{id}/notify`, a JSON body that may be empty.
+     *
+     * ```json
+     * { "message" : "The plans of the terrace" }
+     * ```
+     *
+     * The mail is sent before the answer. A link without a recipient answers `422` (`notify`) ; one that opens nothing now,
+     * `409` : `expired`, `exhausted` or `paused` ; a mail that did not leave, `502`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the link.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the link without a response.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    public function notify( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $body = $this->readLinkBody( $request , self::NOTIFY_FIELDS , $error ) ;
+
+        if ( $body === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
+        }
+
+        $link = $this->owned( $request , $args , $denial ) ;
+
+        if ( $link === null )
+        {
+            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        try
+        {
+            $message = self::messageOf( $body , MediaShareLinks::recipientOf( $link ) !== null , true ) ;
+
+            $this->assertActive( $link ) ;
+        }
+        catch ( MediaShareRefusedException $refusal )
+        {
+            return $this->refused( $request , $response , $refusal ) ;
+        }
+
+        if ( !$this->tell( $link , $message ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share link did not leave.' ) ;
+        }
+
+        return $this->served( $request , $response , $this->links->get( $this->keyOf( $args ) ) ?? $link ) ;
+    }
+
+    /**
      * Changes a link : `PATCH /medias/shares/links/{id}`, a JSON body.
      *
      * ```json
@@ -294,7 +415,7 @@ class MediaShareLinksController extends DocumentsController
      * The body holds only `name`, `expires`, `password`, `canDownload` and `maxDownloads` ; anything else answers `422`. An
      * ended link is prolonged by a new `expires`. A null `password` removes it ; another one asks the visitors for it again.
      * `canDownload` false lets see only ; `maxDownloads` caps the downloads, those already given counted, and null removes
-     * the cap.
+     * the cap. The recipient of a personal link never changes, and it takes no password.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -308,7 +429,7 @@ class MediaShareLinksController extends DocumentsController
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $body = $this->readLinkBody( $request , $error ) ;
+        $body = $this->readLinkBody( $request , MediaShareLinks::WRITES , $error ) ;
 
         if ( $body === null || $body === [] )
         {
@@ -343,7 +464,18 @@ class MediaShareLinksController extends DocumentsController
      * ```
      *
      * The body holds only `name`, `expires`, `password`, `canDownload` — true by default — and `maxDownloads`, none of them
-     * required ; anything else answers `422`. The answer is the link, with its address under `url` : `201`.
+     * required, and what makes it personal :
+     *
+     * ```json
+     * { "email" : "jane.doe@example.org" , "notify" : true , "message" : "The plans of the terrace" }
+     * ```
+     *
+     * - `email`, the address of its recipient : a code sent there opens the link, which takes no password ;
+     * - `notify`, false by default : the API sends him the link ;
+     * - `message`, with `notify` only : the words of the sender, {@see MediaShareNotifier::MESSAGE_MAX_LENGTH} characters at
+     *   most. They are not kept.
+     *
+     * Anything else answers `422`. The answer is the link, with its address under `url` : `201`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -358,7 +490,7 @@ class MediaShareLinksController extends DocumentsController
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $body = $this->readLinkBody( $request , $error ) ;
+        $body = $this->readLinkBody( $request , self::CREATE_FIELDS , $error ) ;
 
         if ( $body === null )
         {
@@ -384,8 +516,14 @@ class MediaShareLinksController extends DocumentsController
             return $this->disabled( $request , $response ) ;
         }
 
+        $notify = $body[ MediaShareField::NOTIFY ] ?? false ;
+
         try
         {
+            $message = self::messageOf( $body , ( $body[ MediaShareLinkField::EMAIL ] ?? null ) !== null , $notify ) ;
+
+            unset( $body[ MediaShareField::MESSAGE ] , $body[ MediaShareField::NOTIFY ] ) ;
+
             $link = $this->links->create( $type , $object , $body , $account , self::boundsOf( $access ) ) ;
         }
         catch ( MediaShareRefusedException $refusal )
@@ -393,7 +531,7 @@ class MediaShareLinksController extends DocumentsController
             return $this->refused( $request , $response , $refusal ) ;
         }
 
-        return $this->served( $request , $response , $link , HttpStatusCode::CREATED ) ;
+        return $this->served( $request , $response , $notify === true ? $this->announce( $link , $message ) : $link , HttpStatusCode::CREATED ) ;
     }
 
     /**
@@ -429,6 +567,57 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
+     * Sends a new link to its recipient : after the response when it can wait, else at once.
+     *
+     * @param object      $link    The link.
+     * @param string|null $message The words of the sender.
+     *
+     * @return object The link, read again.
+     */
+    private function announce( object $link , ?string $message ) :object
+    {
+        $key  = $this->keyOf( [ Arango::ID => $link->{ Schema::_KEY } ?? null ] ) ;
+        $link = $this->links->get( $key ) ?? $link ;
+
+        if ( $this->notifier !== null && $this->afterResponse?->isAvailable() === true )
+        {
+            $this->links->markMail( $link , MediaShareMailStatus::PENDING ) ;
+            $this->afterResponse->defer( fn() :bool => $this->tell( $link , $message ) ) ;
+        }
+        else
+        {
+            $this->tell( $link , $message ) ;
+        }
+
+        return $this->links->get( $key ) ?? $link ;
+    }
+
+    /**
+     * Refuses to send a link that opens nothing now.
+     *
+     * @param object $link The link.
+     *
+     * @return void
+     *
+     * @throws MediaShareRefusedException
+     */
+    private function assertActive( object $link ) :void
+    {
+        $reason = match ( $this->links->statusOf( $link , $this->links->objectOf( $link ) ) )
+        {
+            MediaShareStatus::ACTIVE    => null ,
+            MediaShareStatus::EXHAUSTED => MediaShareRefusal::EXHAUSTED ,
+            MediaShareStatus::EXPIRED   => MediaShareRefusal::EXPIRED ,
+            default                     => MediaShareRefusal::PAUSED ,
+        } ;
+
+        if ( $reason !== null )
+        {
+            throw new MediaShareRefusedException( $reason , 'The link opens nothing now : no mail sends it.' ) ;
+        }
+    }
+
+    /**
      * Returns what bounds the end of the links of a caller : what he shares through, unless he manages the catalogue.
      *
      * @param MediaAccess|null $access What he may do with the object.
@@ -451,6 +640,40 @@ class MediaShareLinksController extends DocumentsController
     private function disabled( ?Request $request , ?Response $response ) :mixed
     {
         return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No share link is made : the media library has no secret for their addresses.' ) ;
+    }
+
+    /**
+     * Reads the words of the sender, and whether they may go : a mail goes to the recipient of a personal link only, and
+     * the words with a mail only.
+     *
+     * @param array<string,mixed> $body     The body of the request.
+     * @param bool                $personal Whether the link has a recipient.
+     * @param mixed               $notify   Whether a mail is asked for.
+     *
+     * @return string|null Null without words.
+     *
+     * @throws MediaShareRefusedException
+     */
+    private static function messageOf( array $body , bool $personal , mixed $notify ) :?string
+    {
+        if ( !is_bool( $notify ) || ( $notify && !$personal ) )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::NOTIFY , 'A mail goes to the recipient of a personal link only : notify is true or false.' ) ;
+        }
+
+        $message = $body[ MediaShareField::MESSAGE ] ?? null ;
+
+        if ( $message === null )
+        {
+            return null ;
+        }
+
+        if ( !$notify || !is_string( $message ) || mb_strlen( $message ) > MediaShareNotifier::MESSAGE_MAX_LENGTH )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::MESSAGE , sprintf( 'The message goes with notify, as a text of %d characters at most.' , MediaShareNotifier::MESSAGE_MAX_LENGTH ) ) ;
+        }
+
+        return $message ;
     }
 
     /**
@@ -488,14 +711,15 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
-     * Reads the body of a request : only the properties a link takes.
+     * Reads the body of a request : only the properties the route takes.
      *
      * @param Request|null $request The request.
+     * @param list<string> $allowed The properties.
      * @param string|null  $error   Set to the reason of the refusal.
      *
      * @return array<string,mixed>|null The properties, none for an empty body ; null when the body is refused.
      */
-    private function readLinkBody( ?Request $request , ?string &$error = null ) :?array
+    private function readLinkBody( ?Request $request , array $allowed , ?string &$error = null ) :?array
     {
         $error  = null ;
         $fields = [] ;
@@ -506,11 +730,11 @@ class MediaShareLinksController extends DocumentsController
             $fields[ (string) $field ] = $value ;
         }
 
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $fields ) ) , MediaShareLinks::WRITES ) ;
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $fields ) ) , $allowed ) ;
 
         if ( $unknown !== [] )
         {
-            $error = sprintf( 'The body holds properties a share link does not take, or that cannot change : %s.' , implode( ', ' , $unknown ) ) ;
+            $error = sprintf( 'The body holds properties this route does not take : %s.' , implode( ', ' , $unknown ) ) ;
             return null ;
         }
 
@@ -633,6 +857,26 @@ class MediaShareLinksController extends DocumentsController
         }
 
         return $object ;
+    }
+
+    /**
+     * Sends a link to its recipient. Without a notifier no mail leaves, and the link says so.
+     *
+     * @param object      $link    The link.
+     * @param string|null $message The words of the sender.
+     *
+     * @return bool Whether the mail left.
+     */
+    private function tell( object $link , ?string $message ) :bool
+    {
+        if ( $this->notifier !== null )
+        {
+            return $this->notifier->invite( $link , $message ) ;
+        }
+
+        $this->links->markMail( $link , MediaShareMailStatus::FAILED ) ;
+
+        return false ;
     }
 
     /**

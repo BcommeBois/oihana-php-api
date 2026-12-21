@@ -51,6 +51,8 @@ class AuditLogTest extends TestCase
                 AuditLog::PURGE_AFTER      => '30' ,
                 AuditLog::EXCLUDE_PATHS    => [ '/health' ] ,
                 AuditLog::SENSITIVE_FIELDS => [ 'password' , 3 ] ,
+
+                AuditLog::PATH_SENSITIVE_FIELDS => [ '/orders/*' => [ 'email' , 3 ] , '/things' => 'name' ] ,
             ]
         ) ;
 
@@ -60,6 +62,7 @@ class AuditLogTest extends TestCase
         $this->assertSame( 30 , $read( 'purgeAfter' ) ) ;
         $this->assertSame( [ '/health' ] , $read( 'excludePaths' ) ) ;
         $this->assertSame( [ 'password' ] , $read( 'sensitiveFields' ) ) ;
+        $this->assertSame( [ '/orders/*' => [ 'email' ] , '/things' => [] ] , $read( 'pathSensitiveFields' ) ) ;
     }
 
     public function testWithoutSettingsTheConstructorAuditsNothing() :void
@@ -192,6 +195,15 @@ class AuditLogTest extends TestCase
         $this->assertSame( [ 'code' => 'kept' ] , $document[ Schema::OBJECT ] ?? null ) ;
     }
 
+    public function testAFieldIsRemovedOnSomePathsOnly() :void
+    {
+        $init = [ AuditLog::PATH_SENSITIVE_FIELDS => [ '/orders/*/links' => [ 'email' ] ] ] ;
+        $body = [ 'name' => 'Oak' , 'email' => 'jane.doe@example.org' , 'password' => 'secret' ] ;
+
+        $this->assertSame( [ 'name' => 'Oak' ] , $this->audit( $this->post( '/orders/12/links' , $body ) , $init )[ Schema::OBJECT ] ?? null ) ;
+        $this->assertSame( [ 'name' => 'Oak' , 'email' => 'jane.doe@example.org' ] , $this->audit( $this->post( '/orders' , $body ) , $init )[ Schema::OBJECT ] ?? null ) ;
+    }
+
     public function testANonArrayBodyStoresNoObject() :void
     {
         $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/roles' ) ;
@@ -258,6 +270,11 @@ class AuditLogTest extends TestCase
         if( array_key_exists( AuditLog::SENSITIVE_FIELDS , $init ) )
         {
             $reflection->getProperty( 'sensitiveFields' )->setValue( $middleware , $init[ AuditLog::SENSITIVE_FIELDS ] ) ;
+        }
+
+        if( array_key_exists( AuditLog::PATH_SENSITIVE_FIELDS , $init ) )
+        {
+            $reflection->getProperty( 'pathSensitiveFields' )->setValue( $middleware , $init[ AuditLog::PATH_SENSITIVE_FIELDS ] ) ;
         }
 
         $handler = $this->createStub( RequestHandlerInterface::class ) ;
