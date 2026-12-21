@@ -27,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The mail of a new share leaves after the response, and a share tells what became of its mail** (2026-12-21) — `POST`
+  on the shares of an object answered once the mail had left : a slow mail server kept the caller waiting, up to PHP's
+  `default_socket_timeout` at each step of the exchange.
+  - `oihana\api\init\AfterResponse` keeps the tasks a request leaves for after its response, and runs them once PHP-FPM
+    has handed it over (`fastcgi_finish_request()`) ; the session is closed first, a task that fails is logged. Outside
+    PHP-FPM a task runs at once. ⚠️ The entry point of the application must call `run()` after `$app->run()`.
+  - `MediaSharesController::AFTER_RESPONSE` sends the mail of a new share so. Without the option nothing changes. A mail
+    sent again (`POST /medias/shares/{id}/notify`) still leaves before its response, `200` or `502`.
+  - A share is served with `mailStatus` (`MediaShareMailStatus`) : `pending`, `sent`, `failed`, or `null` when no mail
+    was asked. `notified` stays the date of the last mail that left. A mail that waits for more than five minutes is said
+    `failed`. `MediaShares::markMail()` replaces `markNotified()`.
+  - `[smtp] timeout` (`Config::TIMEOUT`) : the longest each step of the exchange with the mail server lasts, in seconds.
+    `buildSmtpDsn()` gives it to the transport, for every mail ; without it, nothing changes.
+- **A share tells what its catalogue takes** (2026-12-21) — the `catalogue` of a share holds `mimeTypes`, `maxBytes` and
+  `photoData.location` besides its name : whoever sends a file through a share may not read the catalogue, and learned
+  its rules from the refusal only.
 - **`GET /me` tells the permissions the roles of the caller inherit** (2026-12-21) — when every role inherits from a base
   role, only Casbin knew it : the caller was let through, but the `permissions` of his roles did not show why, and a client
   that builds its menu from them hid what he may open. With `MeController::BASE_ROLE` (the name of the base role) and

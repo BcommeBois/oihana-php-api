@@ -7,6 +7,10 @@ use oihana\api\enums\Config;
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+use Symfony\Component\Mailer\Transport;
+use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
+
 use function oihana\api\mail\helpers\buildSmtpDsn;
 
 #[CoversFunction( 'oihana\api\mail\helpers\buildSmtpDsn' )]
@@ -193,5 +197,33 @@ class BuildSmtpDsnTest extends TestCase
                 Config::PASSWORD => '' ,
             ] )
         ) ;
+    }
+
+    // -------------------------------------------------------------------------
+    // `timeout`
+    // -------------------------------------------------------------------------
+
+    public function testTheTimeoutReachesTheTransport() :void
+    {
+        $dsn = buildSmtpDsn( [ Config::HOST => 'smtp.example.com' , Config::TIMEOUT => 10 ] ) ;
+
+        $this->assertSame( 'smtp://smtp.example.com:587?timeout=10' , $dsn ) ;
+
+        $transport = Transport::fromDsn( $dsn ) ;
+
+        $this->assertInstanceOf( EsmtpTransport::class , $transport ) ;
+
+        $stream = $transport->getStream() ;
+
+        $this->assertInstanceOf( SocketStream::class , $stream ) ;
+        $this->assertSame( 10.0 , $stream->getTimeout() ) ;
+    }
+
+    public function testATimeoutThatIsNotAPositiveNumberIsIgnored() :void
+    {
+        foreach ( [ 0 , -5 , '' , 'soon' , null , true , [ 10 ] ] as $timeout )
+        {
+            $this->assertSame( 'smtp://smtp.example.com:587' , buildSmtpDsn( [ Config::HOST => 'smtp.example.com' , Config::TIMEOUT => $timeout ] ) ) ;
+        }
     }
 }

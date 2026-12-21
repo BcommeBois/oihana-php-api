@@ -49,6 +49,16 @@ class MediaShareField
     public const string EXPIRES = 'expires' ;
 
     /**
+     * The date the last mail left waiting for the response was asked, in UTC. Stored, never served.
+     */
+    public const string MAIL_ASKED = 'mailAsked' ;
+
+    /**
+     * What became of the last mail asked, one of {@see MediaShareMailStatus} ; null when none was.
+     */
+    public const string MAIL_STATUS = 'mailStatus' ;
+
+    /**
      * In a body : the text the mail of the share carries, 500 characters at most. Never stored.
      */
     public const string MESSAGE = 'message' ;

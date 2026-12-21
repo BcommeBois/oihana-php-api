@@ -425,9 +425,13 @@ final class MediaSharesTest extends TestCase
 
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
-        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' ] , $sellers[ 'catalogue' ] ) ;
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
         $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'location' => 'drop' , 'camera' => 'drop' ] ] , rules : true ) ;
+
+        $this->assertSame( [ 'location' => 'drop' ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'photoData' ] ?? null , 'its own rule, and that of the position only' ) ;
     }
 
     public function testTheAddressOfTheRecipientIsThatOfAUserStillActive() :void
@@ -469,18 +473,33 @@ final class MediaSharesTest extends TestCase
         $this->assertNull( $shares->recipientOf( (object) [ '_to' => 'medias/100042' ] ) , 'no recipient at this end' ) ;
     }
 
-    public function testTheDateOfTheMailIsKeptAndServed() :void
+    public function testAShareKeepsWhatBecameOfItsMail() :void
     {
         $shares = $this->shares() ;
         $share  = $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $served = static fn( ?object $share ) :array => array_intersect_key( $shares->present( [ $share ?? (object) [] ] )[ 0 ] , [ 'mailStatus' => 0 , 'notified' => 0 , 'mailAsked' => 0 ] ) ;
 
-        $this->assertNull( $shares->present( [ $share ] )[ 0 ][ 'notified' ] , 'no mail yet' ) ;
+        $this->assertSame( [ 'mailStatus' => null , 'notified' => null ] , $served( $share ) , 'no mail asked' ) ;
+        $this->assertSame( [ 'mailStatus' => 'pending' , 'notified' => null ] , $served( $shares->markMail( $share->_key , 'pending' ) ) ) ;
+        $this->assertSame( [ 'mailStatus' => 'sent' , 'notified' => '2027-01-12T08:00:00Z' ] , $served( $shares->markMail( $share->_key , 'sent' ) ) ) ;
+        $this->assertSame( [ 'mailStatus' => 'failed' , 'notified' => '2027-01-12T08:00:00Z' ] , $served( $shares->markMail( $share->_key , 'failed' ) ) , 'the date of the last mail that left stays' ) ;
+        $this->assertNull( $shares->markMail( '404' , 'sent' ) , 'no share has the key' ) ;
+    }
 
-        $notified = $shares->markNotified( $share->_key ) ;
+    public function testAMailThatWaitsTooLongDidNotLeave() :void
+    {
+        $shares = $this->shares() ;
 
-        $this->assertIsObject( $notified ) ;
-        $this->assertSame( '2027-01-12T08:00:00Z' , $shares->present( [ $notified ] )[ 0 ][ 'notified' ] ) ;
-        $this->assertNull( $shares->markNotified( '404' ) , 'no share has the key' ) ;
+        $status = static fn( ?string $asked ) :?string => $shares->mailStatusOf( (object) [ 'mailStatus' => 'pending' , 'mailAsked' => $asked ] ) ;
+
+        $this->assertSame( 'pending' , $status( '2027-01-12T07:55:01Z' ) , 'four minutes and fifty-nine seconds' ) ;
+        $this->assertSame( 'failed'  , $status( '2027-01-12T07:55:00Z' ) , 'five minutes' ) ;
+        $this->assertSame( 'failed'  , $status( null ) , 'no date' ) ;
+    }
+
+    public function testAShareToldBeforeTheStateWasKeptSaysItsMailLeft() :void
+    {
+        $this->assertSame( 'sent' , $this->shares()->mailStatusOf( (object) [ 'notified' => '2026-12-20T09:12:00Z' ] ) ) ;
     }
 
     public function testTheRightsOfAUserSayWhatEachShareGives() :void

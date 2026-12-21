@@ -22,4 +22,5 @@ trait SMTPTrait
     public const string FROM_NAME = 'fromName'  ;
     public const string SECURE    = 'secure'    ;
     public const string DSN       = 'dsn'       ;
+    public const string TIMEOUT   = 'timeout'   ;
 }

@@ -11,11 +11,13 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRecipient ;
 use oihana\api\medias\enums\MediaShareRefusal ;
@@ -54,7 +56,12 @@ use function oihana\core\container\resolveDependency ;
  *
  * A share to a user may tell him by mail ({@see MediaShareNotifier}, the option {@see self::NOTIFIER}) : `notify`
  * and `message` in the body of a `POST`. The share is kept whether the mail leaves or not ; it is served with
- * `notified`, the date the last mail left, `null` when none did.
+ * `notified`, the date the last mail left, `null` when none did, and `mailStatus`, what became of the last mail asked
+ * ({@see MediaShareMailStatus}).
+ *
+ * The mail of a new share leaves after the response with the option {@see self::AFTER_RESPONSE}, when PHP can hand the
+ * response over ({@see AfterResponse}) : the share is then answered with `mailStatus` at `pending`. Else the response
+ * waits for the mail. A mail sent again always leaves before the response, which says whether it did.
  *
  * Who may share an object, and up to which role :
  *
@@ -100,7 +107,7 @@ class MediaSharesController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::SHARES} and {@see self::TYPE} ; {@see self::NOTIFIER} to tell a
-     *                                       recipient by mail.
+     *                                       recipient by mail, {@see self::AFTER_RESPONSE} to do it after the response.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -131,16 +138,24 @@ class MediaSharesController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the shares is a folder, a media, or none.' ) ;
         }
 
-        $notifier = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
+        $afterResponse = resolveDependency( $init[ self::AFTER_RESPONSE ] ?? null , $container ) ;
+        $notifier      = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
 
-        $this->notifier = $notifier instanceof MediaShareNotifier ? $notifier : null ;
-        $this->readShares = $shares ;
-        $this->shares     = $shares ;
-        $this->type     = is_string( $type ) ? $type : null ;
+        $this->afterResponse = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->notifier      = $notifier instanceof MediaShareNotifier ? $notifier : null ;
+        $this->readShares    = $shares ;
+        $this->shares        = $shares ;
+        $this->type          = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
         MediaAccountTrait ;
+
+    /**
+     * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
+     * container. Without it, the response of a new share waits for its mail.
+     */
+    public const string AFTER_RESPONSE = 'afterResponse' ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -211,6 +226,11 @@ class MediaSharesController extends DocumentsController
      * share.
      */
     public const string TYPE = 'type' ;
+
+    /**
+     * The tasks left for after the response ; null leaves none.
+     */
+    protected ?AfterResponse $afterResponse = null ;
 
     /**
      * The notifier ; null sends no mail.
@@ -290,8 +310,8 @@ class MediaSharesController extends DocumentsController
      * ```
      *
      * Whoever may change the share may send its mail again. A share to a role answers `422` (`reason` : `notify`) ; an
-     * ended share, `409` (`expired`) ; a mail that does not leave, `502` — the share does not change. The answer is the
-     * share, with its new `notified`.
+     * ended share, `409` (`expired`) ; a mail that does not leave, `502` — the share keeps its `notified`, and its
+     * `mailStatus` is `failed`. The answer is the share, with its new `notified`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -338,7 +358,7 @@ class MediaSharesController extends DocumentsController
             return $this->unannounced( $request , $response , MediaShareRefusal::EXPIRED ) ;
         }
 
-        if ( $this->notifier === null || !$this->notifier->notify( $share , is_string( $message ) ? $message : null ) )
+        if ( !$this->tell( $share , is_string( $message ) ? $message : null ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' ) ;
         }
@@ -403,7 +423,7 @@ class MediaSharesController extends DocumentsController
      * `notify` (a boolean, false by default) tells a user by mail, with `message`, the words of the sender
      * ({@see MediaShareNotifier::MESSAGE_MAX_LENGTH} characters at most) : with a role, `422` (`reason` : `notify`) ; a
      * message without `notify`, or too long, `422` (`message`). The share is made whether the mail leaves or not :
-     * `notified` says whether it did.
+     * `mailStatus` says what became of it, `pending` while it waits for the response to be sent.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -471,10 +491,9 @@ class MediaSharesController extends DocumentsController
             return $this->refused( $request , $response , $refusal ) ;
         }
 
-        if ( $notify && $this->notifier?->notify( $share , is_string( $message ) ? $message : null ) === true )
+        if ( $notify )
         {
-            $key   = $share->{ Schema::_KEY } ?? null ;
-            $share = ( is_string( $key ) ? $this->shares->get( $key ) : null ) ?? $share ;
+            $share = $this->announce( $share , is_string( $message ) ? $message : null ) ;
         }
 
         return $this->success
@@ -484,6 +503,37 @@ class MediaSharesController extends DocumentsController
             $this->shares->present( [ $share ] )[ 0 ] ?? null ,
             [ Output::STATUS => HttpStatusCode::CREATED ]
         ) ;
+    }
+
+    /**
+     * Tells the recipient of a new share by mail : after the response when it can wait, else at once.
+     *
+     * @param object      $share   The share.
+     * @param string|null $message The words of the sender.
+     *
+     * @return object The share, read again.
+     */
+    private function announce( object $share , ?string $message ) :object
+    {
+        $key = $share->{ Schema::_KEY } ?? null ;
+
+        if ( !is_string( $key ) )
+        {
+            return $share ;
+        }
+
+        if ( $this->notifier !== null && $this->afterResponse?->isAvailable() === true )
+        {
+            $pending = $this->shares->markMail( $key , MediaShareMailStatus::PENDING ) ?? $share ;
+
+            $this->afterResponse->defer( fn() :bool => $this->tell( $pending , $message ) ) ;
+
+            return $pending ;
+        }
+
+        $this->tell( $share , $message ) ;
+
+        return $this->shares->get( $key ) ?? $share ;
     }
 
     /**
@@ -644,6 +694,31 @@ class MediaSharesController extends DocumentsController
         }
 
         return $object ;
+    }
+
+    /**
+     * Sends the mail of a share. Without a notifier no mail leaves, and the share says so.
+     *
+     * @param object      $share   The share.
+     * @param string|null $message The words of the sender.
+     *
+     * @return bool Whether the mail left.
+     */
+    private function tell( object $share , ?string $message ) :bool
+    {
+        if ( $this->notifier !== null )
+        {
+            return $this->notifier->notify( $share , $message ) ;
+        }
+
+        $key = $share->{ Schema::_KEY } ?? null ;
+
+        if ( is_string( $key ) )
+        {
+            $this->shares->markMail( $key , MediaShareMailStatus::FAILED ) ;
+        }
+
+        return false ;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace tests\oihana\api\medias\controllers ;
 use ReflectionClass ;
 use RuntimeException ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\mail\EmailTemplateRenderer ;
@@ -61,6 +62,11 @@ final class MediaSharesControllerTest extends TestCase
      * The capabilities of a reader of the posters.
      */
     private const array READER = [ 'catalogue.posters' ] ;
+
+    /**
+     * The tasks left for after the response ; none by default.
+     */
+    private ?AfterResponse $afterResponse = null ;
 
     private MediaSharesModel $edges ;
 
@@ -153,6 +159,7 @@ final class MediaSharesControllerTest extends TestCase
             new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
         ]) ;
 
+        $reflection->getProperty( 'afterResponse'      )->setValue( $controller , $this->afterResponse ) ;
         $reflection->getProperty( 'baseUrl'            )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
@@ -334,6 +341,7 @@ final class MediaSharesControllerTest extends TestCase
         $this->assertSame( 201 , $response->getStatusCode() ) ;
         $this->assertIsArray( $result ) ;
         $this->assertSame( '2027-01-12T08:00:00Z' , $result[ 'notified' ] ) ;
+        $this->assertSame( 'sent' , $result[ 'mailStatus' ] ) ;
         $this->assertSame( 1 , $this->sent ) ;
         $this->assertArrayNotHasKey( 'message' , $this->edges->edges[ $result[ '_key' ] ] , 'the words are not kept' ) ;
         $this->assertArrayNotHasKey( 'notify' , $this->edges->edges[ $result[ '_key' ] ] ) ;
@@ -361,7 +369,71 @@ final class MediaSharesControllerTest extends TestCase
         $this->assertIsArray( $result ) ;
         $this->assertArrayHasKey( 'notified' , $result ) ;
         $this->assertNull( $result[ 'notified' ] , 'served, and empty' ) ;
+        $this->assertSame( 'failed' , $result[ 'mailStatus' ] ) ;
         $this->assertCount( 1 , $this->edges->edges ) ;
+    }
+
+    public function testTheMailOfANewShareLeavesAfterTheResponse() :void
+    {
+        $this->notifier() ;
+
+        $released            = false ;
+        $this->afterResponse = new AfterResponse( release : function() use ( &$released ) :void { $released = true ; } ) ;
+
+        $response = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true ] ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( 'pending' , $result[ 'mailStatus' ] ) ;
+        $this->assertNull( $result[ 'notified' ] ) ;
+        $this->assertSame( 0 , $this->sent , 'the response does not wait for the mail' ) ;
+
+        $this->afterResponse->run() ;
+
+        $edge = $this->edges->edges[ $result[ '_key' ] ] ;
+
+        $this->assertTrue( $released ) ;
+        $this->assertSame( 1 , $this->sent ) ;
+        $this->assertSame( 'sent' , $edge[ 'mailStatus' ] ) ;
+        $this->assertSame( '2027-01-12T08:00:00Z' , $edge[ 'notified' ] ) ;
+    }
+
+    public function testAMailThatDoesNotLeaveAfterTheResponseIsToldByTheShare() :void
+    {
+        $this->notifier( failing : true ) ;
+
+        $this->afterResponse = new AfterResponse( release : static function() :void {} ) ;
+
+        $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true ] ) ;
+
+        $this->afterResponse->run() ;
+
+        $this->assertSame( [ 'failed' ] , array_values( array_column( $this->edges->edges , 'mailStatus' ) ) ) ;
+    }
+
+    public function testAMailSentAgainDoesNotWaitForTheResponse() :void
+    {
+        $key = $this->share( 'folder' , '200' ) ;
+
+        $this->notifier() ;
+
+        $this->afterResponse = new AfterResponse( release : static function() :void {} ) ;
+
+        $response = $this->ask( 'notify' , self::MANAGER , null , $key ) ;
+
+        $this->assertSame( 1 , $this->sent ) ;
+        $this->assertSame( 'sent' , self::json( $response )[ 'result' ][ 'mailStatus' ] ?? null ) ;
+    }
+
+    public function testWithoutANotifierAMailAskedDoesNotLeave() :void
+    {
+        $this->afterResponse = new AfterResponse( release : static function() :void {} ) ;
+
+        $response = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' , 'notify' => true ] ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertSame( 'failed' , self::json( $response )[ 'result' ][ 'mailStatus' ] ?? null ) ;
     }
 
     public function testAMailGoesToAUserOnlyWithWordsOfFiveHundredCharactersAtMost() :void

@@ -8,6 +8,7 @@ use Throwable ;
 use oihana\api\mail\enums\MailVariable ;
 use oihana\api\mail\MailerService ;
 use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\enums\Char ;
@@ -21,8 +22,8 @@ use Psr\Log\LoggerInterface ;
  * the words of the sender, and a link that opens the share in the application.
  *
  * A mail goes to a user only — never to the members of a role. The share is kept whether the mail leaves or not : a
- * mail that does not leave is logged, and {@see notify()} answers false. When it leaves, the share keeps the date
- * ({@see MediaShares::markNotified()}).
+ * mail that does not leave is logged, and {@see notify()} answers false. The share keeps what became of its mail, and the
+ * date it left ({@see MediaShares::markMail()}).
  *
  * ```php
  * $notifier = new MediaShareNotifier
@@ -133,7 +134,7 @@ final readonly class MediaShareNotifier
     }
 
     /**
-     * Sends the mail of a share to its recipient, and keeps the date it left.
+     * Sends the mail of a share to its recipient, and keeps what became of it.
      *
      * Nothing leaves for a share to a role, or to a user without an address : false. A mail that fails — the transport,
      * the template — is logged : false.
@@ -149,8 +150,14 @@ final readonly class MediaShareNotifier
         $served = $this->shares->present( [ $share ] )[ 0 ] ?? [] ;
         $key    = $served[ Schema::_KEY ] ?? null ;
 
-        if ( $email === null || !is_string( $key ) )
+        if ( !is_string( $key ) )
         {
+            return false ;
+        }
+
+        if ( $email === null )
+        {
+            $this->shares->markMail( $key , MediaShareMailStatus::FAILED ) ;
             return false ;
         }
 
@@ -190,10 +197,11 @@ final readonly class MediaShareNotifier
         catch ( Throwable $error )
         {
             $this->logger?->warning( sprintf( 'The mail of the share "%s" did not leave : %s' , $key , $error->getMessage() ) ) ;
+            $this->shares->markMail( $key , MediaShareMailStatus::FAILED ) ;
             return false ;
         }
 
-        $this->shares->markNotified( $key ) ;
+        $this->shares->markMail( $key , MediaShareMailStatus::SENT ) ;
 
         return true ;
     }

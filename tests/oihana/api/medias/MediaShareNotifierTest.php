@@ -207,6 +207,7 @@ final class MediaShareNotifierTest extends TestCase
         $this->notifier()->notify( $share ) ;
 
         $this->assertSame( '2027-01-12T08:00:00Z' , $this->edges->edges[ $share->_key ][ 'notified' ] ) ;
+        $this->assertSame( 'sent' , $this->edges->edges[ $share->_key ][ 'mailStatus' ] ) ;
     }
 
     public function testAMailWithoutEndNorMessageLeavesThemEmpty() :void
@@ -228,6 +229,7 @@ final class MediaShareNotifierTest extends TestCase
         $this->assertFalse( $notifier->notify( $this->share( 'folder' , '200' , 'role' , 'sellers' ) ) ) ;
         $this->assertFalse( $notifier->notify( $this->share( 'folder' , '200' , 'user' , '4713' ) ) ) ;
         $this->assertSame( [] , $this->sent ) ;
+        $this->assertSame( [ 'failed' , 'failed' ] , array_values( array_column( $this->edges->edges , 'mailStatus' ) ) ) ;
     }
 
     public function testAMailThatDoesNotLeaveIsLoggedAndKeepsNoDate() :void
@@ -236,6 +238,7 @@ final class MediaShareNotifierTest extends TestCase
 
         $this->assertFalse( $this->notifier( failing : true )->notify( $share ) ) ;
         $this->assertArrayNotHasKey( 'notified' , $this->edges->edges[ $share->_key ] ) ;
+        $this->assertSame( 'failed' , $this->edges->edges[ $share->_key ][ 'mailStatus' ] ) ;
         $this->assertCount( 1 , $this->logged ) ;
         $this->assertStringStartsWith( 'warning The mail of the share "' . $share->_key . '" did not leave : SMTP is down.' , $this->logged[ 0 ] ) ;
     }

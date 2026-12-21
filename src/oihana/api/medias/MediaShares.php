@@ -8,8 +8,10 @@ use DateTimeImmutable ;
 use DateTimeZone ;
 use InvalidArgumentException ;
 
+use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRecipient ;
 use oihana\api\medias\enums\MediaShareRefusal ;
@@ -43,6 +45,7 @@ use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
 use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\date\now ;
+use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\core\strings\predicates ;
 
@@ -197,19 +200,26 @@ final readonly class MediaShares
      */
     public const array FIELDS =
     [
-        Schema::_KEY               => Filter::DEFAULT  ,
-        Schema::_FROM              => Filter::DEFAULT  ,
-        Schema::_TO                => Filter::DEFAULT  ,
-        MediaProp::CATALOGUE       => Filter::DEFAULT  ,
-        MediaShareField::ROLE      => Filter::DEFAULT  ,
-        MediaShareField::ALL_FILES => Filter::BOOL     ,
-        MediaShareField::CAN_SHARE => Filter::BOOL     ,
-        MediaShareField::EXPIRES   => Filter::DEFAULT  ,
-        MediaShareField::NOTIFIED  => Filter::DEFAULT  ,
-        Schema::AUTHOR             => Filter::JOIN     ,
-        Schema::CREATED            => Filter::DATETIME ,
-        Schema::MODIFIED           => Filter::DATETIME ,
+        Schema::_KEY                 => Filter::DEFAULT  ,
+        Schema::_FROM                => Filter::DEFAULT  ,
+        Schema::_TO                  => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE         => Filter::DEFAULT  ,
+        MediaShareField::ROLE        => Filter::DEFAULT  ,
+        MediaShareField::ALL_FILES   => Filter::BOOL     ,
+        MediaShareField::CAN_SHARE   => Filter::BOOL     ,
+        MediaShareField::EXPIRES     => Filter::DEFAULT  ,
+        MediaShareField::MAIL_ASKED  => Filter::DEFAULT  ,
+        MediaShareField::MAIL_STATUS => Filter::DEFAULT  ,
+        MediaShareField::NOTIFIED    => Filter::DEFAULT  ,
+        Schema::AUTHOR               => Filter::JOIN     ,
+        Schema::CREATED              => Filter::DATETIME ,
+        Schema::MODIFIED             => Filter::DATETIME ,
     ] ;
+
+    /**
+     * How long a mail waits for the response to be sent, in seconds, before it is said not to have left.
+     */
+    public const int MAIL_PENDING_SECONDS = 300 ;
 
     /**
      * The fields of an edge from a user to a role.
@@ -456,15 +466,60 @@ final readonly class MediaShares
     }
 
     /**
-     * Keeps the date the mail of a share left : now.
+     * Returns what became of the last mail asked for a share. A mail that waits for longer than
+     * {@see self::MAIL_PENDING_SECONDS} did not leave : what was to send it was stopped. A share told before the state
+     * was kept has a date only : its mail left.
      *
-     * @param string $key The key of the share.
+     * @param object $share The share, as {@see get()} reads it.
+     *
+     * @return string|null One of {@see MediaShareMailStatus} ; null when no mail was asked.
+     */
+    public function mailStatusOf( object $share ) :?string
+    {
+        $status = self::text( $share , MediaShareField::MAIL_STATUS ) ;
+
+        if ( $status === null )
+        {
+            return self::text( $share , MediaShareField::NOTIFIED ) === null ? null : MediaShareMailStatus::SENT ;
+        }
+
+        if ( $status !== MediaShareMailStatus::PENDING )
+        {
+            return $status ;
+        }
+
+        $asked = self::momentOf( self::text( $share , MediaShareField::MAIL_ASKED ) ) ;
+
+        return $asked !== null && $this->moment()->getTimestamp() - $asked->getTimestamp() < self::MAIL_PENDING_SECONDS
+             ? MediaShareMailStatus::PENDING
+             : MediaShareMailStatus::FAILED ;
+    }
+
+    /**
+     * Keeps what became of the mail of a share : with `pending`, the date it was asked ; with `sent`, the date it left.
+     * A mail that does not leave keeps the date of the last one that did.
+     *
+     * @param string $key    The key of the share.
+     * @param string $status One of {@see MediaShareMailStatus}.
      *
      * @return object|null The share, read again ; null when no share has the key.
      */
-    public function markNotified( string $key ) :?object
+    public function markMail( string $key , string $status ) :?object
     {
-        $this->shares->update( [ Arango::DOC => [ MediaShareField::NOTIFIED => self::zulu( $this->moment() ) ] , Arango::VALUE => $key ] ) ;
+        $fields = [ MediaShareField::MAIL_STATUS => $status ] ;
+        $dated  = match ( $status )
+        {
+            MediaShareMailStatus::PENDING => MediaShareField::MAIL_ASKED ,
+            MediaShareMailStatus::SENT    => MediaShareField::NOTIFIED ,
+            default                       => null ,
+        } ;
+
+        if ( $dated !== null )
+        {
+            $fields[ $dated ] = self::zulu( $this->moment() ) ;
+        }
+
+        $this->shares->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
         return $this->get( $key ) ;
     }
@@ -561,21 +616,24 @@ final readonly class MediaShares
     /**
      * Serves shares : the ends named — the object with its type, its key and its name ; the recipient with its type,
      * its key, and its name (a user, his given and his family names ; a role, its name and its labels) —, the
-     * catalogue named — its key, its name, its labels and its color —, the rights, and the state
-     * ({@see MediaShareStatus}). An end that is gone is served with its key only ; a catalogue that is gone, or with no
-     * register of the catalogues, with its key only.
+     * catalogue named — its key, its name, its labels and its color, and what it takes ({@see catalogueOf()}) —, the
+     * rights, the state ({@see MediaShareStatus}) and that of the last mail asked ({@see MediaShareMailStatus}). An end
+     * that is gone is served with its key only ; a catalogue that is gone, or with no register of the catalogues, with
+     * its key only.
      *
      * ```json
      * {
      *     "_key"      : "9001" ,
      *     "object"    : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
      *     "recipient" : { "type" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
-     *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" } ,
+     *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" ,
+     *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } } ,
      *     "role"      : "view" ,
      *     "allFiles"  : false ,
      *     "canShare"  : false ,
      *     "expires"   : null ,
      *     "status"    : "active" ,
+     *     "mailStatus": "sent" ,
      *     "notified"  : "2026-12-21T09:12:00Z" ,
      *     "author"    : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
      *     "created"   : "2026-12-21T09:12:00.000Z" ,
@@ -597,19 +655,20 @@ final readonly class MediaShares
         {
             $served[] =
             [
-                Schema::_KEY               => self::text( $share , Schema::_KEY ) ,
-                MediaShareField::OBJECT    => $this->named( self::text( $share , Schema::_FROM ) , $names ) ,
-                MediaShareField::RECIPIENT => $this->named( self::text( $share , Schema::_TO ) , $names ) ,
-                MediaProp::CATALOGUE       => $this->catalogueOf( self::text( $share , MediaProp::CATALOGUE ) , $catalogues ) ,
-                MediaShareField::ROLE      => self::text( $share , MediaShareField::ROLE ) ,
-                MediaShareField::ALL_FILES => ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
-                MediaShareField::CAN_SHARE => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
-                MediaShareField::EXPIRES   => self::text( $share , MediaShareField::EXPIRES ) ,
-                MediaShareField::STATUS    => $this->statusOf( $share ) ,
-                MediaShareField::NOTIFIED  => self::text( $share , MediaShareField::NOTIFIED ) ,
-                Schema::AUTHOR             => $share->{ Schema::AUTHOR } ?? null ,
-                Schema::CREATED            => $share->{ Schema::CREATED } ?? null ,
-                Schema::MODIFIED           => $share->{ Schema::MODIFIED } ?? null ,
+                Schema::_KEY                 => self::text( $share , Schema::_KEY ) ,
+                MediaShareField::OBJECT      => $this->named( self::text( $share , Schema::_FROM ) , $names ) ,
+                MediaShareField::RECIPIENT   => $this->named( self::text( $share , Schema::_TO ) , $names ) ,
+                MediaProp::CATALOGUE         => $this->catalogueOf( self::text( $share , MediaProp::CATALOGUE ) , $catalogues ) ,
+                MediaShareField::ROLE        => self::text( $share , MediaShareField::ROLE ) ,
+                MediaShareField::ALL_FILES   => ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
+                MediaShareField::CAN_SHARE   => ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
+                MediaShareField::EXPIRES     => self::text( $share , MediaShareField::EXPIRES ) ,
+                MediaShareField::STATUS      => $this->statusOf( $share ) ,
+                MediaShareField::MAIL_STATUS => $this->mailStatusOf( $share ) ,
+                MediaShareField::NOTIFIED    => self::text( $share , MediaShareField::NOTIFIED ) ,
+                Schema::AUTHOR               => $share->{ Schema::AUTHOR } ?? null ,
+                Schema::CREATED              => $share->{ Schema::CREATED } ?? null ,
+                Schema::MODIFIED             => $share->{ Schema::MODIFIED } ?? null ,
             ] ;
         }
 
@@ -881,6 +940,10 @@ final readonly class MediaShares
      * Names the catalogue of a share, once by catalogue : its key, its name, its labels and its color ; its key only
      * when it is gone, or without the register of the catalogues.
      *
+     * Whoever sends a file through a share may not read the catalogue : what it takes goes with its name — the types of
+     * file, the largest one, and what is done with the position of a photo, a rule of
+     * {@see \oihana\api\medias\enums\MediaPhotoRule}.
+     *
      * @param string|null                        $key        The key of the catalogue.
      * @param array<string, array<string,mixed>> $catalogues The catalogues already named, by key (by reference).
      *
@@ -903,6 +966,14 @@ final readonly class MediaShares
                 $served[ Schema::NAME           ] = self::text( $read , Schema::NAME ) ;
                 $served[ Schema::ALTERNATE_NAME ] = $read->{ Schema::ALTERNATE_NAME } ?? null ;
                 $served[ MediaCatalogue::COLOR  ] = self::text( $read , MediaCatalogue::COLOR ) ;
+
+                $photoData = $read->{ MediaCatalogue::PHOTO_DATA } ?? null ;
+                $photoData = is_array( $photoData ) || is_object( $photoData ) ? toAssociativeArray( $photoData ) : [] ;
+                $location  = $photoData[ MediaPhotoData::LOCATION ] ?? Catalogue::PHOTO_DATA[ MediaPhotoData::LOCATION ] ;
+
+                $served[ MediaCatalogue::MIME_TYPES ] = $read->{ MediaCatalogue::MIME_TYPES } ?? null ;
+                $served[ MediaCatalogue::MAX_BYTES  ] = $read->{ MediaCatalogue::MAX_BYTES  } ?? null ;
+                $served[ MediaCatalogue::PHOTO_DATA ] = [ MediaPhotoData::LOCATION => $location ] ;
             }
 
             $catalogues[ $key ] = $served ;
