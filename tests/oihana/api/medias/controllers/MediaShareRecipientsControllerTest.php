@@ -7,6 +7,7 @@ use ReflectionClass ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaShareRecipientsController ;
+use oihana\api\medias\MediaShares ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
@@ -22,6 +23,8 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaSharesModel ;
 
 /**
  * Tests of {@see MediaShareRecipientsController} : the users and the roles a caller may share with, found by their
@@ -190,5 +193,58 @@ final class MediaShareRecipientsControllerTest extends TestCase
         $this->assertSame( 403 , $this->ask( self::READER , [ 'search' => 'lea' ] )->getStatusCode() , 'a reader' ) ;
         $this->assertSame( 200 , $this->ask( [ 'manage.posters' ] , [ 'search' => 'lea' ] )->getStatusCode() , 'a manager' ) ;
         $this->assertSame( 401 , $this->ask( self::SENDER , [ 'search' => 'lea' ] , m2m : true )->getStatusCode() , 'a service' ) ;
+    }
+
+    /**
+     * Asks the directory for a caller without any capability, who receives a folder with the rights given, or none, and
+     * owns a media, or none.
+     *
+     * @param array<string, mixed> $rights
+     */
+    private function statusFor( array $rights , bool $owner = false ) :int
+    {
+        $edges = new MediaSharesModel() ;
+
+        if ( $rights !== [] )
+        {
+            $edges->edges[ '9001' ] = [ '_key' => '9001' , '_from' => 'medias_folders/200' , '_to' => 'users/' . self::USER , 'catalogue' => 'posters' , ...$rights ] ;
+        }
+
+        $shares = new MediaShares
+        (
+            $edges ,
+            [
+                'folder' => new MediaShareEndsModel() ,
+                'media'  => new MediaShareEndsModel( $owner ? [ '100042' => [ 'owner' => self::USER ] ] : [] ) ,
+                'user'   => new MediaShareEndsModel( [ self::USER => [ 'status' => 'active' ] ] ) ,
+                'role'   => new MediaShareEndsModel() ,
+            ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel()
+        ) ;
+
+        $controller = $this->withAccounts( $this->controller( [] ) ) ;
+
+        new ReflectionClass( MediaShareRecipientsController::class )->getProperty( 'readShares' )->setValue( $controller , $shares ) ;
+
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/shares/recipients' )
+            ->withAttribute( RequestAttribute::USER_ID , 'u42' )
+            ->withQueryParams( [ 'search' => 'lea' ] ) ;
+
+        $response = $controller->list( $request , new SlimResponse() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response->getStatusCode() ;
+    }
+
+    public function testWhoSharesThroughAShareOrOwnsAMediaReadsTheDirectory() :void
+    {
+        $this->assertSame( 403 , $this->statusFor( [] ) ) ;
+        $this->assertSame( 403 , $this->statusFor( [ 'role' => 'view' ] ) ) ;
+        $this->assertSame( 403 , $this->statusFor( [ 'role' => 'contribute' ] ) , 'he owns nothing yet' ) ;
+        $this->assertSame( 200 , $this->statusFor( [ 'role' => 'contribute' , 'canShare' => true ] ) ) ;
+        $this->assertSame( 200 , $this->statusFor( [ 'role' => 'manage' ] ) ) ;
+        $this->assertSame( 200 , $this->statusFor( [] , true ) , 'the owner of a media' ) ;
     }
 }

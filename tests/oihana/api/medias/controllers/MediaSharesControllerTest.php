@@ -159,6 +159,7 @@ final class MediaSharesControllerTest extends TestCase
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $catalogues ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
         $reflection->getProperty( 'notifier'           )->setValue( $controller , $this->notifier ) ;
+        $reflection->getProperty( 'readShares'         )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'type'               )->setValue( $controller , $type ) ;
 
@@ -437,5 +438,109 @@ final class MediaSharesControllerTest extends TestCase
 
         $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() ) ;
         $this->assertArrayNotHasKey( 'notified' , $this->edges->edges[ $key ] ) ;
+    }
+
+    // ------------------------------------------------------------------ the sharing through a share
+
+    /**
+     * Shares « Decks » with the caller, who holds no capability.
+     *
+     * @param array<string, mixed> $rights
+     */
+    private function receive( array $rights ) :void
+    {
+        $this->edges->edges[ '8001' ] = [ '_key' => '8001' , '_from' => 'medias_folders/200' , '_to' => 'users/' . self::USER , 'catalogue' => 'posters' , 'author' => '4711' , ...$rights ] ;
+    }
+
+    /**
+     * Asks to share « Decks » with the sellers, and returns the response.
+     *
+     * @param array<string, mixed> $rights
+     */
+    private function give( array $rights ) :Response
+    {
+        return $this->ask( 'post' , [] , 'folder' , '200' , [ 'recipientType' => 'role' , 'recipient' => 'sellers' , ...$rights ] ) ;
+    }
+
+    public function testWhoReceivesAShareSharesOnlyWhenItLetsHim() :void
+    {
+        $this->assertSame( 404 , $this->give( [ 'role' => 'view' ] )->getStatusCode() , 'not shared with him' ) ;
+
+        foreach ( [ [ 'role' => 'view' ] , [ 'role' => 'contribute' ] , [ 'role' => 'contribute' , 'allFiles' => true ] ] as $rights )
+        {
+            $this->receive( $rights ) ;
+
+            $this->assertSame( 403 , $this->give( [ 'role' => 'view' ] )->getStatusCode() ) ;
+            $this->assertSame( 403 , $this->ask( 'list' , [] , 'folder' , '200' )->getStatusCode() ) ;
+        }
+
+        $this->receive( [ 'role' => 'contribute' , 'canShare' => true ] ) ;
+
+        $this->assertSame( 200 , $this->ask( 'list' , [] , 'folder' , '200' )->getStatusCode() ) ;
+
+        $more = $this->give( [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 403 , $more->getStatusCode() ) ;
+        $this->assertSame( 'tooMuch' , self::json( $more )[ 'reason' ] ?? null ) ;
+        $this->assertSame( 'tooMuch' , self::json( $this->give( [ 'role' => 'contribute' , 'allFiles' => true ] ) )[ 'reason' ] ?? null , 'an option he does not hold' ) ;
+        $this->assertSame( 201 , $this->give( [ 'role' => 'contribute' , 'canShare' => true ] )->getStatusCode() ) ;
+    }
+
+    public function testAShareMadeThroughAShareEndsWithItAtTheLatest() :void
+    {
+        $this->receive( [ 'role' => 'manage' , 'expires' => '2027-03-31T23:59:59Z' ] ) ;
+
+        $late = $this->give( [ 'role' => 'manage' , 'expires' => '2027-04-30T00:00:00Z' ] ) ;
+
+        $this->assertSame( 422 , $late->getStatusCode() ) ;
+        $this->assertSame( 'expires' , self::json( $late )[ 'reason' ] ?? null ) ;
+
+        $made = $this->give( [ 'role' => 'manage' ] ) ;
+
+        $this->assertSame( 201 , $made->getStatusCode() ) ;
+        $this->assertSame( '2027-03-31T23:59:59Z' , self::json( $made )[ 'result' ][ 'expires' ] ?? null ) ;
+    }
+
+    public function testThroughAShareOneChangesTheSharesHeMadeOnly() :void
+    {
+        $this->receive( [ 'role' => 'manage' ] ) ;
+
+        $his  = self::json( $this->give( [ 'role' => 'view' ] ) )[ 'result' ][ '_key' ] ?? null ;
+        $mine = '8001' ;
+
+        $this->assertIsString( $his ) ;
+
+        $this->edges->edges[ '8002' ] = [ '_key' => '8002' , '_from' => 'medias_folders/200' , '_to' => 'users/4712' , 'catalogue' => 'posters' , 'author' => (object) [ '_key' => '4711' ] , 'role' => 'view' ] ;
+
+        foreach ( [ $mine , '8002' ] as $other )
+        {
+            $this->assertSame( 403 , $this->ask( 'patch'  , [] , null , $other , [ 'role' => 'contribute' ] )->getStatusCode() ) ;
+            $this->assertSame( 403 , $this->ask( 'delete' , [] , null , $other )->getStatusCode() ) ;
+        }
+
+        $this->edges->edges[ $his ][ 'author' ] = (object) [ '_key' => self::USER ] ;
+
+        $this->assertSame( 200 , $this->ask( 'patch'  , [] , null , $his , [ 'role' => 'contribute' ] )->getStatusCode() , 'its author, served as a document' ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , [] , null , $his )->getStatusCode() ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '8002' )->getStatusCode() , 'who manages the catalogue removes any' ) ;
+    }
+
+    public function testAShareMadeThroughAShareStaysWhenThatShareIsRemoved() :void
+    {
+        $this->receive( [ 'role' => 'manage' ] ) ;
+
+        $made = self::json( $this->give( [ 'role' => 'view' ] ) )[ 'result' ][ '_key' ] ?? null ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '8001' )->getStatusCode() ) ;
+        $this->assertSame( [ $made ] , array_map( strval( ... ) , array_keys( $this->edges->edges ) ) ) ;
+        $this->assertSame( 404 , $this->ask( 'delete' , [] , null , (string) $made )->getStatusCode() , 'he no longer reads the folder' ) ;
+    }
+
+    public function testTheOwnerSharesHisMediaWithoutReadingItsCatalogue() :void
+    {
+        $body = [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' ] ;
+
+        $this->assertSame( 201 , $this->ask( 'post' , [] , 'media' , '100042' , $body )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'post' , [] , 'media' , '100044' , $body )->getStatusCode() , 'not his' ) ;
     }
 }

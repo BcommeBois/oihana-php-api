@@ -27,6 +27,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share, and the ownership of a media, open the writing** (2026-12-21) — until now every gate of the writing read
+  the capabilities of the catalogue only : the role of a share changed nothing, and an owner could not throw away his
+  own file. `MediaAccess` says what a caller may do with a media or a folder from every source at once, the strongest
+  winning, and both the routes and the `can` map read it : a record never promises what a route refuses.
+  - A share `contribute` sends into the folder and makes folders in it, changes the files he owns and the folders he
+    made — every one with `allFiles` — ; `manage` does what a manager of the catalogue does, on what is shared. The
+    folder shared itself is renamed, never moved nor removed, through its share. The root of a catalogue takes the
+    capability. Changing a media of catalogue, publishing, the rights of use, the position, the original and the links
+    to the resources stay with the capabilities.
+  - The `owner` of a media changes, files, throws away, restores, erases and shares (`view`) it, without reading its
+    catalogue ; its `author` and its `contributor` change its record. Only a manager gives it to another owner.
+  - Sharing through a share : up to `manage` with `manage`, up to `contribute` with `contribute` and `canShare` ; never
+    an option the share does not hold (`403`, `tooMuch`), nor an end after its own (`422`, `expires`) — which is the
+    default. Through a share, one changes and removes the shares he made only. They stay when his own ends or is
+    removed. `MediaShares::create()` and `update()` take these bounds, `$offers`.
+  - With the rule `reuse`, a file sent through a share and already held by a record the sender does not read gets a new
+    record : nothing is told of the other (`MediaRecorder::record()`, `$reusable`). With the capability, as before.
+  - `MediaShareRecipientsController` takes the option `shares` : whoever shares through a share, or owns a media, reads
+    the directory too.
+  - `MediaShareRights` keeps what each share gives, a `MediaShareGrant` (role, `allFiles`, `canShare`, end), instead of
+    its end only : its constructor takes them.
+  - The records answered by a sending, a change or a restoration carry `can` too, and their path cut, as those of a
+    list. The accounts served as documents are read : `can.share` was false for the owner of a media.
+  - Nothing changes for a caller who holds the capabilities of the catalogue.
 - **`auth:roles:permissions` — list, give or take away the permissions of a role from the console** (2026-12-20) —
   `AuthRolesPermissionsCommand`, three actions : `list <role>` (its own permissions, and how many more it inherits
   from the base role), `grant <role> <permission…>` and `revoke <role> <permission…>`. A role is named by its name,

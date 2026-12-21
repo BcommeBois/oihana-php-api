@@ -120,7 +120,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         {
             if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
             {
-                if ( $readable !== null && !in_array( $folder[ 'catalogue' ] , $readable , true ) )
+                if ( $readable !== null && !in_array( $folder[ 'catalogue' ] , $readable , true ) && !self::shared( $folder , $binds ) )
                 {
                     return null ;
                 }
@@ -198,5 +198,18 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         $this->folders = MediaRecordsModel::updatedMany( $this->folders , $init ) ;
 
         return [] ;
+    }
+
+    /**
+     * Whether the branches of the shares of a rule open a folder : shared itself, or a folder shared on its path.
+     *
+     * @param array<string, mixed> $folder
+     * @param array<mixed>         $binds
+     */
+    private static function shared( array $folder , array $binds ) :bool
+    {
+        $shared = (array) ( $binds[ MediaFoldersController::BIND . MediaFoldersController::BIND_SHARED_FOLDERS ] ?? [] ) ;
+
+        return in_array( $folder[ Schema::_KEY ] , $shared , true ) || array_intersect( $shared , (array) ( $folder[ MediaProp::ANCESTORS ] ?? [] ) ) !== [] ;
     }
 }

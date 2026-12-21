@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias ;
 
+use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShareRights ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -11,7 +12,7 @@ use PHPUnit\Framework\TestCase ;
  * Tests of {@see MediaShareRights} : what the shares a user receives open to him.
  *
  * The fixture : the path `Clients` (10) › `Dupont` (20) › `Photos` (30) ; `Dupont` is shared until the end of March,
- * and once more without an end ; the media 100042 is shared until the end of January.
+ * and once more without an end, `contribute` ; the media 100042 is shared until the end of January.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -23,8 +24,8 @@ final class MediaShareRightsTest extends TestCase
     {
         return new MediaShareRights
         (
-            [ '20' => [ '2027-03-31T23:59:59Z' , null ] ] ,
-            [ '100042' => [ '2027-01-31T23:59:59Z' ] ]
+            [ '20' => [ new MediaShareGrant( 'view' , expires : '2027-03-31T23:59:59Z' ) , new MediaShareGrant( 'contribute' ) ] ] ,
+            [ '100042' => [ new MediaShareGrant( 'manage' , expires : '2027-01-31T23:59:59Z' ) ] ]
         ) ;
     }
 
@@ -72,5 +73,33 @@ final class MediaShareRightsTest extends TestCase
         $this->assertSame( [ '2027-03-31T23:59:59Z' , null ] , $rights->ends( 'folder' , '20' ) , 'the folder shared itself' ) ;
         $this->assertSame( [] , $rights->ends( 'media' , '100099' , [ '10' ] ) , 'no share covers it' ) ;
         $this->assertSame( [] , $rights->ends( 'folder' , '100042' ) , 'a media key is no folder' ) ;
+    }
+
+    public function testWhatCoversARecordIsWhatItsSharesAndThoseOfItsFoldersGive() :void
+    {
+        $roles = static fn( array $grants ) :array => array_map( static fn( MediaShareGrant $grant ) :string => $grant->role , $grants ) ;
+
+        $rights = $this->rights() ;
+
+        $this->assertSame( [ 'manage' , 'view' , 'contribute' ] , $roles( $rights->covering( 'media' , '100042' , [ '10' , '20' ] ) ) , 'its own first' ) ;
+        $this->assertSame( [ 'view' , 'contribute' ]            , $roles( $rights->covering( 'folder' , '20' , [ '10' ] ) ) ) ;
+        $this->assertSame( []                                   , $rights->above( [ '10' ] ) , 'the folder shared itself is not above itself' ) ;
+        $this->assertSame( [ 'view' , 'contribute' ]            , $roles( $rights->above( [ '10' , (object) [ '_key' => '20' ] ] ) ) ) ;
+    }
+
+    public function testSomethingIsOfferedWhenAShareLetsItsRecipientShare() :void
+    {
+        $this->assertTrue( $this->rights()->offers() , 'the media is managed' ) ;
+        $this->assertFalse( new MediaShareRights( [ '20' => [ new MediaShareGrant( 'contribute' ) ] ] )->offers() ) ;
+        $this->assertFalse( new MediaShareRights()->offers() ) ;
+    }
+
+    public function testAKeyIsReadFromAKeyOrADocument() :void
+    {
+        $this->assertSame( '20' , MediaShareRights::keyOf( '20' ) ) ;
+        $this->assertSame( '20' , MediaShareRights::keyOf( 20 ) ) ;
+        $this->assertSame( '20' , MediaShareRights::keyOf( (object) [ '_key' => '20' ] ) ) ;
+        $this->assertSame( '20' , MediaShareRights::keyOf( [ '_key' => '20' ] ) ) ;
+        $this->assertSame( ''   , MediaShareRights::keyOf( null ) ) ;
     }
 }

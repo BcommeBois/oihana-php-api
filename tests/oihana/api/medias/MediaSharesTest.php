@@ -8,6 +8,7 @@ use InvalidArgumentException ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
 use oihana\files\storage\DiskStorage ;
@@ -480,5 +481,63 @@ final class MediaSharesTest extends TestCase
         $this->assertIsObject( $notified ) ;
         $this->assertSame( '2027-01-12T08:00:00Z' , $shares->present( [ $notified ] )[ 0 ][ 'notified' ] ) ;
         $this->assertNull( $shares->markNotified( '404' ) , 'no share has the key' ) ;
+    }
+
+    public function testTheRightsOfAUserSayWhatEachShareGives() :void
+    {
+        $shares = $this->shares() ;
+
+        $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'contribute' , 'allFiles' => true , 'canShare' => true , 'expires' => '2027-03-31T23:59:59Z' ] ) ;
+
+        $this->assertEquals
+        (
+            [ new MediaShareGrant( 'contribute' , true , true , '2027-03-31T23:59:59Z' ) ] ,
+            $shares->grants( '4711' )->covering( 'folder' , '200' )
+        ) ;
+    }
+
+    public function testNobodyGivesMoreThanTheShareThatLetsHim() :void
+    {
+        $shares = $this->shares() ;
+        $offers = [ new MediaShareGrant( 'contribute' , canShare : true , expires : '2027-03-31T23:59:59Z' ) ] ;
+        $give   = fn( array $rights ) :object => $shares->create( 'folder' , $this->object( $shares , 'folder' , '200' ) , 'user' , '4713' , $rights , '4711' , 'contribute' , $offers ) ;
+
+        $this->assertRefused( MediaShareRefusal::TOO_MUCH , fn() => $give( [ 'role' => 'manage' ] ) ) ;
+        $this->assertRefused( MediaShareRefusal::TOO_MUCH , fn() => $give( [ 'role' => 'contribute' , 'allFiles' => true ] ) ) ;
+        $this->assertRefused( MediaShareRefusal::EXPIRES  , fn() => $give( [ 'role' => 'view' , 'expires' => '2027-04-01T00:00:00Z' ] ) ) ;
+        $this->assertRefused( MediaShareRefusal::EXPIRES  , fn() => $give( [ 'role' => 'view' , 'expires' => null ] ) ) ;
+
+        $share = $give( [ 'role' => 'contribute' , 'canShare' => true ] ) ;
+
+        $this->assertSame( '2027-03-31T23:59:59Z' , $share->expires , 'no end given : the one of the share that lets him' ) ;
+
+        $this->assertRefused( MediaShareRefusal::EXPIRES , fn() => $shares->update( $share , [ 'expires' => null ] , 'contribute' , $offers ) ) ;
+        $this->assertSame( '2027-02-01T00:00:00Z' , $shares->update( $share , [ 'expires' => '2027-02-01T00:00:00Z' ] , 'contribute' , $offers )->expires ) ;
+    }
+
+    public function testOneOfferHoldsTheRightsAndTheEndTogether() :void
+    {
+        $shares = $this->shares() ;
+        $offers = [ new MediaShareGrant( 'manage' , expires : '2027-01-31T00:00:00Z' ) , new MediaShareGrant( 'view' ) ] ;
+        $give   = fn( array $rights ) :object => $shares->create( 'folder' , $this->object( $shares , 'folder' , '200' ) , 'user' , '4713' , $rights , '4711' , 'manage' , $offers ) ;
+
+        $this->assertRefused( MediaShareRefusal::EXPIRES , fn() => $give( [ 'role' => 'manage' , 'expires' => '2027-02-15T00:00:00Z' ] ) ) ;
+        $this->assertNull( $give( [ 'role' => 'view' ] )->expires , 'the offer without an end' ) ;
+    }
+
+    public function testTheLongestAShareLastsHoldsForWhoSharesThroughAShareToo() :void
+    {
+        $shares = $this->shares( 10 ) ;
+        $offers = [ new MediaShareGrant( 'manage' , expires : '2027-03-31T23:59:59Z' ) ] ;
+        $share  = $shares->create( 'folder' , $this->object( $shares , 'folder' , '200' ) , 'user' , '4713' , [ 'role' => 'view' ] , '4711' , 'manage' , $offers ) ;
+
+        $this->assertSame( '2027-01-22T08:00:00Z' , $share->expires ) ;
+    }
+
+    public function testAUserOwnsAMediaOrNone() :void
+    {
+        $this->assertTrue( $this->shares()->owns( '73005' ) ) ;
+        $this->assertFalse( $this->shares()->owns( '4711' ) ) ;
+        $this->assertFalse( $this->shares()->owns( '' ) ) ;
     }
 }

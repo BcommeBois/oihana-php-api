@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias\controllers ;
 
+use Closure ;
 use DateInvalidTimeZoneException ;
 use DateMalformedStringException ;
 use ImagickException ;
@@ -30,6 +31,7 @@ use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\enums\MediaUsageField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
@@ -132,12 +134,13 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
  * Its routes of its own :
  *
  * - {@see post()} sends a file into a catalogue — a `multipart/form-data` form, the capability
- *   {@see mediaUploadCapability()} of the catalogue, then the way in ({@see MediaRecorder}), which keeps what the photo
+ *   {@see mediaUploadCapability()} of the catalogue, or a share that lets the caller send into the folder, then the way in ({@see MediaRecorder}), which keeps what the photo
  *   tells of itself as the catalogue and the form say (`photoData`) ;
  * - {@see content()} returns the file of a media, under the rule of reading, with its recorded type, the partial
  *   reading (`Range`) and its `ETag` — its SHA-256 hash —, or one of its copies ({@see MediaCopier}) ;
- * - {@see patch()} changes the properties of a record — the capability {@see mediaManageCapability()} of its
- *   catalogue, and `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
+ * - {@see patch()} changes the properties of a record — by the capability {@see mediaManageCapability()} of its
+ *   catalogue, a share that covers it or its accounts ({@see MediaAccess}), and `FIELDS:`
+ *   {@see MediaCapability::RIGHTS_UPDATE} for its rights of use ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
  *   of it, {@see purge()} removes it for good ({@see MediaPurger}) ;
  * - {@see file()} returns a file without a token — a published media of a public catalogue, or any media through a
@@ -379,14 +382,19 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
-     * The fields of a record read before it is managed : those of the purge, its folder and the date it was published.
+     * The fields of a record read before it is managed : those of the purge, its folder, the date it was
+     * published, and what tells who may change it : its path and its accounts.
      */
     public const array MANAGED_FIELDS =
     [
         ...MediaPurger::FIELDS ,
-        Schema::IS_PART_OF      => Filter::DEFAULT ,
+        Schema::AUTHOR          => Filter::DEFAULT ,
+        Schema::CONTRIBUTOR     => Filter::DEFAULT ,
         Schema::DATE_PUBLISHED  => Filter::DEFAULT ,
         Schema::ENCODING_FORMAT => Filter::DEFAULT ,
+        Schema::IS_PART_OF      => Filter::DEFAULT ,
+        Schema::OWNER           => Filter::DEFAULT ,
+        MediaProp::ANCESTORS    => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -619,8 +627,8 @@ class MediasController extends DocumentsController
      * The record keeps everything, plus the date it went to the trash (`trashed`), who put it there (`trashedBy`) and
      * the day it will be purged (`purgeDate`), written once with the days its catalogue keeps it now : a later change
      * of the catalogue never moves it ; its file stays where it is. From then on, it is out of every reading but the
-     * trash. A media that does not exist, that is already in the trash, or of a catalogue the caller cannot read
-     * answers `404` ; without the capability {@see mediaManageCapability()} of its catalogue, `403`.
+     * trash. A media that does not exist, that is already in the trash, or that the caller cannot read answers `404` ;
+     * one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -636,7 +644,7 @@ class MediasController extends DocumentsController
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $media = $this->managed( $request , $args , false , $denial ) ;
+        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
 
         if ( $media === null )
         {
@@ -990,12 +998,15 @@ class MediasController extends DocumentsController
      *    must be a date. It may name accounts too ({@see self::ACCOUNT_FIELDS}) : `owner` and `author`, the `_key` of
      *    a user or null ; `contributor`, a list of `_key` of users — `[]` or null clears it. A key no user holds
      *    answers `422`. `service` never changes : `422`.
-     * 2. The record : one that does not exist, is in the trash, or is of a catalogue the caller cannot read answers
-     *    `404`.
-     * 3. The rights : the capability {@see mediaManageCapability()} of its catalogue, and `FIELDS:`
-     *    {@see MediaCapability::RIGHTS_UPDATE} when the body holds a right of use. Without them, `403`.
-     * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`. Its
-     *    path, `ancestors`, is written with it ({@see pathOf()}) ; never by hand.
+     * 2. The record : one that does not exist, is in the trash, or that the caller cannot read answers `404`.
+     * 3. The rights : what the caller may do with the media ({@see MediaAccess}) — `updates()` for its texts,
+     *    `credits()` for `author` and `contributor`, `transfers()` for `owner`, `leaves()` for its folder. The rights of
+     *    use and the publication ask for the capability {@see mediaManageCapability()} of its catalogue, and the first
+     *    for `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE} too. Without them, `403`.
+     * 4. The folder, `isPartOf` : the key of a folder of the same catalogue, or null for its root — else `422`. Who
+     *    manages the catalogue, or sends into it, files a media anywhere in it ; any other, only in a folder a share
+     *    lets him send into : `404` for a folder he does not read, `403` for the others and for the root. Its path,
+     *    `ancestors`, is written with it ({@see pathOf()}) ; never by hand. The folder it is already in changes nothing.
      * 5. The publication, `published` : `true` or `false` — anything else answers `422`. It asks for the capability
      *    {@see mediaPublishCapability()} of the catalogue — without it, `403` —, and to publish, a public catalogue —
      *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
@@ -1078,11 +1089,26 @@ class MediasController extends DocumentsController
             $fields[ (string) $field ] = $value ;
         }
 
-        $media = $this->managed( $request , $args , false , $denial ) ;
+        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->updates() , $access ) ;
 
         if ( $media === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $filed = array_key_exists( Schema::IS_PART_OF , $fields ) && $fields[ Schema::IS_PART_OF ] !== self::text( $media , Schema::IS_PART_OF ) ;
+        $ruled = $published !== null || array_intersect( $names , self::RIGHTS_FIELDS ) !== [] ;
+
+        if
+        (
+               $access === null
+            || ( $ruled && !$access->manages )
+            || ( $filed && !$access->leaves() )
+            || ( array_key_exists( Schema::OWNER , $accounts ) && !$access->transfers() )
+            || ( array_diff( array_keys( $accounts ) , [ Schema::OWNER ] ) !== [] && !$access->credits() )
+        )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing these properties of the media is not allowed.' ) ;
         }
 
         if ( array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$this->granted( $request , MediaCapability::RIGHTS_UPDATE , CapabilityAction::FIELDS ) )
@@ -1137,6 +1163,16 @@ class MediasController extends DocumentsController
             $fields = [ ...$fields , ...$this->publication( $request , $media , $published ) ] ;
         }
 
+        if ( $filed && !$access->manages && !$this->granted( $request , mediaUploadCapability( $catalogue ) ) )
+        {
+            $denial = $this->folderDenial( $request , $this->tree() , $fields[ Schema::IS_PART_OF ] ) ;
+
+            if ( $denial !== null )
+            {
+                return $this->fail( $request , $response , $denial , 'Filing the media there is not allowed.' ) ;
+            }
+        }
+
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The folder must be a folder of the catalogue of the media.' ) ;
@@ -1164,10 +1200,12 @@ class MediasController extends DocumentsController
      * 1. The form : the key of the catalogue under `catalogue`, and only the properties of
      *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on the data of the photo,
      *    `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else answers `422`.
-     * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
-     *    catalogue exists or not.
+     * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue — or a share that lets the caller
+     *    send into the folder. Without them, `403` — whether the catalogue exists or not —, or `404` for a folder he
+     *    does not read.
      * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
-     *    catalogue. A record the rule `reuse` returns keeps its folder. A choice on the data of the photo that names a
+     *    catalogue. A record the rule `reuse` returns keeps its folder ; sent through a share, a file already held by a
+     *    record the caller does not read gets a new one. A choice on the data of the photo that names a
      *    data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
@@ -1192,7 +1230,14 @@ class MediasController extends DocumentsController
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         $reused = false ;
-        $media  = $this->receive( $request , $response , $failure , $reused ) ;
+        $media  = $this->receive
+        (
+            $request ,
+            $response ,
+            $failure ,
+            $reused ,
+            readable : fn( string $key ) :bool => $this->readMedia( $request , $key ) !== null
+        ) ;
 
         if ( $media === null )
         {
@@ -1208,7 +1253,7 @@ class MediasController extends DocumentsController
             Arango::VALUE     => $key ,
         ]) ;
 
-        $this->present( $request , $record ) ;
+        $this->serve( $request , $record ) ;
 
         return $this->success
         (
@@ -1223,8 +1268,7 @@ class MediasController extends DocumentsController
      * Removes a media of the trash for good : `DELETE /medias/trash/{id}`.
      *
      * The record goes, then its file when no other record holds it ({@see MediaPurger}). A media that is not in the
-     * trash, or of a catalogue the caller cannot read, answers `404` ; without the capability
-     * {@see mediaManageCapability()} of its catalogue, `403`.
+     * trash, or that the caller cannot read, answers `404` ; one he may not erase ({@see MediaAccess::purges()}), `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -1242,7 +1286,7 @@ class MediasController extends DocumentsController
     {
         $purger = $this->purger ?? throw new LogicException( 'The media controller needs the way out to purge a media.' ) ;
 
-        $media = $this->managed( $request , $args , true , $denial ) ;
+        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->purges() ) ;
 
         if ( $media === null )
         {
@@ -1258,8 +1302,8 @@ class MediasController extends DocumentsController
      * Takes a media out of the trash : `POST /medias/trash/{id}`.
      *
      * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
-     * root of its catalogue (`isPartOf` null, `ancestors` empty). A media that is not in the trash, or of a catalogue the caller cannot
-     * read, answers `404` ; without the capability {@see mediaManageCapability()} of its catalogue, `403`.
+     * root of its catalogue (`isPartOf` null, `ancestors` empty). A media that is not in the trash, or that the caller cannot
+     * read, answers `404` ; one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -1273,7 +1317,7 @@ class MediasController extends DocumentsController
      */
     public function restore( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $media = $this->managed( $request , $args , true , $denial ) ;
+        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
 
         if ( $media === null )
         {
@@ -1379,9 +1423,7 @@ class MediasController extends DocumentsController
     {
         parent::afterModelCall( $request , $init , $result ) ;
 
-        $this->present( $request , $result ) ;
-        $this->cutAncestors( $request , $result ) ;
-        $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
+        $this->serve( $request , $result ) ;
 
         $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
 
@@ -1669,21 +1711,33 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Returns the record a caller asks to manage — read under the rule of reading, in the trash or out of it — when
-     * the caller holds the capability {@see mediaManageCapability()} of its catalogue.
+     * Returns the record a caller asks to change — read under the rule of reading, in the trash or out of it — when he
+     * may do what he asks with it.
      *
-     * @param Request|null        $request The request.
-     * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the media.
-     * @param bool                $trashed True for a media of the trash, false for one out of it.
-     * @param int|null            $denial  Set to `403` when the record exists but the capability is missing.
+     * @param Request|null                   $request The request.
+     * @param array<string,mixed>            $args    The arguments of the route : `id`, the key of the media.
+     * @param bool                           $trashed True for a media of the trash, false for one out of it.
+     * @param int|null                       $denial  Set to `403` when he reads the record but may not do it.
+     * @param Closure(MediaAccess):bool|null $allowed Whether what he may do covers what he asks ; null asks for the
+     *                                                capability {@see mediaManageCapability()} of its catalogue.
+     * @param MediaAccess|null               $access  Set to what he may do with the media.
      *
      * @return object|null The record, with the fields of {@see self::MANAGED_FIELDS} ; null when it is not found or
-     *                     not managed.
+     *                     not his to change.
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
      */
-    private function managed( ?Request $request , array $args , bool $trashed , ?int &$denial = null ) :?object
+    private function managed
+    (
+        ?Request      $request ,
+        array         $args ,
+        bool          $trashed ,
+        ?int         &$denial  = null ,
+        ?Closure      $allowed = null ,
+        ?MediaAccess &$access  = null
+    )
+    :?object
     {
         $init =
         [
@@ -1694,7 +1748,9 @@ class MediasController extends DocumentsController
             Arango::VALUE        => $args[ Arango::ID ] ?? null ,
         ] ;
 
-        return $this->readManaged( $request , $init , $denial ) ;
+        $allowed ??= static fn( MediaAccess $access ) :bool => $access->manages ;
+
+        return $this->readManaged( $request , $init , MediaShareObject::MEDIA , $allowed , $denial , $access ) ;
     }
 
     /**
@@ -1875,7 +1931,7 @@ class MediasController extends DocumentsController
 
         $media = $this->model->get( $init ) ;
 
-        $this->present( $request , $media ) ;
+        $this->serve( $request , $media ) ;
 
         return $media ;
     }
@@ -1904,6 +1960,25 @@ class MediasController extends DocumentsController
         $name     = is_object( $document ) ? ( $document->{ $resource->name } ?? null ) : null ;
 
         return is_string( $name ) || is_array( $name ) || is_object( $name ) ? $name : null ;
+    }
+
+    /**
+     * Prepares the records served : their position out, their copies in ({@see present()}), their path cut
+     * ({@see cutAncestors()}), and what the caller may do with each ({@see addCan()}).
+     *
+     * @param Request|null $request The request.
+     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    private function serve( ?Request $request , mixed $result ) :void
+    {
+        $this->present( $request , $result ) ;
+        $this->cutAncestors( $request , $result ) ;
+        $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
     }
 
     /**

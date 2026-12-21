@@ -216,6 +216,9 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
 
         $outOfTrash = in_array( mediaTrashCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
 
+        $found = [] ;
+        $limit = $init[ Arango::LIMIT ] ?? null ;
+
         foreach ( $this->records as $record )
         {
             if
@@ -225,11 +228,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
                 && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
             )
             {
-                return [ (object) $record ] ;
+                $found[] = (object) $record ;
             }
         }
 
-        return [] ;
+        return is_int( $limit ) ? array_slice( $found , 0 , $limit ) : $found ;
     }
 
     /**

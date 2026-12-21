@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias\controllers\traits ;
 
+use Closure ;
 use InvalidArgumentException ;
 use LogicException ;
 
@@ -81,9 +82,7 @@ trait MediaUploadTrait
             return true ;
         }
 
-        $folders = $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
-
-        return $folders->belongsTo( $folder , $catalogue ) ;
+        return $this->tree()->belongsTo( $folder , $catalogue ) ;
     }
 
     /**
@@ -127,9 +126,7 @@ trait MediaUploadTrait
             return [] ;
         }
 
-        $folders = $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
-
-        return $folders->ancestorsOf( $folder ) ;
+        return $this->tree()->ancestorsOf( $folder ) ;
     }
 
     /**
@@ -140,7 +137,8 @@ trait MediaUploadTrait
      *    the data of the photo, `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else
      *    answers `422` ; so does a catalogue `$catalogues` does not name.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
-     *    catalogue exists or not.
+     *    catalogue exists or not. With `$readable`, a share that lets the caller send into the folder is enough
+     *    ({@see folderDenial()}) : `404` for a folder he does not read. The rules of the catalogue hold all the same.
      * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
      *    catalogue. A choice on the data of the photo that names a data the media library does not know, or is neither
      *    `keep` nor `drop`, answers `422` too.
@@ -159,6 +157,9 @@ trait MediaUploadTrait
      * @param list<string>          $catalogues The catalogues the file may enter ; none, any.
      * @param array<string, string> $photoRules The rules of a property on the data of the photo, which only narrow
      *                                          those of the catalogue.
+     * @param Closure(string):bool|null $readable Whether the caller reads the record of a key. Given, a share lets him
+     *                                          send ; the rule `reuse` then returns only a record he reads — a file held
+     *                                          by another gets a new record. Null, the capability only.
      *
      * @return object|null The record ; null on a failure.
      *
@@ -174,7 +175,8 @@ trait MediaUploadTrait
         mixed     &$failure ,
         bool      &$reused    = false ,
         array     $catalogues = [] ,
-        array     $photoRules = []
+        array     $photoRules = [] ,
+        ?Closure  $readable   = null
     )
     :?object
     {
@@ -231,10 +233,18 @@ trait MediaUploadTrait
 
         $authorizer = $this->buildAuthorizer( $request ) ;
 
-        if ( $authorizer === null || $authorizer( mediaUploadCapability( $catalogue ) ) !== true )
+        $capable    = $authorizer !== null && $authorizer( mediaUploadCapability( $catalogue ) ) === true ;
+
+        if ( !$capable )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
-            return null ;
+            $folder = $fields[ Schema::IS_PART_OF ] ?? null ;
+            $denial = $readable === null || $folder === null ? HttpStatusCode::FORBIDDEN : $this->folderDenial( $request , $this->tree() , $folder ) ;
+
+            if ( $denial !== null )
+            {
+                $failure = $this->fail( $request , $response , $denial , sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ) ;
+                return null ;
+            }
         }
 
         if ( !$this->inFolderOf( $fields , $catalogue ) )
@@ -317,7 +327,8 @@ trait MediaUploadTrait
                 fields     : $fields ,
                 reused     : $reused ,
                 photoData  : $choices ,
-                photoRules : $photoRules
+                photoRules : $photoRules ,
+                reusable   : $capable ? null : $readable
             ) ;
         }
         catch ( MediaRejectedException $rejection )
@@ -348,5 +359,17 @@ trait MediaUploadTrait
         }
 
         return $media ;
+    }
+
+    /**
+     * Returns the tree of the folders.
+     *
+     * @return MediaFolders
+     *
+     * @throws LogicException When the controller has none.
+     */
+    protected function tree() :MediaFolders
+    {
+        return $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
     }
 }

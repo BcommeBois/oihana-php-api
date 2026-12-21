@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias ;
 
+use Closure ;
 use Imagick ;
 use ImagickException ;
 use InvalidArgumentException ;
@@ -204,6 +205,7 @@ final class MediaRecorder
      * @param bool                      $reused     Set to `true` when the rule `reuse` returns the record that already held the file, to `false` when a record is written.
      * @param array<mixed, mixed>       $photoData  The choices of the sending on the data of the photo : `keep` or `drop` by data of {@see \oihana\api\medias\enums\MediaPhotoData} ; never more than the catalogue allows.
      * @param array<string, string>     $photoRules The rules of the property the file is sent through, on the data of the photo : they only narrow those of the catalogue ({@see mediaKeptPhotoData()}).
+     * @param Closure(string):bool|null $reusable   Whether the rule `reuse` may return the record of a key ; null for any. A file held only by records it may not return gets a new one.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -214,14 +216,15 @@ final class MediaRecorder
      */
     public function record
     (
-        string $catalogue ,
-        string $file ,
-        string $provenance ,
-        array  $fields = [] ,
-        ?array $source = null ,
-        bool   &$reused = false ,
-        array  $photoData  = [] ,
-        array  $photoRules = []
+        string   $catalogue ,
+        string   $file ,
+        string   $provenance ,
+        array    $fields     = [] ,
+        ?array   $source     = null ,
+        bool     &$reused    = false ,
+        array    $photoData  = [] ,
+        array    $photoRules = [] ,
+        ?Closure $reusable   = null
     )
     :mixed
     {
@@ -312,7 +315,7 @@ final class MediaRecorder
 
         if ( $rules->duplicates !== MediaDuplicates::ALLOW )
         {
-            $existing = $this->existing( $catalogue , $sha256 ) ;
+            $existing = $this->existing( $catalogue , $sha256 , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
 
             if ( $existing !== null )
             {
@@ -542,13 +545,17 @@ final class MediaRecorder
     /**
      * Returns the record of the catalogue that already holds a file, or null. A record in the trash is not one : a
      * file sent again after it was thrown away gets a new record.
+     *
+     * @param string                    $catalogue The key of the catalogue.
+     * @param string                    $sha256    The hash of the file.
+     * @param Closure(string):bool|null $reusable  Whether the record of a key may be returned ; null for any.
      */
-    private function existing( string $catalogue , string $sha256 ) :mixed
+    private function existing( string $catalogue , string $sha256 , ?Closure $reusable = null ) :mixed
     {
         $binds = [] ;
 
-        $records = $this->model->list
-        ([
+        $init =
+        [
             Arango::CONDITIONS =>
             [
                 equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
@@ -556,10 +563,24 @@ final class MediaRecorder
                 mediaTrashCondition() ,
             ] ,
             Arango::BINDS => $binds ,
-            Arango::LIMIT => 1 ,
-        ]) ;
+        ] ;
 
-        return $records[ 0 ] ?? null ;
+        if ( $reusable === null )
+        {
+            return $this->model->list( [ ...$init , Arango::LIMIT => 1 ] )[ 0 ] ?? null ;
+        }
+
+        foreach ( $this->model->list( $init ) as $record )
+        {
+            $key = is_object( $record ) ? ( $record->{ Schema::_KEY } ?? null ) : null ;
+
+            if ( is_string( $key ) && $reusable( $key ) )
+            {
+                return $record ;
+            }
+        }
+
+        return null ;
     }
 
     /**

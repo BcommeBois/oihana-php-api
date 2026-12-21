@@ -22,7 +22,9 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaShareNotifier ;
+use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\enums\http\HttpStatusCode ;
@@ -59,10 +61,16 @@ use function oihana\core\container\resolveDependency ;
  * | Caller                                                          | Objects                        | Up to    |
  * |:----------------------------------------------------------------|:-------------------------------|:---------|
  * | holds the capability {@see mediaManageCapability()} of the catalogue | every folder and media of it | `manage` |
+ * | receives a share `manage` that covers it                        | the folder or the media shared, and all it holds | `manage` |
+ * | receives a share `contribute` with `canShare` that covers it    | the same                       | `contribute` |
  * | the owner of a media (`owner`)                                  | that media                     | `view`   |
  *
- * An object that does not exist, or of a catalogue the caller cannot read, answers `404` ; one the caller may not share,
- * `403`. A share the caller could not have given — a role above his own — is neither changed nor removed by him : `403`.
+ * Nobody gives through a share more than it gives him : `allFiles` with a share that holds it, and an end no later than
+ * its own. The shares made so stay when that share ends or is removed.
+ *
+ * An object that does not exist, or that the caller cannot read, answers `404` ; one he may not share, `403`. A share the
+ * caller could not have given — a role above his own — is neither changed nor removed by him : `403` ; nor is, through a
+ * share, one that another made.
  * A refusal of the shares answers the status of {@see self::REFUSAL_STATUS}, and its reason under `reason`.
  *
  * The routes of an object name its type with {@see self::TYPE} ; those of a share need none.
@@ -126,7 +134,8 @@ class MediaSharesController extends DocumentsController
         $notifier = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
 
         $this->notifier = $notifier instanceof MediaShareNotifier ? $notifier : null ;
-        $this->shares   = $shares ;
+        $this->readShares = $shares ;
+        $this->shares     = $shares ;
         $this->type     = is_string( $type ) ? $type : null ;
     }
 
@@ -362,7 +371,7 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
         }
 
-        $share = $this->governed( $request , $args , $denial , $ceiling ) ;
+        $share = $this->governed( $request , $args , $denial , $access ) ;
 
         if ( $share === null )
         {
@@ -371,7 +380,7 @@ class MediaSharesController extends DocumentsController
 
         try
         {
-            $changed = $this->shares->update( $share , $body , $ceiling ?? MediaShareRole::VIEW ) ;
+            $changed = $this->shares->update( $share , $body , $access?->ceiling() ?? MediaShareRole::VIEW , $access?->offers() ?? [] ) ;
         }
         catch ( MediaShareRefusedException $refusal )
         {
@@ -431,7 +440,7 @@ class MediaSharesController extends DocumentsController
         }
 
         $type   = $this->type ?? MediaShareObject::FOLDER ;
-        $object = $this->sharable( $request , $type , $this->keyOf( $args ) , $denial , $ceiling ) ;
+        $object = $this->sharable( $request , $type , $this->keyOf( $args ) , $denial , $access ) ;
 
         if ( $object === null )
         {
@@ -455,7 +464,7 @@ class MediaSharesController extends DocumentsController
 
         try
         {
-            $share = $this->shares->create( $type , $object , $recipientType , $recipient , $body , $this->account( $request ) , $ceiling ?? MediaShareRole::VIEW ) ;
+            $share = $this->shares->create( $type , $object , $recipientType , $recipient , $body , $this->account( $request ) , $access?->ceiling() ?? MediaShareRole::VIEW , $access?->offers() ?? [] ) ;
         }
         catch ( MediaShareRefusedException $refusal )
         {
@@ -478,32 +487,40 @@ class MediaSharesController extends DocumentsController
     }
 
     /**
-     * Returns the share a route names, when the caller may share its object and could have given it.
+     * Returns the share a route names, when it is the caller's to change : he may share its object, and could have given
+     * it. Who manages the catalogue changes any share ; the owner of a media, those that let it be seen ; any other,
+     * who shares through a share, only those he made.
      *
      * @param Request|null        $request The request.
      * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the share.
      * @param int|null            $denial  Set to `403` when the share exists but is not the caller's to change.
-     * @param string|null         $ceiling Set to the highest role the caller may give.
+     * @param MediaAccess|null    $access  Set to what the caller may do with the object of the share.
      *
      * @return object|null The share ; null when it is not found, or not governed.
      *
      * @throws BindException
      * @throws CasbinException
      */
-    private function governed( ?Request $request , array $args , ?int &$denial = null , ?string &$ceiling = null ) :?object
+    private function governed( ?Request $request , array $args , ?int &$denial = null , ?MediaAccess &$access = null ) :?object
     {
         $denial = null ;
         $share  = $this->shares->get( $this->keyOf( $args ) ) ;
         $object = $share === null ? null : $this->shares->objectOf( $share ) ;
 
-        if ( $share === null || $object === null || $this->sharable( $request , $object[ 0 ] , $object[ 1 ] , $denial , $ceiling ) === null )
+        if ( $share === null || $object === null || $this->sharable( $request , $object[ 0 ] , $object[ 1 ] , $denial , $access ) === null )
         {
             return null ;
         }
 
-        $role = $share->{ MediaShareField::ROLE } ?? null ;
+        $role   = $share->{ MediaShareField::ROLE } ?? null ;
+        $rank   = MediaShareRole::RANKS[ is_string( $role ) ? $role : MediaShareRole::MANAGE ] ?? 0 ;
+        $author = MediaShareRights::keyOf( $share->{ Schema::AUTHOR } ?? null ) ;
 
-        if ( ( MediaShareRole::RANKS[ is_string( $role ) ? $role : MediaShareRole::MANAGE ] ?? 0 ) > ( MediaShareRole::RANKS[ $ceiling ?? MediaShareRole::VIEW ] ?? 0 ) )
+        $his = $access?->manages === true
+            || ( $access?->possesses() === true && $role === MediaShareRole::VIEW )
+            || ( $author !== '' && $author === $this->callerOf( $request )[ 0 ] ) ;
+
+        if ( !$his || $rank > ( MediaShareRole::RANKS[ $access?->ceiling() ?? MediaShareRole::VIEW ] ?? 0 ) )
         {
             $denial = HttpStatusCode::FORBIDDEN ;
             return null ;
@@ -593,48 +610,40 @@ class MediaSharesController extends DocumentsController
     }
 
     /**
-     * Returns an object the caller may share, and the highest role he may give on it.
+     * Returns an object the caller reads and may share, and what he may do with it — the highest role he gives
+     * ({@see MediaAccess::ceiling()}), and what bounds it ({@see MediaAccess::offers()}).
      *
-     * @param Request|null $request The request.
-     * @param string       $type    The type of the object, one of {@see MediaShareObject}.
-     * @param string       $key     Its key.
-     * @param int|null     $denial  Set to `403` when the object exists but is not the caller's to share.
-     * @param string|null  $ceiling Set to the highest role the caller may give.
+     * @param Request|null     $request The request.
+     * @param string           $type    The type of the object, one of {@see MediaShareObject}.
+     * @param string           $key     Its key.
+     * @param int|null         $denial  Set to `403` when he reads the object but may not share it.
+     * @param MediaAccess|null $access  Set to what he may do with it.
      *
-     * @return object|null The object ; null when it is not found — or of a catalogue the caller cannot read —, or not
-     *                     his to share.
+     * @return object|null The object ; null when it is not found — or not read by the caller —, or not his to share.
      *
+     * @throws BindException
      * @throws CasbinException When the capability cannot be checked.
      */
-    private function sharable( ?Request $request , string $type , string $key , ?int &$denial = null , ?string &$ceiling = null ) :?object
+    private function sharable( ?Request $request , string $type , string $key , ?int &$denial = null , ?MediaAccess &$access = null ) :?object
     {
-        $denial    = null ;
-        $ceiling   = null ;
-        $object    = $key === '' ? null : $this->shares->object( $type , $key ) ;
-        $catalogue = $object === null ? null : ( $object->{ MediaProp::CATALOGUE } ?? null ) ;
+        $access = null ;
+        $denial = null ;
+        $object = $key === '' ? null : $this->shares->object( $type , $key ) ;
 
-        if ( $object === null || !is_string( $catalogue ) || !in_array( $catalogue , $this->readableCatalogues( $request ) , true ) )
+        if ( $object === null || !$this->reads( $request , $object , $type ) )
         {
             return null ;
         }
 
-        if ( $this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        $access = $this->accessOf( $request , $object , $type ) ;
+
+        if ( $access->ceiling() === null )
         {
-            $ceiling = MediaShareRole::MANAGE ;
-            return $object ;
+            $denial = HttpStatusCode::FORBIDDEN ;
+            return null ;
         }
 
-        $account = $this->account( $request ) ;
-
-        if ( $type === MediaShareObject::MEDIA && $account !== null && ( $object->{ Schema::OWNER } ?? null ) === $account )
-        {
-            $ceiling = MediaShareRole::VIEW ;
-            return $object ;
-        }
-
-        $denial = HttpStatusCode::FORBIDDEN ;
-
-        return null ;
+        return $object ;
     }
 
     /**

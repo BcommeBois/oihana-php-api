@@ -384,4 +384,97 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $shared->can ) ;
         $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false ] , $own->can ) ;
     }
+
+    // ------------------------------------------------------------------ the writing through a share
+
+    /**
+     * Asks a method of the controller for a caller without any capability, who receives the folder « Pine » (101), and
+     * returns its response. « Old » (102), which it holds, has no author.
+     *
+     * @param array<string, mixed>      $share The rights of the share.
+     * @param array<string, mixed>|null $body
+     */
+    private function shared( array $share , string $method , ?string $key = null , ?array $body = null ) :Response
+    {
+        $edges = new MediaSharesModel() ;
+
+        $edges->edges[ '9001' ] = [ Schema::_KEY => '9001' , Schema::_FROM => 'medias_folders/101' , Schema::_TO => 'users/' . self::USER , 'catalogue' => 'posters' , ...$share ] ;
+
+        $shares = new MediaShares
+        (
+            $edges ,
+            [ 'folder' => new MediaShareEndsModel() , 'media' => new MediaShareEndsModel() , 'user' => new MediaShareEndsModel( [ self::USER => [ 'status' => 'active' ] ] ) , 'role' => new MediaShareEndsModel() ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel()
+        ) ;
+
+        $controller = $this->controller( [] ) ;
+
+        new ReflectionClass( MediaFoldersController::class )->getProperty( 'readShares' )->setValue( $controller , $shares ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'POST' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' )->withParsedBody( $body ) ;
+        $response = $controller->{ $method }( $request , new SlimResponse() , $key === null ? [] : [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    public function testAFolderIsMadeInAFolderSharedToContribute() :void
+    {
+        $make = fn( string $role , ?string $parent , string $catalogue = 'posters' ) :Response => $this->shared( [ 'role' => $role ] , 'post' , null , [ 'name' => 'New' , 'catalogue' => $catalogue , 'isPartOf' => $parent ] ) ;
+
+        $this->assertSame( 403 , $make( 'view'       , '101' )->getStatusCode() ) ;
+        $this->assertSame( 403 , $make( 'manage'     , null  )->getStatusCode() , 'the root' ) ;
+        $this->assertSame( 404 , $make( 'manage'     , '100' )->getStatusCode() , 'above the share' ) ;
+        $this->assertSame( 404 , $make( 'manage'     , '999' )->getStatusCode() , 'no such folder' ) ;
+        $this->assertSame( 422 , $make( 'manage'     , '101' , 'invoices' )->getStatusCode() , 'another catalogue' ) ;
+        $this->assertSame( 403 , $make( 'manage'     , '101' , 'unknown'  )->getStatusCode() ) ;
+
+        $response = $make( 'contribute' , '101' ) ;
+        $folder   = json_decode( (string) $response->getBody() , true )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $folder ) ;
+        $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
+        $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false ] , $folder[ 'can' ] ?? null ) ;
+    }
+
+    public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void
+    {
+        $manage = [ 'role' => 'manage' ] ;
+
+        $this->assertSame( 200 , $this->shared( $manage , 'patch'  , '101' , [ 'name' => 'Pines' , 'isPartOf' => '100' ] )->getStatusCode() , 'the parent it already has' ) ;
+        $this->assertSame( 403 , $this->shared( $manage , 'patch'  , '101' , [ 'isPartOf' => null ] )->getStatusCode() ) ;
+
+        $this->assertSame( 204 , $this->shared( $manage , 'delete' , '102' )->getStatusCode() , 'what it holds, yes' ) ;
+        $this->assertSame( 403 , $this->shared( $manage , 'delete' , '101' )->getStatusCode() , 'empty, yet shared' ) ;
+    }
+
+    public function testAContributorChangesTheFoldersHeMadeOnly() :void
+    {
+        $contribute = [ 'role' => 'contribute' ] ;
+
+        $this->assertSame( 403 , $this->shared( $contribute , 'patch'  , '102' , [ 'name' => 'Older' ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->shared( $contribute , 'delete' , '102' )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->shared( [ ...$contribute , 'allFiles' => true ] , 'patch' , '102' , [ 'name' => 'Older' ] )->getStatusCode() ) ;
+
+        $this->folders->update( [ Arango::VALUE => '102' , Arango::DOC => [ Schema::AUTHOR => self::USER ] ] ) ;
+
+        $this->assertSame( 200 , $this->shared( $contribute , 'patch'  , '102' , [ 'name' => 'Oldest' ] )->getStatusCode() ) ;
+        $this->assertSame( 204 , $this->shared( $contribute , 'delete' , '102' )->getStatusCode() ) ;
+    }
+
+    public function testAFolderMovesInsideTheShareOnly() :void
+    {
+        $manage = [ 'role' => 'manage' ] ;
+        $new    = $this->folders->add( 'New' , 'posters' , '101' ) ;
+
+        $this->assertSame( 200 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => $new ] )->getStatusCode() ) ;
+        $this->assertSame( [ '100' , '101' , $new ] , $this->folder( '102' )[ MediaProp::ANCESTORS ] ?? null ) ;
+        $this->assertSame( 403 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => null  ] )->getStatusCode() , 'the root' ) ;
+        $this->assertSame( 404 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => '103' ] )->getStatusCode() , 'a folder he does not read' ) ;
+        $this->assertSame( 422 , $this->shared( $manage , 'patch' , $new  , [ 'isPartOf' => '102' ] )->getStatusCode() , 'never under what it holds' ) ;
+    }
 }

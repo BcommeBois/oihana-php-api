@@ -2,8 +2,10 @@
 
 namespace oihana\api\medias\controllers\traits ;
 
+use Closure ;
 use InvalidArgumentException ;
 use stdClass ;
+use WeakMap ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -12,6 +14,8 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAccess ;
+use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\enums\MediaCan ;
@@ -65,6 +69,10 @@ use function oihana\core\strings\predicates ;
  *       OR doc.owner == @<bind>Me OR doc.author == @<bind>Me OR @<bind>Me IN doc.contributor[*] )
  * ```
  *
+ * The shares and the accounts of a media open the writing too : {@see accessOf()} says what a caller may do with a record,
+ * from the capability of its catalogue, the shares that cover it and his accounts ({@see MediaAccess}). The gate of the
+ * writing ({@see readManaged()}) and the `can` map of the records served ({@see addCan()}) both read it.
+ *
  * Such a reader sees the path of a record from the folder shared downwards ({@see cutAncestors()}). The class that
  * uses it names the account of the caller (`account()`, as {@see MediaAccountTrait} does).
  *
@@ -108,6 +116,13 @@ trait CatalogueRuleTrait
     protected ?MediaShares $readShares = null ;
 
     /**
+     * The account of the caller and what the shares open to him, by request : read once for each.
+     *
+     * @var WeakMap<Request, array{0: string|null, 1: MediaShareRights|null}>|null
+     */
+    private ?WeakMap $callers = null ;
+
+    /**
      * Returns the keys of the catalogues the caller of a request may read.
      *
      * @param Request|null $request The current request.
@@ -134,20 +149,46 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Returns what the caller may do with a record he reads.
+     *
+     * @param Request|null $request The current request.
+     * @param object       $record  The record : its key, its catalogue, its path and its accounts.
+     * @param string       $type    The type of the record, one of {@see MediaShareObject}.
+     * @param bool|null    $manages Whether he holds the capability that manages its catalogue ; null checks it.
+     *
+     * @return MediaAccess
+     *
+     * @throws BindException
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    protected function accessOf( ?Request $request , object $record , string $type , ?bool $manages = null ) :MediaAccess
+    {
+        $catalogue = $record->{ MediaProp::CATALOGUE } ?? null ;
+
+        $manages ??= is_string( $catalogue ) && $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
+
+        [ $account , $rights ] = $manages ? [ null , null ] : $this->callerOf( $request ) ;
+
+        return MediaAccess::of( $type , $record , $manages , $account , $rights ) ;
+    }
+
+    /**
      * Sets on each record what the caller may do with it, its `can` map : {@see MediaCan} for a media,
-     * {@see MediaFolderCan} for a folder — from the capabilities of its catalogue, read once per catalogue.
+     * {@see MediaFolderCan} for a folder — by the rule of the writing ({@see accessOf()}). The capabilities are read
+     * once per catalogue.
      *
      * @param Request|null $request The current request.
      * @param mixed        $result  A record, a list of records, or anything else (left as it is).
      * @param string       $type    The type of the records, one of {@see MediaShareObject}.
      *
      * @return void
+     *
+     * @throws BindException
+     * @throws CasbinException When a capability cannot be checked.
      */
     protected function addCan( ?Request $request , mixed $result , string $type ) :void
     {
-        $account  = false ;
-        $readable = null ;
-        $rights   = [] ;
+        $capabilities = [] ;
 
         foreach ( is_array( $result ) ? $result : [ $result ] as $record )
         {
@@ -158,41 +199,39 @@ trait CatalogueRuleTrait
                 continue ;
             }
 
-            $rights[ $catalogue ] ??=
+            $capabilities[ $catalogue ] ??=
             [
                 MediaCapability::MANAGE => $this->granted( $request , mediaManageCapability( $catalogue ) ) ,
-                MediaCapability::UPLOAD => $this->catalogues->get( $catalogue )?->active === true && $this->granted( $request , mediaUploadCapability( $catalogue ) ) ,
+                MediaCapability::UPLOAD => $this->granted( $request , mediaUploadCapability( $catalogue ) ) ,
             ] ;
 
-            [ MediaCapability::MANAGE => $manage , MediaCapability::UPLOAD => $upload ] = $rights[ $catalogue ] ;
+            [ MediaCapability::MANAGE => $manages , MediaCapability::UPLOAD => $uploads ] = $capabilities[ $catalogue ] ;
+
+            $access = $this->accessOf( $request , $record , $type , $manages ) ;
 
             if ( $type === MediaShareObject::FOLDER )
             {
                 $record->{ MediaProp::CAN } =
                 [
-                    MediaFolderCan::UPLOAD => $upload ,
-                    MediaFolderCan::CREATE => $manage ,
-                    MediaFolderCan::UPDATE => $manage ,
-                    MediaFolderCan::DELETE => $manage ,
-                    MediaFolderCan::SHARE  => $manage ,
+                    MediaFolderCan::UPLOAD => $this->catalogues->get( $catalogue )?->active === true && ( $uploads || $access->receives() ) ,
+                    MediaFolderCan::CREATE => $manages || $access->receives() ,
+                    MediaFolderCan::UPDATE => $access->updates() ,
+                    MediaFolderCan::DELETE => $access->leaves() ,
+                    MediaFolderCan::SHARE  => $access->ceiling() !== null ,
                 ] ;
 
                 continue ;
             }
 
             $trashed = ( $record->{ MediaProp::TRASHED } ?? null ) !== null ;
-            $account = $account === false ? $this->account( $request ) : $account ;
-            $owner   = $account !== null && ( $record->{ Schema::OWNER } ?? null ) === $account ;
-
-            $readable ??= $this->readableCatalogues( $request ) ;
 
             $record->{ MediaProp::CAN } =
             [
-                MediaCan::UPDATE  => $manage && !$trashed ,
-                MediaCan::TRASH   => $manage && !$trashed ,
-                MediaCan::RESTORE => $manage && $trashed ,
-                MediaCan::PURGE   => $manage && $trashed ,
-                MediaCan::SHARE   => !$trashed && ( $manage || $owner ) && in_array( $catalogue , $readable , true ) ,
+                MediaCan::UPDATE  => !$trashed && $access->updates() ,
+                MediaCan::TRASH   => !$trashed && $access->leaves() ,
+                MediaCan::RESTORE => $trashed && $access->leaves() ,
+                MediaCan::PURGE   => $trashed && $access->purges() ,
+                MediaCan::SHARE   => !$trashed && $access->ceiling() !== null ,
                 MediaCan::LINK    => !$trashed && ( $record->{ MediaProp::NATURE } ?? null ) === MediaNature::HOSTED ,
             ] ;
         }
@@ -288,6 +327,35 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Returns the account of the caller, and what the shares open to him — read once per request.
+     *
+     * @param Request|null $request The current request.
+     *
+     * @return array{0: string|null, 1: MediaShareRights|null} Null for the account of a service, or without a user ;
+     *                                                         null for the shares without an account, or without them.
+     *
+     * @throws BindException
+     */
+    protected function callerOf( ?Request $request ) :array
+    {
+        if ( $request === null )
+        {
+            return [ null , null ] ;
+        }
+
+        $this->callers ??= new WeakMap() ;
+
+        if ( !isset( $this->callers[ $request ] ) )
+        {
+            $account = $this->account( $request ) ;
+
+            $this->callers[ $request ] = [ $account , $account === null ? null : $this->readShares?->grants( $account ) ] ;
+        }
+
+        return $this->callers[ $request ] ;
+    }
+
+    /**
      * Cuts the path of the records a caller reads through the shares only : from the first folder shared downwards,
      * with `ancestorsTruncated` set when folders are hidden. A record of a catalogue he reads keeps its whole path.
      *
@@ -336,6 +404,42 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Returns why a caller without the capability of the catalogue does not put something in a folder ; null when a
+     * share lets him ({@see MediaAccess::receives()}).
+     *
+     * @param Request|null $request The current request.
+     * @param MediaFolders $folders The tree of the folders.
+     * @param string|null  $key     The key of the folder ; null for the root of the catalogue, which no share opens.
+     *
+     * @return int|null `404` for a folder he does not read, or that does not exist ; `403` for one he only reads, and
+     *                  for the root ; null when he may.
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    protected function folderDenial( ?Request $request , MediaFolders $folders , ?string $key ) :?int
+    {
+        if ( $key === null )
+        {
+            return HttpStatusCode::FORBIDDEN ;
+        }
+
+        $folder = $folders->find( $key ) ;
+
+        if ( $folder === null )
+        {
+            return HttpStatusCode::NOT_FOUND ;
+        }
+
+        if ( $this->accessOf( $request , $folder , MediaShareObject::FOLDER , false )->receives() )
+        {
+            return null ;
+        }
+
+        return $this->reads( $request , $folder , MediaShareObject::FOLDER ) ? HttpStatusCode::FORBIDDEN : HttpStatusCode::NOT_FOUND ;
+    }
+
+    /**
      * Whether the caller of a request holds a capability, on the object of the controller.
      *
      * @param Request|null $request    The request.
@@ -369,10 +473,7 @@ trait CatalogueRuleTrait
      */
     protected function grants( ?Request $request ) :?MediaShareRights
     {
-        $shares  = $this->readShares ;
-        $account = $shares === null ? null : $this->account( $request ) ;
-
-        return $shares === null || $account === null ? null : $shares->grants( $account ) ;
+        return $this->readShares === null ? null : $this->callerOf( $request )[ 1 ] ;
     }
 
     /**
@@ -436,25 +537,46 @@ trait CatalogueRuleTrait
     }
 
     /**
-     * Returns the document a caller asks to manage — read under the rule of the catalogues — when the caller holds the
-     * capability {@see mediaManageCapability()} of its catalogue.
+     * Returns the document a caller asks to change — read under the rule of reading — when he may do what he asks with it
+     * ({@see accessOf()}).
      *
      * ```php
-     * $media = $this->readManaged( $request , [ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ] , $denial ) ;
+     * $media = $this->readManaged
+     * (
+     *     $request ,
+     *     [ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ] ,
+     *     MediaShareObject::MEDIA ,
+     *     static fn( MediaAccess $access ) :bool => $access->leaves() ,
+     *     $denial
+     * ) ;
      * ```
      *
-     * @param Request|null        $request The request.
-     * @param array<string,mixed> $init    The options of the reading, given to `beforeModelCall()` then to the model.
-     * @param int|null            $denial  Set to `403` when the document exists but the capability is missing.
+     * @param Request|null              $request The request.
+     * @param array<string,mixed>       $init    The options of the reading, given to `beforeModelCall()` then to the
+     *                                           model. The fields hold the key, the catalogue, the path and the
+     *                                           accounts of the document.
+     * @param string                    $type    The type of the document, one of {@see MediaShareObject}.
+     * @param Closure(MediaAccess):bool $allowed Whether what he may do covers what he asks.
+     * @param int|null                  $denial  Set to `403` when he reads the document but may not do it.
+     * @param MediaAccess|null          $access  Set to what he may do with it.
      *
-     * @return object|null The document ; null when it is not found — or of a catalogue the caller cannot read —, or
-     *                     not managed.
+     * @return object|null The document ; null when it is not found — or not read by the caller —, or not his to change.
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
      */
-    protected function readManaged( ?Request $request , array $init , ?int &$denial = null ) :?object
+    protected function readManaged
+    (
+        ?Request      $request ,
+        array         $init ,
+        string        $type ,
+        Closure       $allowed ,
+        ?int         &$denial = null ,
+        ?MediaAccess &$access = null
+    )
+    :?object
     {
+        $access = null ;
         $denial = null ;
 
         $this->beforeModelCall( $request , $init ) ;
@@ -467,13 +589,34 @@ trait CatalogueRuleTrait
             return null ;
         }
 
-        if ( !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        $access = $this->accessOf( $request , $document , $type ) ;
+
+        if ( !$allowed( $access ) )
         {
             $denial = HttpStatusCode::FORBIDDEN ;
             return null ;
         }
 
         return $document ;
+    }
+
+    /**
+     * Whether a caller reads a record : its catalogue, a share that covers it, or — a media — as its owner, its author or
+     * one of its contributors.
+     *
+     * @param Request|null $request The current request.
+     * @param object       $record  The record : its key, its catalogue, its path and its accounts.
+     * @param string       $type    The type of the record, one of {@see MediaShareObject}.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    protected function reads( ?Request $request , object $record , string $type ) :bool
+    {
+        return in_array( $record->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true )
+            || $this->accessOf( $request , $record , $type , false )->reads() ;
     }
 
     /**
@@ -496,7 +639,7 @@ trait CatalogueRuleTrait
             return null ;
         }
 
-        $account = $this->account( $request ) ;
+        $account = $this->callerOf( $request )[ 0 ] ;
 
         if ( $account !== null )
         {
@@ -565,7 +708,7 @@ trait CatalogueRuleTrait
             }
         }
 
-        $account = $type === MediaShareObject::MEDIA && $this->readShares !== null ? $this->account( $request ) : null ;
+        $account = $type === MediaShareObject::MEDIA && $this->readShares !== null ? $this->callerOf( $request )[ 0 ] : null ;
 
         if ( $account !== null )
         {

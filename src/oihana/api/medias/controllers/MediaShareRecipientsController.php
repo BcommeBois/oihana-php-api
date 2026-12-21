@@ -16,10 +16,13 @@ use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareRecipient ;
+use oihana\api\medias\MediaShareRights ;
+use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\exceptions\BindException ;
 use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
@@ -46,7 +49,8 @@ use function oihana\core\strings\lower ;
  * disabled users, and the roles named in {@see self::HIDDEN_ROLES}.
  *
  * Only whoever may share something reads it : a capability to send into a catalogue or to manage one
- * ({@see mediaUploadCapability()}, {@see mediaManageCapability()}) — else `403`. A caller who is no user, `401`.
+ * ({@see mediaUploadCapability()}, {@see mediaManageCapability()}), a share that lets him share in turn, or a media he
+ * owns — with the option {@see self::SHARES} — ; else `403`. A caller who is no user, `401`.
  *
  * The search ignores the case and the accents (« lea » finds « Léa »), on the given and the family names of a user, on
  * the name and the alternate names of a role. It reads at most {@see self::SCAN_LIMIT} users and as many roles.
@@ -59,6 +63,7 @@ use function oihana\core\strings\lower ;
  *         Arango::MODEL                                    => 'users' ,
  *         MediaShareRecipientsController::CATALOGUES       => Catalogues::class ,
  *         MediaShareRecipientsController::ROLES            => 'roles' ,
+ *         MediaShareRecipientsController::SHARES           => MediaShares::class ,
  *         MediaShareRecipientsController::HIDDEN_ROLES     => [ 'superadmin' , 'guest' ] ,
  *         ControllerParam::CAPABILITIES                    => [ Capability::OBJECT => '/medias' ] ,
  *     ]
@@ -75,7 +80,8 @@ class MediaShareRecipientsController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller — its model, the users —,
-     *                                       {@see self::CATALOGUES}, {@see self::ROLES} and {@see self::HIDDEN_ROLES}.
+     *                                       {@see self::CATALOGUES}, {@see self::ROLES}, {@see self::HIDDEN_ROLES}
+     *                                       and {@see self::SHARES}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -90,6 +96,7 @@ class MediaShareRecipientsController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeReadShares( $container , $init , self::SHARES ) ;
 
         $roles = resolveDependency( $init[ self::ROLES ] ?? null , $container ) ;
 
@@ -163,6 +170,12 @@ class MediaShareRecipientsController extends DocumentsController
     public const int SEARCH_MIN_LENGTH = 2 ;
 
     /**
+     * The option of the shares : a {@see MediaShares} instance, or its service in the container. With them, whoever
+     * shares through a share, or owns a media, reads the directory too ; without them, the capabilities only.
+     */
+    public const string SHARES = 'shares' ;
+
+    /**
      * The fields of a user read.
      */
     public const array USER_FIELDS =
@@ -198,6 +211,7 @@ class MediaShareRecipientsController extends DocumentsController
      *
      * @return mixed The response, or the recipients without a response.
      *
+     * @throws BindException
      * @throws CasbinException When the capabilities cannot be checked.
      */
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
@@ -332,12 +346,14 @@ class MediaShareRecipientsController extends DocumentsController
     }
 
     /**
-     * Whether the caller may share something : a capability to send into a catalogue, or to manage one.
+     * Whether the caller may share something : a capability to send into a catalogue, or to manage one ; a share that
+     * lets him share in turn ({@see MediaShareRights::offers()}) ; a media he owns.
      *
      * @param Request|null $request The request.
      *
      * @return bool
      *
+     * @throws BindException
      * @throws CasbinException
      */
     private function sharesSomething( ?Request $request ) :bool
@@ -350,7 +366,9 @@ class MediaShareRecipientsController extends DocumentsController
             }
         }
 
-        return false ;
+        [ $account , $rights ] = $this->callerOf( $request ) ;
+
+        return $rights?->offers() === true || ( $account !== null && $this->readShares?->owns( $account ) === true ) ;
     }
 
     /**

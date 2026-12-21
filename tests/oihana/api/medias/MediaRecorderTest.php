@@ -364,6 +364,28 @@ final class MediaRecorderTest extends TestCase
         $this->assertTrue( $secondReused ) ;
     }
 
+    public function testTheRuleReuseReturnsOnlyARecordThatMayBeReused() :void
+    {
+        $file     = $this->png() ;
+        $recorder = $this->recorder( MediaDuplicates::REUSE ) ;
+        $reused   = true ;
+        $first    = $recorder->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+        $second   = $recorder->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $reused , reusable : static fn( string $key ) :bool => false ) ;
+
+        $this->assertIsObject( $first ) ;
+        $this->assertIsObject( $second ) ;
+        $this->assertFalse( $reused , 'a new record' ) ;
+        $this->assertNotSame( $first->_key , $second->_key ) ;
+        $this->assertSame( $first->sha256 , $second->sha256 , 'the same file' ) ;
+
+        $third = $recorder->record( 'posters' , $file , MediaProvenance::UPLOADED , reused : $reused , reusable : static fn( string $key ) :bool => $key === $second->_key ) ;
+
+        $this->assertIsObject( $third ) ;
+        $this->assertTrue( $reused ) ;
+        $this->assertSame( $second->_key , $third->_key , 'the one that may be, whatever its place' ) ;
+        $this->assertCount( 2 , $this->model->records ) ;
+    }
+
     public function testTheRuleReuseStoresAgainAFileThatWentMissing() :void
     {
         $file = $this->png() ;

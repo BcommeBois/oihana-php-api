@@ -152,7 +152,7 @@ final readonly class MediaShares
     public const string BIND_TO = 'mediaSharesTo' ;
 
     /**
-     * The fields of each type of end, read to check it and to name it.
+     * The fields of each type of end, read to check it, to name it, and to tell what a caller may do with it.
      */
     public const array END_FIELDS =
     [
@@ -160,13 +160,18 @@ final readonly class MediaShares
         [
             Schema::_KEY         => Filter::DEFAULT ,
             Schema::NAME         => Filter::DEFAULT ,
+            Schema::AUTHOR       => Filter::DEFAULT ,
+            MediaProp::ANCESTORS => Filter::DEFAULT ,
             MediaProp::CATALOGUE => Filter::DEFAULT ,
         ] ,
         MediaShareObject::MEDIA =>
         [
             Schema::_KEY         => Filter::DEFAULT  ,
             Schema::NAME         => Filter::DEFAULT  ,
+            Schema::AUTHOR       => Filter::DEFAULT  ,
+            Schema::CONTRIBUTOR  => Filter::DEFAULT  ,
             Schema::OWNER        => Filter::DEFAULT  ,
+            MediaProp::ANCESTORS => Filter::DEFAULT  ,
             MediaProp::CATALOGUE => Filter::DEFAULT  ,
             MediaProp::TRASHED   => Filter::DATETIME ,
         ] ,
@@ -245,6 +250,9 @@ final readonly class MediaShares
      * 3. The rights ({@see self::RIGHTS}) : a role, `allFiles` and `canShare` with contribute only, an end to come
      *    within the longest a share lasts ; else {@see MediaShareRefusal::RIGHTS} or {@see MediaShareRefusal::EXPIRES}.
      *    No end given takes the default one. A role above the ceiling : {@see MediaShareRefusal::TOO_MUCH}.
+     *    Nobody gives more than he holds : with offers, one of them holds the role, the options and the end — else
+     *    {@see MediaShareRefusal::TOO_MUCH}, or {@see MediaShareRefusal::EXPIRES} for the end alone. No end given takes
+     *    the end of the offer, when it comes before the default one.
      * 4. The object is not shared with the recipient yet : else {@see MediaShareRefusal::ALREADY_SHARED}, with the key
      *    of the share.
      *
@@ -255,6 +263,8 @@ final readonly class MediaShares
      * @param array<string,mixed> $rights        The rights, by name ({@see self::RIGHTS}).
      * @param string|null         $author        The key of the user who shares.
      * @param string              $ceiling       The highest role the author may give, one of {@see MediaShareRole}.
+     * @param list<MediaShareGrant> $offers      The most the author may give, when he shares without the capability of
+     *                                           the catalogue ({@see MediaAccess::offers()}) ; empty bounds nothing more.
      *
      * @return object The share, with the fields of {@see self::FIELDS}.
      *
@@ -269,7 +279,8 @@ final readonly class MediaShares
         string  $recipient ,
         array   $rights ,
         ?string $author  = null ,
-        string  $ceiling = MediaShareRole::MANAGE
+        string  $ceiling = MediaShareRole::MANAGE ,
+        array   $offers  = []
     )
     :object
     {
@@ -279,7 +290,7 @@ final readonly class MediaShares
         }
 
         $to     = $this->recipientId( $recipientType , $recipient , $author ) ;
-        $fields = $this->rights( $rights , [] , $ceiling ) ;
+        $fields = $this->bounded( $this->rights( $rights , [] , $ceiling ) , $offers , !array_key_exists( MediaShareField::EXPIRES , $rights ) ) ;
         $from   = $this->idOf( $type , self::text( $object , Schema::_KEY ) ?? Char::EMPTY ) ;
         $twin   = $this->between( $from , $to ) ;
 
@@ -386,7 +397,7 @@ final readonly class MediaShares
 
     /**
      * Returns what the shares a user receives open to him — to him and to each of his roles, those which still hold :
-     * the folders and the media shared, each with the ends of its shares. Read once, for the rule of reading.
+     * the folders and the media shared, each with what its shares give : the role, `allFiles`, `canShare` and the end.
      *
      * @param string $user The key of the user.
      *
@@ -408,15 +419,21 @@ final readonly class MediaShares
                 continue ;
             }
 
-            $end = self::text( $share , MediaShareField::EXPIRES ) ;
+            $grant = new MediaShareGrant
+            (
+                self::text( $share , MediaShareField::ROLE ) ?? MediaShareRole::VIEW ,
+                ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
+                ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true ,
+                self::text( $share , MediaShareField::EXPIRES )
+            ) ;
 
             if ( $object[ 0 ] === MediaShareObject::FOLDER )
             {
-                $folders[ $object[ 1 ] ][] = $end ;
+                $folders[ $object[ 1 ] ][] = $grant ;
             }
             else
             {
-                $media[ $object[ 1 ] ][] = $end ;
+                $media[ $object[ 1 ] ][] = $grant ;
             }
         }
 
@@ -514,6 +531,31 @@ final readonly class MediaShares
         usort( $shares , static fn( object $a , object $b ) :int => strcmp( self::text( $a , Schema::CREATED ) ?? Char::EMPTY , self::text( $b , Schema::CREATED ) ?? Char::EMPTY ) ) ;
 
         return $shares ;
+    }
+
+    /**
+     * Whether a user owns a media, in the trash or out of it.
+     *
+     * @param string $user The key of the user.
+     *
+     * @return bool
+     */
+    public function owns( string $user ) :bool
+    {
+        if ( $user === Char::EMPTY )
+        {
+            return false ;
+        }
+
+        return is_object
+        (
+            $this->ends[ MediaShareObject::MEDIA ]->get
+            ([
+                Arango::KEY          => Schema::OWNER ,
+                Arango::VALUE        => $user ,
+                Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+            ])
+        ) ;
     }
 
     /**
@@ -718,12 +760,14 @@ final readonly class MediaShares
      * @param object              $share   The share, as {@see get()} reads it.
      * @param array<string,mixed> $changes The rights changed, by name ({@see self::RIGHTS}).
      * @param string              $ceiling The highest role the caller may give, one of {@see MediaShareRole}.
+     * @param list<MediaShareGrant> $offers The most the caller may give, as {@see create()} takes them : the share, once
+     *                                     changed, stays within one of them.
      *
      * @return object The share changed.
      *
      * @throws MediaShareRefusedException When the change is refused.
      */
-    public function update( object $share , array $changes , string $ceiling = MediaShareRole::MANAGE ) :object
+    public function update( object $share , array $changes , string $ceiling = MediaShareRole::MANAGE , array $offers = [] ) :object
     {
         $key = self::text( $share , Schema::_KEY ) ?? Char::EMPTY ;
 
@@ -735,7 +779,7 @@ final readonly class MediaShares
             MediaShareField::EXPIRES   => $share->{ MediaShareField::EXPIRES   } ?? null ,
         ] ;
 
-        $fields = $this->rights( $changes , $current , $ceiling ) ;
+        $fields = $this->bounded( $this->rights( $changes , $current , $ceiling ) , $offers ) ;
 
         $this->shares->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
@@ -772,6 +816,65 @@ final readonly class MediaShares
         ) ;
 
         return $shares[ 0 ] ?? null ;
+    }
+
+    /**
+     * Keeps the rights of a share within what the caller may give : one offer must hold them all — the role, the
+     * options and the end.
+     *
+     * @param array{role: string, allFiles: bool, canShare: bool, expires: string|null} $rights  The rights.
+     * @param list<MediaShareGrant>                                                     $offers  The offers ; empty bounds nothing.
+     * @param bool                                                                      $default Whether no end was given : the latest end of the offers is then taken, when it comes first.
+     *
+     * @return array{role: string, allFiles: bool, canShare: bool, expires: string|null}
+     *
+     * @throws MediaShareRefusedException When no offer holds them.
+     */
+    private function bounded( array $rights , array $offers , bool $default = false ) :array
+    {
+        if ( $offers === [] )
+        {
+            return $rights ;
+        }
+
+        $giving = array_filter
+        (
+            $offers ,
+            static fn( MediaShareGrant $offer ) :bool => $offer->gives( $rights[ MediaShareField::ROLE ] , $rights[ MediaShareField::ALL_FILES ] , $rights[ MediaShareField::CAN_SHARE ] )
+        ) ;
+
+        if ( $giving === [] )
+        {
+            throw self::refuse( MediaShareRefusal::TOO_MUCH , 'The rights give more than the caller holds.' ) ;
+        }
+
+        $limit = null ;
+
+        foreach ( $giving as $offer )
+        {
+            $end = self::momentOf( $offer->expires ) ;
+
+            if ( $end === null )
+            {
+                return $rights ;
+            }
+
+            $limit = $limit === null || $end > $limit ? $end : $limit ;
+        }
+
+        $expires = self::momentOf( $rights[ MediaShareField::EXPIRES ] ) ;
+
+        if ( $expires !== null && $expires <= $limit )
+        {
+            return $rights ;
+        }
+
+        if ( !$default )
+        {
+            throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'The share ends with the one that allows it, %s at the latest.' , self::zulu( $limit ) ) ) ;
+        }
+
+        return [ ...$rights , MediaShareField::EXPIRES => self::zulu( $limit ) ] ;
     }
 
     /**

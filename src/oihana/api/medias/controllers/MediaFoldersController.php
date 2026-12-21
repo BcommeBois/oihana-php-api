@@ -2,6 +2,7 @@
 
 namespace oihana\api\medias\controllers ;
 
+use Closure ;
 use InvalidArgumentException ;
 use ReflectionException ;
 
@@ -16,11 +17,13 @@ use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
@@ -53,7 +56,9 @@ use function oihana\core\container\resolveDependency ;
  * - {@see patch()} renames it, changes its description, or moves it under another parent of its catalogue ;
  * - {@see delete()} removes it, when it holds no folder and no media out of the trash.
  *
- * All three ask for the capability {@see mediaManageCapability()} of the catalogue. Two folders of the same parent
+ * All three ask for the capability {@see mediaManageCapability()} of the catalogue, or for a share that covers the folder
+ * and lets the caller do it ({@see MediaAccess}). The folder shared itself is renamed through its share, never moved nor
+ * removed ; the root of a catalogue takes the capability. Two folders of the same parent
  * never share a name (case and edge spaces ignored) : `409`. A folder never goes under itself or one of its
  * descendants : `422`.
  *
@@ -137,6 +142,15 @@ class MediaFoldersController extends DocumentsController
     public const string FOLDERS = 'folders' ;
 
     /**
+     * The fields of a folder read before it is changed : those of the tree, and who made it.
+     */
+    public const array MANAGED_FIELDS =
+    [
+        ...MediaFolders::FIELDS ,
+        Schema::AUTHOR => Filter::DEFAULT ,
+    ] ;
+
+    /**
      * The option of the shares : a {@see MediaShares} instance, or its service in the container. With them, a caller
      * reads too what is shared with him ({@see CatalogueRuleTrait}) ; without them, the catalogues only.
      */
@@ -162,8 +176,8 @@ class MediaFoldersController extends DocumentsController
      *
      * Only an empty folder goes — no folder and no media out of the trash in it ; else `409`. A media of the trash
      * keeps the key of the folder, and goes back to the root of its catalogue when restored. A folder that does not
-     * exist, or of a catalogue the caller cannot read, answers `404` ; without the capability
-     * {@see mediaManageCapability()} of its catalogue, `403`.
+     * exist, or that the caller cannot read, answers `404` ; one he may not take from its parent
+     * ({@see MediaAccess::leaves()}), `403`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -177,7 +191,7 @@ class MediaFoldersController extends DocumentsController
      */
     public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $folder = $this->managed( $request , $args , $denial ) ;
+        $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->leaves() , $denial ) ;
 
         if ( $folder === null )
         {
@@ -201,8 +215,10 @@ class MediaFoldersController extends DocumentsController
      *
      * 1. The body holds only `name`, `description` and `isPartOf`, each a text or null ; anything else — its
      *    catalogue among them — answers `422`. A name is never empty.
-     * 2. The folder : one that does not exist, or of a catalogue the caller cannot read, answers `404` ; without the
-     *    capability {@see mediaManageCapability()} of its catalogue, `403`.
+     * 2. The folder : one that does not exist, or that the caller cannot read, answers `404` ; one he may not change
+     *    ({@see MediaAccess::updates()}), `403`. To move it asks more : to take it from its parent
+     *    ({@see MediaAccess::leaves()}), and to put it in the new one — without the capability of the catalogue, `404`
+     *    for a parent he does not read, `403` for one no share lets him send into, and for the root.
      * 3. The new parent is a folder of the same catalogue, and never the folder itself or one of its descendants :
      *    else `422`.
      * 4. The name, new or kept, is free under the parent, new or kept : else `409`.
@@ -229,7 +245,7 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $error ) ;
         }
 
-        $folder = $this->managed( $request , $args , $denial ) ;
+        $folder = $this->managed( $request , $args , static fn( MediaAccess $access ) :bool => $access->updates() , $denial , $access ) ;
 
         if ( $folder === null )
         {
@@ -242,6 +258,19 @@ class MediaFoldersController extends DocumentsController
         $parent    = array_key_exists( Schema::IS_PART_OF , $fields ) ? $fields[ Schema::IS_PART_OF ] : $this->parentOf( $folder ) ;
         $name      = array_key_exists( Schema::NAME , $fields ) ? $fields[ Schema::NAME ] : ( $folder->{ Schema::NAME } ?? null ) ;
 
+        $placed = array_key_exists( Schema::IS_PART_OF , $fields ) ;
+        $moved  = $placed && $parent !== $this->parentOf( $folder ) ;
+
+        if ( $moved && $access?->manages !== true )
+        {
+            $denial = $access?->leaves() === true ? $this->folderDenial( $request , $this->folders , $parent ) : HttpStatusCode::FORBIDDEN ;
+
+            if ( $denial !== null )
+            {
+                return $this->fail( $request , $response , $denial , 'Moving the folder there is not allowed.' ) ;
+            }
+        }
+
         if ( $parent !== null && ( !$this->folders->belongsTo( $parent , $catalogue ) || $this->folders->isWithin( $parent , $key ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The parent must be a folder of the same catalogue, and never the folder itself or one of its descendants.' ) ;
@@ -252,7 +281,6 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
         }
 
-        $placed    = array_key_exists( Schema::IS_PART_OF , $fields ) ;
         $ancestors = $placed ? $this->folders->ancestorsOf( $parent ) : [] ;
 
         if ( $placed )
@@ -262,7 +290,7 @@ class MediaFoldersController extends DocumentsController
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
-        if ( $placed && $parent !== $this->parentOf( $folder ) )
+        if ( $moved )
         {
             $this->folders->carry( $key , $ancestors ) ;
         }
@@ -275,8 +303,9 @@ class MediaFoldersController extends DocumentsController
      *
      * 1. The body holds `name` (required, not empty), `catalogue` (required), and maybe `description` and `isPartOf`
      *    — the key of its parent, null or absent at the root of the catalogue. Anything else answers `422`.
-     * 2. The right : the capability {@see mediaManageCapability()} of the catalogue. Without it, `403` — whether the
-     *    catalogue exists or not.
+     * 2. The right : the capability {@see mediaManageCapability()} of the catalogue, or a share that lets the caller
+     *    send into the parent. Without them, `403` — whether the catalogue exists or not —, or `404` for a parent he
+     *    does not read.
      * 3. The parent is a folder of the same catalogue : else `422`.
      * 4. The name is free under the parent : else `409`.
      *
@@ -312,9 +341,16 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'A folder needs a name and a catalogue.' ) ;
         }
 
-        if ( !$this->catalogues->has( $catalogue ) || !$this->granted( $request , mediaManageCapability( $catalogue ) ) )
+        $denial = match ( true )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'Managing the catalogue "%s" is not allowed.' , $catalogue ) ) ;
+            !$this->catalogues->has( $catalogue )                            => HttpStatusCode::FORBIDDEN ,
+            $this->granted( $request , mediaManageCapability( $catalogue ) ) => null ,
+            default                                                          => $this->folderDenial( $request , $this->folders , $parent ) ,
+        } ;
+
+        if ( $denial !== null )
+        {
+            return $this->fail( $request , $response , $denial , sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue ) ) ;
         }
 
         if ( !$this->folders->belongsTo( $parent , $catalogue ) )
@@ -389,30 +425,31 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Returns the folder a caller asks to manage — read under the rule of the catalogues — when the caller holds the
-     * capability {@see mediaManageCapability()} of its catalogue.
+     * Returns the folder a caller asks to change — read under the rule of reading — when he may do what he asks with it.
      *
-     * @param Request|null        $request The request.
-     * @param array<string,mixed> $args    The arguments of the route : `id`, the key of the folder.
-     * @param int|null            $denial  Set to `403` when the folder exists but the capability is missing.
+     * @param Request|null              $request The request.
+     * @param array<string,mixed>       $args    The arguments of the route : `id`, the key of the folder.
+     * @param Closure(MediaAccess):bool $allowed Whether what he may do covers what he asks.
+     * @param int|null                  $denial  Set to `403` when he reads the folder but may not do it.
+     * @param MediaAccess|null          $access  Set to what he may do with it.
      *
-     * @return object|null The folder, with the fields of {@see MediaFolders::FIELDS} ; null when it is not found or not
-     *                     managed.
+     * @return object|null The folder, with the fields of {@see self::MANAGED_FIELDS} ; null when it is not found or not
+     *                     his to change.
      *
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
      */
-    private function managed( ?Request $request , array $args , ?int &$denial = null ) :?object
+    private function managed( ?Request $request , array $args , Closure $allowed , ?int &$denial = null , ?MediaAccess &$access = null ) :?object
     {
         $init =
         [
             Arango::KEY          => Schema::_KEY ,
             Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => MediaFolders::FIELDS ,
+            Arango::QUERY_FIELDS => self::MANAGED_FIELDS ,
             Arango::VALUE        => $this->keyOf( $args ) ,
         ] ;
 
-        return $this->readManaged( $request , $init , $denial ) ;
+        return $this->readManaged( $request , $init , MediaShareObject::FOLDER , $allowed , $denial , $access ) ;
     }
 
     /**
@@ -485,7 +522,7 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Reads a folder, as the caller reads it.
+     * Reads a folder, as the caller reads it : its path cut, and what he may do with it.
      *
      * @param Request|null $request The request.
      * @param string       $key     The key of the folder.
@@ -505,6 +542,11 @@ class MediaFoldersController extends DocumentsController
 
         $this->beforeModelCall( $request , $init ) ;
 
-        return $this->model->get( $init ) ;
+        $folder = $this->model->get( $init ) ;
+
+        $this->cutAncestors( $request , $folder ) ;
+        $this->addCan( $request , $folder , MediaShareObject::FOLDER ) ;
+
+        return $folder ;
     }
 }

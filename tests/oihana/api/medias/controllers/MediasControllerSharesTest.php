@@ -231,9 +231,22 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->present( $this->sharing( [ 'catalogue.datasheets' , 'catalogue.invoices' , 'manage.invoices' ] ) , [ $mine , $managed , $shared ] ) ;
 
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => true  , 'link' => true  ] , $mine->can    , 'its owner shares it' ) ;
+        $this->assertSame( [ 'update' => true  , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'link' => true  ] , $mine->can    , 'its owner, without managing' ) ;
         $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => true  , 'purge' => true  , 'share' => false , 'link' => false ] , $managed->can , 'in the trash' ) ;
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => false ] , $shared->can  , 'read through a share : nothing more in this lot' ) ;
+        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => false ] , $shared->can  , 'neither his nor covered by a share that writes' ) ;
+    }
+
+    public function testTheAccountsServedAsDocumentsAreRead() :void
+    {
+        $lea   = (object) [ Schema::_KEY => self::USER , 'givenName' => 'Lea' ] ;
+        $paul  = (object) [ Schema::_KEY => self::OTHER_USER , 'givenName' => 'Paul' ] ;
+        $owned = (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'datasheets' , MediaProp::NATURE => 'hosted' , Schema::OWNER => $lea  ] ;
+        $aided = (object) [ Schema::_KEY => '2' , MediaProp::CATALOGUE => 'datasheets' , MediaProp::NATURE => 'hosted' , Schema::OWNER => $paul , Schema::AUTHOR => $paul , Schema::CONTRIBUTOR => [ $paul , $lea ] ] ;
+
+        $this->present( $this->sharing() , [ $owned , $aided ] ) ;
+
+        $this->assertSame( [ 'update' => true , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'link' => true ] , $owned->can ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
     }
 
     public function testACountIsLeftAsItIs() :void

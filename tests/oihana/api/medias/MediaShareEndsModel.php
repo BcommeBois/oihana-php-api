@@ -42,13 +42,20 @@ final class MediaShareEndsModel implements GetModel , ListModel
     }
 
     /**
-     * Returns the document of a key, with its key.
+     * Returns the document of a key, with its key — or, asked by another property, the first that holds the value.
      *
      * @param array<mixed> $init
      */
     public function get( array $init = [] ) :mixed
     {
-        $key = $init[ Arango::VALUE ] ?? null ;
+        $key      = $init[ Arango::VALUE ] ?? null ;
+        $property = $init[ Arango::KEY ] ?? Schema::_KEY ;
+
+        if ( $property !== Schema::_KEY )
+        {
+            $key = array_find_key( $this->documents , static fn( array $document ) :bool => ( $document[ $property ] ?? null ) === $key ) ;
+            $key = $key === null ? null : (string) $key ;
+        }
 
         return is_string( $key ) && isset( $this->documents[ $key ] ) ? (object) [ Schema::_KEY => $key , ...$this->documents[ $key ] ] : null ;
     }

@@ -8,7 +8,7 @@ use org\schema\constants\Schema ;
 
 /**
  * What the shares a user receives open to him : the folders and the media shared with him, or with one of his roles,
- * which still hold — each with its end, `null` when it has none. Read once by {@see MediaShares::grants()}.
+ * which still hold — each with what its shares give ({@see MediaShareGrant}). Read once by {@see MediaShares::grants()}.
  *
  * A share of a folder covers the folder and all it holds, at any depth : a record is covered when its key is shared,
  * or when a folder of its path (`ancestors`) is.
@@ -29,8 +29,8 @@ final readonly class MediaShareRights
     /**
      * Creates the rights.
      *
-     * @param array<string, list<?string>> $folders The keys of the folders shared, each with the ends of its shares.
-     * @param array<string, list<?string>> $media   The keys of the media shared, each with the ends of its shares.
+     * @param array<array-key, list<MediaShareGrant>> $folders The keys of the folders shared, each with what its shares give.
+     * @param array<array-key, list<MediaShareGrant>> $media   The keys of the media shared, each with what its shares give.
      */
     public function __construct
     (
@@ -38,6 +38,42 @@ final readonly class MediaShareRights
         private array $media   = []
     )
     {
+    }
+
+    /**
+     * Returns what the shares of the folders of a path give.
+     *
+     * @param list<mixed> $ancestors The path, as keys or as folders served.
+     *
+     * @return list<MediaShareGrant>
+     */
+    public function above( array $ancestors ) :array
+    {
+        $grants = [] ;
+
+        foreach ( $ancestors as $folder )
+        {
+            $grants[] = $this->folders[ self::keyOf( $folder ) ] ?? [] ;
+        }
+
+        return array_merge( ...$grants ) ;
+    }
+
+    /**
+     * Returns what the shares that cover a record give : its own, then those of the folders of its path. Empty when no
+     * share covers it.
+     *
+     * @param string      $type      The type of the record, one of {@see MediaShareObject}.
+     * @param string      $key       Its key.
+     * @param list<mixed> $ancestors Its path, as keys or as folders served.
+     *
+     * @return list<MediaShareGrant>
+     */
+    public function covering( string $type , string $key , array $ancestors = [] ) :array
+    {
+        $own = $type === MediaShareObject::FOLDER ? ( $this->folders[ $key ] ?? [] ) : ( $this->media[ $key ] ?? [] ) ;
+
+        return [ ...$own , ...$this->above( $ancestors ) ] ;
     }
 
     /**
@@ -73,15 +109,7 @@ final readonly class MediaShareRights
      */
     public function ends( string $type , string $key , array $ancestors = [] ) :array
     {
-        $own  = $type === MediaShareObject::FOLDER ? ( $this->folders[ $key ] ?? [] ) : ( $this->media[ $key ] ?? [] ) ;
-        $ends = [ $own ] ;
-
-        foreach ( $ancestors as $folder )
-        {
-            $ends[] = $this->folders[ self::keyOf( $folder ) ] ?? [] ;
-        }
-
-        return array_merge( ...$ends ) ;
+        return array_map( static fn( MediaShareGrant $grant ) :?string => $grant->expires , $this->covering( $type , $key , $ancestors ) ) ;
     }
 
     /**
@@ -105,6 +133,20 @@ final readonly class MediaShareRights
     }
 
     /**
+     * Returns the key of a folder of a path, or of an account : the key itself, or the `_key` of a document served.
+     *
+     * @param mixed $document The folder, or the account.
+     *
+     * @return string The key ; empty when it cannot be read.
+     */
+    public static function keyOf( mixed $document ) :string
+    {
+        $key = is_object( $document ) ? ( $document->{ Schema::_KEY } ?? null ) : ( is_array( $document ) ? ( $document[ Schema::_KEY ] ?? null ) : $document ) ;
+
+        return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+    }
+
+    /**
      * Returns the keys of the media shared.
      *
      * @return list<string>
@@ -115,16 +157,16 @@ final readonly class MediaShareRights
     }
 
     /**
-     * Returns the key of a folder of a path : the key itself, or the `_key` of a folder served.
+     * Whether one of the shares lets its recipient share in turn ({@see MediaShareGrant::offer()}).
      *
-     * @param mixed $folder The folder.
-     *
-     * @return string The key ; empty when it cannot be read.
+     * @return bool
      */
-    private static function keyOf( mixed $folder ) :string
+    public function offers() :bool
     {
-        $key = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : ( is_array( $folder ) ? ( $folder[ Schema::_KEY ] ?? null ) : $folder ) ;
-
-        return is_string( $key ) || is_int( $key ) ? (string) $key : '' ;
+        return array_any
+        (
+            array_merge( ...array_values( $this->folders ) , ...array_values( $this->media ) ) ,
+            static fn( MediaShareGrant $grant ) :bool => $grant->offer() !== null
+        ) ;
     }
 }
