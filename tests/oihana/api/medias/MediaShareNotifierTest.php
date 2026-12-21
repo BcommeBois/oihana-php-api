@@ -41,6 +41,7 @@ final class MediaShareNotifierTest extends TestCase
         sharer={{ sharerName }}
         object={{ objectLabel }} {{ objectName }}
         role={{ roleLabel }}
+        access={{ access }}
         expires={{ expiresOn }}
         message={{ message }}
         open={{ openUrl }}
@@ -178,7 +179,7 @@ final class MediaShareNotifierTest extends TestCase
 
     public function testTheMailSaysWhoSharesWhatWithWhichRoleUntilWhen() :void
     {
-        $share = $this->share( 'folder' , '200' , 'user' , '4711' , [ 'role' => 'contribute' , 'expires' => '2027-03-31T22:00:00Z' ] ) ;
+        $share = $this->share( 'folder' , '200' , 'user' , '4711' , [ 'role' => 'contribute' , 'canShare' => true , 'expires' => '2027-03-31T22:00:00Z' ] ) ;
 
         $this->assertTrue( $this->notifier()->notify( $share , 'The <b>photos</b> of the site' ) ) ;
         $this->assertCount( 1 , $this->sent ) ;
@@ -186,13 +187,14 @@ final class MediaShareNotifierTest extends TestCase
         $email = $this->sent[ 0 ] ;
         $html  = (string) $email->getHtmlBody() ;
 
-        $this->assertSame( 'Lea Dubois vous a partagé « Decks »' , $email->getSubject() ) ;
+        $this->assertSame( 'Lea Dubois a partagé « Decks » avec vous' , $email->getSubject() ) ;
         $this->assertSame( 'paul@example.org' , $email->getTo()[ 0 ]->getAddress() ) ;
         $this->assertSame( 'Paul Martin' , $email->getTo()[ 0 ]->getName() ) ;
 
         $this->assertStringContainsString( 'sharer=Lea Dubois' , $html ) ;
         $this->assertStringContainsString( 'object=le dossier Decks' , $html ) ;
         $this->assertStringContainsString( 'role=Contribuer' , $html ) ;
+        $this->assertStringContainsString( 'access=Vous pouvez ouvrir et télécharger ses fichiers, en ajouter et modifier les vôtres. Vous pouvez aussi partager ce dossier.' , $html ) ;
         $this->assertStringContainsString( 'expires=1 avril 2027' , $html , 'the end, on the day of the timezone given' ) ;
         $this->assertStringContainsString( 'message=The &lt;b&gt;photos&lt;/b&gt; of the site' , $html , 'the words are escaped' ) ;
         $this->assertStringContainsString( 'open=https://app.example.org/medias/shared/' . $share->_key , $html ) ;

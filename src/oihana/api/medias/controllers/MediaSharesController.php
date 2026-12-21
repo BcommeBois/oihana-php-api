@@ -875,7 +875,9 @@ class MediaSharesController extends DocumentsController
             $managers ,
             $actor ,
             $this->shares->recipientOf( $share )[ 1 ] ?? null ,
-            is_string( $role ) ? $role : null
+            is_string( $role ) ? $role : null ,
+            allFiles : ( $share->{ MediaShareField::ALL_FILES } ?? false ) === true ,
+            canShare : ( $share->{ MediaShareField::CAN_SHARE } ?? false ) === true
         ) ;
     }
 

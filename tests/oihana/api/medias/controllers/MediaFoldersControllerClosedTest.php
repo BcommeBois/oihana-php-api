@@ -204,7 +204,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             }
         } ;
 
-        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => '{{ objectName }} : {{ change }}' ] ) ) ) ;
+        $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => '{{ objectName }} : {{ change }}|{{ access }}' ] ) ) ) ;
 
         return new MediaClosedNotifier( new MailerService( $mailer , $renderer , 'noreply@example.org' ) , $this->shares , 'https://app.example.org/{share}' ) ;
     }
@@ -709,13 +709,14 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $zoe  = $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'manage' ] ) ;
         $gone = $this->give( '101' , 'users/9999' , [ 'role' => 'view' ] ) ;
 
-        $this->assertSame( 200 , $this->askShares( 'patch'  , null , $gone , [ 'role' => 'contribute' ] , self::ADMIN )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->askShares( 'patch'  , null , $gone , [ 'role' => 'contribute' , 'allFiles' => true , 'canShare' => true ] , self::ADMIN )->getStatusCode() ) ;
         $this->assertSame( 204 , $this->askShares( 'delete' , null , $gone , null , self::ADMIN )->getStatusCode() ) ;
         $this->assertSame( 409 , $this->askShares( 'delete' , null , $zoe  , null , self::ADMIN )->getStatusCode() , 'the last who manages it' ) ;
 
         $this->assertCount( 2 , $this->mails ) ;
         $this->assertSame( [ 'zoe@example.org' , 'zoe@example.org' ] , array_column( $this->mails , 0 ) ) ;
         $this->assertStringContainsString( 'Contracts : Lea Dubois a changé' , $this->mails[ 0 ][ 1 ] ) ;
+        $this->assertStringContainsString( 'même ceux des autres. Elle peut aussi partager ce dossier.' , $this->mails[ 0 ][ 1 ] , 'with the options of the share' ) ;
         $this->assertStringContainsString( 'Lea Dubois a retiré' , $this->mails[ 1 ][ 1 ] ) ;
     }
 
@@ -770,7 +771,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertTrue( $this->field( '101' , 'closed' ) , 'the folder stays' ) ;
 
         $this->assertCount( 1 , $this->mails ) ;
-        $this->assertStringContainsString( '(1)' , $this->mails[ 0 ][ 1 ] ) ;
+        $this->assertStringContainsString( ' : 1 fichier est à la corbeille.' , $this->mails[ 0 ][ 1 ] ) ;
 
         $this->assertSame( 200 , $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] )->getStatusCode() ) ;
         $this->assertCount( 1 , $this->mails , 'nothing left : nothing to tell' ) ;

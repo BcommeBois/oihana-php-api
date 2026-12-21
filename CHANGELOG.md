@@ -788,6 +788,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The mails of the shares say what was done, and what one may do** (2026-12-21) — « Votre accès : Contribuer » told
+  nothing to who had never opened the application, and « Un administrateur est intervenu » neither who, nor what.
+  - `MediaSharePhrases`, new : what a share lets someone do, in full sentences, to himself (`own()`) or about someone else
+    (`theirs()`), the options `allFiles` and `canShare` included. The mails read it as `access` (`MailVariable::ACCESS`).
+  - `MediaShareNotifier` : the subject is « {who} a partagé « {what} » avec vous ». `roleLabel` is still given.
+  - `MediaClosedNotifier` : one subject and one sentence for each change, and others for the user whose access is changed or
+    removed ; one file is said in the singular. New variables of the template : `subject`, `access`, and `reason`, why
+    he is told — empty for who no longer manages the folder. It says that who did it does not see the files only when that is
+    so : he may hold a share of the folder himself.
+  - ⚠️ The parameters `subject` and `roles` of `MediaClosedNotifier` are gone, for `subjects`, `ownSubjects`, `ownSentences`,
+    `reason`, `outside` and `phrases` ; in `sentences`, `%3$s` is now the folder, no longer the role.
 - **The media commands name their account with `processUserName()`** (2026-12-20) — `MediasCataloguesCommand` and
   `MediasStoragesCommand` read the account of the server that runs them through `processUserName()` of
   `oihana/php-core`, in place of their own copy. Without the `posix` extension, the trace no longer names the owner of

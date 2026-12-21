@@ -25,6 +25,11 @@ class MailVariable
     use ConstantsTrait ;
 
     /**
+     * What a share lets someone do, in full sentences ; empty when there is nothing to say.
+     */
+    public const string ACCESS = 'access' ;
+
+    /**
      * The name of who did what the e-mail tells.
      */
     public const string ACTOR_NAME = 'actorName' ;
@@ -130,6 +135,11 @@ class MailVariable
     public const string OPEN_URL = 'openUrl' ;
 
     /**
+     * Why the recipient gets the e-mail, in full sentences ; empty when there is nothing to say.
+     */
+    public const string REASON = 'reason' ;
+
+    /**
      * The date a change was requested, formatted for the reader.
      */
     public const string REQUESTED_AT = 'requestedAt' ;
@@ -148,6 +158,11 @@ class MailVariable
      * The name of the person who shares.
      */
     public const string SHARER_NAME = 'sharerName' ;
+
+    /**
+     * The subject of the e-mail, for a template that repeats it.
+     */
+    public const string SUBJECT = 'subject' ;
 
     /**
      * The e-mail address the recipient writes to for help.

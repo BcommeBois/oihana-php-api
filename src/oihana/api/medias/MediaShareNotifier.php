@@ -37,8 +37,9 @@ use Psr\Log\LoggerInterface ;
  * ```
  *
  * The template ({@see self::TEMPLATE} by default) reads the variables of {@see MailVariable} : `sharerName`,
- * `objectLabel`, `objectName`, `roleLabel`, `expiresOn` (empty without an end), `message` (empty without one),
- * `openUrl`, `firstName`, `lastName`, `email`, and `logoUrl`, `companyName`, `supportEmail`.
+ * `objectLabel`, `objectName`, `access` (what he may do, {@see MediaSharePhrases}), `roleLabel`, `expiresOn` (empty
+ * without an end), `message` (empty without one), `openUrl`, `firstName`, `lastName`, `email`, and `logoUrl`,
+ * `companyName`, `supportEmail`.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -59,20 +60,22 @@ final readonly class MediaShareNotifier
      * @param string|null           $timezone     The timezone the end of a share is written in ; that of PHP when null.
      * @param array<string, string> $variables    The variables of every mail : `logoUrl`, `companyName`, `supportEmail`.
      * @param LoggerInterface|null  $logger       The logger of a mail that does not leave.
+     * @param MediaSharePhrases     $phrases      What a share lets its recipient do, in full sentences.
      */
     public function __construct
     (
-        private MailerService    $mailer ,
-        private MediaShares      $shares ,
-        private string           $openUrl ,
-        private string           $template  = self::TEMPLATE ,
-        private string           $subject   = self::SUBJECT ,
-        private array            $objects   = self::OBJECTS ,
-        private array            $roles     = self::ROLES ,
-        private string           $locale    = self::LOCALE ,
-        private ?string          $timezone  = null ,
-        private array            $variables = [] ,
-        private ?LoggerInterface $logger    = null
+        private MailerService     $mailer ,
+        private MediaShares       $shares ,
+        private string            $openUrl ,
+        private string            $template  = self::TEMPLATE ,
+        private string            $subject   = self::SUBJECT ,
+        private array             $objects   = self::OBJECTS ,
+        private array             $roles     = self::ROLES ,
+        private string            $locale    = self::LOCALE ,
+        private ?string           $timezone  = null ,
+        private array             $variables = [] ,
+        private ?LoggerInterface  $logger    = null ,
+        private MediaSharePhrases $phrases   = new MediaSharePhrases()
     )
     {
     }
@@ -114,7 +117,7 @@ final readonly class MediaShareNotifier
     /**
      * The subject, by default : the name of who shares, then the name of what.
      */
-    public const string SUBJECT = '%1$s vous a partagé « %2$s »' ;
+    public const string SUBJECT = '%1$s a partagé « %2$s » avec vous' ;
 
     /**
      * The name of the template, by default.
@@ -167,6 +170,13 @@ final readonly class MediaShareNotifier
         $what      = self::string( $object[ Schema::NAME ] ?? null ) ;
         $type      = self::string( $object[ MediaShareField::TYPE ] ?? null ) ;
         $role      = self::string( $served[ MediaShareField::ROLE ] ?? null ) ;
+        $access    = $this->phrases->own
+        (
+            $type ,
+            $role ,
+            ( $served[ MediaShareField::ALL_FILES ] ?? false ) === true ,
+            ( $served[ MediaShareField::CAN_SHARE ] ?? false ) === true
+        ) ;
         $first     = self::string( $recipient[ Schema::GIVEN_NAME  ] ?? null ) ;
         $last      = self::string( $recipient[ Schema::FAMILY_NAME ] ?? null ) ;
 
@@ -180,6 +190,7 @@ final readonly class MediaShareNotifier
                 variables :
                 [
                     ...$this->variables ,
+                    MailVariable::ACCESS       => $access ,
                     MailVariable::EMAIL        => $email ,
                     MailVariable::EXPIRES_ON   => $this->dayOf( self::string( $served[ MediaShareField::EXPIRES ] ?? null ) ) ,
                     MailVariable::FIRST_NAME   => $first ,

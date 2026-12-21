@@ -30,10 +30,10 @@ use Twig\Loader\ArrayLoader ;
 
 /**
  * Tests of {@see MediaClosedNotifier} : the mails that tell those who manage a closed folder what an administrator who
- * does not read it did.
+ * does not manage it did.
  *
- * The folder « Contracts » (200) is managed by Paul (4711, with an address), Zoe (4713, without one) and Lea (73005), who
- * administers the closed folders.
+ * The folder « Contracts » (200) is managed by Paul (4711, with an address), Zoe (4713, without one) and Lea (73005). Max
+ * (73006) administers the closed folders, and has no share on it.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -70,6 +70,7 @@ final class MediaClosedNotifierTest extends TestCase
                 'user'   => new MediaShareEndsModel
                 ([
                     '73005' => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active' , 'email' => 'lea@example.org'  ] ,
+                    '73006' => [ 'givenName' => 'Max'  , 'familyName' => 'Petit'  , 'status' => 'active' , 'email' => 'max@example.org'  ] ,
                     '4711'  => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' , 'email' => 'paul@example.org' ] ,
                     '4713'  => [ 'givenName' => 'Zoe'  , 'familyName' => 'Roux'   , 'status' => 'active' ] ,
                 ]) ,
@@ -135,7 +136,7 @@ final class MediaClosedNotifierTest extends TestCase
             }
         } ;
 
-        $template = '{{ firstName }} {{ lastName }}|{{ actorName }}|{{ objectName }}|{{ change|raw }}|{{ openUrl }}|{{ companyName }}' ;
+        $template = '{{ firstName }} {{ lastName }}|{{ actorName }}|{{ objectName }}|{{ change|raw }}|{{ openUrl }}|{{ companyName }}|{{ access|raw }}|{{ reason|raw }}|{{ subject|raw }}' ;
 
         return new MediaClosedNotifier
         (
@@ -172,13 +173,16 @@ final class MediaClosedNotifierTest extends TestCase
 
         $this->assertCount( 1 , $this->sent ) ;
         $this->assertSame( 'paul@example.org' , $this->sent[ 0 ]->getTo()[ 0 ]->getAddress() ) ;
-        $this->assertStringContainsString( '« Contracts »' , (string) $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertSame( 'Zoe Roux a maintenant accès à « Contracts »' , $this->sent[ 0 ]->getSubject() ) ;
 
         $parts = explode( '|' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
 
         $this->assertSame( [ 'Paul Martin' , 'Lea Dubois' , 'Contracts' ] , array_slice( $parts , 0 , 3 ) ) ;
-        $this->assertStringContainsString( 'à Zoe Roux (Contribuer)' , $parts[ 3 ] ) ;
+        $this->assertSame( 'Lea Dubois a donné accès au dossier « Contracts » à Zoe Roux.' , $parts[ 3 ] ) ;
         $this->assertStringStartsWith( 'https://app.example.org/shared/90' , $parts[ 4 ] ) ;
+        $this->assertSame( 'Cette personne peut ouvrir et télécharger ses fichiers, en ajouter et modifier les siens.' , $parts[ 6 ] ) ;
+        $this->assertSame( 'Vous recevez ce courriel car vous êtes responsable de ce dossier.' , $parts[ 7 ] , 'Lea reads the folder : nothing says the contrary' ) ;
+        $this->assertSame( $this->sent[ 0 ]->getSubject() , $parts[ 8 ] ) ;
 
         $this->assertCount( 1 , $this->logged , 'Zoe has no address' ) ;
         $this->assertStringContainsString( 'has no address' , $this->logged[ 0 ] ) ;
@@ -194,8 +198,59 @@ final class MediaClosedNotifierTest extends TestCase
 
         $parts = explode( '|' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
 
-        $this->assertStringContainsString( 'a retiré à Paul Martin' , $parts[ 3 ] ) ;
-        $this->assertSame( '' , $parts[ 4 ] ) ;
+        $this->assertSame( 'Vous n’avez plus accès à « Contracts »' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertSame( 'Lea Dubois vous a retiré l’accès au dossier « Contracts ».' , $parts[ 3 ] ) ;
+        $this->assertSame( [ '' , '' ] , [ $parts[ 4 ] , $parts[ 6 ] ] ) ;
+        $this->assertSame( '' , $parts[ 7 ] , 'he no longer manages it' ) ;
+    }
+
+    public function testTheOthersAreToldWhoIsRemoved() :void
+    {
+        $this->notifier()->notify( MediaClosedChange::REMOVED , 'Contracts' , $this->managers() , '73006' , '4713' , 'manage' ) ;
+
+        $this->assertCount( 2 , $this->sent , 'Paul and Lea' ) ;
+
+        foreach ( $this->sent as $mail )
+        {
+            $parts = explode( '|' , (string) $mail->getHtmlBody() ) ;
+
+            $this->assertSame( 'Zoe Roux n’a plus accès à « Contracts »' , $mail->getSubject() ) ;
+            $this->assertSame( 'Max Petit a retiré à Zoe Roux l’accès au dossier « Contracts ».' , $parts[ 3 ] ) ;
+            $this->assertNotSame( '' , $parts[ 4 ] ) ;
+            $this->assertSame
+            (
+                'Vous recevez ce courriel car vous êtes responsable de ce dossier. Max Petit l’administre, mais ne peut pas voir ses fichiers.' ,
+                $parts[ 7 ]
+            ) ;
+        }
+    }
+
+    public function testWhoseAccessChangesIsToldWhatHeMayDoNow() :void
+    {
+        $this->notifier()->notify( MediaClosedChange::CHANGED , 'Contracts' , $this->managers() , '73005' , '4711' , 'contribute' , allFiles : true , canShare : true ) ;
+
+        $parts = explode( '|' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+
+        $this->assertSame( 'Votre accès à « Contracts » a changé' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertSame( 'Lea Dubois a changé votre accès au dossier « Contracts ».' , $parts[ 3 ] ) ;
+        $this->assertNotSame( '' , $parts[ 4 ] , 'he still opens it' ) ;
+        $this->assertStringContainsString( 'même ceux des autres. Vous pouvez aussi partager ce dossier.' , $parts[ 6 ] ) ;
+        $this->assertSame( '' , $parts[ 7 ] , 'he no longer manages it' ) ;
+    }
+
+    public function testWhoStillManagesTheFolderIsToldWhy() :void
+    {
+        $this->notifier()->notify( MediaClosedChange::CHANGED , 'Contracts' , $this->managers() , '73005' , '4711' , 'manage' ) ;
+
+        $this->assertStringContainsString( 'vous êtes responsable de ce dossier' , $this->texts() ) ;
+    }
+
+    public function testOneFileIsSaidInTheSingular() :void
+    {
+        $this->notifier()->notify( MediaClosedChange::EMPTIED , 'Contracts' , $this->managers() , '73005' , count : 1 ) ;
+
+        $this->assertSame( 'Le dossier « Contracts » a été vidé' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertStringContainsString( '|Lea Dubois a vidé le dossier « Contracts » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.|' , $this->texts() ) ;
     }
 
     public function testAMailThatFailsIsLoggedOnly() :void
@@ -224,6 +279,6 @@ final class MediaClosedNotifierTest extends TestCase
 
         $afterResponse->run() ;
 
-        $this->assertStringContainsString( '(3)' , $this->texts() ) ;
+        $this->assertStringContainsString( ': 3 fichiers sont à la corbeille. Vous pouvez encore les restaurer.' , $this->texts() ) ;
     }
 }
