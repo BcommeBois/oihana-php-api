@@ -648,9 +648,9 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
      *
      * @param list<string> $external
      */
-    private function letOut( array $external = [ 'link' , 'code' , 'closed' ] ) :MediaShareLinks
+    private function letOut( array $external = [ 'link' , 'code' , 'closed' ] , bool $notifyManagers = false ) :MediaShareLinks
     {
-        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( $external ) ) ] ) ;
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( $external , notifyManagers : $notifyManagers ) ) ] ) ;
 
         return $this->links = new MediaShareLinks
         (
@@ -717,6 +717,25 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->letOut( [ 'link' , 'code' ] ) ;
 
         $this->assertSame( [ 'shareCode' => false , 'shareLink' => false ] , $can( '103' ) , 'its catalogue lets no closed folder out' ) ;
+    }
+
+    public function testWhoMayMakeALinkIsToldWhetherTheOtherManagersWouldBe() :void
+    {
+        $read = fn( string $key , array $body ) :array => (array) ( self::json( $this->ask( 'patch' , $key , $body ) )[ 'result' ] ?? [] ) ;
+
+        $this->letOut() ;
+
+        $this->assertArrayNotHasKey( 'notifiesManagers' , $read( '101' , [ 'name' => 'Deals' ] ) , 'not closed' ) ;
+        $this->assertFalse( $read( '101' , [ 'closed' => true ] )[ 'notifiesManagers' ] ?? null ) ;
+
+        $this->letOut( notifyManagers : true ) ;
+
+        $this->assertTrue( $read( '101' , [ 'name' => 'Contracts' ] )[ 'notifiesManagers' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'notifiesManagers' , $read( '102' , [ 'name' => '2027' ] ) , 'what it holds takes no link' ) ;
+
+        $this->letOut( [ 'code' ] , true ) ;
+
+        $this->assertArrayNotHasKey( 'notifiesManagers' , $read( '101' , [ 'name' => 'Deals' ] ) , 'its catalogue lets no closed folder out' ) ;
     }
 
     public function testClosingAFolderAgainPausesTheLinksResumed() :void

@@ -193,6 +193,9 @@ trait CatalogueRuleTrait
      * {@see MediaFolderCan} for a folder — by the rule of the writing ({@see accessOf()}). The capabilities are read
      * once per catalogue.
      *
+     * A closed folder he may make a share link to also tells whether the others who manage it would be told by mail
+     * ({@see MediaProp::NOTIFIES_MANAGERS}).
+     *
      * @param Request|null $request The current request.
      * @param mixed        $result  A record, a list of records, or anything else (left as it is).
      * @param string       $type    The type of the records, one of {@see MediaShareObject}.
@@ -244,6 +247,11 @@ trait CatalogueRuleTrait
                     MediaFolderCan::SHARE_LINK => $links ,
                     MediaFolderCan::CLOSE      => $access->manages && $user !== '' ,
                 ] ;
+
+                if ( $access->closed && $codes )
+                {
+                    $record->{ MediaProp::NOTIFIES_MANAGERS } = $security->notifyManagers ;
+                }
 
                 continue ;
             }

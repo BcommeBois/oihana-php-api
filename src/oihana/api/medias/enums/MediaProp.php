@@ -66,6 +66,13 @@ class MediaProp
     public const string NATURE = 'nature' ;
 
     /**
+     * Whether the others who manage a closed folder are told by mail when a share link to it is made, or resumed, as its
+     * catalogue asks ({@see \oihana\api\medias\MediaSecurity::$notifyManagers}). It is computed, and served only to who
+     * may make such a link : he does not always read the catalogue.
+     */
+    public const string NOTIFIES_MANAGERS = 'notifiesManagers' ;
+
+    /**
      * Whether a media is published — the field of a change (`PATCH /medias/{id}`), `true` or `false`, never stored :
      * publishing writes `datePublished` and {@see self::PUBLISHED_BY}, unpublishing removes them.
      */

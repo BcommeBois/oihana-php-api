@@ -74,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MediaClosedNotifier::notifyLink()` : those who manage the folder are told by mail of a link an administrator removed ; and,
     when the catalogue asks for it with `security.notifyManagers`, false by default, of a link another of them made or resumed.
     New option of `MediaShareLinksController` : `CLOSED_NOTIFIER`.
+  - `notifiesManagers`, on a closed folder, tells who may make a link to it whether the others would be told : he does not
+    always read the catalogue. It is served to him only.
   - `closing` and the closed folders an administrator lists count the share links that open, under `links` : new option
     `LINKS` of `MediaFoldersController`, new argument of `MediaClosedFolders`.
 
