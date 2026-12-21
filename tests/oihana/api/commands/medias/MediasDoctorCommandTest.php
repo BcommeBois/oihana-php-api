@@ -15,6 +15,7 @@ use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaRoomAlerter ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -35,6 +36,7 @@ use tests\oihana\api\medias\MediaHistoryModel ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRoomMailer ;
+use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 use tests\oihana\api\medias\RoomStorage ;
 
 use function oihana\files\deleteDirectory ;
@@ -49,6 +51,8 @@ use function oihana\files\storage\hashPath ;
 #[CoversClass( MediasDoctorCommand::class )]
 final class MediasDoctorCommandTest extends TestCase
 {
+    use MediaShareLinksFixtureTrait ;
+
     private string $directory ;
 
     private MediaDoctorModel $model ;
@@ -140,16 +144,17 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null ) :CommandTester
     {
         $doctor = new MediaDoctor
         (
             new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 , maxTotalBytes : 5 * 1024 ** 3 ) ] ) ,
             new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
             $this->model ,
-            clock          : fn() :int => 1_800_000_000 ,
-            attacher       : $attacher ,
-            alerter        : $alerter
+            clock      : fn() :int => 1_800_000_000 ,
+            attacher   : $attacher ,
+            alerter    : $alerter ,
+            shareLinks : $shareLinks
         ) ;
 
         return new CommandTester
@@ -335,5 +340,25 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 2 , $tester->execute( [ '--prune' => true , '--only' => 'thumbnails' ] ) ) ;
         $this->assertStringContainsString( 'not thumbnails' , $tester->getDisplay() ) ;
+    }
+
+    public function testTheShareLinksThatOpenNothingAreCountedAndNoAlert() :void
+    {
+        $this->openLinks() ;
+        $this->link() ;
+        $this->link( 'media' , '100042' ) ;
+
+        unset( $this->ends[ 'media' ]->documents[ '100042' ] ) ;
+
+        $tester = $this->tester( shareLinks : $this->links ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Share links whose object or author is gone : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '9002' , $tester->getDisplay() ) ;
+
+        $without = $this->tester() ;
+
+        $this->assertSame( 0 , $without->execute( [] ) ) ;
+        $this->assertStringNotContainsString( 'Share links' , $without->getDisplay() ) ;
     }
 }

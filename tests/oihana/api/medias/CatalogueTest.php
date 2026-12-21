@@ -360,4 +360,15 @@ final class CatalogueTest extends TestCase
 
         new Catalogue( 'posters' , 'posters' , [ 'text/plain' ] , 100 , alternateName : [ 'FR' => 'Affiches' ] ) ;
     }
+
+    public function testItsSecurityLetsNothingOutByDefault() :void
+    {
+        $this->assertFalse( Catalogue::fromArray( self::posters() )->security->allows( 'link' ) ) ;
+        $this->assertTrue( Catalogue::fromArray( [ ...self::posters() , 'security' => [ 'external' => [ 'link' ] ] ] )->security->allows( 'link' ) ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( 'security' ) ;
+
+        Catalogue::fromArray( [ ...self::posters() , 'security' => 'link' ] ) ;
+    }
 }

@@ -1,0 +1,98 @@
+<?php
+
+namespace oihana\api\medias\enums ;
+
+use oihana\reflect\traits\ConstantsTrait ;
+
+/**
+ * The properties of a share link ({@see \oihana\api\medias\MediaShareLinks}), as it is kept, as it is served to who
+ * made it, and as it is served to who opens it.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias\enums
+ */
+class MediaShareLinkField
+{
+    use ConstantsTrait ;
+
+    /**
+     * How many files were downloaded through the link.
+     */
+    public const string DOWNLOADS = 'downloads' ;
+
+    /**
+     * The end of the link : it always has one.
+     */
+    public const string EXPIRES = MediaShareField::EXPIRES ;
+
+    /**
+     * The folder read through the link, with its path from the folder of the link.
+     */
+    public const string FOLDER = 'folder' ;
+
+    /**
+     * The folders that lie in the folder read.
+     */
+    public const string FOLDERS = 'folders' ;
+
+    /**
+     * Whether the link asks for a password, for who made it. The password itself is never served.
+     */
+    public const string HAS_PASSWORD = 'hasPassword' ;
+
+    /**
+     * The date the link was last opened ; null when it never was.
+     */
+    public const string LAST_OPENED = 'lastOpened' ;
+
+    /**
+     * The object the link opens : kept as its key, served with its type, its key and its name.
+     */
+    public const string OBJECT = MediaShareField::OBJECT ;
+
+    /**
+     * How many times the link was opened.
+     */
+    public const string OPENED = 'opened' ;
+
+    /**
+     * The proof that the password was given, for the readings that follow.
+     */
+    public const string PASS = 'pass' ;
+
+    /**
+     * The password : given as a text, kept as its hash only.
+     */
+    public const string PASSWORD = 'password' ;
+
+    /**
+     * Whether the link asks for a password, for who opens it.
+     */
+    public const string PASSWORD_REQUIRED = 'passwordRequired' ;
+
+    /**
+     * The path of a folder, from the folder of the link downwards.
+     */
+    public const string PATH = 'path' ;
+
+    /**
+     * What makes the address of the link its own : drawn at random, and drawn again to give it a new address. Without
+     * the secret of the configuration it opens nothing ; it is never served.
+     */
+    public const string SALT = 'salt' ;
+
+    /**
+     * The state of the link, one of {@see MediaShareStatus}.
+     */
+    public const string STATUS = MediaShareField::STATUS ;
+
+    /**
+     * The token of the link, the last part of its address.
+     */
+    public const string TOKEN = 'token' ;
+
+    /**
+     * The type of the object, one of {@see MediaShareObject}.
+     */
+    public const string TYPE = MediaShareField::TYPE ;
+}

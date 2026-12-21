@@ -174,6 +174,7 @@ final class MediaCataloguesControllerTest extends TestCase
                     ( $object === '/medias/catalogues/:id' && in_array( $action , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/archive' && $action === HttpMethod::POST && in_array( 'archive' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/restore' && $action === HttpMethod::POST && in_array( 'restore' , $granted , true ) )
+                    || ( $object === '/medias/catalogues/:id/security' && $action === HttpMethod::PATCH && in_array( 'security' , $granted , true ) )
                     || ( $object === '/medias/catalogues/:id/access' && $action === HttpMethod::GET && in_array( 'access' , $granted , true ) )
                 )
                 || ( $object === '/medias' && $action === HttpMethod::GET && in_array( 'reads:' . $userId , $granted , true ) )
@@ -341,14 +342,14 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $read = $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAN ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => false , 'restore' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'storage' => false ] , $read ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => false , 'restore' => false , 'upload' => false , 'manage' => false , 'publish' => false , 'update' => false , 'rules' => false , 'security' => false , 'storage' => false ] , $read ) ;
 
         $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'archive' , 'access' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'archive' ] , 'the route of the archive, without managing it' ) ;
         $this->assertFalse( $this->ask( 'get' , [ ...self::READ_ALL , 'restore' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'restore' ] , 'the route of the restore, without managing it' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.posters' , 'PARAM:manage.posters' , 'PARAM:publish.posters' , HttpMethod::PATCH , 'FIELDS:rules.update' , 'FIELDS:storage.update' , 'archive' , 'restore' , 'access' ] ;
 
-        $this->assertSame( [ 'access' => false , 'archive' => true , 'restore' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
+        $this->assertSame( [ 'access' => false , 'archive' => true , 'restore' => true , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => true , 'security' => false , 'storage' => true ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'no access without the rights' ) ;
 
         $this->rights() ;
 
@@ -357,7 +358,7 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->catalogues->protect( 'posters' , true ) ;
         $this->catalogues->system( 'posters' , true ) ;
 
-        $this->assertSame( [ 'access' => true , 'archive' => false , 'restore' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
+        $this->assertSame( [ 'access' => true , 'archive' => false , 'restore' => false , 'upload' => true , 'manage' => true , 'publish' => true , 'update' => true , 'rules' => false , 'security' => false , 'storage' => false ] , $this->ask( 'get' , $all , 'posters' )[ 1 ][ MediaCatalogue::CAN ] , 'a system catalogue is never archived' ) ;
 
         $all = [ ...self::READ_ALL , 'PARAM:upload.drafts' ] ;
 
@@ -746,5 +747,32 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 200 , $status ) ;
         $this->assertSame( 3 , $drafts[ MediaCatalogue::ORDER ] ) ;
         $this->assertSame( [ 'notes' , 'posters' , 'drafts' ] , array_column( $this->ask( 'list' )[ 1 ] , '_key' ) ) ;
+    }
+
+    public function testTheSecurityChangesWithTheRightOfItsRoute() :void
+    {
+        $this->catalogues->protect( 'posters' , true ) ;
+
+        $this->assertTrue( $this->ask( 'get' , [ ...self::READ_ALL , 'security' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'security' ] , 'without managing it, protected or not' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'security' , [ ...self::READ_ALL , 'security' ] , 'posters' , [ 'external' => [ 'link' ] , 'maxExpires' => 15 ] )[ 0 ] ) ;
+
+        $this->assertSame( [ 'link' ] , $this->catalogue( 'posters' )->security->external ) ;
+        $this->assertSame( 15 , $this->catalogue( 'posters' )->security->maxExpires ) ;
+
+        $this->ask( 'security' , body : [ 'external' => [] ] , key : 'posters' ) ;
+
+        $this->assertSame( [] , $this->catalogue( 'posters' )->security->external ) ;
+        $this->assertSame( 15 , $this->catalogue( 'posters' )->security->maxExpires , 'what is not given is kept' ) ;
+    }
+
+    public function testASecurityThatCannotBeReadIsRefused() :void
+    {
+        $this->assertSame( 422 , $this->ask( 'security' , key : 'posters' , body : [] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'security' , key : 'posters' , body : [ 'external' => [ 'post' ] ] )[ 0 ] , 'a way it does not know' ) ;
+        $this->assertSame( 422 , $this->ask( 'security' , key : 'posters' , body : [ 'maxExpires' => 0 ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'security' , key : 'posters' , body : [ 'color' => '#7C3AED' ] )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'security' , [ 'security' ] , 'posters' , [ 'external' => [ 'link' ] ] )[ 0 ] , 'a catalogue he does not read' ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] , 'posters' , [ 'security' => [ 'external' => [ 'link' ] ] ] )[ 0 ] , 'never by the route of its other fields' ) ;
     }
 }

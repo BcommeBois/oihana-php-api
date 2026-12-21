@@ -4,8 +4,6 @@ namespace oihana\api\medias ;
 
 use Closure ;
 use DateMalformedStringException ;
-use DateTimeImmutable ;
-use DateTimeZone ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaPhotoData ;
@@ -18,12 +16,11 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\traits\MediaMomentTrait ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Logic ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
-use oihana\core\date\DateFormat ;
-use oihana\core\date\Timezone ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
@@ -44,7 +41,6 @@ use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
 use function oihana\arango\db\operators\notEqual ;
-use function oihana\core\date\now ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\core\strings\predicates ;
@@ -129,6 +125,8 @@ final readonly class MediaShares
         }
     }
 
+    use MediaMomentTrait ;
+
     /**
      * The bind variable of the date before which an ended share is purged.
      */
@@ -178,6 +176,7 @@ final readonly class MediaShares
             MediaProp::ANCESTORS => Filter::DEFAULT  ,
             MediaProp::CATALOGUE => Filter::DEFAULT  ,
             MediaProp::CLOSED_IN => Filter::DEFAULT  ,
+            MediaProp::NATURE    => Filter::DEFAULT  ,
             MediaProp::TRASHED   => Filter::DATETIME ,
         ] ,
         MediaShareRecipient::ROLE =>
@@ -1321,40 +1320,6 @@ final readonly class MediaShares
     }
 
     /**
-     * Returns the current date.
-     *
-     * @return DateTimeImmutable
-     */
-    private function moment() :DateTimeImmutable
-    {
-        return self::momentOf( $this->clock !== null ? ( $this->clock )() : now() ) ?? new DateTimeImmutable( 'now' , new DateTimeZone( Timezone::UTC ) ) ;
-    }
-
-    /**
-     * Reads a date.
-     *
-     * @param string|null $date The date.
-     *
-     * @return DateTimeImmutable|null Null when there is none, or it cannot be read.
-     */
-    private static function momentOf( ?string $date ) :?DateTimeImmutable
-    {
-        if ( $date === null || trim( $date ) === Char::EMPTY )
-        {
-            return null ;
-        }
-
-        try
-        {
-            return new DateTimeImmutable( $date , new DateTimeZone( Timezone::UTC ) ) ;
-        }
-        catch ( DateMalformedStringException )
-        {
-            return null ;
-        }
-    }
-
-    /**
      * Names an end of a share, read once per serving.
      *
      * @param string|null                       $id    The id of the end.
@@ -1643,17 +1608,5 @@ final readonly class MediaShares
         }
 
         return self::zulu( $moment ) ;
-    }
-
-    /**
-     * Writes a date in UTC, to the second.
-     *
-     * @param DateTimeImmutable $moment The date.
-     *
-     * @return string
-     */
-    private static function zulu( DateTimeImmutable $moment ) :string
-    {
-        return $moment->setTimezone( new DateTimeZone( Timezone::UTC ) )->format( DateFormat::ZULU ) ;
     }
 }

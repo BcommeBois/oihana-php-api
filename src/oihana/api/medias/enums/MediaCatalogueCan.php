@@ -54,6 +54,11 @@ class MediaCatalogueCan
     public const string RULES = 'rules' ;
 
     /**
+     * Whether the caller changes the security of the catalogue, whether it is protected or not.
+     */
+    public const string SECURITY = 'security' ;
+
+    /**
      * Whether the caller may change its storage : a change of the catalogue, the capability
      * {@see MediaCapability::STORAGE_UPDATE}, on a catalogue that is not protected.
      */

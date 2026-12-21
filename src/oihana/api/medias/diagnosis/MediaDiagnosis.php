@@ -5,6 +5,7 @@ namespace oihana\api\medias\diagnosis ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaShareLinks ;
 
 /**
  * What a {@see MediaDoctor} found : the room of each storage, of its copies and of each catalogue, where the records
@@ -44,21 +45,25 @@ final readonly class MediaDiagnosis
      * @param list<object>|null            $unmanaged  The closed folders no user manages any longer
      *                                                 ({@see MediaClosedFolders::orphans()}) ; null when they were not
      *                                                 looked for.
+     * @param list<object>|null            $lost       The share links whose object or author is gone
+     *                                                 ({@see MediaShareLinks::orphans()}) ; null when they were not looked
+     *                                                 for. Counted, never a disagreement : they open nothing.
      */
     public function __construct
     (
-        public array $storages   = [] ,
-        public array $catalogues = [] ,
-        public array $missing    = [] ,
-        public array $mismatched = [] ,
-        public array $corrupt    = [] ,
-        public array $orphans    = [] ,
-        public bool  $verified   = false ,
-        public array $copies     = [] ,
-        public ?array $links     = null ,
-        public array $undated    = [] ,
-        public ?array $misplaced = null ,
-        public ?array $unmanaged = null
+        public array  $storages   = [] ,
+        public array  $catalogues = [] ,
+        public array  $missing    = [] ,
+        public array  $mismatched = [] ,
+        public array  $corrupt    = [] ,
+        public array  $orphans    = [] ,
+        public bool   $verified   = false ,
+        public array  $copies     = [] ,
+        public ?array $links      = null ,
+        public array  $undated    = [] ,
+        public ?array $misplaced  = null ,
+        public ?array $unmanaged  = null ,
+        public ?array $lost       = null
     )
     {
     }

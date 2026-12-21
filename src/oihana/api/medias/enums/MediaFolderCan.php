@@ -40,6 +40,11 @@ class MediaFolderCan
     public const string SHARE = 'share' ;
 
     /**
+     * Whether the caller makes a share link to the folder.
+     */
+    public const string SHARE_LINK = 'shareLink' ;
+
+    /**
      * Whether the caller may rename it or move it : the capability `manage.<key>`.
      */
     public const string UPDATE = 'update' ;

@@ -328,7 +328,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertIsArray( $folder ) ;
         $this->assertTrue( $folder[ 'closed' ] ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => true , 'close' => true ] , $folder[ 'can' ] ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => true , 'shareLink' => false , 'close' => true ] , $folder[ 'can' ] ) ;
 
         $this->assertSame( 1 , $this->transactions , 'the folder and what it holds, together' ) ;
         $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;

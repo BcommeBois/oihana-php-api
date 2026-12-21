@@ -91,6 +91,8 @@ final class MediaDoctor
      *                                                           closed folders ; without it, they are not checked.
      * @param MediaClosedFolders|null            $closed         The closed folders, to find those nobody manages ; null
      *                                                           leaves them aside.
+     * @param MediaShareLinks|null               $shareLinks     The share links, to find those whose object or author is
+     *                                                           gone ; null looks for none.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -107,7 +109,8 @@ final class MediaDoctor
         private readonly ?ListModel                       $properties     = null ,
         private readonly MediaTypes                       $types          = new MediaTypes() ,
         private readonly ?MediaFolders                    $folders        = null ,
-        private readonly ?MediaClosedFolders              $closed         = null
+        private readonly ?MediaClosedFolders              $closed         = null ,
+        private readonly ?MediaShareLinks                 $shareLinks     = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -365,7 +368,8 @@ final class MediaDoctor
             links      : $this->attacher?->broken() ,
             undated    : $this->undated() ,
             misplaced  : $this->folders?->misplaced() ,
-            unmanaged  : $this->closed?->orphans()
+            unmanaged  : $this->closed?->orphans() ,
+            lost       : $this->shareLinks?->orphans()
         ) ;
     }
 

@@ -16,6 +16,8 @@ use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\enums\MediaConfig ;
@@ -336,5 +338,40 @@ final class MediaMoverTest extends TestCase
 
         $this->assertSame( [ '100042' , '2' ] , $this->mover()->keys( 'chantiers' ) ) ;
         $this->assertSame( [ '2' ] , $this->mover()->keys( 'chantiers' , [ 'image/png' ] ) ) ;
+    }
+
+    public function testTheShareLinksOfAMediaThatMovesAreRemoved() :void
+    {
+        $records = new MediaShareLinksModel() ;
+        $ends    = new MediaShareEndsModel() ;
+
+        $records->links =
+        [
+            '9001' => [ Schema::_KEY => '9001' , 'type' => 'media'  , 'object' => '100042' ] ,
+            '9002' => [ Schema::_KEY => '9002' , 'type' => 'folder' , 'object' => '100042' ] ,
+            '9003' => [ Schema::_KEY => '9003' , 'type' => 'media'  , 'object' => '100043' ] ,
+        ] ;
+
+        $shares = new MediaShares
+        (
+            new MediaSharesModel() ,
+            [ 'folder' => $ends , 'media' => $ends , 'user' => $ends , 'role' => $ends ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            $ends
+        ) ;
+
+        $mover = new MediaMover
+        (
+            $this->catalogues ,
+            $this->model ,
+            new MediaFolders( $this->folders ) ,
+            new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ,
+            $this->properties ,
+            links : new MediaShareLinks( $records , $shares , $this->catalogues , new MediaShareLinkSigner() )
+        ) ;
+
+        $mover->move( '100042' , 'library' ) ;
+
+        $this->assertSame( [ '9002' , '9003' ] , array_map( strval( ... ) , array_keys( $records->links ) ) , 'those of a folder and of another media stay' ) ;
     }
 }

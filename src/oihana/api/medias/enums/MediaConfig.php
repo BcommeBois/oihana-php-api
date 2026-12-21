@@ -105,6 +105,11 @@ class MediaConfig
     public const string DUPLICATES = 'duplicates' ;
 
     /**
+     * The days a share link lasts when who makes it does not say, in the table of the shares.
+     */
+    public const string EXPIRES = 'expires' ;
+
+    /**
      * The types of file an instance adds to those the media library knows, in the `[medias]` section : a list of
      * tables `mimeType`, `family`, `extensions` ({@see \oihana\api\medias\MediaTypes}). A type of
      * {@see \oihana\api\medias\MediaTypes::DENIED} is never added.
@@ -144,6 +149,16 @@ class MediaConfig
     public const string LINKS = 'links' ;
 
     /**
+     * The secret that makes the addresses of the share links, in the table of the shares.
+     */
+    public const string LINK_SECRET = 'linkSecret' ;
+
+    /**
+     * The address of the page a share link opens, with `{token}` in it, in the table of the shares.
+     */
+    public const string LINK_URL = 'linkUrl' ;
+
+    /**
      * How long a browser or a proxy keeps a file read without a token by its publication, in seconds — the time a
      * media unpublished may still be seen.
      */
@@ -153,6 +168,11 @@ class MediaConfig
      * The largest file a catalogue takes, in bytes.
      */
     public const string MAX_BYTES = 'maxBytes' ;
+
+    /**
+     * The most days a share link lasts, in the table of the shares.
+     */
+    public const string MAX_EXPIRES = 'maxExpires' ;
 
     /**
      * The largest image a catalogue takes, in pixels (width × height) : required when it takes images.
@@ -184,6 +204,11 @@ class MediaConfig
      * a letter.
      */
     public const string NAME = 'name' ;
+
+    /**
+     * How long the password of a share link is not asked again, in seconds, in the table of the shares.
+     */
+    public const string PASS_TTL = 'passTtl' ;
 
     /**
      * What a catalogue keeps of the data a photo tells of itself : a rule of {@see MediaPhotoRule} by data of
@@ -222,6 +247,16 @@ class MediaConfig
      * The section of the media library in the configuration : `[medias]`.
      */
     public const string SECTION = 'medias' ;
+
+    /**
+     * The security of a catalogue ({@see MediaSecurityField}).
+     */
+    public const string SECURITY = 'security' ;
+
+    /**
+     * The table of the shares.
+     */
+    public const string SHARES = 'shares' ;
 
     /**
      * The named sizes of the copies of a catalogue : a list of `{ name, width, height?, fit? }`.

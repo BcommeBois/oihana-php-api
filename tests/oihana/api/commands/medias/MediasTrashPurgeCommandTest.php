@@ -8,6 +8,7 @@ use oihana\api\commands\medias\MediasTrashPurgeCommand ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaNature ;
@@ -24,6 +25,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
 use function oihana\files\deleteDirectory ;
@@ -37,6 +39,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasTrashPurgeCommand::class )]
 final class MediasTrashPurgeCommandTest extends TestCase
 {
+    use MediaShareLinksFixtureTrait ;
+
     /**
      * The records, in memory.
      */
@@ -90,7 +94,7 @@ final class MediasTrashPurgeCommandTest extends TestCase
         ) ;
     }
 
-    private function tester( ?MediaShares $shares = null ) :CommandTester
+    private function tester( ?MediaShares $shares = null , ?MediaShareLinks $links = null ) :CommandTester
     {
         $purger = new MediaPurger
         (
@@ -106,7 +110,11 @@ final class MediasTrashPurgeCommandTest extends TestCase
             (
                 'command:medias:trash:purge' ,
                 ControllerContainer::create( [ MediaPurger::class => $purger ] ) ,
-                [ MediasTrashPurgeCommand::PURGER => MediaPurger::class , MediasTrashPurgeCommand::SHARES => $shares ]
+                [
+                    MediasTrashPurgeCommand::LINKS  => $links ,
+                    MediasTrashPurgeCommand::PURGER => MediaPurger::class ,
+                    MediasTrashPurgeCommand::SHARES => $shares ,
+                ]
             )
         ) ;
     }
@@ -174,5 +182,27 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         new MediasTrashPurgeCommand( 'command:medias:trash:purge' , ControllerContainer::create() , [] ) ;
+    }
+
+    public function testTheExpiredShareLinksArePurgedToo() :void
+    {
+        $this->openLinks() ;
+        $this->link( fields : [ 'expires' => '2027-01-20T08:00:00Z' ] ) ;
+        $this->link( 'media' , '100042' ) ;
+
+        $this->now = '2027-03-01T08:00:00Z' ;
+
+        $tester = $this->tester( links : $this->links ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'share link 9001 · folder → 200 · ended on 2027-01-20T08:00:00Z' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 share links would be purged' , $tester->getDisplay() ) ;
+        $this->assertCount( 2 , $this->records->links ) ;
+
+        $tester = $this->tester( links : $this->links ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( '1 share links purged' , $tester->getDisplay() ) ;
+        $this->assertSame( [ '9002' ] , array_map( strval( ... ) , array_keys( $this->records->links ) ) , 'kept thirty days after its end' ) ;
     }
 }

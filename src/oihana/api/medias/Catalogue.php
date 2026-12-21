@@ -73,7 +73,8 @@ use function oihana\files\matchesMimeType ;
  * or a text by language ({@see self::labels()}), `description` a text of the same kind, `order` its rank among the
  * others, `color` the color a reader sees it in (`#RRGGBB`, {@see self::COLOR_PATTERN}). `active` is false for an archived
  * catalogue : its media are still read, it takes no new one. `system` keeps it from being archived or destroyed,
- * `protected` freezes its rules through a route.
+ * `protected` freezes its rules through a route. `security` says what of it may reach someone without an account
+ * ({@see MediaSecurity}) : nothing by default.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -107,33 +108,35 @@ final readonly class Catalogue
      * @param bool            $system    Whether it is a catalogue of the system : it is never archived nor destroyed.
      * @param bool            $protected Whether its rules are frozen through a route.
      * @param string|null     $color     The color a reader sees it in, `#RRGGBB` ; null for none.
+     * @param MediaSecurity   $security  What of it may reach someone without an account ; nothing by default.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
     public function __construct
     (
-        public string  $key ,
-        public string  $name ,
-        public array   $mimeTypes ,
-        public int     $maxBytes ,
-        public bool    $public        = false ,
-        public ?int    $maxPixels     = null ,
-        public string  $duplicates    = MediaDuplicates::ALLOW ,
-        public ?string $storage       = null ,
-        public int     $trashDays     = self::TRASH_DAYS ,
-        public ?int    $maxTotalBytes = null ,
-        public array   $photoData     = [] ,
-        public array   $sizes         = [] ,
-        public string  $copies        = MediaCopies::DEMAND ,
-        public array   $formats       = self::FORMATS ,
-        public int     $quality       = WriteImageOption::DEFAULT_QUALITY ,
+        public string            $key ,
+        public string            $name ,
+        public array             $mimeTypes ,
+        public int               $maxBytes ,
+        public bool              $public        = false ,
+        public ?int              $maxPixels     = null ,
+        public string            $duplicates    = MediaDuplicates::ALLOW ,
+        public ?string           $storage       = null ,
+        public int               $trashDays     = self::TRASH_DAYS ,
+        public ?int              $maxTotalBytes = null ,
+        public array             $photoData     = [] ,
+        public array             $sizes         = [] ,
+        public string            $copies        = MediaCopies::DEMAND ,
+        public array             $formats       = self::FORMATS ,
+        public int               $quality       = WriteImageOption::DEFAULT_QUALITY ,
         public array|string|null $alternateName = null ,
         public array|string|null $description   = null ,
-        public ?int    $order         = null ,
-        public bool    $active        = true ,
-        public bool    $system        = false ,
-        public bool    $protected     = false ,
-        public ?string $color         = null
+        public ?int              $order         = null ,
+        public bool              $active        = true ,
+        public bool              $system        = false ,
+        public bool              $protected     = false ,
+        public ?string           $color         = null ,
+        public MediaSecurity     $security      = new MediaSecurity()
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -322,6 +325,7 @@ final readonly class Catalogue
         MediaCatalogue::PROTECTED    ,
         MediaConfig::PUBLIC          ,
         MediaConfig::QUALITY         ,
+        MediaConfig::SECURITY        ,
         MediaConfig::SIZES           ,
         MediaConfig::STORAGE         ,
         MediaCatalogue::SYSTEM       ,
@@ -389,27 +393,28 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" has keys it does not know : %s.' , $key , implode( ', ' , $unknown ) ) ) ;
         }
 
-        $name      = $definition[ MediaConfig::NAME       ] ?? $key ;
-        $mimeTypes = $definition[ MediaConfig::MIME_TYPES ] ?? null ;
-        $maxBytes  = $definition[ MediaConfig::MAX_BYTES  ] ?? null ;
-        $public     = $definition[ MediaConfig::PUBLIC     ] ?? false ;
-        $maxPixels  = $definition[ MediaConfig::MAX_PIXELS ] ?? null ;
-        $duplicates = $definition[ MediaConfig::DUPLICATES ] ?? MediaDuplicates::ALLOW ;
-        $storage    = $definition[ MediaConfig::STORAGE    ] ?? null ;
-        $trashDays  = $definition[ MediaConfig::TRASH_DAYS ] ?? self::TRASH_DAYS ;
+        $name       = $definition[ MediaConfig::NAME            ] ?? $key ;
+        $mimeTypes  = $definition[ MediaConfig::MIME_TYPES      ] ?? null ;
+        $maxBytes   = $definition[ MediaConfig::MAX_BYTES       ] ?? null ;
+        $public     = $definition[ MediaConfig::PUBLIC          ] ?? false ;
+        $maxPixels  = $definition[ MediaConfig::MAX_PIXELS      ] ?? null ;
+        $duplicates = $definition[ MediaConfig::DUPLICATES      ] ?? MediaDuplicates::ALLOW ;
+        $storage    = $definition[ MediaConfig::STORAGE         ] ?? null ;
+        $trashDays  = $definition[ MediaConfig::TRASH_DAYS      ] ?? self::TRASH_DAYS ;
         $maxTotal   = $definition[ MediaConfig::MAX_TOTAL_BYTES ] ?? null ;
-        $photoData  = $definition[ MediaConfig::PHOTO_DATA ] ?? [] ;
-        $sizes      = $definition[ MediaConfig::SIZES      ] ?? [] ;
-        $copies     = $definition[ MediaConfig::COPIES     ] ?? MediaCopies::DEMAND ;
-        $formats    = $definition[ MediaConfig::FORMATS    ] ?? self::FORMATS ;
-        $quality    = $definition[ MediaConfig::QUALITY    ] ?? WriteImageOption::DEFAULT_QUALITY ;
-        $alternate  = $definition[ Schema::ALTERNATE_NAME  ] ?? null ;
-        $describe   = $definition[ Schema::DESCRIPTION     ] ?? null ;
-        $order      = $definition[ MediaCatalogue::ORDER   ] ?? null ;
-        $color      = $definition[ MediaCatalogue::COLOR   ] ?? null ;
-        $active     = $definition[ Schema::ACTIVE          ] ?? true ;
-        $system     = $definition[ MediaCatalogue::SYSTEM  ] ?? false ;
-        $protected  = $definition[ MediaCatalogue::PROTECTED ] ?? false ;
+        $photoData  = $definition[ MediaConfig::PHOTO_DATA      ] ?? [] ;
+        $sizes      = $definition[ MediaConfig::SIZES           ] ?? [] ;
+        $copies     = $definition[ MediaConfig::COPIES          ] ?? MediaCopies::DEMAND ;
+        $formats    = $definition[ MediaConfig::FORMATS         ] ?? self::FORMATS ;
+        $quality    = $definition[ MediaConfig::QUALITY         ] ?? WriteImageOption::DEFAULT_QUALITY ;
+        $alternate  = $definition[ Schema::ALTERNATE_NAME       ] ?? null ;
+        $describe   = $definition[ Schema::DESCRIPTION          ] ?? null ;
+        $order      = $definition[ MediaCatalogue::ORDER        ] ?? null ;
+        $color      = $definition[ MediaCatalogue::COLOR        ] ?? null ;
+        $active     = $definition[ Schema::ACTIVE               ] ?? true ;
+        $system     = $definition[ MediaCatalogue::SYSTEM       ] ?? false ;
+        $protected  = $definition[ MediaCatalogue::PROTECTED    ] ?? false ;
+        $security   = $definition[ MediaConfig::SECURITY        ] ?? [] ;
 
         if ( !is_string( $name ) )
         {
@@ -499,6 +504,11 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The color of the catalogue "%s" must be written #RRGGBB.' , $key ) ) ;
         }
 
+        if ( !is_array( $security ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The security of the catalogue "%s" must be a table.' , $key ) ) ;
+        }
+
         if ( !is_bool( $active ) || !is_bool( $system ) || !is_bool( $protected ) )
         {
             throw new InvalidArgumentException( sprintf( 'The flags "%s", "%s" and "%s" of the catalogue "%s" must be true or false.' , Schema::ACTIVE , MediaCatalogue::SYSTEM , MediaCatalogue::PROTECTED , $key ) ) ;
@@ -515,7 +525,7 @@ final readonly class Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
-            $color
+            $color , MediaSecurity::fromArray( $security )
         ) ;
     }
 

@@ -1,0 +1,140 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaSecurity ;
+use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShareLinkSigner ;
+use oihana\api\medias\MediaShares ;
+
+/**
+ * The share links of the tests, and what they open, on 2027-01-12 at 08:00.
+ *
+ * Lea (73005) and Paul (73006) make links. `posters` lets its media out by a link, `invoices` does not, `flyers` does for
+ * ten days at most. In `posters` : the folder « Decks » (200), which holds « Oak » (210) and the closed « Prices » (220) ;
+ * `deck.jpg` (100042), which Lea owns, lies in « Decks », `old.jpg` (100043) is in the trash, `far.jpg` (100045) has its
+ * file elsewhere.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+trait MediaShareLinksFixtureTrait
+{
+    /**
+     * The register of the catalogues.
+     */
+    protected Catalogues $catalogues ;
+
+    /**
+     * The documents a link opens, and the users : by type, then by key.
+     *
+     * @var array<string, MediaShareEndsModel>
+     */
+    protected array $ends = [] ;
+
+    /**
+     * The links.
+     */
+    protected MediaShareLinks $links ;
+
+    /**
+     * The current date.
+     */
+    protected string $now = '2027-01-12T08:00:00Z' ;
+
+    /**
+     * The links kept.
+     */
+    protected MediaShareLinksModel $records ;
+
+    /**
+     * The edges of the shares.
+     */
+    protected MediaSharesModel $edges ;
+
+    /**
+     * The shares.
+     */
+    protected MediaShares $shares ;
+
+    /**
+     * Sets the links, with a secret or without one.
+     */
+    protected function openLinks( string $secret = 'a-secret-of-the-tests' ) :void
+    {
+        $link = new MediaSecurity( [ 'link' ] ) ;
+
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : $link ) ,
+            new Catalogue( 'flyers'   , 'Flyers'   , [ 'application/pdf' ] , 1048576 , security : new MediaSecurity( [ 'link' ] , 10 ) ) ,
+            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
+        ]) ;
+
+        $this->ends =
+        [
+            'folder' => new MediaShareEndsModel
+            ([
+                '200' => [ 'name' => 'Decks'  , 'catalogue' => 'posters'  , 'ancestors' => []        , 'closedIn' => null  ] ,
+                '201' => [ 'name' => 'Paid'   , 'catalogue' => 'invoices' , 'ancestors' => []        , 'closedIn' => null  ] ,
+                '202' => [ 'name' => 'Fairs'  , 'catalogue' => 'flyers'   , 'ancestors' => []        , 'closedIn' => null  ] ,
+                '210' => [ 'name' => 'Oak'    , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ] , 'closedIn' => null  ] ,
+                '220' => [ 'name' => 'Prices' , 'catalogue' => 'posters'  , 'ancestors' => [ '200' ] , 'closedIn' => '220' ] ,
+            ]) ,
+            'media' => new MediaShareEndsModel
+            ([
+                '100042' => [ 'name' => 'deck.jpg' , 'catalogue' => 'posters' , 'nature' => 'hosted' , 'owner' => '73005' , 'trashed' => null , 'ancestors' => [ '200' ] ] ,
+                '100043' => [ 'name' => 'old.jpg'  , 'catalogue' => 'posters' , 'nature' => 'hosted' , 'trashed' => '2027-01-10T08:00:00Z' ] ,
+                '100045' => [ 'name' => 'far.jpg'  , 'catalogue' => 'posters' , 'nature' => 'remote' , 'trashed' => null ] ,
+            ]) ,
+            'user' => new MediaShareEndsModel
+            ([
+                '73005' => [ 'givenName' => 'Lea'  , 'familyName' => 'Dubois' , 'status' => 'active' ] ,
+                '73006' => [ 'givenName' => 'Paul' , 'familyName' => 'Martin' , 'status' => 'active' ] ,
+            ]) ,
+            'role' => new MediaShareEndsModel() ,
+        ] ;
+
+        $this->edges  = new MediaSharesModel() ;
+        $this->shares = new MediaShares
+        (
+            $this->edges ,
+            $this->ends ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel() ,
+            fn() :string => $this->now
+        ) ;
+
+        $this->records = new MediaShareLinksModel() ;
+        $this->links   = new MediaShareLinks
+        (
+            $this->records ,
+            $this->shares ,
+            $this->catalogues ,
+            new MediaShareLinkSigner( $secret , 'https://app.example.org/l/{token}' ) ,
+            fn() :string => $this->now
+        ) ;
+    }
+
+    /**
+     * Makes a link, as Lea by default.
+     *
+     * @param array<string, mixed> $fields
+     */
+    protected function link( string $type = 'folder' , string $key = '200' , array $fields = [] , string $author = '73005' ) :object
+    {
+        return $this->links->create( $type , $this->shares->object( $type , $key ) ?? (object) [] , $fields , $author ) ;
+    }
+
+    /**
+     * The token of a link.
+     */
+    protected function tokenOf( object $link ) :string
+    {
+        $url = $this->links->present( [ $link ] , MediaShareLinks::authorOf( $link ) )[ 0 ][ 'url' ] ?? null ;
+
+        return is_string( $url ) ? substr( $url , strlen( 'https://app.example.org/l/' ) ) : '' ;
+    }
+}

@@ -21,6 +21,7 @@ use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\enums\MediaCan ;
 use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaExternal ;
 use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaShareObject ;
@@ -223,35 +224,39 @@ trait CatalogueRuleTrait
 
             [ MediaCapability::MANAGE => $manages , MediaCapability::UPLOAD => $uploads ] = $capabilities[ $catalogue ] ;
 
-            $access = $this->accessOf( $request , $record , $type , $manages ) ;
+            $user    ??= $this->account( $request ) ?? '' ;
+            $access    = $this->accessOf( $request , $record , $type , $manages ) ;
+            $linkable  = $user !== '' && !$access->closed && $access->ceiling() !== null
+                      && $this->catalogues->get( $catalogue )?->security->allows( MediaExternal::LINK ) === true ;
 
             if ( $type === MediaShareObject::FOLDER )
             {
-                $user ??= $this->account( $request ) ?? '' ;
-
                 $record->{ MediaProp::CAN } =
                 [
-                    MediaFolderCan::UPLOAD => $this->catalogues->get( $catalogue )?->active === true && ( ( $uploads && !$access->closed ) || $access->receives() ) ,
-                    MediaFolderCan::CREATE => ( $manages && !$access->closed ) || $access->receives() ,
-                    MediaFolderCan::UPDATE => $access->updates() ,
-                    MediaFolderCan::DELETE => $access->leaves() ,
-                    MediaFolderCan::SHARE  => $access->ceiling() !== null ,
-                    MediaFolderCan::CLOSE  => $access->manages && $user !== '' ,
+                    MediaFolderCan::UPLOAD     => $this->catalogues->get( $catalogue )?->active === true && ( ( $uploads && !$access->closed ) || $access->receives() ) ,
+                    MediaFolderCan::CREATE     => ( $manages && !$access->closed ) || $access->receives() ,
+                    MediaFolderCan::UPDATE     => $access->updates() ,
+                    MediaFolderCan::DELETE     => $access->leaves() ,
+                    MediaFolderCan::SHARE      => $access->ceiling() !== null ,
+                    MediaFolderCan::SHARE_LINK => $linkable ,
+                    MediaFolderCan::CLOSE      => $access->manages && $user !== '' ,
                 ] ;
 
                 continue ;
             }
 
+            $hosted  = ( $record->{ MediaProp::NATURE  } ?? null ) === MediaNature::HOSTED ;
             $trashed = ( $record->{ MediaProp::TRASHED } ?? null ) !== null ;
 
             $record->{ MediaProp::CAN } =
             [
-                MediaCan::UPDATE  => !$trashed && $access->updates() ,
-                MediaCan::TRASH   => !$trashed && $access->leaves() ,
-                MediaCan::RESTORE => $trashed && $access->leaves() ,
-                MediaCan::PURGE   => $trashed && $access->purges() ,
-                MediaCan::SHARE   => !$trashed && $access->ceiling() !== null ,
-                MediaCan::LINK    => !$trashed && ( $record->{ MediaProp::NATURE } ?? null ) === MediaNature::HOSTED ,
+                MediaCan::UPDATE     => !$trashed && $access->updates() ,
+                MediaCan::TRASH      => !$trashed && $access->leaves() ,
+                MediaCan::RESTORE    => $trashed && $access->leaves() ,
+                MediaCan::PURGE      => $trashed && $access->purges() ,
+                MediaCan::SHARE      => !$trashed && $access->ceiling() !== null ,
+                MediaCan::SHARE_LINK => !$trashed && $hosted && $linkable ,
+                MediaCan::LINK       => !$trashed && $hosted ,
             ] ;
         }
     }

@@ -280,6 +280,19 @@ class MediasDoctorCommand extends Kernel
             }
         }
 
+        if ( $diagnosis->lost !== null )
+        {
+            $keys = array_map( MediaShareRights::keyOf( ... ) , $diagnosis->lost ) ;
+
+            $io->section( sprintf( 'Share links whose object or author is gone : %d' , count( $keys ) ) ) ;
+
+            if ( $keys !== [] )
+            {
+                $io->writeln( '  ' . implode( ' · ' , array_slice( $keys , 0 , self::LINES ) ) ) ;
+                $this->more( $io , count( $keys ) ) ;
+            }
+        }
+
         if ( $diagnosis->undated !== [] )
         {
             $io->section( sprintf( 'Records of the trash without their day of purge — kept the days of their catalogue today : %d' , count( $diagnosis->undated ) ) ) ;

@@ -1,0 +1,98 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\api\medias\controllers\MediaSharePublicController ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\CountModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\ListModel ;
+
+use org\schema\constants\Schema ;
+
+use function oihana\api\medias\helpers\mediaTrashCondition ;
+
+/**
+ * An in-memory model of the media, or of the folders, that a visitor reads : a query keeps what its bind variables name,
+ * and what its conditions leave.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+final class MediaPublicModel implements CountModel , GetModel , ListModel
+{
+    /**
+     * @param array<array-key, array<string, mixed>> $documents The documents, by key.
+     */
+    public function __construct( public array $documents = [] )
+    {
+    }
+
+    /**
+     * The condition that leaves out what lies in a closed folder.
+     */
+    private const string OPEN = 'doc.closedIn == null' ;
+
+    /**
+     * @param array<string, mixed> $init
+     */
+    public function count( array $init = [] ) :int
+    {
+        return count( $this->list( $init ) ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     */
+    public function exist( array $init = [] ) :bool
+    {
+        return $this->get( $init ) !== null ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        $key = $init[ Arango::VALUE ] ?? null ;
+
+        return is_string( $key ) && isset( $this->documents[ $key ] ) ? (object) [ Schema::_KEY => $key , ...$this->documents[ $key ] ] : null ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     *
+     * @return list<object>
+     */
+    public function list( array $init = [] ) :array
+    {
+        $binds      = (array) ( $init[ Arango::BINDS      ] ?? [] ) ;
+        $conditions = (array) ( $init[ Arango::CONDITIONS ] ?? [] ) ;
+        $limit      = $init[ Arango::LIMIT  ] ?? null ;
+        $offset     = $init[ Arango::OFFSET ] ?? 0 ;
+        $found      = [] ;
+
+        foreach ( $this->documents as $key => $document )
+        {
+            $kept = match ( true )
+            {
+                isset( $binds[ MediaSharePublicController::BIND_FOLDER ] ) && ( $document[ Schema::IS_PART_OF ] ?? null ) !== $binds[ MediaSharePublicController::BIND_FOLDER ] => false ,
+                isset( $binds[ MediaSharePublicController::BIND_NATURE ] ) && ( $document[ MediaProp::NATURE  ] ?? null ) !== $binds[ MediaSharePublicController::BIND_NATURE ] => false ,
+                isset( $binds[ MediaSharePublicController::BIND_PATH   ] ) && !in_array( (string) $key , (array) $binds[ MediaSharePublicController::BIND_PATH ] , true )       => false ,
+                in_array( self::OPEN , $conditions , true ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== null                                                           => false ,
+                in_array( mediaTrashCondition() , $conditions , true ) && ( $document[ MediaProp::TRASHED ] ?? null ) !== null                                                  => false ,
+                default                                                                                                                                                         => true ,
+            } ;
+
+            if ( $kept )
+            {
+                $found[] = (object) [ Schema::_KEY => (string) $key , ...$document ] ;
+            }
+        }
+
+        usort( $found , static fn( object $a , object $b ) :int => ( $a->name ?? null ) <=> ( $b->name ?? null ) ) ;
+
+        return is_int( $limit ) && is_int( $offset ) ? array_slice( $found , $offset , $limit ) : $found ;
+    }
+}

@@ -150,7 +150,7 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
         $this->assertSame( self::USER , $media[ 'owner' ] ?? null ) ;
         $this->assertSame( [ '101' , '102' ] , $media[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
         $this->assertTrue( $media[ 'ancestorsTruncated' ] ?? null ) ;
-        $this->assertSame( [ 'update' => true , 'trash' => true , 'restore' => false , 'purge' => false , 'share' => true , 'link' => true ] , $media[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => true , 'restore' => false , 'purge' => false , 'share' => true , 'shareLink' => false , 'link' => true ] , $media[ 'can' ] ?? null ) ;
         $this->assertSame( [ '100' , '101' , '102' ] , $this->records->records[ 0 ][ 'ancestors' ] , 'the whole path is kept' ) ;
     }
 

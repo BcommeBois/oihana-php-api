@@ -117,12 +117,13 @@ final class CataloguesTest extends TestCase
         $document = (object)
         [
             ...self::document( 'posters' ) ,
-            '_id'                  => 'medias_catalogues/posters' ,
-            '_rev'                 => '_abc' ,
-            Schema::AUTHOR         => 'u42' ,
-            Schema::ALTERNATE_NAME => (object) [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ,
-            MediaConfig::SIZES     => [ (object) [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 160 ] ] ,
+            '_id'                        => 'medias_catalogues/posters' ,
+            '_rev'                       => '_abc' ,
+            Schema::AUTHOR               => 'u42' ,
+            Schema::ALTERNATE_NAME       => (object) [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ,
+            MediaConfig::SIZES           => [ (object) [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 160 ] ] ,
             MediaConfig::MAX_TOTAL_BYTES => null ,
+            MediaConfig::SECURITY        => (object) [ 'external' => [ 'link' ] , 'maxExpires' => null ] ,
         ] ;
 
         $posters = Catalogues::fromDocuments( [ $document ] )->get( 'posters' ) ;
@@ -131,6 +132,7 @@ final class CataloguesTest extends TestCase
         $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $posters->alternateName ) ;
         $this->assertSame( 'thumb' , $posters->sizes[ 0 ]->name ) ;
         $this->assertNull( $posters->maxTotalBytes ) ;
+        $this->assertTrue( $posters->security->allows( 'link' ) ) ;
     }
 
     public function testAnArchivedCatalogueStaysButIsNotActive() :void

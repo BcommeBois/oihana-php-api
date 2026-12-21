@@ -46,16 +46,31 @@ class MediaShareRefusal
     public const string MESSAGE = 'message' ;
 
     /**
+     * The name of a link is not a text, or is too long.
+     */
+    public const string NAME = 'name' ;
+
+    /**
      * A mail is asked for a share to a role — one is sent to a user only —, or `notify` is not a boolean. A route
      * answers `422`.
      */
     public const string NOTIFY = 'notify' ;
 
     /**
+     * The catalogue of the object lets nothing out by a link ({@see MediaExternal::LINK}).
+     */
+    public const string NOT_ALLOWED = 'notAllowed' ;
+
+    /**
      * The share exists, but is not made to the caller nor to one of his roles. A route answers `403`, and tells nothing
      * of the share.
      */
     public const string NOT_RECIPIENT = 'notRecipient' ;
+
+    /**
+     * The password of a link is not a text, is too short or too long — or, given to open it, is not its own.
+     */
+    public const string PASSWORD = 'password' ;
 
     /**
      * The recipient is unknown, disabled, or the caller himself. A route answers `422`.

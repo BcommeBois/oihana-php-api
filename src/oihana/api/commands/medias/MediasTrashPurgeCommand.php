@@ -11,7 +11,9 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
+use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
@@ -31,7 +33,8 @@ use function oihana\core\container\resolveDependency ;
 /**
  * Purges the trash of the media library : removes for good the media thrown away for longer than their catalogue
  * keeps them (`trashDays`), then their file when no record holds it any more ({@see MediaPurger}). Then, with the
- * shares ({@see self::SHARES}), removes those ended for longer than they are kept ({@see MediaShares::expired()}).
+ * shares ({@see self::SHARES}), removes those ended for longer than they are kept ({@see MediaShares::expired()}) ; the
+ * same with the share links ({@see self::LINKS}).
  *
  * - dry-run by default : it lists what it would remove, and removes nothing ;
  * - `--yes` (or `-y`) removes ;
@@ -54,7 +57,8 @@ class MediasTrashPurgeCommand extends Kernel
      *
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a command, {@see self::PURGER}, and maybe {@see self::SHARES}.
+     * @param array<string,mixed> $init      The options of a command, {@see self::PURGER}, and maybe {@see self::SHARES}
+     *                                       and {@see self::LINKS}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -73,11 +77,19 @@ class MediasTrashPurgeCommand extends Kernel
             throw new InvalidArgumentException( 'The purge of the trash needs the way out of the media library, as an instance or a service of the container.' ) ;
         }
 
+        $links  = resolveDependency( $init[ self::LINKS  ] ?? null , $container ) ;
         $shares = resolveDependency( $init[ self::SHARES ] ?? null , $container ) ;
 
+        $this->links  = $links instanceof MediaShareLinks ? $links : null ;
         $this->purger = $purger ;
         $this->shares = $shares instanceof MediaShares ? $shares : null ;
     }
+
+    /**
+     * The option of the share links : a {@see MediaShareLinks} instance, or its service in the container ; none purges no
+     * link.
+     */
+    public const string LINKS = 'links' ;
 
     /**
      * The option that caps the records read in each catalogue.
@@ -98,6 +110,11 @@ class MediasTrashPurgeCommand extends Kernel
      * The option of the shares : a {@see MediaShares} instance, or its service in the container ; none purges no share.
      */
     public const string SHARES = 'shares' ;
+
+    /**
+     * The share links ; null purges none.
+     */
+    protected ?MediaShareLinks $links = null ;
 
     /**
      * The way out.
@@ -133,7 +150,7 @@ class MediasTrashPurgeCommand extends Kernel
     }
 
     /**
-     * Lists, or removes, the expired media of the trash, then the expired shares.
+     * Lists, or removes, the expired media of the trash, then the expired shares and share links.
      *
      * @param InputInterface  $input  The input.
      * @param OutputInterface $output The output.
@@ -157,9 +174,93 @@ class MediasTrashPurgeCommand extends Kernel
         }
 
         $media  = $this->purgeMedia( $io , $yes , $limit ) ;
-        $shares = $this->purgeShares( $io , $yes , $limit ) ;
+        $shares = $this->purgeEnded( $io , $yes , $limit , $this->shares , 'share' , [ Schema::_KEY , Schema::_FROM , Schema::_TO , MediaShareField::EXPIRES ] ) ;
+        $links  = $this->purgeEnded( $io , $yes , $limit , $this->links , 'share link' , [ Schema::_KEY , MediaShareLinkField::TYPE , MediaShareLinkField::OBJECT , MediaShareLinkField::EXPIRES ] ) ;
 
-        return $this->endCommand( $input , $output , $media && $shares ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
+        return $this->endCommand( $input , $output , $media && $shares && $links ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
+    }
+
+    /**
+     * Lists, or removes, the shares or the share links ended for longer than they are kept.
+     *
+     * @param SymfonyStyle                     $io     The output.
+     * @param bool                             $yes    Whether to remove.
+     * @param int|null                         $limit  The most of them read.
+     * @param MediaShares|MediaShareLinks|null $ended  What gives them ; null purges none.
+     * @param string                           $name   What one of them is called.
+     * @param array<int, string>               $fields The four properties told of each : its key, the two ends, its end.
+     *
+     * @return bool False when they could not be removed.
+     */
+    private function purgeEnded( SymfonyStyle $io , bool $yes , ?int $limit , MediaShares|MediaShareLinks|null $ended , string $name , array $fields ) :bool
+    {
+        if ( $ended === null )
+        {
+            return true ;
+        }
+
+        try
+        {
+            $expired = $ended->expired( $limit ) ;
+        }
+        catch ( Throwable $exception )
+        {
+            $io->error( sprintf( 'The expired %ss cannot be read : %s' , $name , $exception->getMessage() ) ) ;
+            return false ;
+        }
+
+        if ( $expired === [] )
+        {
+            $io->writeln( sprintf( '  <info>No %s to purge.</info>' , $name ) ) ;
+            return true ;
+        }
+
+        $keys = [] ;
+
+        foreach ( $expired as $share )
+        {
+            $key = $share->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $keys[] = $key ;
+            }
+
+            $io->writeln
+            (
+                vsprintf
+                (
+                    '  ' . $name . ' %s · %s → %s · ended on %s' ,
+                    array_map
+                    (
+                        static fn( string $property ) :string => is_scalar( $share->{ $property } ?? null ) ? (string) $share->{ $property } : '-' ,
+                        $fields
+                    )
+                )
+            ) ;
+        }
+
+        $io->newLine() ;
+
+        if ( !$yes )
+        {
+            $io->success( sprintf( 'Dry run complete. %d %ss would be purged.' , count( $expired ) , $name ) ) ;
+            return true ;
+        }
+
+        try
+        {
+            $removed = $ended->remove( $keys ) ;
+        }
+        catch ( Throwable $exception )
+        {
+            $io->error( sprintf( 'The expired %ss cannot be removed : %s' , $name , $exception->getMessage() ) ) ;
+            return false ;
+        }
+
+        $io->success( sprintf( '%d %ss purged.' , $removed , $name ) ) ;
+
+        return true ;
     }
 
     /**
@@ -232,86 +333,6 @@ class MediasTrashPurgeCommand extends Kernel
         }
 
         $io->success( sprintf( '%d media purged ; %d files erased.' , $count , $files ) ) ;
-
-        return true ;
-    }
-
-    /**
-     * Lists, or removes, the shares ended for longer than they are kept.
-     *
-     * @param SymfonyStyle $io    The output.
-     * @param bool         $yes   Whether to remove.
-     * @param int|null     $limit The most shares read.
-     *
-     * @return bool False when the shares could not be removed.
-     */
-    private function purgeShares( SymfonyStyle $io , bool $yes , ?int $limit ) :bool
-    {
-        if ( $this->shares === null )
-        {
-            return true ;
-        }
-
-        try
-        {
-            $expired = $this->shares->expired( $limit ) ;
-        }
-        catch ( Throwable $exception )
-        {
-            $io->error( 'The expired shares cannot be read : ' . $exception->getMessage() ) ;
-            return false ;
-        }
-
-        if ( $expired === [] )
-        {
-            $io->writeln( '  <info>No share to purge.</info>' ) ;
-            return true ;
-        }
-
-        $keys = [] ;
-
-        foreach ( $expired as $share )
-        {
-            $key = $share->{ Schema::_KEY } ?? null ;
-
-            if ( is_string( $key ) )
-            {
-                $keys[] = $key ;
-            }
-
-            $io->writeln
-            (
-                vsprintf
-                (
-                    '  share %s · %s → %s · ended on %s' ,
-                    array_map
-                    (
-                        static fn( string $property ) :string => is_scalar( $share->{ $property } ?? null ) ? (string) $share->{ $property } : '-' ,
-                        [ Schema::_KEY , Schema::_FROM , Schema::_TO , MediaShareField::EXPIRES ]
-                    )
-                )
-            ) ;
-        }
-
-        $io->newLine() ;
-
-        if ( !$yes )
-        {
-            $io->success( sprintf( 'Dry run complete. %d shares would be purged.' , count( $expired ) ) ) ;
-            return true ;
-        }
-
-        try
-        {
-            $removed = $this->shares->remove( $keys ) ;
-        }
-        catch ( Throwable $exception )
-        {
-            $io->error( 'The expired shares cannot be removed : ' . $exception->getMessage() ) ;
-            return false ;
-        }
-
-        $io->success( sprintf( '%d shares purged.' , $removed ) ) ;
 
         return true ;
     }

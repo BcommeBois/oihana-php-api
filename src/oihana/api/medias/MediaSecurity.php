@@ -1,0 +1,121 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\api\medias\enums\MediaExternal ;
+use oihana\api\medias\enums\MediaSecurityField ;
+
+/**
+ * The security of a catalogue of the media library : what of it may reach someone without an account.
+ *
+ * A catalogue that does not say lets nothing out. What it says only tightens the configuration : its `maxExpires`
+ * shortens the longest a share link lasts, and never lengthens it.
+ *
+ * ```php
+ * $security = MediaSecurity::fromArray( [ 'external' => [ 'link' ] , 'maxExpires' => 15 ] ) ;
+ *
+ * $security->allows( MediaExternal::LINK ) ; // true
+ * new MediaSecurity()->allows( MediaExternal::LINK ) ; // false
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaSecurity
+{
+    /**
+     * Creates the security of a catalogue.
+     *
+     * @param list<string> $external   The ways out it lets, some of {@see MediaExternal} ; none by default.
+     * @param int|null     $maxExpires The most days a share with someone without an account lasts ; null for the one of
+     *                                 the configuration.
+     *
+     * @throws InvalidArgumentException If a way out is not known or is named twice, or the days are not positive.
+     */
+    public function __construct
+    (
+        public array $external   = [] ,
+        public ?int  $maxExpires = null
+    )
+    {
+        foreach ( $external as $way )
+        {
+            if ( !MediaExternal::includes( $way , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'A catalogue lets its media out by one of %s, not by "%s".' , implode( ', ' , MediaExternal::getAll() ) , $way ) ) ;
+            }
+        }
+
+        if ( count( array_unique( $external ) ) !== count( $external ) )
+        {
+            throw new InvalidArgumentException( 'A catalogue names a way out once.' ) ;
+        }
+
+        if ( $maxExpires !== null && $maxExpires < 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'A share with someone without an account lasts at least one day, %d given.' , $maxExpires ) ) ;
+        }
+    }
+
+    /**
+     * Creates the security from the block `security` of a catalogue.
+     *
+     * @param array<mixed> $definition The block, with the keys of {@see MediaSecurityField}.
+     *
+     * @return self
+     *
+     * @throws InvalidArgumentException If the block cannot be read, or holds a key it does not know.
+     */
+    public static function fromArray( array $definition ) :self
+    {
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $definition ) ) , [ MediaSecurityField::EXTERNAL , MediaSecurityField::MAX_EXPIRES ] ) ;
+
+        if ( $unknown !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The security of a catalogue has keys it does not know : %s.' , implode( ', ' , $unknown ) ) ) ;
+        }
+
+        $external   = $definition[ MediaSecurityField::EXTERNAL    ] ?? [] ;
+        $maxExpires = $definition[ MediaSecurityField::MAX_EXPIRES ] ?? null ;
+
+        if ( !is_array( $external ) || !array_is_list( $external ) || !array_all( $external , static fn( mixed $way ) :bool => is_string( $way ) ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The ways out of a catalogue, "%s", are a list of texts.' , MediaSecurityField::EXTERNAL ) ) ;
+        }
+
+        if ( $maxExpires !== null && !is_int( $maxExpires ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The property "%s" of the security of a catalogue is a number of days.' , MediaSecurityField::MAX_EXPIRES ) ) ;
+        }
+
+        return new self( array_values( array_filter( $external , is_string( ... ) ) ) , $maxExpires ) ;
+    }
+
+    /**
+     * Whether the catalogue lets its media out by a way.
+     *
+     * @param string $way One of {@see MediaExternal}.
+     *
+     * @return bool
+     */
+    public function allows( string $way ) :bool
+    {
+        return in_array( $way , $this->external , true ) ;
+    }
+
+    /**
+     * Returns the security as a block, its two keys always there.
+     *
+     * @return array{external: list<string>, maxExpires: int|null}
+     */
+    public function toArray() :array
+    {
+        return
+        [
+            MediaSecurityField::EXTERNAL    => $this->external ,
+            MediaSecurityField::MAX_EXPIRES => $this->maxExpires ,
+        ] ;
+    }
+}

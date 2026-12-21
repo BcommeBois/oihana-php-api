@@ -72,4 +72,9 @@ final class MediaContentDispositionTest extends TestCase
         $this->assertStringContainsString( 'filename="1048576.zip"' , mediaContentDisposition( 'application/zip' , '  '       , '1048576' ) ) ;
         $this->assertStringContainsString( 'filename="7.png"'       , mediaContentDisposition( 'image/png'       , "\xff\xfe" , '7' ) ) ;
     }
+
+    public function testTheContentShownIsSavedOnDemand() :void
+    {
+        $this->assertStringStartsWith( 'attachment;' , mediaContentDisposition( 'image/png' , 'Facade' , '1' , true ) ) ;
+    }
 }

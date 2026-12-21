@@ -80,6 +80,8 @@ final readonly class MediaMover
      *                                          not move, whatever the target says.
      * @param MediaShares|null      $shares     The shares of the media library : those of a media that moves are
      *                                          removed ; null removes none.
+     * @param MediaShareLinks|null  $links      The share links : those of a media that moves are removed ; null removes
+     *                                          none.
      */
     public function __construct
     (
@@ -89,7 +91,8 @@ final readonly class MediaMover
         private ?MediaAttacher        $attacher   = null ,
         private ?MediaProperties      $properties = null ,
         private MediaTypes            $types      = new MediaTypes() ,
-        private ?MediaShares          $shares     = null
+        private ?MediaShares          $shares     = null ,
+        private ?MediaShareLinks      $links      = null
     )
     {
     }
@@ -262,8 +265,8 @@ final readonly class MediaMover
 
     /**
      * Moves a media to a catalogue, once {@see check()} lets it — with the path of its folder, `ancestors`, and the closed
-     * folder it lies in, `closedIn`. Its shares
-     * are removed : those who govern the target decide who sees it.
+     * folder it lies in, `closedIn`. Its shares and its share links are removed : those who govern the target decide who
+     * sees it.
      *
      * @param string      $key       The key of the media.
      * @param string      $catalogue The key of the target.
@@ -305,6 +308,7 @@ final readonly class MediaMover
         $this->folders?->settle( MediaShareObject::MEDIA , $key , $folder , $closedIn ) ;
 
         $this->shares?->removeOf( MediaShareObject::MEDIA , $key ) ;
+        $this->links?->removeOf( MediaShareObject::MEDIA , $key ) ;
 
         return $fields ;
     }

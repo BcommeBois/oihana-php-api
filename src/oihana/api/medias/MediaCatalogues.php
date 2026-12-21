@@ -190,6 +190,7 @@ final readonly class MediaCatalogues
         MediaCatalogue::TRASH_DAYS      => Filter::DEFAULT ,
         MediaCatalogue::SYSTEM          => Filter::DEFAULT ,
         MediaCatalogue::PROTECTED       => Filter::DEFAULT ,
+        MediaConfig::SECURITY           => Filter::DEFAULT ,
         Schema::ACTIVE                  => Filter::DEFAULT ,
     ] ;
 
@@ -211,6 +212,7 @@ final readonly class MediaCatalogues
         ...self::CREATE_FIELDS    ,
         Schema::ACTIVE            ,
         MediaCatalogue::PROTECTED ,
+        MediaConfig::SECURITY     ,
         MediaCatalogue::SYSTEM    ,
     ] ;
 
@@ -618,6 +620,41 @@ final readonly class MediaCatalogues
     }
 
     /**
+     * Changes the security of a catalogue ({@see MediaSecurity}), protected or not. A key not given is kept.
+     *
+     * ```php
+     * $catalogues->secure( 'posters' , [ 'external' => [ 'link' ] ] ) ;
+     * ```
+     *
+     * @param string       $key    The key of the catalogue.
+     * @param array<mixed> $fields The keys changed, of {@see MediaSecurityField}.
+     *
+     * @return object|null The catalogue changed ; null when no catalogue has the key.
+     *
+     * @throws InvalidArgumentException If the body says nothing, or cannot be read.
+     */
+    public function secure( string $key , array $fields ) :?object
+    {
+        if ( $fields === [] )
+        {
+            throw new InvalidArgumentException( 'The body changes nothing.' ) ;
+        }
+
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $before   = self::fields( $current )[ MediaConfig::SECURITY ] ?? [] ;
+        $before   = is_array( $before ) || is_object( $before ) ? self::fields( $before ) : [] ;
+        $security = MediaSecurity::fromArray( [ ...$before , ...$fields ] ) ;
+
+        return $this->write( $key , [ MediaConfig::SECURITY => self::secured( $security ) ] ) ;
+    }
+
+    /**
      * Sets or clears the flag that keeps a catalogue from being archived or destroyed.
      *
      * @param string $key   The key of the catalogue.
@@ -878,6 +915,7 @@ final readonly class MediaCatalogues
             MediaCatalogue::TRASH_DAYS      => $catalogue->trashDays     ,
             MediaCatalogue::SYSTEM          => $catalogue->system        ,
             MediaCatalogue::PROTECTED       => $catalogue->protected     ,
+            MediaConfig::SECURITY           => self::secured( $catalogue->security ) ,
             Schema::ACTIVE                  => $catalogue->active        ,
         ] ;
     }
@@ -1050,6 +1088,18 @@ final readonly class MediaCatalogues
         ksort( $b ) ;
 
         return json_encode( $a ) === json_encode( $b ) ;
+    }
+
+    /**
+     * Returns the security of a catalogue as it is kept : null for one that lets nothing out.
+     *
+     * @param MediaSecurity $security The security.
+     *
+     * @return array{external: list<string>, maxExpires: int|null}|null
+     */
+    private static function secured( MediaSecurity $security ) :?array
+    {
+        return $security->external === [] && $security->maxExpires === null ? null : $security->toArray() ;
     }
 
     /**

@@ -19,10 +19,13 @@ use oihana\api\medias\enums\MediaCatalogueCan ;
 use oihana\api\medias\enums\MediaCatalogueOrder ;
 use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaSecurity ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\AQLType ;
 use oihana\arango\enums\Arango ;
@@ -202,6 +205,16 @@ class MediaCataloguesController extends DocumentsController
      * The last segment of the route that restores a catalogue, the one its right names.
      */
     public const string ROUTE_RESTORE = 'restore' ;
+
+    /**
+     * The last part of the route that changes the security of a catalogue ({@see security()}).
+     */
+    public const string ROUTE_SECURITY = 'security' ;
+
+    /**
+     * The method that changes the security of a catalogue ({@see security()}), for a route.
+     */
+    public const string SECURITY = 'security' ;
 
     /**
      * What a field of a `PATCH` holds, by field : the type of its descriptor in `writes`.
@@ -645,6 +658,49 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * Changes the security of a catalogue ({@see MediaSecurity}) : `PATCH /medias/catalogues/{id}/security`, a JSON body.
+     *
+     * ```json
+     * { "external" : [ "link" ] , "maxExpires" : 30 }
+     * ```
+     *
+     * The right is that of the route : who holds it changes the security of a catalogue he reads, whether he manages it or
+     * not, whether it is protected or not. A key not given is kept ; one unknown, or a value that cannot be read, answers
+     * `422`. A catalogue that lets nothing out any longer pauses its share links, without removing them
+     * ({@see MediaShareLinks}).
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the catalogue.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the catalogue without a response ; `404` for one the caller does not read.
+     */
+    public function security( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $key  = $this->keyOf( $args ) ;
+        $body = $request?->getParsedBody() ;
+
+        if ( !$this->holds( $request , $this->medias , mediaCatalogueCapability( $key ) ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        try
+        {
+            $changed = $this->catalogues->secure( $key , is_array( $body ) ? $body : [] ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+
+        return $changed === null
+             ? $this->fail( $request , $response , HttpStatusCode::NOT_FOUND )
+             : $this->success( $request , $response , $this->read( $request , $key ) ) ;
+    }
+
+    /**
      * Returns what the caller may do with a catalogue.
      *
      * @param Request|null $request   The request.
@@ -670,17 +726,21 @@ class MediaCataloguesController extends DocumentsController
         $access = $manage && $this->rights !== null && is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_ACCESS , HttpMethod::GET ) ?? false ) ;
 
+        $security = is_string( $userId ) && $userId !== Char::EMPTY
+            && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_SECURITY , HttpMethod::PATCH ) ?? false ) ;
+
         return
         [
-            MediaCatalogueCan::ACCESS  => $access ,
-            MediaCatalogueCan::ARCHIVE => $archive ,
-            MediaCatalogueCan::RESTORE => $restore ,
-            MediaCatalogueCan::UPLOAD  => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
-            MediaCatalogueCan::MANAGE  => $manage ,
-            MediaCatalogueCan::PUBLISH => $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ,
-            MediaCatalogueCan::UPDATE  => $update ,
-            MediaCatalogueCan::RULES   => $update && !$catalogue->protected && $this->holds( $request , $this->capabilityObject , MediaCapability::RULES_UPDATE   , CapabilityAction::FIELDS ) ,
-            MediaCatalogueCan::STORAGE => $update && !$catalogue->protected && $this->holds( $request , $this->capabilityObject , MediaCapability::STORAGE_UPDATE , CapabilityAction::FIELDS ) ,
+            MediaCatalogueCan::ACCESS   => $access ,
+            MediaCatalogueCan::ARCHIVE  => $archive ,
+            MediaCatalogueCan::RESTORE  => $restore ,
+            MediaCatalogueCan::UPLOAD   => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
+            MediaCatalogueCan::MANAGE   => $manage ,
+            MediaCatalogueCan::PUBLISH  => $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ,
+            MediaCatalogueCan::UPDATE   => $update ,
+            MediaCatalogueCan::RULES    => $update && !$catalogue->protected && $this->holds( $request , $this->capabilityObject , MediaCapability::RULES_UPDATE   , CapabilityAction::FIELDS ) ,
+            MediaCatalogueCan::SECURITY => $security ,
+            MediaCatalogueCan::STORAGE  => $update && !$catalogue->protected && $this->holds( $request , $this->capabilityObject , MediaCapability::STORAGE_UPDATE , CapabilityAction::FIELDS ) ,
         ] ;
     }
 
@@ -778,6 +838,8 @@ class MediaCataloguesController extends DocumentsController
 
             $fields[ MediaCatalogue::PHOTO_DATA ] = $photoData ;
         }
+
+        $fields[ MediaConfig::SECURITY ] = $catalogue->security->toArray() ;
 
         return new MediaCatalogue
         ([

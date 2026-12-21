@@ -1,0 +1,953 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use Closure ;
+use DateMalformedStringException ;
+use DateTimeImmutable ;
+
+use oihana\api\medias\enums\MediaExternal ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareStatus ;
+use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\traits\MediaMomentTrait ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\enums\Char ;
+use oihana\exceptions\BindException ;
+use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
+use oihana\signals\notices\Payload ;
+
+use org\schema\constants\Schema ;
+
+use Random\RandomException ;
+
+use xyz\oihana\schema\constants\UserStatus ;
+
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\in ;
+use function oihana\arango\db\operators\lessThan ;
+use function oihana\core\strings\key ;
+
+/**
+ * The share links of the media library : a folder — and all it holds — or a media, opened to whoever holds the address
+ * of the link, without an account. A link lets see and download, nothing more ; it always has an end, and may have a
+ * password. An object has as many links as its sharers make : one by reader, each removed without cutting the others.
+ *
+ * - {@see create()} makes a link, {@see update()} changes its name, its end or its password, {@see renew()} gives it
+ *   another address, {@see remove()} removes it ;
+ * - {@see of()} reads the links of an object, {@see by()} those a user made, {@see present()} serves them ;
+ * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}) —,
+ *   {@see unlocks()} checks its password ;
+ * - {@see opened()} and {@see downloaded()} count what is done with it ;
+ * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} and {@see forget()} those of an
+ *   object that goes, {@see orphans()} those whose object or author is gone.
+ *
+ * A link opens nothing, without being removed, while one of these is true :
+ *
+ * - its object lies in a closed folder, or is a closed folder ;
+ * - its object is a media of the trash ;
+ * - the catalogue of its object lets nothing out by a link ({@see MediaSecurity}) ;
+ * - the account of its author is disabled, or gone.
+ *
+ * ```php
+ * $links = new MediaShareLinks( $model , $shares , $catalogues , $signer ) ;
+ *
+ * $folder = $shares->object( 'folder' , '200' ) ;
+ * $link   = $links->create( 'folder' , $folder , [ 'password' => 'oak-and-pine' ] , '1203' ) ;
+ *
+ * [ $link , $folder ] = $links->visit( $token ) ?? [ null , null ] ;
+ * ```
+ *
+ * Whether the caller may share the object is asked before ({@see MediaAccess}) : the caller gives what bounds him.
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaShareLinks
+{
+    /**
+     * Creates the links.
+     *
+     * @param DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $links            The model of the links.
+     * @param MediaShares                                            $shares           The shares, to read an object and a user.
+     * @param Catalogues                                             $catalogues       The register of the catalogues.
+     * @param MediaShareLinkSigner                                   $signer           The addresses, and the durations.
+     * @param Closure():string|null                                  $clock            Returns the current date, as `now()` writes it ; `now()` when null.
+     * @param int                                                    $expiredRetention The days an ended link is kept before the purge.
+     */
+    public function __construct
+    (
+        private DeleteModel&GetModel&InsertModel&ListModel&UpdateModel $links ,
+        private MediaShares                                            $shares ,
+        private Catalogues                                             $catalogues ,
+        private MediaShareLinkSigner                                   $signer ,
+        private ?Closure                                               $clock            = null ,
+        private int                                                    $expiredRetention = 30
+    )
+    {
+    }
+
+    use MediaMomentTrait ;
+
+    /**
+     * The bind variable of the author of the links.
+     */
+    public const string BIND_AUTHOR = 'mediaShareLinksAuthor' ;
+
+    /**
+     * The bind variable of the date before which an ended link is purged.
+     */
+    public const string BIND_BEFORE = 'mediaShareLinksBefore' ;
+
+    /**
+     * The bind variable of the object, or of the objects, of the links.
+     */
+    public const string BIND_OBJECT = 'mediaShareLinksObject' ;
+
+    /**
+     * The bind variable of the type of the object of the links.
+     */
+    public const string BIND_TYPE = 'mediaShareLinksType' ;
+
+    /**
+     * The seconds of a day.
+     */
+    private const int DAY_SECONDS = 86400 ;
+
+    /**
+     * The fields of a link read. Its `author` is a join, as that of a share ({@see MediaShares::FIELDS}).
+     */
+    public const array FIELDS =
+    [
+        Schema::_KEY                     => Filter::DEFAULT  ,
+        MediaShareLinkField::TYPE        => Filter::DEFAULT  ,
+        MediaShareLinkField::OBJECT      => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE             => Filter::DEFAULT  ,
+        Schema::NAME                     => Filter::DEFAULT  ,
+        MediaShareLinkField::EXPIRES     => Filter::DEFAULT  ,
+        MediaShareLinkField::PASSWORD    => Filter::DEFAULT  ,
+        MediaShareLinkField::SALT        => Filter::DEFAULT  ,
+        MediaShareLinkField::OPENED      => Filter::DEFAULT  ,
+        MediaShareLinkField::LAST_OPENED => Filter::DEFAULT  ,
+        MediaShareLinkField::DOWNLOADS   => Filter::DEFAULT  ,
+        Schema::AUTHOR                   => Filter::JOIN     ,
+        Schema::CREATED                  => Filter::DATETIME ,
+        Schema::MODIFIED                 => Filter::DATETIME ,
+    ] ;
+
+    /**
+     * The longest name of a link, in characters.
+     */
+    public const int NAME_MAX_LENGTH = 120 ;
+
+    /**
+     * The longest password, in bytes : what follows would not be read by the hash.
+     */
+    public const int PASSWORD_MAX_BYTES = 72 ;
+
+    /**
+     * The shortest password, in characters.
+     */
+    public const int PASSWORD_MIN_LENGTH = 8 ;
+
+    /**
+     * The random bytes of the salt of a link.
+     */
+    public const int SALT_BYTES = 16 ;
+
+    /**
+     * The properties a body may give a link.
+     */
+    public const array WRITES =
+    [
+        MediaShareLinkField::EXPIRES  ,
+        MediaShareLinkField::PASSWORD ,
+        Schema::NAME                  ,
+    ] ;
+
+    /**
+     * Returns the links a user made, the most recent first.
+     *
+     * @param string $author The key of the user.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function by( string $author ) :array
+    {
+        $binds = [] ;
+
+        return array_reverse( $this->read( [ equal( key( Schema::AUTHOR , AQL::DOC ) , aqlBind( $author , $binds , self::BIND_AUTHOR ) ) ] , $binds ) ) ;
+    }
+
+    /**
+     * Makes a link to an object.
+     *
+     * 1. The catalogue of the object lets its media out by a link, and a media has its file here : else
+     *    {@see MediaShareRefusal::NOT_ALLOWED}. A media of the trash : {@see MediaShareRefusal::TRASHED}. A closed
+     *    folder, or what it holds : {@see MediaShareRefusal::CLOSED}.
+     * 2. Its end is a date to come, within the longest the configuration, the catalogue and the offers let : else
+     *    {@see MediaShareRefusal::EXPIRES}. No end given takes the default one, or the longest when it comes first.
+     * 3. Its password, if any, is {@see self::PASSWORD_MIN_LENGTH} characters at least and
+     *    {@see self::PASSWORD_MAX_BYTES} bytes at most : else {@see MediaShareRefusal::PASSWORD}. Its name, a text of
+     *    {@see self::NAME_MAX_LENGTH} characters at most : else {@see MediaShareRefusal::NAME}.
+     *
+     * @param string                $type   The type of the object, one of {@see MediaShareObject}.
+     * @param object                $object The object, as {@see MediaShares::object()} reads it.
+     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
+     * @param string                $author The key of the user who makes it.
+     * @param list<MediaShareGrant> $offers What bounds him, when he shares without the capability of the catalogue
+     *                                      ({@see MediaAccess::offers()}) ; empty bounds nothing more.
+     *
+     * @return object The link, with the fields of {@see self::FIELDS}.
+     *
+     * @throws MediaShareRefusedException When the link is refused.
+     * @throws RandomException            When no salt can be drawn.
+     */
+    public function create( string $type , object $object , array $fields , string $author , array $offers = [] ) :object
+    {
+        $this->assertOpen( $type , $object ) ;
+
+        $catalogue = self::text( $object , MediaProp::CATALOGUE ) ;
+        $link      = $this->links->insert
+        ([
+            Arango::DOC =>
+            [
+                MediaShareLinkField::TYPE        => $type ,
+                MediaShareLinkField::OBJECT      => self::text( $object , Schema::_KEY ) ,
+                MediaProp::CATALOGUE             => $catalogue ,
+                Schema::NAME                     => self::name( $fields[ Schema::NAME ] ?? null ) ,
+                MediaShareLinkField::EXPIRES     => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
+                MediaShareLinkField::PASSWORD    => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
+                MediaShareLinkField::SALT        => self::salt() ,
+                MediaShareLinkField::OPENED      => 0 ,
+                MediaShareLinkField::LAST_OPENED => null ,
+                MediaShareLinkField::DOWNLOADS   => 0 ,
+                Schema::AUTHOR                   => $author ,
+            ] ,
+        ]) ;
+
+        $link = is_object( $link ) ? $link : (object) [] ;
+
+        return $this->get( self::text( $link , Schema::_KEY ) ) ?? $link ;
+    }
+
+    /**
+     * Counts a file downloaded through a link. Two downloads at the same instant may count for one.
+     *
+     * @param object $link The link.
+     *
+     * @return void
+     */
+    public function downloaded( object $link ) :void
+    {
+        $this->count( $link , [ MediaShareLinkField::DOWNLOADS => self::number( $link , MediaShareLinkField::DOWNLOADS ) + 1 ] ) ;
+    }
+
+    /**
+     * Whether links are made : the configuration has their secret.
+     *
+     * @return bool
+     */
+    public function enabled() :bool
+    {
+        return $this->signer->enabled() ;
+    }
+
+    /**
+     * Returns the links ended long enough to be purged : their end is older than the days they are kept.
+     *
+     * @param int|null $limit The most links returned ; null for all of them.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws DateMalformedStringException
+     */
+    public function expired( ?int $limit = null ) :array
+    {
+        $binds  = [] ;
+        $before = self::zulu( $this->moment()->modify( sprintf( '-%d days' , $this->expiredRetention ) ) ) ;
+
+        return $this->read( [ lessThan( key( MediaShareLinkField::EXPIRES , AQL::DOC ) , aqlBind( $before , $binds , self::BIND_BEFORE ) ) ] , $binds , $limit ) ;
+    }
+
+    /**
+     * Removes the links of the objects a model has just deleted : what to connect to the `afterDelete` signal of the
+     * model of the folders, and to that of the media.
+     *
+     * ```php
+     * $folders->afterDelete?->connect( fn( Payload $payload ) => $links->forget( MediaShareObject::FOLDER , $payload ) ) ;
+     * ```
+     *
+     * @param string  $type    The type of the objects, one of {@see MediaShareObject}.
+     * @param Payload $payload The document deleted, or the list of them, in `data`.
+     *
+     * @return int How many links are removed.
+     *
+     * @throws BindException
+     */
+    public function forget( string $type , Payload $payload ) :int
+    {
+        /** @var mixed $data */
+        $data = $payload->data ;
+        $keys = [] ;
+
+        foreach ( is_array( $data ) ? $data : [ $data ] as $document )
+        {
+            $key = is_object( $document ) ? self::text( $document , Schema::_KEY ) : Char::EMPTY ;
+
+            if ( $key !== Char::EMPTY )
+            {
+                $keys[] = $key ;
+            }
+        }
+
+        return $this->removeOf( $type , ...$keys ) ;
+    }
+
+    /**
+     * Returns a link.
+     *
+     * @param string $key The key of the link.
+     *
+     * @return object|null The link, with the fields of {@see self::FIELDS} ; null when no link has the key.
+     */
+    public function get( string $key ) :?object
+    {
+        if ( $key === Char::EMPTY )
+        {
+            return null ;
+        }
+
+        $link = $this->links->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::VALUE        => $key ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ]) ;
+
+        return is_object( $link ) ? $link : null ;
+    }
+
+    /**
+     * Returns the object of a link.
+     *
+     * @param object $link The link.
+     *
+     * @return object|null The object, as {@see MediaShares::object()} reads it ; null when it is gone.
+     */
+    public function objectOf( object $link ) :?object
+    {
+        $type = self::text( $link , MediaShareLinkField::TYPE ) ;
+
+        return MediaShareObject::includes( $type , true ) ? $this->shares->object( $type , self::text( $link , MediaShareLinkField::OBJECT ) ) : null ;
+    }
+
+    /**
+     * Returns the links of an object, the oldest first.
+     *
+     * @param string $type The type of the object, one of {@see MediaShareObject}.
+     * @param string $key  Its key.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function of( string $type , string $key ) :array
+    {
+        return $this->ofAll( $type , [ $key ] ) ;
+    }
+
+    /**
+     * Counts an opening of a link, and keeps its date. Two openings at the same instant may count for one.
+     *
+     * @param object $link The link.
+     *
+     * @return void
+     */
+    public function opened( object $link ) :void
+    {
+        $this->count
+        (
+            $link ,
+            [
+                MediaShareLinkField::OPENED      => self::number( $link , MediaShareLinkField::OPENED ) + 1 ,
+                MediaShareLinkField::LAST_OPENED => self::zulu( $this->moment() ) ,
+            ]
+        ) ;
+    }
+
+    /**
+     * Returns the links that nobody can hold again : their object, or their author, is gone.
+     *
+     * @return list<object> The links, with the fields of {@see self::FIELDS}.
+     */
+    public function orphans() :array
+    {
+        return array_values
+        (
+            array_filter
+            (
+                $this->read( [] , [] ) ,
+                fn( object $link ) :bool => $this->objectOf( $link ) === null || $this->shares->user( self::authorOf( $link ) ) === null
+            )
+        ) ;
+    }
+
+    /**
+     * The pass that proves the password of a link was given ({@see MediaShareLinkSigner::pass()}).
+     *
+     * @param object $link The link.
+     *
+     * @return string|null Null without a secret.
+     */
+    public function pass( object $link ) :?string
+    {
+        return $this->signer->pass( $link , $this->moment()->getTimestamp() ) ;
+    }
+
+    /**
+     * Whether a link is read : it asks for no password, or the pass given proves it.
+     *
+     * @param object      $link The link.
+     * @param string|null $pass The pass ; null without one.
+     *
+     * @return bool
+     */
+    public function passes( object $link , ?string $pass ) :bool
+    {
+        return !self::isLocked( $link ) || ( $pass !== null && $this->signer->passes( $pass , $link , $this->moment()->getTimestamp() ) ) ;
+    }
+
+    /**
+     * Serves links to those who govern them : the object named, whether there is a password — never the password, nor
+     * the salt —, the state and the counts. The address is served to the author of the link only.
+     *
+     * ```json
+     * {
+     *     "_key"        : "9001" ,
+     *     "object"      : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "catalogue"   : "posters" ,
+     *     "name"        : "Oak Street" ,
+     *     "url"         : "https://app.example.org/l/9001-8PqU0c5mV…" ,
+     *     "expires"     : "2027-01-20T09:12:00Z" ,
+     *     "hasPassword" : true ,
+     *     "status"      : "active" ,
+     *     "opened"      : 3 ,
+     *     "lastOpened"  : "2026-12-22T14:03:00Z" ,
+     *     "downloads"   : 1 ,
+     *     "author"      : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
+     *     "created"     : "2026-12-21T09:12:00.000Z" ,
+     *     "modified"    : "2026-12-21T09:12:00.000Z"
+     * }
+     * ```
+     *
+     * @param list<object> $links  The links, with the fields of {@see self::FIELDS}.
+     * @param string|null  $viewer The key of the user they are served to.
+     * @param bool         $reads  Whether he reads their objects now ; else what lies in a closed folder is not named.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function present( array $links , ?string $viewer , bool $reads = true ) :array
+    {
+        $served = [] ;
+
+        foreach ( $links as $link )
+        {
+            $object = $this->objectOf( $link ) ;
+            $hidden = $object === null || ( !$reads && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) !== Char::EMPTY ) ;
+
+            $served[] =
+            [
+                Schema::_KEY                      => self::text( $link , Schema::_KEY ) ,
+                MediaShareLinkField::OBJECT       =>
+                [
+                    MediaShareLinkField::TYPE => self::text( $link , MediaShareLinkField::TYPE ) ,
+                    Schema::_KEY              => self::text( $link , MediaShareLinkField::OBJECT ) ,
+                    Schema::NAME              => $hidden ? null : ( $object->{ Schema::NAME } ?? null ) ,
+                ] ,
+                MediaProp::CATALOGUE              => $link->{ MediaProp::CATALOGUE } ?? null ,
+                Schema::NAME                      => $link->{ Schema::NAME } ?? null ,
+                Schema::URL                       => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
+                MediaShareLinkField::EXPIRES      => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+                MediaShareLinkField::HAS_PASSWORD => self::isLocked( $link ) ,
+                MediaShareLinkField::STATUS       => $this->statusOf( $link , $object ) ,
+                MediaShareLinkField::OPENED       => self::number( $link , MediaShareLinkField::OPENED ) ,
+                MediaShareLinkField::LAST_OPENED  => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
+                MediaShareLinkField::DOWNLOADS    => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
+                Schema::AUTHOR                    => $link->{ Schema::AUTHOR } ?? null ,
+                Schema::CREATED                   => $link->{ Schema::CREATED } ?? null ,
+                Schema::MODIFIED                  => $link->{ Schema::MODIFIED } ?? null ,
+            ] ;
+        }
+
+        return $served ;
+    }
+
+    /**
+     * Removes links.
+     *
+     * @param list<string> $keys The keys of the links.
+     *
+     * @return int How many are removed.
+     */
+    public function remove( array $keys ) :int
+    {
+        $keys = array_values( array_unique( $keys ) ) ;
+
+        if ( $keys === [] )
+        {
+            return 0 ;
+        }
+
+        $removed = $this->links->delete( [ Arango::VALUE => $keys ] ) ;
+
+        return match ( true )
+        {
+            is_array( $removed )  => count( $removed ) ,
+            is_object( $removed ) => 1 ,
+            default               => 0 ,
+        } ;
+    }
+
+    /**
+     * Removes the links of objects.
+     *
+     * @param string $type    The type of the objects, one of {@see MediaShareObject}.
+     * @param string ...$keys Their keys.
+     *
+     * @return int How many are removed.
+     *
+     * @throws BindException
+     */
+    public function removeOf( string $type , string ...$keys ) :int
+    {
+        if ( $keys === [] )
+        {
+            return 0 ;
+        }
+
+        return $this->remove( array_map( static fn( object $link ) :string => self::text( $link , Schema::_KEY ) , $this->ofAll( $type , array_values( $keys ) ) ) ) ;
+    }
+
+    /**
+     * Gives a link another address : the former one opens nothing any longer, and the passes given fall.
+     *
+     * @param object $link The link.
+     *
+     * @return object The link changed.
+     *
+     * @throws RandomException When no salt can be drawn.
+     */
+    public function renew( object $link ) :object
+    {
+        return $this->write( $link , [ MediaShareLinkField::SALT => self::salt() ] ) ;
+    }
+
+    /**
+     * Returns the state of a link : ended, paused — what the class says —, or active.
+     *
+     * @param object      $link   The link.
+     * @param object|null $object Its object, as {@see objectOf()} reads it.
+     *
+     * @return string One of {@see MediaShareStatus}.
+     */
+    public function statusOf( object $link , ?object $object ) :string
+    {
+        $expires = self::momentOf( self::text( $link , MediaShareLinkField::EXPIRES ) ) ;
+
+        if ( $expires === null || $expires <= $this->moment() )
+        {
+            return MediaShareStatus::EXPIRED ;
+        }
+
+        $author = $this->shares->user( self::authorOf( $link ) ) ;
+
+        $holds = $object !== null
+            && $this->refusalOf( $object ) === null
+            && $author !== null
+            && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
+
+        return $holds ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED ;
+    }
+
+    /**
+     * Whether a password is that of a link.
+     *
+     * @param object $link     The link.
+     * @param string $password The password.
+     *
+     * @return bool False for a link without a password.
+     */
+    public function unlocks( object $link , string $password ) :bool
+    {
+        return self::isLocked( $link ) && password_verify( $password , self::text( $link , MediaShareLinkField::PASSWORD ) ) ;
+    }
+
+    /**
+     * Changes the name, the end or the password of a link ; what is not given is kept. A null password removes it, a
+     * null name too ; an end is never null. Another password, or none, makes the passes given fall.
+     *
+     * @param object                $link   The link, as {@see get()} reads it.
+     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
+     * @param list<MediaShareGrant> $offers What bounds the caller, as {@see create()} takes it.
+     *
+     * @return object The link changed.
+     *
+     * @throws MediaShareRefusedException When the change is refused, as {@see create()} would.
+     */
+    public function update( object $link , array $fields , array $offers = [] ) :object
+    {
+        $changes = [] ;
+
+        if ( array_key_exists( Schema::NAME , $fields ) )
+        {
+            $changes[ Schema::NAME ] = self::name( $fields[ Schema::NAME ] ) ;
+        }
+
+        if ( array_key_exists( MediaShareLinkField::EXPIRES , $fields ) )
+        {
+            $changes[ MediaShareLinkField::EXPIRES ] = $this->until( $fields[ MediaShareLinkField::EXPIRES ] , self::text( $link , MediaProp::CATALOGUE ) , $offers ) ;
+        }
+
+        if ( array_key_exists( MediaShareLinkField::PASSWORD , $fields ) )
+        {
+            $changes[ MediaShareLinkField::PASSWORD ] = self::hash( $fields[ MediaShareLinkField::PASSWORD ] ) ;
+        }
+
+        return $changes === [] ? $link : $this->write( $link , $changes ) ;
+    }
+
+    /**
+     * Returns the link a token opens, and its object.
+     *
+     * @param string $token The token.
+     *
+     * @return array{0: object, 1: object}|null The link and its object ; null for a token that is not one, and for a
+     *                                          link removed, ended or paused — nothing tells which.
+     */
+    public function visit( string $token ) :?array
+    {
+        $key  = $this->signer->keyOf( $token ) ;
+        $link = $key === null ? null : $this->get( $key ) ;
+
+        if ( $link === null || !$this->signer->opens( $token , $link ) )
+        {
+            return null ;
+        }
+
+        $object = $this->objectOf( $link ) ;
+
+        return $object !== null && $this->statusOf( $link , $object ) === MediaShareStatus::ACTIVE ? [ $link , $object ] : null ;
+    }
+
+    /**
+     * Returns the key of the user who made a link.
+     *
+     * @param object $link The link.
+     *
+     * @return string Empty without one.
+     */
+    public static function authorOf( object $link ) :string
+    {
+        return MediaShareRights::keyOf( $link->{ Schema::AUTHOR } ?? null ) ;
+    }
+
+    /**
+     * Whether a link asks for a password.
+     *
+     * @param object $link The link.
+     *
+     * @return bool
+     */
+    public static function isLocked( object $link ) :bool
+    {
+        return self::text( $link , MediaShareLinkField::PASSWORD ) !== Char::EMPTY ;
+    }
+
+    /**
+     * Refuses a link to an object it could not open now.
+     *
+     * @param string $type   The type of the object, one of {@see MediaShareObject}.
+     * @param object $object The object.
+     *
+     * @return void
+     *
+     * @throws MediaShareRefusedException
+     */
+    private function assertOpen( string $type , object $object ) :void
+    {
+        $reason = $this->refusalOf( $object ) ;
+
+        if ( $reason !== null )
+        {
+            throw new MediaShareRefusedException( $reason , match ( $reason )
+            {
+                MediaShareRefusal::CLOSED  => 'A closed folder, and what it holds, is not opened by a link.' ,
+                MediaShareRefusal::TRASHED => 'A media of the trash is not opened by a link.' ,
+                default                    => 'The catalogue lets nothing out by a link, or the media has no file here.' ,
+            }) ;
+        }
+    }
+
+    /**
+     * Writes the counts of a link, without touching its date of change.
+     *
+     * @param object              $link   The link.
+     * @param array<string,mixed> $fields The counts.
+     *
+     * @return void
+     */
+    private function count( object $link , array $fields ) :void
+    {
+        $this->links->update( [ Arango::DOC => $fields , Arango::TOUCH => false , Arango::VALUE => self::text( $link , Schema::_KEY ) ] ) ;
+    }
+
+    /**
+     * Hashes the password of a link.
+     *
+     * @param mixed $password The password ; null for none.
+     *
+     * @return string|null
+     *
+     * @throws MediaShareRefusedException When it is not a text, or is too short or too long.
+     */
+    private static function hash( mixed $password ) :?string
+    {
+        if ( $password === null )
+        {
+            return null ;
+        }
+
+        if ( !is_string( $password ) || mb_strlen( $password ) < self::PASSWORD_MIN_LENGTH || strlen( $password ) > self::PASSWORD_MAX_BYTES )
+        {
+            throw new MediaShareRefusedException
+            (
+                MediaShareRefusal::PASSWORD ,
+                sprintf( 'The password of a link is a text of %d characters at least and %d bytes at most, or null.' , self::PASSWORD_MIN_LENGTH , self::PASSWORD_MAX_BYTES )
+            ) ;
+        }
+
+        return password_hash( $password , PASSWORD_DEFAULT ) ;
+    }
+
+    /**
+     * Returns a date some days later.
+     *
+     * @param DateTimeImmutable $moment The date.
+     * @param int               $days   The days.
+     *
+     * @return DateTimeImmutable
+     */
+    private static function later( DateTimeImmutable $moment , int $days ) :DateTimeImmutable
+    {
+        return $moment->setTimestamp( $moment->getTimestamp() + $days * self::DAY_SECONDS ) ;
+    }
+
+    /**
+     * Reads the name of a link.
+     *
+     * @param mixed $name The name ; null for none.
+     *
+     * @return string|null
+     *
+     * @throws MediaShareRefusedException When it is not a text, or is too long.
+     */
+    private static function name( mixed $name ) :?string
+    {
+        if ( $name !== null && ( !is_string( $name ) || mb_strlen( $name ) > self::NAME_MAX_LENGTH ) )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::NAME , sprintf( 'The name of a link is a text of %d characters at most, or null.' , self::NAME_MAX_LENGTH ) ) ;
+        }
+
+        $name = trim( $name ?? Char::EMPTY ) ;
+
+        return $name === Char::EMPTY ? null : $name ;
+    }
+
+    /**
+     * A count of a link.
+     *
+     * @param object $link     The link.
+     * @param string $property The property.
+     *
+     * @return int
+     */
+    private static function number( object $link , string $property ) :int
+    {
+        $value = $link->{ $property } ?? null ;
+
+        return is_int( $value ) ? $value : 0 ;
+    }
+
+    /**
+     * Returns the links of objects, the oldest first.
+     *
+     * @param string       $type The type of the objects, one of {@see MediaShareObject}.
+     * @param list<string> $keys Their keys.
+     *
+     * @return list<object>
+     *
+     * @throws BindException
+     */
+    private function ofAll( string $type , array $keys ) :array
+    {
+        $binds = [] ;
+
+        return $this->read
+        (
+            [
+                in   ( key( MediaShareLinkField::OBJECT , AQL::DOC ) , aqlBind( $keys , $binds , self::BIND_OBJECT ) ) ,
+                equal( key( MediaShareLinkField::TYPE   , AQL::DOC ) , aqlBind( $type , $binds , self::BIND_TYPE   ) ) ,
+            ] ,
+            $binds
+        ) ;
+    }
+
+    /**
+     * Reads links, the oldest first.
+     *
+     * @param list<string> $conditions The conditions.
+     * @param array<mixed> $binds      Their bind variables.
+     * @param int|null     $limit      The most links returned ; null for all of them.
+     *
+     * @return list<object>
+     */
+    private function read( array $conditions , array $binds , ?int $limit = null ) :array
+    {
+        $init =
+        [
+            Arango::CONDITIONS   => $conditions ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FIELDS ,
+        ] ;
+
+        if ( $limit !== null )
+        {
+            $init[ Arango::LIMIT ] = $limit ;
+        }
+
+        $links = array_values( array_filter( $this->links->list( $init ) , is_object( ... ) ) ) ;
+
+        usort( $links , static fn( object $a , object $b ) :int => strcmp( self::text( $a , Schema::CREATED ) , self::text( $b , Schema::CREATED ) ) ) ;
+
+        return $links ;
+    }
+
+    /**
+     * Returns why no link opens an object now.
+     *
+     * @param object $object The object.
+     *
+     * @return string|null One of {@see MediaShareRefusal} ; null when a link may open it.
+     */
+    private function refusalOf( object $object ) :?string
+    {
+        $allowed = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) )?->security->allows( MediaExternal::LINK ) === true ;
+        $hosted  = ( $object->{ MediaProp::NATURE } ?? MediaNature::HOSTED ) === MediaNature::HOSTED ;
+
+        return match ( true )
+        {
+            MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) !== Char::EMPTY => MediaShareRefusal::CLOSED      ,
+            ( $object->{ MediaProp::TRASHED } ?? null ) !== null                                 => MediaShareRefusal::TRASHED     ,
+            !$allowed || !$hosted                                                                => MediaShareRefusal::NOT_ALLOWED ,
+            default                                                                              => null                           ,
+        } ;
+    }
+
+    /**
+     * Draws a salt.
+     *
+     * @return string
+     *
+     * @throws RandomException
+     */
+    private static function salt() :string
+    {
+        return bin2hex( random_bytes( self::SALT_BYTES ) ) ;
+    }
+
+    /**
+     * A property of a document, as a text.
+     *
+     * @param object $document The document.
+     * @param string $property The property.
+     *
+     * @return string Empty when it is missing.
+     */
+    private static function text( object $document , string $property ) :string
+    {
+        $value = $document->{ $property } ?? null ;
+
+        return is_string( $value ) ? $value : Char::EMPTY ;
+    }
+
+    /**
+     * Reads the end of a link, within the longest it may last.
+     *
+     * @param mixed                 $expires   The end given.
+     * @param string                $catalogue The key of the catalogue, which may shorten it.
+     * @param list<MediaShareGrant> $offers    What bounds who gives it ; the latest end of them.
+     * @param bool                  $default   Whether none may be given : the default one is then taken.
+     *
+     * @return string The end, in UTC.
+     *
+     * @throws MediaShareRefusedException When it is not a date to come, or comes too late.
+     */
+    private function until( mixed $expires , string $catalogue , array $offers , bool $default = false ) :string
+    {
+        $now  = $this->moment() ;
+        $days = min( $this->signer->maxExpires , $this->catalogues->get( $catalogue )?->security->maxExpires ?? $this->signer->maxExpires ) ;
+        $last = self::later( $now , $days ) ;
+        $ends = array_map( static fn( MediaShareGrant $offer ) :?DateTimeImmutable => self::momentOf( $offer->expires ) , $offers ) ;
+
+        if ( $ends !== [] && !in_array( null , $ends , true ) )
+        {
+            $last = min( $last , max( $ends ) ) ;
+        }
+
+        if ( $expires === null && $default )
+        {
+            return self::zulu( min( $last , self::later( $now , $this->signer->expires ) ) ) ;
+        }
+
+        $moment = is_string( $expires ) ? self::momentOf( $expires ) : null ;
+
+        if ( $moment === null || $moment <= $now || $moment > $last )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::EXPIRES , sprintf( 'The end of the link is a date to come, %s at the latest.' , self::zulu( $last ) ) ) ;
+        }
+
+        return self::zulu( $moment ) ;
+    }
+
+    /**
+     * Writes fields of a link.
+     *
+     * @param object              $link   The link.
+     * @param array<string,mixed> $fields The fields.
+     *
+     * @return object The link, read again.
+     */
+    private function write( object $link , array $fields ) :object
+    {
+        $key = self::text( $link , Schema::_KEY ) ;
+
+        $this->links->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
+
+        return $this->get( $key ) ?? $link ;
+    }
+}

@@ -6,6 +6,9 @@ use ReflectionClass ;
 use ReflectionProperty ;
 use stdClass ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaLinks ;
@@ -231,9 +234,9 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->present( $this->sharing( [ 'catalogue.datasheets' , 'catalogue.invoices' , 'manage.invoices' ] ) , [ $mine , $managed , $shared ] ) ;
 
-        $this->assertSame( [ 'update' => true  , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'link' => true  ] , $mine->can    , 'its owner, without managing' ) ;
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => true  , 'purge' => true  , 'share' => false , 'link' => false ] , $managed->can , 'in the trash' ) ;
-        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => false ] , $shared->can  , 'neither his nor covered by a share that writes' ) ;
+        $this->assertSame( [ 'update' => true  , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareLink' => false , 'link' => true  ] , $mine->can    , 'its owner, without managing' ) ;
+        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => true  , 'purge' => true  , 'share' => false , 'shareLink' => false , 'link' => false ] , $managed->can , 'in the trash' ) ;
+        $this->assertSame( [ 'update' => false , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareLink' => false , 'link' => false ] , $shared->can  , 'neither his nor covered by a share that writes' ) ;
     }
 
     public function testTheAccountsServedAsDocumentsAreRead() :void
@@ -245,8 +248,8 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->present( $this->sharing() , [ $owned , $aided ] ) ;
 
-        $this->assertSame( [ 'update' => true , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'link' => true ] , $owned->can ) ;
-        $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => true  , 'restore' => false , 'purge' => false , 'share' => true  , 'shareLink' => false , 'link' => true ] , $owned->can ) ;
+        $this->assertSame( [ 'update' => true , 'trash' => false , 'restore' => false , 'purge' => false , 'share' => false , 'shareLink' => false , 'link' => true ] , $aided->can , 'a contributor writes the record, no more' ) ;
     }
 
     /**
@@ -316,5 +319,20 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::ANCESTORS => [ '10' ] ] ] ) ;
 
         $this->assertSame( 404 , $this->link( $key )->getStatusCode() ) ;
+    }
+
+    public function testAMediaIsSharedByALinkWhenItsFileIsHereAndItsCatalogueLetsIt() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'datasheets' , 'Datasheets' , [ 'application/pdf' ] , 1048576 , security : new MediaSecurity( [ 'link' ] ) ) ] ) ;
+
+        $sheet    = [ MediaProp::CATALOGUE => 'datasheets' , MediaProp::NATURE => 'hosted' , Schema::OWNER => self::USER ] ;
+        $hosted   = (object) [ Schema::_KEY => '1' , ...$sheet ] ;
+        $trashed  = (object) [ Schema::_KEY => '2' , ...$sheet , MediaProp::TRASHED => '2027-01-10T08:00:00Z' ] ;
+        $embedded = (object) [ Schema::_KEY => '3' , ...$sheet , MediaProp::NATURE => 'embedded' ] ;
+        $other    = (object) [ Schema::_KEY => '4' , ...$sheet , Schema::OWNER => self::OTHER_USER ] ;
+
+        $this->present( $this->sharing( [ 'catalogue.datasheets' ] ) , [ $hosted , $trashed , $embedded , $other ] ) ;
+
+        $this->assertSame( [ true , false , false , false ] , array_map( static fn( object $media ) :mixed => ( (array) ( $media->can ?? [] ) )[ 'shareLink' ] ?? null , [ $hosted , $trashed , $embedded , $other ] ) ) ;
     }
 }

@@ -39,6 +39,11 @@ class MediaCan
     public const string SHARE = 'share' ;
 
     /**
+     * Whether the caller makes a share link to the media.
+     */
+    public const string SHARE_LINK = 'shareLink' ;
+
+    /**
      * Whether the caller may throw it in the trash : a media out of the trash, and the capability `manage.<key>`.
      */
     public const string TRASH = 'trash' ;

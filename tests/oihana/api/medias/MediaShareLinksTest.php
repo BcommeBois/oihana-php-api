@@ -1,0 +1,269 @@
+<?php
+
+namespace tests\oihana\api\medias ;
+
+use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\MediaShareGrant ;
+use oihana\api\medias\MediaShareLinks ;
+use oihana\signals\notices\Payload ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * Tests of {@see MediaShareLinks} : make, change, serve and open the share links.
+ *
+ * @package tests\oihana\api\medias
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaShareLinks::class )]
+final class MediaShareLinksTest extends TestCase
+{
+    use MediaShareLinksFixtureTrait ;
+
+    protected function setUp() :void
+    {
+        $this->openLinks() ;
+    }
+
+    /**
+     * @return array<string, array{string, string, array<string, mixed>, string}>
+     */
+    public static function refusals() :array
+    {
+        return
+        [
+            'a catalogue that lets nothing out' => [ 'folder' , '201'    , []                                          , 'notAllowed' ] ,
+            'a closed folder'                   => [ 'folder' , '220'    , []                                          , 'closed'     ] ,
+            'a media of the trash'              => [ 'media'  , '100043' , []                                          , 'trashed'    ] ,
+            'a media without its file here'     => [ 'media'  , '100045' , []                                          , 'notAllowed' ] ,
+            'an end gone by'                    => [ 'folder' , '200'    , [ 'expires'  => '2027-01-11T08:00:00Z' ]    , 'expires'    ] ,
+            'an end too late'                   => [ 'folder' , '200'    , [ 'expires'  => '2027-04-13T08:00:00Z' ]    , 'expires'    ] ,
+            'later than the catalogue lets'     => [ 'folder' , '202'    , [ 'expires'  => '2027-01-23T08:00:00Z' ]    , 'expires'    ] ,
+            'an end that is no date'            => [ 'folder' , '200'    , [ 'expires'  => 'one day' ]                 , 'expires'    ] ,
+            'a short password'                  => [ 'folder' , '200'    , [ 'password' => 'oak-pin' ]                 , 'password'   ] ,
+            'an empty password'                 => [ 'folder' , '200'    , [ 'password' => '' ]                        , 'password'   ] ,
+            'a password too long'               => [ 'folder' , '200'    , [ 'password' => 'éééééééééééééééééééééééééééééééééééée' ] , 'password' ] ,
+            'a name not a text'                 => [ 'folder' , '200'    , [ 'name'     => 12 ]                        , 'name'       ] ,
+        ] ;
+    }
+
+    /**
+     * The reason a call is refused for.
+     */
+    private static function reason( callable $call ) :?string
+    {
+        try
+        {
+            $call() ;
+        }
+        catch ( MediaShareRefusedException $refusal )
+        {
+            return $refusal->reason ;
+        }
+
+        return null ;
+    }
+
+    public function testALinkIsMadeWithItsEndAndServedWithoutItsSecrets() :void
+    {
+        $link   = $this->link( fields : [ 'name' => ' Oak Street ' , 'password' => 'oak-and-pine' ] ) ;
+        $served = $this->links->present( [ $link ] , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $served[ 'object' ] ?? null ) ;
+        $this->assertSame( 'Oak Street' , $served[ 'name' ] ?? null ) ;
+        $this->assertSame( '2027-02-11T08:00:00Z' , $served[ 'expires' ] ?? null , 'thirty days by default' ) ;
+        $this->assertTrue( $served[ 'hasPassword' ] ?? null ) ;
+        $this->assertSame( 'active' , $served[ 'status' ] ?? null ) ;
+        $this->assertStringStartsWith( 'https://app.example.org/l/9001-' , is_string( $served[ 'url' ] ?? null ) ? $served[ 'url' ] : '' ) ;
+        $this->assertArrayNotHasKey( 'salt' , $served ) ;
+        $this->assertArrayNotHasKey( 'password' , $served ) ;
+        $this->assertNotSame( 'oak-and-pine' , $this->records->links[ '9001' ][ 'password' ] ?? null , 'the base keeps a hash' ) ;
+        $this->assertNull( $this->links->present( [ $link ] , '73006' )[ 0 ][ 'url' ] ?? null , 'its author only gets the address' ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'refusals' )]
+    public function testWhatALinkCannotDoIsRefused( string $type , string $key , array $fields , string $reason ) :void
+    {
+        $this->assertSame( $reason , self::reason( fn() :object => $this->link( $type , $key , $fields ) ) ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    public function testTheEndIsBoundedByTheCatalogueAndByWhatOneSharesThrough() :void
+    {
+        $folder = $this->shares->object( 'folder' , '200' ) ;
+
+        $this->assertNotNull( $folder ) ;
+        $this->assertSame( '2027-01-22T08:00:00Z' , $this->link( key : '202' )->expires ?? null , 'the ten days of the catalogue come before the thirty by default' ) ;
+
+        $soon  = new MediaShareGrant( 'view' , expires : '2027-01-15T08:00:00Z' ) ;
+        $later = new MediaShareGrant( 'view' , expires : '2027-01-18T08:00:00Z' ) ;
+        $free  = new MediaShareGrant( 'view' ) ;
+
+        $this->assertSame( '2027-01-18T08:00:00Z' , $this->links->create( 'folder' , $folder , [] , '73005' , [ $soon , $later ] )->expires ?? null , 'the latest of his shares' ) ;
+        $this->assertSame( '2027-02-11T08:00:00Z' , $this->links->create( 'folder' , $folder , [] , '73005' , [ $soon , $free ] )->expires ?? null , 'a share without an end' ) ;
+        $this->assertSame( 'expires' , self::reason( fn() :object => $this->links->create( 'folder' , $folder , [ 'expires' => '2027-01-19T08:00:00Z' ] , '73005' , [ $soon , $later ] ) ) ) ;
+    }
+
+    public function testALinkOpensUntilItEnds() :void
+    {
+        $link  = $this->link() ;
+        $token = $this->tokenOf( $link ) ;
+
+        $this->assertSame( '200' , $this->links->visit( $token )[ 1 ]->_key ?? null ) ;
+        $this->assertNull( $this->links->visit( '9001-' . str_repeat( 'A' , 43 ) ) , 'a token made up' ) ;
+        $this->assertNull( $this->links->visit( '9999' . substr( $token , 4 ) ) , 'the signature of another link' ) ;
+        $this->assertNull( $this->links->visit( '9001' ) ) ;
+
+        $this->now = '2027-02-11T08:00:00Z' ;
+
+        $this->assertNull( $this->links->visit( $token ) ) ;
+        $this->assertSame( 'expired' , $this->links->present( [ $link ] , '73005' )[ 0 ][ 'status' ] ?? null ) ;
+    }
+
+    public function testALinkIsPausedByWhatHappensToItsObjectAndItsAuthor() :void
+    {
+        $folder = $this->tokenOf( $this->link() ) ;
+        $media  = $this->tokenOf( $this->link( 'media' , '100042' ) ) ;
+
+        $this->assertNotNull( $this->links->visit( $folder ) ) ;
+        $this->assertNotNull( $this->links->visit( $media ) ) ;
+
+        $this->ends[ 'folder' ]->documents[ '200' ][ 'closedIn' ] = '200' ;
+
+        $this->assertNull( $this->links->visit( $folder ) , 'the folder is closed' ) ;
+        $this->assertSame( 'paused' , $this->links->present( $this->links->of( 'folder' , '200' ) , '73005' )[ 0 ][ 'status' ] ?? null ) ;
+        $this->assertNull( $this->links->present( $this->links->of( 'folder' , '200' ) , '73005' , false )[ 0 ][ 'object' ][ 'name' ] ?? null , 'and no longer named' ) ;
+
+        $this->ends[ 'folder' ]->documents[ '200' ][ 'closedIn' ] = null ;
+
+        $this->assertNotNull( $this->links->visit( $folder ) , 'open again' ) ;
+
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'trashed' ] = '2027-01-12T09:00:00Z' ;
+
+        $this->assertNull( $this->links->visit( $media ) , 'in the trash' ) ;
+
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'trashed'   ] = null ;
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'catalogue' ] = 'invoices' ;
+
+        $this->assertNull( $this->links->visit( $media ) , 'a catalogue that lets nothing out' ) ;
+
+        $this->ends[ 'user' ]->documents[ '73005' ][ 'status' ] = 'disabled' ;
+
+        $this->assertNull( $this->links->visit( $folder ) , 'its author is disabled' ) ;
+
+        unset( $this->ends[ 'user' ]->documents[ '73005' ] ) ;
+
+        $this->assertNull( $this->links->visit( $folder ) , 'its author is gone' ) ;
+    }
+
+    public function testAnotherAddressCutsTheFormerOne() :void
+    {
+        $link    = $this->link() ;
+        $former  = $this->tokenOf( $link ) ;
+        $renewed = $this->links->renew( $link ) ;
+
+        $this->assertNull( $this->links->visit( $former ) ) ;
+        $this->assertNotNull( $this->links->visit( $this->tokenOf( $renewed ) ) ) ;
+        $this->assertSame( $link->expires ?? null , $renewed->expires ?? null ) ;
+    }
+
+    public function testThePasswordOpensAndItsPassFallsWithIt() :void
+    {
+        $link = $this->link( fields : [ 'password' => 'oak-and-pine' ] ) ;
+        $pass = $this->links->pass( $link ) ;
+
+        $this->assertTrue ( $this->links->unlocks( $link , 'oak-and-pine' ) ) ;
+        $this->assertFalse( $this->links->unlocks( $link , 'oak-and-pines' ) ) ;
+        $this->assertFalse( $this->links->passes( $link , null ) ) ;
+        $this->assertTrue ( $this->links->passes( $link , $pass ) ) ;
+
+        $changed = $this->links->update( $link , [ 'password' => 'pine-and-oak' ] ) ;
+
+        $this->assertFalse( $this->links->passes( $changed , $pass ) ) ;
+
+        $open = $this->links->update( $changed , [ 'password' => null ] ) ;
+
+        $this->assertTrue ( $this->links->passes( $open , null ) , 'no password any longer' ) ;
+        $this->assertFalse( $this->links->unlocks( $open , '' ) ) ;
+    }
+
+    public function testOnlyWhatIsGivenChanges() :void
+    {
+        $link    = $this->link( fields : [ 'name' => 'Oak Street' , 'password' => 'oak-and-pine' ] ) ;
+        $changed = $this->links->update( $link , [ 'expires' => '2027-01-20T08:00:00Z' ] ) ;
+
+        $this->assertSame( [ 'Oak Street' , '2027-01-20T08:00:00Z' ] , [ $changed->name ?? null , $changed->expires ?? null ] ) ;
+        $this->assertTrue( $this->links->unlocks( $changed , 'oak-and-pine' ) ) ;
+        $this->assertSame( 'expires' , self::reason( fn() :object => $this->links->update( $link , [ 'expires' => null ] ) ) , 'a link always ends' ) ;
+    }
+
+    public function testCountsWithoutTouchingTheDateOfChange() :void
+    {
+        $this->links->opened( $this->link() ) ;
+        $this->links->opened( $this->links->get( '9001' ) ?? (object) [] ) ;
+        $this->links->downloaded( $this->links->get( '9001' ) ?? (object) [] ) ;
+
+        $served = $this->links->present( $this->links->by( '73005' ) , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 2 , '2027-01-12T08:00:00Z' , 1 ] , [ $served[ 'opened' ] ?? null , $served[ 'lastOpened' ] ?? null , $served[ 'downloads' ] ?? null ] ) ;
+        $this->assertSame( [ false , false , false ] , $this->records->touches ) ;
+    }
+
+    public function testReadsTheLinksOfAnObjectAndThoseOfAnAuthor() :void
+    {
+        $this->link() ;
+        $this->link( author : '73006' ) ;
+        $this->link( 'media' , '100042' ) ;
+
+        $keys = static fn( array $links ) :array => array_map( static fn( mixed $link ) :mixed => is_object( $link ) ? ( $link->_key ?? null ) : null , $links ) ;
+
+        $this->assertSame( [ '9001' , '9002' ] , $keys( $this->links->of( 'folder' , '200' ) ) , 'the oldest first' ) ;
+        $this->assertSame( [ '9003' , '9001' ] , $keys( $this->links->by( '73005' ) ) , 'the most recent first' ) ;
+    }
+
+    public function testWhatADeletedObjectOpenedIsForgotten() :void
+    {
+        $this->link() ;
+        $this->link( key : '210' ) ;
+        $this->link( 'media' , '100042' ) ;
+
+        $this->assertSame( 1 , $this->links->forget( 'folder' , new Payload( 'afterDelete' , (object) [ '_key' => '200' ] ) ) ) ;
+        $this->assertSame( 0 , $this->links->forget( 'folder' , new Payload( 'afterDelete' ) ) ) ;
+        $this->assertSame( 1 , $this->links->forget( 'folder' , new Payload( 'afterDelete' , [ (object) [ '_key' => '210' ] , null ] ) ) , 'a list' ) ;
+        $this->assertSame( [ 9003 ] , array_keys( $this->records->links ) , 'a media is no folder' ) ;
+    }
+
+    public function testFindsTheEndedOnesAndTheOrphans() :void
+    {
+        $this->link( fields : [ 'expires' => '2027-01-13T08:00:00Z' ] ) ;
+        $this->link( author : '73006' ) ;
+        $this->link( 'media' , '100042' ) ;
+
+        unset( $this->ends[ 'user' ]->documents[ '73006' ] , $this->ends[ 'media' ]->documents[ '100042' ] ) ;
+
+        $this->assertSame( [ '9002' , '9003' ] , array_map( static fn( object $link ) :mixed => $link->_key ?? null , $this->links->orphans() ) ) ;
+        $this->assertSame( [] , $this->links->expired() ) ;
+
+        $this->now = '2027-02-12T08:00:01Z' ;
+
+        $this->assertSame( [ '9001' ] , array_map( static fn( object $link ) :mixed => $link->_key ?? null , $this->links->expired() ) , 'thirty days after its end' ) ;
+    }
+
+    public function testWithoutASecretNoLinkOpens() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+        $links = $this->records->links ;
+
+        $this->openLinks( '' ) ;
+
+        $this->records->links = $links ;
+
+        $this->assertFalse( $this->links->enabled() ) ;
+        $this->assertNull( $this->links->visit( $token ) ) ;
+    }
+}

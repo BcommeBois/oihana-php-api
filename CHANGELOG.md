@@ -42,6 +42,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A folder or a media is shared by a link, with someone who has no account** (2026-12-21) — a link lets see and
+  download, nothing more. It always has an end, may have a password, and an object has as many as its sharers make.
+  - A catalogue lets nothing out unless its `security` says so (`MediaSecurity`) : `external`, the ways out it lets
+    (`MediaExternal::LINK`), and `maxExpires`, which only shortens the longest a link lasts. It changes by
+    `MediaCataloguesController::security()` — `PATCH /medias/catalogues/{id}/security` —, protected or not, with the right
+    of that route and no other ; `can.security` tells who holds it.
+  - `MediaShareLinks` : makes, changes, serves, opens and removes the links. A link opens nothing, without being removed,
+    while its object is closed or in the trash, its catalogue lets nothing out, or the account of its author is disabled
+    or gone. A media that moves loses its links ; `forget()` removes those of a deleted object.
+  - `MediaShareLinkSigner` : the address of a link is made again from its record and from the secret of the configuration
+    (`[medias.shares]`, `linkSecret`, `linkUrl`, `expires`, `maxExpires`, `passTtl`) : the base holds nothing that opens a
+    link. Without a secret no link is made, `503`, and none opens.
+  - `MediaShareLinksController`, for who shares : `list()`, `post()`, `patch()`, `renew()`, `delete()` and `mine()`. The end
+    is bounded by the configuration, by the catalogue and by the share the caller holds. The address is served to the
+    author of the link only. New reasons of refusal : `notAllowed`, `password` and `name` (`MediaShareRefusal`).
+  - `MediaSharePublicController`, for the visitor, on routes that ask for no identity : `get()`, `open()`, `list()` and
+    `content()`. One `404` for a link unknown, removed, ended or paused. The password gives a pass, sent in
+    `X-Share-Pass` ; after ten wrong ones in a quarter of an hour the link answers `429` (`MediaShareLinkAttempts`, with
+    Memcached). An image is read through its copies, never its original when the catalogue makes some ; a drawing (SVG) is
+    always saved, never shown. Neither the catalogue, the author, the keywords nor the path above the folder shared are
+    served.
+  - `can.shareLink` on every folder and media ; `MediaMover` (`links`) removes the links of a media that moves,
+    `MediaDoctor` (`shareLinks`) counts those whose object or author is gone, and `command:medias:trash:purge`
+    (`MediasTrashPurgeCommand::LINKS`) removes those ended for thirty days.
+  - `mediaContentDisposition()` takes `$attachment`, which has the browser save a file whatever its type. The reading of a
+    file leaves `MediasController` for `MediaFileTrait`, its behaviour unchanged.
+
+  ⚠️ An instance keeps the routes of the visitor out of its authentication, and their addresses out of its audit : the
+  token is in the path. An instance that declares none of this is unchanged, but for the new keys of
+  `can`.
 - **The closed folders are administered without being read** (2026-12-21) — a closed folder whose last manager is gone
   was out of reach of the API. `PARAM:closed.admin` (`MediaCapability::CLOSED_ADMIN`), held by a user, never a service :
   - `MediaClosedFoldersController` : `list()` and `get()` tell each closed folder — name, catalogue, path, `medias`,

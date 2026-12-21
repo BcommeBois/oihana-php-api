@@ -22,21 +22,25 @@ use oihana\files\enums\FileMimeType ;
  * // attachment; filename="1048576.zip"; filename*=UTF-8''1048576.zip
  * ```
  *
- * @param string $mimeType The MIME type of the content, normalized.
- * @param string $name     The name of the file — the name of the record.
- * @param string $fallback The name used when `$name` holds nothing once cleaned — the key of the record.
+ * @param string $mimeType   The MIME type of the content, normalized.
+ * @param string $name       The name of the file — the name of the record.
+ * @param string $fallback   The name used when `$name` holds nothing once cleaned — the key of the record.
+ * @param bool   $attachment True to have the browser save the file, whatever its type.
  *
  * @return string
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\helpers
  */
-function mediaContentDisposition( string $mimeType , string $name , string $fallback ) :string
+function mediaContentDisposition( string $mimeType , string $name , string $fallback , bool $attachment = false ) :string
 {
-    $shown = str_starts_with( $mimeType , Catalogue::AUDIO_FAMILY )
-          || str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY )
-          || str_starts_with( $mimeType , Catalogue::VIDEO_FAMILY )
-          || $mimeType === FileMimeType::PDF ;
+    $shown = !$attachment
+          && (
+                 str_starts_with( $mimeType , Catalogue::AUDIO_FAMILY )
+              || str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY )
+              || str_starts_with( $mimeType , Catalogue::VIDEO_FAMILY )
+              || $mimeType === FileMimeType::PDF
+             ) ;
 
     $clean    = static fn( string $value ) :string => trim( (string) preg_replace( '/[\x00-\x1F\x7F"\\\\\/]+/u' , ' ' , $value ) ) ;
     $filename = $clean( $name ) ;
