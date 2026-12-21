@@ -34,18 +34,22 @@ final class MediaShareLinksTest extends TestCase
     {
         return
         [
-            'a catalogue that lets nothing out' => [ 'folder' , '201'    , []                                          , 'notAllowed' ] ,
-            'a closed folder'                   => [ 'folder' , '220'    , []                                          , 'closed'     ] ,
-            'a media of the trash'              => [ 'media'  , '100043' , []                                          , 'trashed'    ] ,
-            'a media without its file here'     => [ 'media'  , '100045' , []                                          , 'notAllowed' ] ,
-            'an end gone by'                    => [ 'folder' , '200'    , [ 'expires'  => '2027-01-11T08:00:00Z' ]    , 'expires'    ] ,
-            'an end too late'                   => [ 'folder' , '200'    , [ 'expires'  => '2027-04-13T08:00:00Z' ]    , 'expires'    ] ,
-            'later than the catalogue lets'     => [ 'folder' , '202'    , [ 'expires'  => '2027-01-23T08:00:00Z' ]    , 'expires'    ] ,
-            'an end that is no date'            => [ 'folder' , '200'    , [ 'expires'  => 'one day' ]                 , 'expires'    ] ,
-            'a short password'                  => [ 'folder' , '200'    , [ 'password' => 'oak-pin' ]                 , 'password'   ] ,
-            'an empty password'                 => [ 'folder' , '200'    , [ 'password' => '' ]                        , 'password'   ] ,
-            'a password too long'               => [ 'folder' , '200'    , [ 'password' => 'éééééééééééééééééééééééééééééééééééée' ] , 'password' ] ,
-            'a name not a text'                 => [ 'folder' , '200'    , [ 'name'     => 12 ]                        , 'name'       ] ,
+            'a catalogue that lets nothing out' => [ 'folder' , '201'    , []                                               , 'notAllowed' ] ,
+            'a closed folder'                   => [ 'folder' , '220'    , []                                               , 'closed'     ] ,
+            'a media of the trash'              => [ 'media'  , '100043' , []                                               , 'trashed'    ] ,
+            'a media without its file here'     => [ 'media'  , '100045' , []                                               , 'notAllowed' ] ,
+            'an end gone by'                    => [ 'folder' , '200'    , [ 'expires'  => '2027-01-11T08:00:00Z' ]         , 'expires'    ] ,
+            'an end too late'                   => [ 'folder' , '200'    , [ 'expires'  => '2027-04-13T08:00:00Z' ]         , 'expires'    ] ,
+            'later than the catalogue lets'     => [ 'folder' , '202'    , [ 'expires'  => '2027-01-23T08:00:00Z' ]         , 'expires'    ] ,
+            'an end that is no date'            => [ 'folder' , '200'    , [ 'expires'  => 'one day' ]                      , 'expires'    ] ,
+            'a short password'                  => [ 'folder' , '200'    , [ 'password' => 'oak-pin' ]                      , 'password'   ] ,
+            'an empty password'                 => [ 'folder' , '200'    , [ 'password' => '' ]                             , 'password'   ] ,
+            'a password too long'               => [ 'folder' , '200'    , [ 'password' => 'éééééééééééééééééééééééééééééééééééée' ] , 'password'   ] ,
+            'a cap of none'                     => [ 'folder' , '200'    , [ 'maxDownloads' => 0 ]                          , 'downloads'  ] ,
+            'a cap that is no number'           => [ 'folder' , '200'    , [ 'maxDownloads' => '3' ]                        , 'downloads'  ] ,
+            'a cap on a link that lets see'     => [ 'folder' , '200'    , [ 'maxDownloads' => 3 , 'canDownload' => false ] , 'downloads'  ] ,
+            'downloads neither let nor not'     => [ 'folder' , '200'    , [ 'canDownload' => null ]                        , 'downloads'  ] ,
+            'a name not a text'                 => [ 'folder' , '200'    , [ 'name'     => 12 ]                             , 'name'       ] ,
         ] ;
     }
 
@@ -206,12 +210,66 @@ final class MediaShareLinksTest extends TestCase
     {
         $this->links->opened( $this->link() ) ;
         $this->links->opened( $this->links->get( '9001' ) ?? (object) [] ) ;
-        $this->links->downloaded( $this->links->get( '9001' ) ?? (object) [] ) ;
+        $this->links->takeDownload( $this->links->get( '9001' ) ?? (object) [] ) ;
 
         $served = $this->links->present( $this->links->by( '73005' ) , '73005' )[ 0 ] ?? [] ;
 
         $this->assertSame( [ 2 , '2027-01-12T08:00:00Z' , 1 ] , [ $served[ 'opened' ] ?? null , $served[ 'lastOpened' ] ?? null , $served[ 'downloads' ] ?? null ] ) ;
         $this->assertSame( [ false , false , false ] , $this->records->touches ) ;
+    }
+
+    public function testALinkGivesItsDownloadsAndNoMore() :void
+    {
+        $link  = $this->link( fields : [ 'maxDownloads' => 2 ] ) ;
+        $token = $this->tokenOf( $link ) ;
+
+        $this->assertSame( 2 , MediaShareLinks::downloadsLeft( $link ) ) ;
+        $this->assertTrue ( $this->links->takeDownload( $link ) ) ;
+        $this->assertTrue ( $this->links->takeDownload( $link ) , 'the link read before says two are left' ) ;
+        $this->assertFalse( $this->links->takeDownload( $link ) , 'the base says none is' ) ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'it opens nothing any longer' ) ;
+
+        $served = $this->links->present( $this->links->by( '73005' ) , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'exhausted' , 2 , 2 ] , [ $served[ 'status' ] ?? null , $served[ 'downloads' ] ?? null , $served[ 'maxDownloads' ] ?? null ] ) ;
+
+        $this->links->giveBackDownload( $link ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) , 'nothing was sent' ) ;
+
+        $this->links->takeDownload( $link ) ;
+        $this->links->update( $this->links->get( '9001' ) ?? (object) [] , [ 'maxDownloads' => 3 ] ) ;
+
+        $this->assertSame( 1 , MediaShareLinks::downloadsLeft( $this->links->visit( $token )[ 0 ] ?? (object) [] ) , 'a cap raised opens it again, what was given counted' ) ;
+    }
+
+    public function testNothingIsGivenBackThatWasNotTaken() :void
+    {
+        $link = $this->link() ;
+
+        $this->links->giveBackDownload( $link ) ;
+
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'downloads' ] ?? null ) ;
+        $this->assertTrue( $this->links->takeDownload( $link ) ) ;
+        $this->assertNull( MediaShareLinks::downloadsLeft( $link ) , 'without a cap' ) ;
+        $this->assertFalse( $this->links->takeDownload( (object) [ '_key' => '9999' ] ) , 'a link that is gone' ) ;
+    }
+
+    public function testALinkLetsDownloadUnlessItSaysNot() :void
+    {
+        $this->assertTrue( MediaShareLinks::letsDownload( (object) [] ) , 'a link made before' ) ;
+
+        $link = $this->link( fields : [ 'canDownload' => false ] ) ;
+
+        $this->assertFalse( MediaShareLinks::letsDownload( $link ) ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->links->update( $link , [ 'maxDownloads' => 3 ] ) ) , 'it lets see only' ) ;
+
+        $capped = $this->links->update( $link , [ 'canDownload' => true , 'maxDownloads' => 3 ] ) ;
+
+        $this->assertSame( [ true , 3 ] , [ MediaShareLinks::letsDownload( $capped ) , MediaShareLinks::maxDownloads( $capped ) ] ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->links->update( $capped , [ 'canDownload' => false ] ) ) , 'its cap must go too' ) ;
+        $this->assertNull( MediaShareLinks::maxDownloads( $this->links->update( $capped , [ 'canDownload' => false , 'maxDownloads' => null ] ) ) ) ;
     }
 
     public function testReadsTheLinksOfAnObjectAndThoseOfAnAuthor() :void

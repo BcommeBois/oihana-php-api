@@ -142,12 +142,48 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
             return null ;
         }
 
+        $doc = $init[ Arango::DOC ] ?? [] ;
+
+        if ( is_string( $doc ) )
+        {
+            return $this->count( $key , $doc , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) ) ;
+        }
+
         $this->touches[] = ( $init[ Arango::TOUCH ] ?? true ) === true ;
 
-        foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+        foreach ( (array) $doc as $name => $value )
         {
             $this->links[ $key ][ (string) $name ] = $value ;
         }
+
+        return (object) $this->links[ $key ] ;
+    }
+
+    /**
+     * Counts a download, or gives one back, as the base does with these expressions and no other.
+     *
+     * @param array<mixed> $conditions
+     */
+    private function count( string $key , string $doc , array $conditions ) :?object
+    {
+        $downloads = $this->links[ $key ][ MediaShareLinkField::DOWNLOADS     ] ?? null ;
+        $downloads = is_int( $downloads ) ? $downloads : 0 ;
+        $most      = $this->links[ $key ][ MediaShareLinkField::MAX_DOWNLOADS ] ?? null ;
+
+        [ $step , $holds ] = match ( [ $doc , ...array_values( $conditions ) ] )
+        {
+            [ '{downloads:doc.downloads + 1}' , '(doc.maxDownloads == null || doc.downloads < doc.maxDownloads)' ] => [  1 , $most === null || $downloads < $most ] ,
+            [ '{downloads:doc.downloads - 1}' , 'doc.downloads > 0'                                              ] => [ -1 , $downloads > 0                       ] ,
+        } ;
+
+        if ( !$holds )
+        {
+            return null ;
+        }
+
+        $this->touches[] = false ;
+
+        $this->links[ $key ][ MediaShareLinkField::DOWNLOADS ] = $downloads + $step ;
 
         return (object) $this->links[ $key ] ;
     }

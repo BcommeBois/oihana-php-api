@@ -48,7 +48,7 @@ use function oihana\core\container\resolveDependency ;
  *
  * - {@see list()} reads the links of an object — `GET /medias/folders/{id}/shares/links`, `GET /medias/{id}/shares/links` ;
  * - {@see post()} makes one — `POST` on the same routes ;
- * - {@see patch()} changes its name, its end or its password — `PATCH /medias/shares/links/{id}` ;
+ * - {@see patch()} changes its name, its end, its password or its downloads — `PATCH /medias/shares/links/{id}` ;
  * - {@see renew()} gives it another address — `POST /medias/shares/links/{id}/renew` ;
  * - {@see delete()} removes it — `DELETE /medias/shares/links/{id}` ;
  * - {@see mine()} reads the links the caller made — `GET /me/shares/links`.
@@ -155,6 +155,7 @@ class MediaShareLinksController extends DocumentsController
     public const array REFUSAL_STATUS =
     [
         MediaShareRefusal::CLOSED      => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::DOWNLOADS   => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::EXPIRES     => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::NAME        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::NOT_ALLOWED => HttpStatusCode::FORBIDDEN            ,
@@ -290,8 +291,10 @@ class MediaShareLinksController extends DocumentsController
      * { "name" : "Oak Street" , "expires" : "2027-02-01T00:00:00Z" , "password" : null }
      * ```
      *
-     * The body holds only `name`, `expires` and `password` ; anything else answers `422`. An ended link is prolonged by a
-     * new `expires`. A null `password` removes it ; another one asks the visitors for it again.
+     * The body holds only `name`, `expires`, `password`, `canDownload` and `maxDownloads` ; anything else answers `422`. An
+     * ended link is prolonged by a new `expires`. A null `password` removes it ; another one asks the visitors for it again.
+     * `canDownload` false lets see only ; `maxDownloads` caps the downloads, those already given counted, and null removes
+     * the cap.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -339,8 +342,8 @@ class MediaShareLinksController extends DocumentsController
      * { "name" : "Oak Street" , "expires" : "2027-01-20T00:00:00Z" , "password" : "oak-and-pine" }
      * ```
      *
-     * The body holds only `name`, `expires` and `password`, none of them required ; anything else answers `422`. The
-     * answer is the link, with its address under `url` : `201`.
+     * The body holds only `name`, `expires`, `password`, `canDownload` — true by default — and `maxDownloads`, none of them
+     * required ; anything else answers `422`. The answer is the link, with its address under `url` : `201`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.

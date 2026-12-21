@@ -49,6 +49,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share link lets see only, caps its downloads, and gives a whole folder in an archive** (2026-12-21) :
+  - `canDownload` : false, the visitor sees the images, the sounds, the videos and the PDF, and saves nothing — `403`
+    with the reason `viewOnly`. It is a sign, not a lock : what a browser shows can be saved.
+  - `maxDownloads` : after so many downloads the link opens nothing any longer (`exhausted`, `404` for the visitor). The
+    last one is checked and counted in one writing, before the file is sent : visitors who ask at the same instant never get
+    more than the cap. The file is sent whole, without `Range` ; a download cut on the way counts, one that was not sent is
+    given back. Without `download=1` such a link gives only the smaller copies of an image, `403` with `downloadOnly` for
+    the rest. Raising the cap opens the link again. `MediaShareLinks::takeDownload()` and `giveBackDownload()` replace
+    `downloaded()`, which lost one of two downloads made at the same instant.
+  - `MediaSharePublicController::archive()` : the folder shared, or one under it, in a zip, sent while it is made and never
+    written on the disk (`MediaArchiver`, over `ZipStream` of `oihana/php-files`). An image goes as its largest copy, as
+    it is read ; two names that differ only by their case are numbered ; one download counted, whatever it holds. Beyond
+    `[medias.shares]` `archiveMaxBytes` (500 MiB) or `archiveMaxFiles` (1 000), `413` with `archiveTooLarge`, which
+    `list()` says beforehand under `archive`.
+  - The visitor is told `canDownload`, `downloadsLeft`, and for each media `viewable`. New reason of refusal for who
+    shares : `downloads`.
+  - `GeneratorStream` : the body of a response made while it is sent.
+  - `mediaArchiveName()`, `mediaArchivePaths()`, `mediaCopyName()`, `mediaFileName()`, `mediaIsShown()` and
+    `mediaLargestSize()`.
+
+  ⚠️ `MediaSharePublicController` asks for an archiver (`ARCHIVER`), and its new route is kept out of the authentication and
+  of the audit as the others are. The links already made let download, without a cap.
 - **A folder or a media is shared by a link, with someone who has no account** (2026-12-21) — a link lets see and
   download, nothing more. It always has an end, may have a password, and an object has as many as its sharers make.
   - A catalogue lets nothing out unless its `security` says so (`MediaSecurity`) : `external`, the ways out it lets

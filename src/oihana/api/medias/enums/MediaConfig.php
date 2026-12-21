@@ -67,6 +67,17 @@ class MediaConfig
     public const string ALERT_FREE_BYTES = 'alertFreeBytes' ;
 
     /**
+     * The most bytes of the archive of a folder opened by a share link, in the table of the shares
+     * ({@see \oihana\api\medias\MediaArchiver::MAX_BYTES} when absent).
+     */
+    public const string ARCHIVE_MAX_BYTES = 'archiveMaxBytes' ;
+
+    /**
+     * The most files of such an archive ({@see \oihana\api\medias\MediaArchiver::MAX_FILES} when absent).
+     */
+    public const string ARCHIVE_MAX_FILES = 'archiveMaxFiles' ;
+
+    /**
      * The root directory of the copies of a storage — the images made smaller of its originals ; without it, the
      * catalogues of the storage make no copies.
      */

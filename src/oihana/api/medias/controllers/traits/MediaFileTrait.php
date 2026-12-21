@@ -23,7 +23,6 @@ use oihana\enums\Char ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
-use oihana\files\enums\FileMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 use oihana\middleware\enums\CacheDirective ;
@@ -34,6 +33,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaContentDisposition ;
+use function oihana\api\medias\helpers\mediaCopyName ;
 use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
@@ -210,7 +210,7 @@ trait MediaFileTrait
             [
                 FileResponseOption::CONTENT_TYPE            => $copy->mimeType ,
                 FileResponseOption::USE_CONTENT_DISPOSITION => true ,
-                FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $copy->mimeType , $this->copyName( $name , $mimeType ) , $key , $attachment ) ,
+                FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $copy->mimeType , mediaCopyName( $name , $mimeType ) , $key , $attachment ) ,
             ]
         ) ;
     }
@@ -238,25 +238,6 @@ trait MediaFileTrait
             CacheDirective::MAX_AGE   => self::COPY_MAX_AGE ,
             CacheDirective::IMMUTABLE => true ,
         ]) ;
-    }
-
-    /**
-     * The name of the file of a copy : the name of the record, without the extension of its original — the extension
-     * of the copy is added after it ({@see mediaContentDisposition()}).
-     */
-    protected function copyName( string $name , string $mimeType ) :string
-    {
-        $lower = strtolower( $name ) ;
-
-        foreach ( array_filter( (array) FileMimeType::getExtension( $mimeType ) , is_string( ... ) ) as $extension )
-        {
-            if ( str_ends_with( $lower , $extension ) )
-            {
-                return substr( $name , 0 , -strlen( $extension ) ) ;
-            }
-        }
-
-        return $name ;
     }
 
     /**

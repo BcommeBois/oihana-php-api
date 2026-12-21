@@ -16,9 +16,24 @@ class MediaShareLinkField
     use ConstantsTrait ;
 
     /**
+     * What downloading the whole folder read would give, with the keys of {@see MediaArchiveField}.
+     */
+    public const string ARCHIVE = 'archive' ;
+
+    /**
+     * Whether what the link opens may be downloaded ; else it is only seen.
+     */
+    public const string CAN_DOWNLOAD = 'canDownload' ;
+
+    /**
      * How many files were downloaded through the link.
      */
     public const string DOWNLOADS = 'downloads' ;
+
+    /**
+     * How many downloads the link still gives, for who opens it ; null without a cap.
+     */
+    public const string DOWNLOADS_LEFT = 'downloadsLeft' ;
 
     /**
      * The end of the link : it always has one.
@@ -44,6 +59,11 @@ class MediaShareLinkField
      * The date the link was last opened ; null when it never was.
      */
     public const string LAST_OPENED = 'lastOpened' ;
+
+    /**
+     * The most downloads the link gives ; null without a cap.
+     */
+    public const string MAX_DOWNLOADS = 'maxDownloads' ;
 
     /**
      * The object the link opens : kept as its key, served with its type, its key and its name.
@@ -95,4 +115,9 @@ class MediaShareLinkField
      * The type of the object, one of {@see MediaShareObject}.
      */
     public const string TYPE = MediaShareField::TYPE ;
+
+    /**
+     * Whether the file of a media is shown in the page, by its address without `download=1`.
+     */
+    public const string VIEWABLE = 'viewable' ;
 }

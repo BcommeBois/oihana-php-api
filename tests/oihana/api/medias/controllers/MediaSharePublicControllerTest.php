@@ -5,10 +5,12 @@ namespace tests\oihana\api\medias\controllers ;
 use Imagick ;
 use ImagickPixel ;
 use InvalidArgumentException ;
+use ZipArchive ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaSharePublicController ;
+use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkAttempts ;
@@ -141,7 +143,7 @@ final class MediaSharePublicControllerTest extends TestCase
      * @param array<string, mixed>|null $body    Its body.
      * @param array<string, string>     $headers Its headers.
      */
-    private function ask( string $method , array $args , array $query = [] , ?array $body = null , array $headers = [] , bool $copies = false ) :Response
+    private function ask( string $method , array $args , array $query = [] , ?array $body = null , array $headers = [] , bool $copies = false , int $maxFiles = 1000 ) :Response
     {
         $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/links/x' )->withQueryParams( $query ) ;
 
@@ -155,7 +157,7 @@ final class MediaSharePublicControllerTest extends TestCase
             $request = $request->withParsedBody( $body ) ;
         }
 
-        $response = $this->controller( $copies )->{ $method }( $request , new SlimResponse() , $args ) ;
+        $response = $this->controller( $copies , $maxFiles )->{ $method }( $request , new SlimResponse() , $args ) ;
 
         $this->assertInstanceOf( Response::class , $response ) ;
         $this->assertSame( 'noindex, nofollow' , $response->getHeaderLine( 'X-Robots-Tag' ) ) ;
@@ -168,7 +170,7 @@ final class MediaSharePublicControllerTest extends TestCase
     /**
      * Builds the controller ; with `$copies`, the catalogue of the posters makes copies.
      */
-    private function controller( bool $copies ) :MediaSharePublicController
+    private function controller( bool $copies , int $maxFiles = 1000 ) :MediaSharePublicController
     {
         $catalogues = !$copies ? $this->catalogues : new Catalogues
         ([
@@ -184,13 +186,16 @@ final class MediaSharePublicControllerTest extends TestCase
             ) ,
         ]) ;
 
+        $copier = new MediaCopier( $catalogues , $this->storages , $this->createStub( StreamModel::class ) , $this->directory ) ;
+
         return new MediaSharePublicController
         (
             ControllerContainer::create() ,
             [
+                MediaSharePublicController::ARCHIVER   => new MediaArchiver( $catalogues , $this->storages , $copier , maxFiles : $maxFiles ) ,
                 MediaSharePublicController::ATTEMPTS   => new MediaShareLinkAttempts( $this->memcached() , 3 , 86400 ) ,
                 MediaSharePublicController::CATALOGUES => $catalogues ,
-                MediaSharePublicController::COPIER     => new MediaCopier( $catalogues , $this->storages , $this->createStub( StreamModel::class ) , $this->directory ) ,
+                MediaSharePublicController::COPIER     => $copier ,
                 MediaSharePublicController::FOLDERS    => $this->folders ,
                 MediaSharePublicController::LINKS      => $this->links ,
                 MediaSharePublicController::MEDIAS     => $this->medias ,
@@ -198,6 +203,47 @@ final class MediaSharePublicControllerTest extends TestCase
                 MediaSharePublicController::URL        => 'https://api.example.org/links/' ,
             ]
         ) ;
+    }
+
+    /**
+     * How many files an archive would hold, and whether it is given.
+     *
+     * @return array{mixed, mixed}
+     */
+    private static function measured( Response $response ) :array
+    {
+        $archive = self::json( $response )[ 'archive' ] ?? null ;
+
+        return is_array( $archive ) ? [ $archive[ 'files' ] ?? null , $archive[ 'allowed' ] ?? null ] : [ null , null ] ;
+    }
+
+    /**
+     * The names in an archive, sorted ; `$files` is set to what they hold.
+     *
+     * @param array<string, string>|null $files
+     *
+     * @return list<string>
+     */
+    private function namesIn( string $body , ?array &$files = null ) :array
+    {
+        $path = $this->directory . '/' . bin2hex( random_bytes( 6 ) ) . '.zip' ;
+
+        file_put_contents( $path , $body ) ;
+
+        $zip   = new ZipArchive() ;
+        $files = [] ;
+
+        $this->assertTrue( $zip->open( $path , ZipArchive::CHECKCONS ) ) ;
+
+        for ( $index = 0 ; $index < $zip->numFiles ; $index++ )
+        {
+            $files[ (string) $zip->getNameIndex( $index ) ] = (string) $zip->getFromIndex( $index ) ;
+        }
+
+        $zip->close() ;
+        ksort( $files ) ;
+
+        return array_keys( $files ) ;
     }
 
     /**
@@ -239,7 +285,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 200 , $read->getStatusCode() ) ;
         $this->assertSame
         (
-            [ 'passwordRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'type' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
+            [ 'passwordRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'type' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
             self::served( $read ) ,
             'neither the name of the link, nor its author, nor the catalogue'
         ) ;
@@ -252,7 +298,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $media = self::served( $this->ask( 'get' , [ 'token' => $token ] , copies : true ) )[ 'media' ] ?? null ;
 
         $this->assertIsArray( $media ) ;
-        $this->assertSame( [ '_key' , 'name' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'contentUrl' , 'thumbnail' ] , array_keys( $media ) ) ;
+        $this->assertSame( [ '_key' , 'name' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
         $this->assertSame( 'https://api.example.org/links/' . $token . '/medias/100042/content' , $media[ 'contentUrl' ] ) ;
         $this->assertSame( [ 'thumb' , 'large' , 'medium' ] , array_column( (array) $media[ 'thumbnail' ] , 'name' ) ) ;
     }
@@ -269,7 +315,7 @@ final class MediaSharePublicControllerTest extends TestCase
 
         foreach ( [ $gone , $ended , '9002-' . str_repeat( 'A' , 43 ) , 'nothing' ] as $token )
         {
-            foreach ( [ 'get' , 'open' , 'list' , 'content' ] as $method )
+            foreach ( [ 'get' , 'open' , 'list' , 'content' , 'archive' ] as $method )
             {
                 $response = $this->ask( $method , [ 'token' => $token , 'id' => '100042' ] ) ;
 
@@ -370,6 +416,169 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 1 , $this->records->links[ '9001' ][ 'downloads' ] ?? null , 'the piece that follows does not count' ) ;
 
         $this->assertStringStartsWith( 'attachment' , $this->ask( 'content' , [ 'token' => $token , 'id' => '100047' ] )->getHeaderLine( 'Content-Disposition' ) , 'a drawing is always saved' ) ;
+    }
+
+    public function testALinkThatLetsSeeOnlyGivesNoFileToSave() :void
+    {
+        $token  = $this->tokenOf( $this->link( fields : [ 'canDownload' => false ] ) ) ;
+        $image  = [ 'token' => $token , 'id' => '100042' ] ;
+        $page   = self::json( $this->ask( 'list' , [ 'token' => $token ] , copies : true ) ) ;
+        $denied =
+        [
+            $this->ask( 'content' , $image , [ 'download' => '1' ] ) ,
+            $this->ask( 'content' , $image , [ 'download' => '1' , 'size' => 'thumb' ] , copies : true ) ,
+            $this->ask( 'content' , [ 'token' => $token , 'id' => '100047' ] ) ,
+            $this->ask( 'archive' , [ 'token' => $token ] ) ,
+        ] ;
+
+        foreach ( $denied as $response )
+        {
+            $this->assertSame( [ 403 , 'viewOnly' ] , [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertStringStartsWith( 'inline' , $this->ask( 'content' , $image )->getHeaderLine( 'Content-Disposition' ) ) ;
+        $this->assertSame( [ 'deck.png' => true , 'plan.svg' => false ] , array_column( (array) ( $page[ 'result' ] ?? [] ) , 'viewable' , 'name' ) , 'a drawing can only be saved' ) ;
+        $this->assertArrayHasKey( 'archive' , $page ) ;
+        $this->assertNull( $page[ 'archive' ] ) ;
+        $this->assertFalse( self::served( $this->ask( 'get' , [ 'token' => $token ] ) )[ 'canDownload' ] ?? null ) ;
+    }
+
+    public function testACappedLinkGivesAFileAsADownloadOnly() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;
+        $image = [ 'token' => $token , 'id' => '100042' ] ;
+        $page  = self::json( $this->ask( 'list' , [ 'token' => $token ] , copies : true ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $page ) ;
+        $this->assertIsArray( $page[ 0 ] ?? null ) ;
+        $this->assertFalse( $page[ 0 ][ 'viewable' ] ?? null ) ;
+        $this->assertSame( [ 'thumb' , 'medium' ] , array_column( (array) ( $page[ 0 ][ 'thumbnail' ] ?? [] ) , 'name' ) , 'the largest one is downloaded' ) ;
+        $this->assertSame( 200 , $this->ask( 'content' , $image , [ 'size' => 'medium' ] , copies : true )->getStatusCode() ) ;
+
+        foreach ( [ [ [] , true ] , [ [ 'size' => 'large' ] , true ] , [ [] , false ] , [ [ 'size' => 'thumb' ] , false ] ] as [ $query , $copies ] )
+        {
+            $response = $this->ask( 'content' , $image , $query , copies : $copies ) ;
+
+            $this->assertSame( [ 403 , 'downloadOnly' ] , [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'downloads' ] ?? null ) ;
+    }
+
+    public function testADownloadOfACappedLinkIsWholeAndCounted() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;
+        $image = [ 'token' => $token , 'id' => '100042' ] ;
+        $whole = $this->ask( 'content' , $image , [ 'download' => '1' ] , headers : [ 'Range' => 'bytes=1-' ] ) ;
+        $etag  = $whole->getHeaderLine( 'ETag' ) ;
+
+        $this->assertSame( [ 200 , 'none' ] , [ $whole->getStatusCode() , $whole->getHeaderLine( 'Accept-Ranges' ) ] , 'never all but the first byte' ) ;
+        $this->assertSame( 1 , self::served( $this->ask( 'get' , [ 'token' => $token ] ) )[ 'downloadsLeft' ] ?? null ) ;
+
+        $this->assertSame( 422 , $this->ask( 'content' , $image , [ 'download' => '1' , 'size' => 'huge' ] , copies : true )->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->records->links[ '9001' ][ 'downloads' ] ?? null , 'what is not sent is given back' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'content' , $image , [ 'download' => '1' ] , headers : [ 'If-None-Match' => $etag ] )->getStatusCode() , 'sent again, and counted' ) ;
+        $this->assertSame( 404 , $this->ask( 'content' , $image , [ 'download' => '1' ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'get' , [ 'token' => $token ] )->getStatusCode() , 'the link opens nothing any longer' ) ;
+    }
+
+    public function testTheWholeFolderIsDownloadedInAnArchive() :void
+    {
+        $this->medias->documents[ '100050' ] = [ ...$this->medias->documents[ '100042' ] , 'name' => 'DECK.png' ] ;
+
+        $token    = $this->tokenOf( $this->link() ) ;
+        $response = $this->ask( 'archive' , [ 'token' => $token ] ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( 'application/zip' , $response->getHeaderLine( 'Content-Type' ) ) ;
+        $this->assertStringStartsWith( 'attachment; filename="Decks.zip"' , $response->getHeaderLine( 'Content-Disposition' ) ) ;
+
+        $body  = (string) $response->getBody() ;
+        $names = $this->namesIn( $body ) ;
+
+        $this->assertSame( (string) strlen( $body ) , $response->getHeaderLine( 'Content-Length' ) , 'its size is told when every file has one' ) ;
+        $this->assertSame( [ 'DECK.png' , 'Oak/oak.png' , 'deck (2).png' , 'plan.svg' ] , $names , 'neither the closed folder, nor the trash, nor what lies elsewhere' ) ;
+        $this->assertSame( 1 , $this->records->links[ '9001' ][ 'downloads' ] ?? null , 'one, whatever it holds' ) ;
+
+        $oak = $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => '210' ] ) ;
+
+        $this->assertSame( [ 'oak.png' ] , $this->namesIn( (string) $oak->getBody() ) ) ;
+        $this->assertStringContainsString( '"Oak.zip"' , $oak->getHeaderLine( 'Content-Disposition' ) ) ;
+    }
+
+    public function testTheImagesOfAnArchiveAreTheirLargestCopies() :void
+    {
+        $token    = $this->tokenOf( $this->link() ) ;
+        $response = $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => '210' ] , copies : true ) ;
+
+        $this->assertSame( '' , $response->getHeaderLine( 'Content-Length' ) , 'a copy is made when its turn comes' ) ;
+        $this->assertSame( [ 'oak.webp' ] , $this->namesIn( (string) $response->getBody() , $files ) ) ;
+
+        $image = new Imagick() ;
+        $image->readImageBlob( $files[ 'oak.webp' ] ?? '' ) ;
+
+        $this->assertSame( [ 30 , 15 ] , [ $image->getImageWidth() , $image->getImageHeight() ] , 'never the original' ) ;
+    }
+
+    public function testWhatAnArchiveCannotGiveIsSaidBeforehand() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+        $file  = $this->tokenOf( $this->link( 'media' , '100042' ) ) ;
+
+        $this->assertSame( [ 3 , true  ] , self::measured( $this->ask( 'list' , [ 'token' => $token ] ) ) , 'at any depth' ) ;
+        $this->assertSame( [ 3 , false ] , self::measured( $this->ask( 'list' , [ 'token' => $token ] , maxFiles : 2 ) ) ) ;
+
+        $large = $this->ask( 'archive' , [ 'token' => $token ] , maxFiles : 2 ) ;
+
+        $this->assertSame( [ 413 , 'archiveTooLarge' ] , [ $large->getStatusCode() , self::json( $large )[ 'reason' ] ?? null ] ) ;
+        $this->assertSame( 404 , $this->ask( 'archive' , [ 'token' => $file ] )->getStatusCode() , 'a link to a file' ) ;
+
+        foreach ( [ '220' , '230' , '100' , '999' ] as $folder )
+        {
+            $this->assertSame( 404 , $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => $folder ] )->getStatusCode() , $folder ) ;
+        }
+
+        unset( $this->medias->documents[ '100046' ] ) ;
+
+        $this->assertSame( 404 , $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => '210' ] )->getStatusCode() , 'an empty folder' ) ;
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'downloads' ] ?? null ) ;
+    }
+
+    public function testAStorageThatCannotBeReadAnswersForNow() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 1 ] ) ) ;
+        $image = [ 'token' => $token , 'id' => '100042' ] ;
+
+        $this->storages = new Storages( unreadable : [ 'disk' => 'The storage "disk" names a driver it does not know : "cloud".' ] ) ;
+
+        $this->assertSame( 503 , $this->ask( 'archive' , [ 'token' => $token ] )->getStatusCode() ) ;
+        $this->assertSame( 503 , $this->ask( 'content' , $image , [ 'download' => '1' ] )->getStatusCode() ) ;
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'downloads' ] ?? null , 'neither is counted' ) ;
+    }
+
+    public function testAnArchiveThatCannotStartIsNotCounted() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 1 ] ) ) ;
+
+        $this->medias->documents[ '100046' ][ 'sha256' ] = str_repeat( 'a' , 64 ) ;
+
+        $this->assertSame( 500 , $this->ask( 'archive' , [ 'token' => $token ] )->getStatusCode() , 'a file missing on the disk' ) ;
+
+        $broken = $this->directory . '/broken.png' ;
+
+        file_put_contents( $broken , 'no image' ) ;
+
+        $sha256 = (string) hash_file( 'sha256' , $broken ) ;
+
+        $this->storages->get( 'disk' )?->put( $sha256 , $broken ) ;
+        $this->medias->documents[ '100046' ][ 'sha256' ] = $sha256 ;
+
+        $this->assertSame( 500 , $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => '210' ] , copies : true )->getStatusCode() , 'its copy cannot be made' ) ;
+        $this->assertSame( 0 , $this->records->links[ '9001' ][ 'downloads' ] ?? null ) ;
+
+        $this->assertSame( 200 , $this->ask( 'archive' , [ 'token' => $token ] , [ 'folder' => '210' ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'archive' , [ 'token' => $token ] )->getStatusCode() , 'the only one is taken' ) ;
     }
 
     public function testALinkWithAPasswordTellsNothingBeforeIt() :void

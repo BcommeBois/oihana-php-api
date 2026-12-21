@@ -16,6 +16,7 @@ use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\traits\MediaMomentTrait ;
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\Char ;
@@ -34,22 +35,28 @@ use Random\RandomException ;
 use xyz\oihana\schema\constants\UserStatus ;
 
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\helpers\aqlDocument ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
+use function oihana\arango\db\operators\logicalOr ;
+use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 
 /**
  * The share links of the media library : a folder — and all it holds — or a media, opened to whoever holds the address
  * of the link, without an account. A link lets see and download, nothing more ; it always has an end, and may have a
- * password. An object has as many links as its sharers make : one by reader, each removed without cutting the others.
+ * password, let see only, or give a number of downloads and no more. An object has as many links as its sharers make : one
+ * by reader, each removed without cutting the others.
  *
- * - {@see create()} makes a link, {@see update()} changes its name, its end or its password, {@see renew()} gives it
- *   another address, {@see remove()} removes it ;
+ * - {@see create()} makes a link, {@see update()} changes what its author chose, {@see renew()} gives it another address,
+ *   {@see remove()} removes it ;
  * - {@see of()} reads the links of an object, {@see by()} those a user made, {@see present()} serves them ;
  * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}) —,
  *   {@see unlocks()} checks its password ;
- * - {@see opened()} and {@see downloaded()} count what is done with it ;
+ * - {@see opened()} counts an opening ; {@see takeDownload()} counts a download, unless the link has none left, and
+ *   {@see giveBackDownload()} gives it back when nothing was sent ;
  * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} and {@see forget()} those of an
  *   object that goes, {@see orphans()} those whose object or author is gone.
  *
@@ -58,7 +65,8 @@ use function oihana\core\strings\key ;
  * - its object lies in a closed folder, or is a closed folder ;
  * - its object is a media of the trash ;
  * - the catalogue of its object lets nothing out by a link ({@see MediaSecurity}) ;
- * - the account of its author is disabled, or gone.
+ * - the account of its author is disabled, or gone ;
+ * - it gave all the downloads it may give.
  *
  * ```php
  * $links = new MediaShareLinks( $model , $shares , $catalogues , $signer ) ;
@@ -130,20 +138,22 @@ final readonly class MediaShareLinks
      */
     public const array FIELDS =
     [
-        Schema::_KEY                     => Filter::DEFAULT  ,
-        MediaShareLinkField::TYPE        => Filter::DEFAULT  ,
-        MediaShareLinkField::OBJECT      => Filter::DEFAULT  ,
-        MediaProp::CATALOGUE             => Filter::DEFAULT  ,
-        Schema::NAME                     => Filter::DEFAULT  ,
-        MediaShareLinkField::EXPIRES     => Filter::DEFAULT  ,
-        MediaShareLinkField::PASSWORD    => Filter::DEFAULT  ,
-        MediaShareLinkField::SALT        => Filter::DEFAULT  ,
-        MediaShareLinkField::OPENED      => Filter::DEFAULT  ,
-        MediaShareLinkField::LAST_OPENED => Filter::DEFAULT  ,
-        MediaShareLinkField::DOWNLOADS   => Filter::DEFAULT  ,
-        Schema::AUTHOR                   => Filter::JOIN     ,
-        Schema::CREATED                  => Filter::DATETIME ,
-        Schema::MODIFIED                 => Filter::DATETIME ,
+        Schema::_KEY                       => Filter::DEFAULT  ,
+        MediaShareLinkField::TYPE          => Filter::DEFAULT  ,
+        MediaShareLinkField::OBJECT        => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE               => Filter::DEFAULT  ,
+        Schema::NAME                       => Filter::DEFAULT  ,
+        MediaShareLinkField::EXPIRES       => Filter::DEFAULT  ,
+        MediaShareLinkField::PASSWORD      => Filter::DEFAULT  ,
+        MediaShareLinkField::SALT          => Filter::DEFAULT  ,
+        MediaShareLinkField::OPENED        => Filter::DEFAULT  ,
+        MediaShareLinkField::LAST_OPENED   => Filter::DEFAULT  ,
+        MediaShareLinkField::DOWNLOADS     => Filter::DEFAULT  ,
+        MediaShareLinkField::MAX_DOWNLOADS => Filter::DEFAULT  ,
+        MediaShareLinkField::CAN_DOWNLOAD  => Filter::DEFAULT  ,
+        Schema::AUTHOR                     => Filter::JOIN     ,
+        Schema::CREATED                    => Filter::DATETIME ,
+        Schema::MODIFIED                   => Filter::DATETIME ,
     ] ;
 
     /**
@@ -171,9 +181,11 @@ final readonly class MediaShareLinks
      */
     public const array WRITES =
     [
-        MediaShareLinkField::EXPIRES  ,
-        MediaShareLinkField::PASSWORD ,
-        Schema::NAME                  ,
+        MediaShareLinkField::CAN_DOWNLOAD  ,
+        MediaShareLinkField::EXPIRES       ,
+        MediaShareLinkField::MAX_DOWNLOADS ,
+        MediaShareLinkField::PASSWORD      ,
+        Schema::NAME                       ,
     ] ;
 
     /**
@@ -203,6 +215,8 @@ final readonly class MediaShareLinks
      * 3. Its password, if any, is {@see self::PASSWORD_MIN_LENGTH} characters at least and
      *    {@see self::PASSWORD_MAX_BYTES} bytes at most : else {@see MediaShareRefusal::PASSWORD}. Its name, a text of
      *    {@see self::NAME_MAX_LENGTH} characters at most : else {@see MediaShareRefusal::NAME}.
+     * 4. It lets download unless `canDownload` is false, and as many times as asked unless `maxDownloads` caps them ; one
+     *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}.
      *
      * @param string                $type   The type of the object, one of {@see MediaShareObject}.
      * @param object                $object The object, as {@see MediaShares::object()} reads it.
@@ -220,40 +234,32 @@ final readonly class MediaShareLinks
     {
         $this->assertOpen( $type , $object ) ;
 
+        [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , true , null ) ;
+
         $catalogue = self::text( $object , MediaProp::CATALOGUE ) ;
         $link      = $this->links->insert
         ([
             Arango::DOC =>
             [
-                MediaShareLinkField::TYPE        => $type ,
-                MediaShareLinkField::OBJECT      => self::text( $object , Schema::_KEY ) ,
-                MediaProp::CATALOGUE             => $catalogue ,
-                Schema::NAME                     => self::name( $fields[ Schema::NAME ] ?? null ) ,
-                MediaShareLinkField::EXPIRES     => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
-                MediaShareLinkField::PASSWORD    => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
-                MediaShareLinkField::SALT        => self::salt() ,
-                MediaShareLinkField::OPENED      => 0 ,
-                MediaShareLinkField::LAST_OPENED => null ,
-                MediaShareLinkField::DOWNLOADS   => 0 ,
-                Schema::AUTHOR                   => $author ,
+                MediaShareLinkField::TYPE          => $type ,
+                MediaShareLinkField::OBJECT        => self::text( $object , Schema::_KEY ) ,
+                MediaProp::CATALOGUE               => $catalogue ,
+                Schema::NAME                       => self::name( $fields[ Schema::NAME ] ?? null ) ,
+                MediaShareLinkField::EXPIRES       => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
+                MediaShareLinkField::PASSWORD      => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
+                MediaShareLinkField::SALT          => self::salt() ,
+                MediaShareLinkField::OPENED        => 0 ,
+                MediaShareLinkField::LAST_OPENED   => null ,
+                MediaShareLinkField::DOWNLOADS     => 0 ,
+                MediaShareLinkField::MAX_DOWNLOADS => $maxDownloads ,
+                MediaShareLinkField::CAN_DOWNLOAD  => $canDownload ,
+                Schema::AUTHOR                     => $author ,
             ] ,
         ]) ;
 
         $link = is_object( $link ) ? $link : (object) [] ;
 
         return $this->get( self::text( $link , Schema::_KEY ) ) ?? $link ;
-    }
-
-    /**
-     * Counts a file downloaded through a link. Two downloads at the same instant may count for one.
-     *
-     * @param object $link The link.
-     *
-     * @return void
-     */
-    public function downloaded( object $link ) :void
-    {
-        $this->count( $link , [ MediaShareLinkField::DOWNLOADS => self::number( $link , MediaShareLinkField::DOWNLOADS ) + 1 ] ) ;
     }
 
     /**
@@ -340,6 +346,20 @@ final readonly class MediaShareLinks
         ]) ;
 
         return is_object( $link ) ? $link : null ;
+    }
+
+    /**
+     * Gives back a download taken ({@see takeDownload()}) whose file was not sent.
+     *
+     * @param object $link The link.
+     *
+     * @return void
+     */
+    public function giveBackDownload( object $link ) :void
+    {
+        $downloads = key( MediaShareLinkField::DOWNLOADS , AQL::DOC ) ;
+
+        $this->countDownload( $link , $downloads . ' - 1' , greaterThan( $downloads , 0 ) ) ;
     }
 
     /**
@@ -438,20 +458,22 @@ final readonly class MediaShareLinks
      *
      * ```json
      * {
-     *     "_key"        : "9001" ,
-     *     "object"      : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
-     *     "catalogue"   : "posters" ,
-     *     "name"        : "Oak Street" ,
-     *     "url"         : "https://app.example.org/l/9001-8PqU0c5mV…" ,
-     *     "expires"     : "2027-01-20T09:12:00Z" ,
-     *     "hasPassword" : true ,
-     *     "status"      : "active" ,
-     *     "opened"      : 3 ,
-     *     "lastOpened"  : "2026-12-22T14:03:00Z" ,
-     *     "downloads"   : 1 ,
-     *     "author"      : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
-     *     "created"     : "2026-12-21T09:12:00.000Z" ,
-     *     "modified"    : "2026-12-21T09:12:00.000Z"
+     *     "_key"         : "9001" ,
+     *     "object"       : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "catalogue"    : "posters" ,
+     *     "name"         : "Oak Street" ,
+     *     "url"          : "https://app.example.org/l/9001-8PqU0c5mV…" ,
+     *     "expires"      : "2027-01-20T09:12:00Z" ,
+     *     "hasPassword"  : true ,
+     *     "status"       : "active" ,
+     *     "opened"       : 3 ,
+     *     "lastOpened"   : "2026-12-22T14:03:00Z" ,
+     *     "downloads"    : 1 ,
+     *     "maxDownloads" : null ,
+     *     "canDownload"  : true ,
+     *     "author"       : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
+     *     "created"      : "2026-12-21T09:12:00.000Z" ,
+     *     "modified"     : "2026-12-21T09:12:00.000Z"
      * }
      * ```
      *
@@ -472,25 +494,27 @@ final readonly class MediaShareLinks
 
             $served[] =
             [
-                Schema::_KEY                      => self::text( $link , Schema::_KEY ) ,
-                MediaShareLinkField::OBJECT       =>
+                Schema::_KEY                       => self::text( $link , Schema::_KEY ) ,
+                MediaShareLinkField::OBJECT        =>
                 [
                     MediaShareLinkField::TYPE => self::text( $link , MediaShareLinkField::TYPE ) ,
                     Schema::_KEY              => self::text( $link , MediaShareLinkField::OBJECT ) ,
                     Schema::NAME              => $hidden ? null : ( $object->{ Schema::NAME } ?? null ) ,
                 ] ,
-                MediaProp::CATALOGUE              => $link->{ MediaProp::CATALOGUE } ?? null ,
-                Schema::NAME                      => $link->{ Schema::NAME } ?? null ,
-                Schema::URL                       => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
-                MediaShareLinkField::EXPIRES      => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
-                MediaShareLinkField::HAS_PASSWORD => self::isLocked( $link ) ,
-                MediaShareLinkField::STATUS       => $this->statusOf( $link , $object ) ,
-                MediaShareLinkField::OPENED       => self::number( $link , MediaShareLinkField::OPENED ) ,
-                MediaShareLinkField::LAST_OPENED  => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
-                MediaShareLinkField::DOWNLOADS    => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
-                Schema::AUTHOR                    => $link->{ Schema::AUTHOR } ?? null ,
-                Schema::CREATED                   => $link->{ Schema::CREATED } ?? null ,
-                Schema::MODIFIED                  => $link->{ Schema::MODIFIED } ?? null ,
+                MediaProp::CATALOGUE               => $link->{ MediaProp::CATALOGUE } ?? null ,
+                Schema::NAME                       => $link->{ Schema::NAME } ?? null ,
+                Schema::URL                        => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
+                MediaShareLinkField::EXPIRES       => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+                MediaShareLinkField::HAS_PASSWORD  => self::isLocked( $link ) ,
+                MediaShareLinkField::STATUS        => $this->statusOf( $link , $object ) ,
+                MediaShareLinkField::OPENED        => self::number( $link , MediaShareLinkField::OPENED ) ,
+                MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
+                MediaShareLinkField::DOWNLOADS     => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
+                MediaShareLinkField::MAX_DOWNLOADS => self::maxDownloads( $link ) ,
+                MediaShareLinkField::CAN_DOWNLOAD  => self::letsDownload( $link ) ,
+                Schema::AUTHOR                     => $link->{ Schema::AUTHOR } ?? null ,
+                Schema::CREATED                    => $link->{ Schema::CREATED } ?? null ,
+                Schema::MODIFIED                   => $link->{ Schema::MODIFIED } ?? null ,
             ] ;
         }
 
@@ -558,7 +582,8 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Returns the state of a link : ended, paused — what the class says —, or active.
+     * Returns the state of a link : ended, exhausted — it has no download left —, paused — what the class says —, or
+     * active.
      *
      * @param object      $link   The link.
      * @param object|null $object Its object, as {@see objectOf()} reads it.
@@ -574,6 +599,11 @@ final readonly class MediaShareLinks
             return MediaShareStatus::EXPIRED ;
         }
 
+        if ( self::downloadsLeft( $link ) === 0 )
+        {
+            return MediaShareStatus::EXHAUSTED ;
+        }
+
         $author = $this->shares->user( self::authorOf( $link ) ) ;
 
         $holds = $object !== null
@@ -582,6 +612,22 @@ final readonly class MediaShareLinks
             && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
 
         return $holds ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED ;
+    }
+
+    /**
+     * Counts a download, unless the link has none left. Checked and written at once : of several visitors at the same
+     * instant, no more take one than the link has left.
+     *
+     * @param object $link The link.
+     *
+     * @return bool False when none is left, or the link is gone : nothing is to be sent.
+     */
+    public function takeDownload( object $link ) :bool
+    {
+        $downloads = key( MediaShareLinkField::DOWNLOADS     , AQL::DOC ) ;
+        $most      = key( MediaShareLinkField::MAX_DOWNLOADS , AQL::DOC ) ;
+
+        return $this->countDownload( $link , $downloads . ' + 1' , betweenParentheses( logicalOr( equal( $most , AQL::NULL ) , lessThan( $downloads , $most ) ) ) ) ;
     }
 
     /**
@@ -598,8 +644,9 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Changes the name, the end or the password of a link ; what is not given is kept. A null password removes it, a
-     * null name too ; an end is never null. Another password, or none, makes the passes given fall.
+     * Changes the name, the end, the password or the downloads of a link ; what is not given is kept. A null password
+     * removes it, a null name and a null cap too ; an end is never null. The downloads already given stay counted : a cap
+     * raised opens the link again. Another password, or none, makes the passes given fall.
      *
      * @param object                $link   The link, as {@see get()} reads it.
      * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
@@ -628,6 +675,11 @@ final readonly class MediaShareLinks
             $changes[ MediaShareLinkField::PASSWORD ] = self::hash( $fields[ MediaShareLinkField::PASSWORD ] ) ;
         }
 
+        if ( array_key_exists( MediaShareLinkField::CAN_DOWNLOAD , $fields ) || array_key_exists( MediaShareLinkField::MAX_DOWNLOADS , $fields ) )
+        {
+            [ $changes[ MediaShareLinkField::CAN_DOWNLOAD ] , $changes[ MediaShareLinkField::MAX_DOWNLOADS ] ] = self::downloadsOf( $fields , self::letsDownload( $link ) , self::maxDownloads( $link ) ) ;
+        }
+
         return $changes === [] ? $link : $this->write( $link , $changes ) ;
     }
 
@@ -637,7 +689,7 @@ final readonly class MediaShareLinks
      * @param string $token The token.
      *
      * @return array{0: object, 1: object}|null The link and its object ; null for a token that is not one, and for a
-     *                                          link removed, ended or paused — nothing tells which.
+     *                                          link removed, ended, exhausted or paused — nothing tells which.
      */
     public function visit( string $token ) :?array
     {
@@ -667,6 +719,20 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns how many downloads a link still gives.
+     *
+     * @param object $link The link.
+     *
+     * @return int|null Null without a cap.
+     */
+    public static function downloadsLeft( object $link ) :?int
+    {
+        $most = self::maxDownloads( $link ) ;
+
+        return $most === null ? null : max( 0 , $most - self::number( $link , MediaShareLinkField::DOWNLOADS ) ) ;
+    }
+
+    /**
      * Whether a link asks for a password.
      *
      * @param object $link The link.
@@ -676,6 +742,32 @@ final readonly class MediaShareLinks
     public static function isLocked( object $link ) :bool
     {
         return self::text( $link , MediaShareLinkField::PASSWORD ) !== Char::EMPTY ;
+    }
+
+    /**
+     * Whether what a link opens may be downloaded ; else it is only seen.
+     *
+     * @param object $link The link.
+     *
+     * @return bool True for a link that says nothing of it.
+     */
+    public static function letsDownload( object $link ) :bool
+    {
+        return ( $link->{ MediaShareLinkField::CAN_DOWNLOAD } ?? true ) !== false ;
+    }
+
+    /**
+     * Returns the most downloads a link gives.
+     *
+     * @param object $link The link.
+     *
+     * @return int|null Null without a cap.
+     */
+    public static function maxDownloads( object $link ) :?int
+    {
+        $most = $link->{ MediaShareLinkField::MAX_DOWNLOADS } ?? null ;
+
+        return is_int( $most ) ? $most : null ;
     }
 
     /**
@@ -714,6 +806,57 @@ final readonly class MediaShareLinks
     private function count( object $link , array $fields ) :void
     {
         $this->links->update( [ Arango::DOC => $fields , Arango::TOUCH => false , Arango::VALUE => self::text( $link , Schema::_KEY ) ] ) ;
+    }
+
+    /**
+     * Changes the count of the downloads of a link in one writing, without touching its date of change. The collection is
+     * held for that instant (`exclusive`) : two writings follow each other, rather than one failing on the other.
+     *
+     * @param object $link      The link.
+     * @param string $count     The count, an AQL expression.
+     * @param string $condition What must hold for it to be written, an AQL condition.
+     *
+     * @return bool Whether it was written.
+     */
+    private function countDownload( object $link , string $count , string $condition ) :bool
+    {
+        return $this->links->update
+        ([
+            Arango::CONDITIONS => [ $condition ] ,
+            Arango::DOC        => aqlDocument( [ MediaShareLinkField::DOWNLOADS => $count ] , [ AQL::RAW_KEYS => [ MediaShareLinkField::DOWNLOADS ] ] ) ,
+            Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
+            Arango::TOUCH      => false ,
+            Arango::VALUE      => self::text( $link , Schema::_KEY ) ,
+        ]) !== null ;
+    }
+
+    /**
+     * Reads what a body says of the downloads.
+     *
+     * @param array<string,mixed> $fields       What the body gives.
+     * @param bool                $canDownload  Whether they are let, when it does not say.
+     * @param int|null            $maxDownloads Their cap, when it does not say.
+     *
+     * @return array{0: bool, 1: int|null}
+     *
+     * @throws MediaShareRefusedException When it cannot be read, or caps the downloads of a link that lets none.
+     */
+    private static function downloadsOf( array $fields , bool $canDownload , ?int $maxDownloads ) :array
+    {
+        $can  = array_key_exists( MediaShareLinkField::CAN_DOWNLOAD  , $fields ) ? $fields[ MediaShareLinkField::CAN_DOWNLOAD  ] : $canDownload ;
+        $most = array_key_exists( MediaShareLinkField::MAX_DOWNLOADS , $fields ) ? $fields[ MediaShareLinkField::MAX_DOWNLOADS ] : $maxDownloads ;
+
+        if ( !is_bool( $can ) || ( $most !== null && ( !is_int( $most ) || $most < 1 ) ) )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::DOWNLOADS , 'A link lets download, or not, by a boolean ; their cap is a whole number from 1, or null.' ) ;
+        }
+
+        if ( !$can && $most !== null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::DOWNLOADS , 'A link that lets see only has no cap of downloads.' ) ;
+        }
+
+        return [ $can , $most ] ;
     }
 
     /**

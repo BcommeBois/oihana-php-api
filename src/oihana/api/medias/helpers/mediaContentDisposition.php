@@ -2,16 +2,14 @@
 
 namespace oihana\api\medias\helpers ;
 
-use oihana\api\medias\Catalogue ;
 use oihana\enums\http\ContentDisposition ;
-use oihana\files\enums\FileMimeType ;
 
 /**
  * Returns the `Content-Disposition` of the content of a media.
  *
- * - An image, a sound, a video or a PDF is shown by the browser (`inline`) ; any other type is saved (`attachment`).
- * - The name of the file is the one given — the name of the record —, without the characters a header or a path
- *   cannot hold, and with the extension of its type when it has none of them.
+ * - An image, a sound, a video or a PDF is shown by the browser (`inline`) ; any other type is saved (`attachment`)
+ *   ({@see mediaIsShown()}).
+ * - The name of the file is the one given — the name of the record —, cleaned, with its extension ({@see mediaFileName()}).
  * - It is written twice, as RFC 6266 asks : `filename` in ASCII for the old clients, `filename*` in UTF-8.
  *
  * ```php
@@ -34,34 +32,12 @@ use oihana\files\enums\FileMimeType ;
  */
 function mediaContentDisposition( string $mimeType , string $name , string $fallback , bool $attachment = false ) :string
 {
-    $shown = !$attachment
-          && (
-                 str_starts_with( $mimeType , Catalogue::AUDIO_FAMILY )
-              || str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY )
-              || str_starts_with( $mimeType , Catalogue::VIDEO_FAMILY )
-              || $mimeType === FileMimeType::PDF
-             ) ;
-
-    $clean    = static fn( string $value ) :string => trim( (string) preg_replace( '/[\x00-\x1F\x7F"\\\\\/]+/u' , ' ' , $value ) ) ;
-    $filename = $clean( $name ) ;
-
-    if ( $filename === '' )
-    {
-        $filename = $clean( $fallback ) ;
-    }
-
-    $extensions = array_values( array_filter( (array) FileMimeType::getExtension( $mimeType ) , is_string( ... ) ) ) ;
-    $lower      = strtolower( $filename ) ;
-
-    if ( $extensions !== [] && !array_any( $extensions , static fn( string $extension ) :bool => str_ends_with( $lower , $extension ) ) )
-    {
-        $filename .= $extensions[ 0 ] ;
-    }
+    $filename = mediaFileName( $mimeType , $name , $fallback ) ;
 
     return sprintf
     (
         '%s; filename="%s"; filename*=UTF-8\'\'%s' ,
-        $shown ? ContentDisposition::INLINE : ContentDisposition::ATTACHMENT ,
+        !$attachment && mediaIsShown( $mimeType ) ? ContentDisposition::INLINE : ContentDisposition::ATTACHMENT ,
         preg_replace( '/[^\x20-\x7E]|%/u' , '_' , $filename ) ,
         rawurlencode( $filename )
     ) ;

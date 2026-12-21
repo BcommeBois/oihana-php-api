@@ -2,30 +2,36 @@
 
 namespace oihana\api\medias\controllers ;
 
+use Generator ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
+use Throwable ;
 
 use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\http\GeneratorStream ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\MediaFileTrait ;
+use oihana\api\medias\enums\MediaArchiveField ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaShareLinkAttempts ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
-use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\db\enums\Operator ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\controllers\Controller ;
@@ -48,8 +54,11 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaFolderCondition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
+use function oihana\api\medias\helpers\mediaIsShown ;
+use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -65,13 +74,14 @@ use function oihana\core\strings\key ;
  * - {@see get()} reads what the link opens — `GET /links/{token}` —, or says that a password is asked for ;
  * - {@see open()} takes the password — `POST /links/{token}/open` — and gives a pass ;
  * - {@see list()} reads what the folder holds, by pages — `GET /links/{token}/medias?folder=` ;
- * - {@see content()} reads a file — `GET /links/{token}/medias/{id}/content?size=&download=1`.
+ * - {@see content()} reads a file — `GET /links/{token}/medias/{id}/content?size=&download=1` ;
+ * - {@see archive()} downloads the folder, or one under it, in a zip archive — `GET /links/{token}/archive?folder=`.
  *
  * The pass goes in the header {@see self::PASS_HEADER} of the calls that follow. Without it, a link with a password
- * answers `401` on {@see list()} and {@see content()}.
+ * answers `401` on {@see list()}, {@see content()} and {@see archive()}.
  *
- * **One refusal**, `404`, for a link unknown, removed, ended or paused : nothing tells which, nor that it ever was. The
- * link is read again on every call : what is removed opens nothing at once, and the files ask to be checked again
+ * **One refusal**, `404`, for a link unknown, removed, ended, exhausted or paused : nothing tells which, nor that it ever
+ * was. The link is read again on every call : what is removed opens nothing at once, and the files ask to be checked again
  * (`private, no-cache`).
  *
  * **What is served** holds what the page of the visitor shows, and nothing more : a name, a type, a size, dimensions, the
@@ -81,6 +91,12 @@ use function oihana\core\strings\key ;
  * **An image is read through its copies**, whose original may tell the place and the camera of the shot : without a size,
  * the largest one. A catalogue that makes no copies gives its original, as it does for a document.
  *
+ * **A link that lets see only** shows an image, a sound, a video or a PDF, and gives no file to save : `403`. Nothing keeps
+ * a visitor from saving what the browser shows : it is a sign, not a lock.
+ *
+ * **A link that caps its downloads** gives a file as a download only, whole and counted before it is sent : `403` without
+ * `download=1`, but for the smaller copies of an image.
+ *
  * What lies in a closed folder, in the trash, or outside the folder shared is not there : `404`.
  *
  * ```php
@@ -88,6 +104,7 @@ use function oihana\core\strings\key ;
  * (
  *     $container ,
  *     [
+ *         MediaSharePublicController::ARCHIVER   => MediaArchiver::class ,
  *         MediaSharePublicController::ATTEMPTS   => MediaShareLinkAttempts::class ,
  *         MediaSharePublicController::CATALOGUES => Catalogues::class ,
  *         MediaSharePublicController::COPIER     => MediaCopier::class ,
@@ -125,6 +142,7 @@ class MediaSharePublicController extends Controller
     {
         parent::__construct( $container , $init ) ;
 
+        $archiver   = resolveDependency( $init[ self::ARCHIVER   ] ?? null , $container ) ;
         $attempts   = resolveDependency( $init[ self::ATTEMPTS   ] ?? null , $container ) ;
         $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
         $copier     = resolveDependency( $init[ self::COPIER     ] ?? null , $container ) ;
@@ -139,9 +157,9 @@ class MediaSharePublicController extends Controller
             throw new InvalidArgumentException( 'The controller of a visitor needs the links, the counter of the attempts and the register of the catalogues.' ) ;
         }
 
-        if ( !$copier instanceof MediaCopier || !$storages instanceof Storages )
+        if ( !$archiver instanceof MediaArchiver || !$copier instanceof MediaCopier || !$storages instanceof Storages )
         {
-            throw new InvalidArgumentException( 'The controller of a visitor needs the storages and the copier.' ) ;
+            throw new InvalidArgumentException( 'The controller of a visitor needs the storages, the copier and the archiver.' ) ;
         }
 
         if ( !$medias instanceof CountModel || !$medias instanceof GetModel || !$medias instanceof ListModel || !$folders instanceof GetModel || !$folders instanceof ListModel )
@@ -154,6 +172,7 @@ class MediaSharePublicController extends Controller
             throw new InvalidArgumentException( 'The controller of a visitor needs the address of its routes.' ) ;
         }
 
+        $this->archiver   = $archiver ;
         $this->attempts   = $attempts ;
         $this->catalogues = $catalogues ;
         $this->copier     = $copier ;
@@ -165,6 +184,16 @@ class MediaSharePublicController extends Controller
     }
 
     use MediaFileTrait ;
+
+    /**
+     * The method that downloads a folder ({@see archive()}), for a route.
+     */
+    public const string ARCHIVE = 'archive' ;
+
+    /**
+     * The option of the archiver : a {@see MediaArchiver} instance, or its service in the container.
+     */
+    public const string ARCHIVER = 'archiver' ;
 
     /**
      * The option of the counter of the attempts : a {@see MediaShareLinkAttempts} instance, or its service in the container.
@@ -185,6 +214,11 @@ class MediaSharePublicController extends Controller
      * The bind variable of the folders of a path.
      */
     public const string BIND_PATH = 'mediaSharePublicPath' ;
+
+    /**
+     * The bind variable of the folder what is read lies under, at any depth.
+     */
+    public const string BIND_UNDER = 'mediaSharePublicUnder' ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -263,6 +297,11 @@ class MediaSharePublicController extends Controller
     public const string MEDIAS = 'medias' ;
 
     /**
+     * The value of `Accept-Ranges` for a file sent whole only.
+     */
+    public const string NO_RANGES = 'none' ;
+
+    /**
      * The value of `X-Robots-Tag` : no answer to a link is kept by a search engine.
      */
     public const string NO_INDEX = 'noindex, nofollow' ;
@@ -271,6 +310,17 @@ class MediaSharePublicController extends Controller
      * The method that takes a password ({@see open()}), for a route.
      */
     public const string OPEN = 'open' ;
+
+    /**
+     * The headers that ask for a part of a file, or for none when it is known : a download counted is sent whole.
+     */
+    public const array PARTIAL_HEADERS =
+    [
+        HttpHeader::IF_MODIFIED_SINCE ,
+        HttpHeader::IF_NONE_MATCH     ,
+        HttpHeader::IF_RANGE          ,
+        HttpHeader::RANGE             ,
+    ] ;
 
     /**
      * The header of the pass a password gave.
@@ -296,6 +346,11 @@ class MediaSharePublicController extends Controller
      * The option of the absolute address of these routes, before the token.
      */
     public const string URL = 'url' ;
+
+    /**
+     * The archiver.
+     */
+    protected MediaArchiver $archiver ;
 
     /**
      * The counter of the attempts.
@@ -328,11 +383,130 @@ class MediaSharePublicController extends Controller
     protected string $url ;
 
     /**
+     * Downloads the folder of a link, or one of the folders under it, in a zip archive : `GET /links/{token}/archive?folder=`.
+     *
+     * It holds what the visitor sees, at any depth, in the same folders ({@see MediaArchiver}), and is sent while it is made :
+     * nothing is written on the disk. It counts for one download, whatever it holds.
+     *
+     * A link to a file, a folder that is not there and one without a file answer `404` ; a link that lets see only, `403` ;
+     * a folder that holds more than the archiver lets, `413` — {@see list()} says so beforehand, under `archive`. A file
+     * missing on the disk answers `500` before anything is sent, a storage that cannot be read `503`. A file that fails later
+     * cuts the archive, which then does not open : the error is in the log.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `token`.
+     *
+     * @return mixed The archive, or the answer of a refusal ; null without a response.
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    public function archive( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
+    {
+        if ( $response === null )
+        {
+            return null ;
+        }
+
+        $response = self::guarded( $response ) ;
+        $visit    = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
+
+        if ( $visit === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        [ $link , $object ] = $visit ;
+
+        if ( !$this->passes( $request , $link ) )
+        {
+            return $this->locked( $request , $response ) ;
+        }
+
+        if ( !MediaShareLinks::letsDownload( $link ) )
+        {
+            return $this->kept( $request , $response , MediaShareRefusal::VIEW_ONLY ) ;
+        }
+
+        $folder = $this->folderAsked( $request , $link , $object ) ;
+
+        if ( $folder === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $key = self::text( $folder , Schema::_KEY ) ;
+
+        [ $medias , $files ] = $this->mediasUnder( $key ) ;
+
+        if ( $files === 0 )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( !$this->archiver->measure( $medias , $files )[ MediaArchiveField::ALLOWED ] )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::PAYLOAD_TOO_LARGE ,
+                sprintf( 'The folder holds too much to be downloaded at once : %d files and %d bytes at most.' , $this->archiver->maxFiles , $this->archiver->maxBytes ) ,
+                [ Output::REASON => MediaShareRefusal::ARCHIVE_TOO_LARGE ]
+            ) ;
+        }
+
+        $missing = $this->archiver->missing( $medias ) ;
+
+        if ( $missing !== null )
+        {
+            return $this->unsent
+            (
+                $request ,
+                $response ,
+                sprintf( 'the file of the media "%s" is not in its storage.' , self::text( $missing , Schema::_KEY ) ) ,
+                $this->storages?->isUnreadable( self::text( $missing , MediaProp::STORAGE ) ) === true ? HttpStatusCode::SERVICE_UNAVAILABLE : HttpStatusCode::INTERNAL_SERVER_ERROR
+            ) ;
+        }
+
+        if ( !$this->links->takeDownload( $link ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        try
+        {
+            $zip    = $this->archiver->zip( $key , $this->foldersUnder( $key ) , $medias ) ;
+            $chunks = $zip->chunks() ;
+
+            $chunks->valid() ; // reads the first file : what fails here is still an answer
+        }
+        catch ( Throwable $exception )
+        {
+            $this->links->giveBackDownload( $link ) ;
+
+            return $this->unsent( $request , $response , $exception->getMessage() ) ;
+        }
+
+        $size     = $zip->size() ;
+        $name     = self::text( $folder , Schema::NAME ) ;
+        $response = $size === null ? $response : $response->withHeader( HttpHeader::CONTENT_LENGTH , (string) $size ) ;
+
+        return $response->withHeader( HttpHeader::CONTENT_TYPE        , FileMimeType::ZIP )
+                        ->withHeader( HttpHeader::CONTENT_DISPOSITION , mediaContentDisposition( FileMimeType::ZIP , $name , $key , true ) )
+                        ->withBody( new GeneratorStream( $this->watched( $chunks , $key ) ) ) ;
+    }
+
+    /**
      * Reads a file : `GET /links/{token}/medias/{id}/content`.
      *
      * - `size` names a copy of an image ; without it, the largest one, or the original of a catalogue that makes none ;
      * - `download=1` has the browser save the file, and counts a download. A drawing (SVG) is always saved : opened, it
      *   could run what it holds.
+     *
+     * A link that lets see only answers `403` to `download=1`, and to a file a browser does not show. One that caps its
+     * downloads answers `403` without `download=1`, but for the copies of an image smaller than the largest ; the download is
+     * taken before the file is sent, whole : one cut on the way counts.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -379,20 +553,60 @@ class MediaSharePublicController extends Controller
         $attachment = $download || $mimeType === FileMimeType::SVG ;
         $size       = $query[ MediaQuery::SIZE ] ?? null ;
 
+        $refusal = self::refusalOf( $link , $media , $rules , $download , $size ) ;
+
+        if ( $refusal !== null )
+        {
+            return $this->kept( $request , $response , $refusal ) ;
+        }
+
         if ( $size === null && $rules !== null && $rules->hasCopies() && mediaHasPixels( $mimeType ) )
         {
-            $size = self::largest( $rules , $media )?->name ;
+            $size = mediaLargestSize( $rules , $media )?->name ;
         }
 
         $storages = $this->storages ?? throw new LogicException( 'A file is read with the storages.' ) ;
+        $capped   = $download && MediaShareLinks::maxDownloads( $link ) !== null ;
 
-        $file = $size === null
-              ? $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ , $attachment )
-              : $this->copy( $request , $response , $rules , $media , $size , ConditionalRequest::CACHE_CONTROL_READ , $attachment ) ;
-
-        if ( $download && $file instanceof Response && self::starts( $file ) )
+        if ( $capped )
         {
-            $this->links->downloaded( $link ) ;
+            if ( !$this->links->takeDownload( $link ) )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+            }
+
+            foreach ( self::PARTIAL_HEADERS as $header )
+            {
+                $request = $request?->withoutHeader( $header ) ;
+            }
+        }
+
+        $sent = false ;
+
+        try
+        {
+            $file = $size === null
+                  ? $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ , $attachment )
+                  : $this->copy( $request , $response , $rules , $media , $size , ConditionalRequest::CACHE_CONTROL_READ , $attachment ) ;
+
+            $sent = $file instanceof Response && self::starts( $file ) ;
+        }
+        finally
+        {
+            if ( $capped && !$sent )
+            {
+                $this->links->giveBackDownload( $link ) ;
+            }
+        }
+
+        if ( $capped )
+        {
+            return $file?->withHeader( HttpHeader::ACCEPT_RANGES , self::NO_RANGES ) ;
+        }
+
+        if ( $download && $sent )
+        {
+            $this->links->takeDownload( $link ) ;
         }
 
         return $file ;
@@ -405,7 +619,14 @@ class MediaSharePublicController extends Controller
      * { "passwordRequired" : true }
      * ```
      * ```json
-     * { "passwordRequired" : false , "expires" : "2027-01-20T09:12:00Z" , "type" : "folder" , "folder" : { "_key" : "200" , "name" : "Decks" } }
+     * {
+     *     "passwordRequired" : false ,
+     *     "expires"          : "2027-01-20T09:12:00Z" ,
+     *     "canDownload"      : true ,
+     *     "downloadsLeft"    : null ,
+     *     "type"             : "folder" ,
+     *     "folder"           : { "_key" : "200" , "name" : "Decks" }
+     * }
      * ```
      *
      * A link to a file gives `media` instead of `folder`. A link with a password, read with its pass, says
@@ -450,6 +671,9 @@ class MediaSharePublicController extends Controller
      * `offset`. The answer gives the folders the folder holds too, `folders`, and `folder` : its key, its name and
      * `path`, the folders from the one shared down to it. A link to a file has no such page : `404`.
      *
+     * `archive` says what {@see archive()} would give of this folder ({@see MediaArchiver::measure()}) ; null for a link that
+     * lets see only.
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `token`.
@@ -476,16 +700,14 @@ class MediaSharePublicController extends Controller
             return $this->locked( $request , $response ) ;
         }
 
-        $query  = $request?->getQueryParams() ?? [] ;
-        $shared = self::text( $object , Schema::_KEY ) ;
-        $asked  = $query[ MediaShareLinkField::FOLDER ] ?? $shared ;
-        $folder = is_string( $asked ) && self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $shared , $asked ) : null ;
+        $folder = $this->folderAsked( $request , $link , $object ) ;
 
         if ( $folder === null )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
+        $query  = $request?->getQueryParams() ?? [] ;
         $limit  = min( self::MAX_LIMIT , self::whole( $query[ Output::LIMIT ] ?? null , self::LIMIT , 1 ) ) ;
         $offset = self::whole( $query[ Output::OFFSET ] ?? null , 0 , 0 ) ;
         $key    = self::text( $folder , Schema::_KEY ) ;
@@ -495,9 +717,7 @@ class MediaSharePublicController extends Controller
             Arango::CONDITIONS =>
             [
                 mediaFolderCondition( $key , $binds , self::BIND_FOLDER ) ,
-                mediaTrashCondition() ,
-                equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ,
-                equal( key( MediaProp::NATURE    , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ,
+                ...self::readable( $binds ) ,
             ] ,
             Arango::BINDS => $binds ,
         ] ;
@@ -508,7 +728,7 @@ class MediaSharePublicController extends Controller
         {
             if ( is_object( $media ) )
             {
-                $medias[] = $this->mediaOf( $media , $token ) ;
+                $medias[] = $this->mediaOf( $link , $media , $token ) ;
             }
         }
 
@@ -524,7 +744,8 @@ class MediaSharePublicController extends Controller
                 Output::TOTAL   => $this->medias->count( $init ) ,
                 Output::OPTIONS =>
                 [
-                    MediaShareLinkField::FOLDER  => [ ...self::folderOf( $folder ) , MediaShareLinkField::PATH => $this->pathOf( $shared , $folder ) ] ,
+                    MediaShareLinkField::ARCHIVE => MediaShareLinks::letsDownload( $link ) ? $this->archiver->measure( ...$this->mediasUnder( $key ) ) : null ,
+                    MediaShareLinkField::FOLDER  => [ ...self::folderOf( $folder ) , MediaShareLinkField::PATH => $this->pathOf( self::text( $object , Schema::_KEY ) , $folder ) ] ,
                     MediaShareLinkField::FOLDERS => $this->foldersOf( $key ) ,
                 ] ,
             ]
@@ -620,6 +841,23 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Returns the folder a request names, the one shared when it names none.
+     *
+     * @param Request|null $request The request.
+     * @param object       $link    The link.
+     * @param object       $object  Its object.
+     *
+     * @return object|null Null for a link to a file, and for a folder that is not there.
+     */
+    private function folderAsked( ?Request $request , object $link , object $object ) :?object
+    {
+        $shared = self::text( $object , Schema::_KEY ) ;
+        $asked  = $request?->getQueryParams()[ MediaShareLinkField::FOLDER ] ?? $shared ;
+
+        return is_string( $asked ) && self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $shared , $asked ) : null ;
+    }
+
+    /**
      * Returns a folder a link opens : the folder shared, or one under it, out of any closed folder.
      *
      * @param string $shared The key of the folder shared.
@@ -681,6 +919,29 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Returns the folders under a folder, at any depth, the closed ones left out.
+     *
+     * @param string $key The key of the folder.
+     *
+     * @return list<object> The folders, with the fields of {@see self::FOLDER_FIELDS}.
+     *
+     * @throws BindException
+     */
+    private function foldersUnder( string $key ) :array
+    {
+        $binds   = [] ;
+        $folders = $this->folders->list
+        ([
+            Arango::CONDITIONS   => [ self::under( $key , $binds ) , equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FOLDER_FIELDS ,
+            Arango::SORT         => self::SORT ,
+        ]) ;
+
+        return array_values( array_filter( $folders , is_object( ... ) ) ) ;
+    }
+
+    /**
      * Sets the headers of every answer to a visitor : no search engine keeps it, no other site is told its address.
      *
      * @param Response $response The response.
@@ -722,33 +983,36 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Returns the largest copy of an image : by the dimensions it has, or by the width of the size without them.
+     * Whether the page of a visitor shows a type of file. A drawing (SVG) is always saved.
      *
-     * @param Catalogue $rules The catalogue of the image.
-     * @param object    $media The image.
+     * @param string $mimeType The MIME type.
      *
-     * @return MediaSize|null Null for a catalogue without sizes.
+     * @return bool
      */
-    private static function largest( Catalogue $rules , object $media ) :?MediaSize
+    private static function isViewable( string $mimeType ) :bool
     {
-        $width   = $media->{ Schema::WIDTH  } ?? null ;
-        $height  = $media->{ Schema::HEIGHT } ?? null ;
-        $known   = is_int( $width ) && is_int( $height ) && $width > 0 && $height > 0 ;
-        $largest = null ;
-        $most    = 0 ;
+        return $mimeType !== FileMimeType::SVG && mediaIsShown( $mimeType ) ;
+    }
 
-        foreach ( $rules->sizes as $size )
-        {
-            $area = $known ? array_product( $size->dimensions( $width , $height ) ) : $size->width ;
-
-            if ( $area > $most )
-            {
-                $largest = $size ;
-                $most    = $area ;
-            }
-        }
-
-        return $largest ;
+    /**
+     * Answers that the file is not given that way.
+     *
+     * @param Request|null $request  The request.
+     * @param Response     $response The response.
+     * @param string       $reason   {@see MediaShareRefusal::VIEW_ONLY} or {@see MediaShareRefusal::DOWNLOAD_ONLY}.
+     *
+     * @return mixed
+     */
+    private function kept( ?Request $request , Response $response , string $reason ) :mixed
+    {
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            HttpStatusCode::FORBIDDEN ,
+            $reason === MediaShareRefusal::VIEW_ONLY ? 'The link lets see, not download.' : 'The link counts its downloads : the file is downloaded, not shown.' ,
+            [ Output::REASON => $reason ]
+        ) ;
     }
 
     /**
@@ -801,14 +1065,44 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Returns what is served of a media.
+     * Returns the media a visitor reads under a folder, at any depth.
      *
+     * @param string $key The key of the folder.
+     *
+     * @return array{0: list<object>, 1: int} The media — no more than one beyond what an archive holds —, and how many there
+     *                                        are in all.
+     *
+     * @throws BindException
+     */
+    private function mediasUnder( string $key ) :array
+    {
+        $binds = [] ;
+        $init  =
+        [
+            Arango::CONDITIONS => [ self::under( $key , $binds ) , ...self::readable( $binds ) ] ,
+            Arango::BINDS      => $binds ,
+        ] ;
+
+        $medias = array_values( array_filter
+        (
+            $this->medias->list( [ ...$init , Arango::LIMIT => $this->archiver->maxFiles + 1 , Arango::QUERY_FIELDS => self::MEDIA_FIELDS , Arango::SORT => self::SORT ] ) ,
+            is_object( ... )
+        ) ) ;
+
+        return [ $medias , count( $medias ) > $this->archiver->maxFiles ? $this->medias->count( $init ) : count( $medias ) ] ;
+    }
+
+    /**
+     * Returns what is served of a media. `viewable` says whether the page shows the file by its `contentUrl` ; the copies are
+     * those the link lets see.
+     *
+     * @param object $link  The link.
      * @param object $media The media, with the fields of {@see self::MEDIA_FIELDS}.
      * @param string $token The token of the link, for the addresses.
      *
      * @return array<string,mixed>
      */
-    private function mediaOf( object $media , string $token ) :array
+    private function mediaOf( object $link , object $media , string $token ) :array
     {
         $contentUrl = implode( Char::SLASH , [ $this->url , $token , self::MEDIAS , rawurlencode( self::text( $media , Schema::_KEY ) ) , self::CONTENT ] ) ;
         $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
@@ -816,17 +1110,19 @@ class MediaSharePublicController extends Controller
         $width      = $media->{ Schema::WIDTH  } ?? null ;
         $height     = $media->{ Schema::HEIGHT } ?? null ;
         $pictured   = $rules !== null && mediaHasPixels( $mimeType ) && is_int( $width ) && is_int( $height ) && $width > 0 && $height > 0 ;
+        $thumbnail  = $pictured ? mediaThumbnail( $rules , $contentUrl , $width , $height , self::text( $media , Schema::SHA256 ) ) : [] ;
 
         return
         [
-            Schema::_KEY            => $media->{ Schema::_KEY         } ?? null ,
-            Schema::NAME            => $media->{ Schema::NAME         } ?? null ,
-            Schema::ENCODING_FORMAT => $mimeType ,
-            Schema::CONTENT_SIZE    => $media->{ Schema::CONTENT_SIZE } ?? null ,
-            Schema::WIDTH           => $width ,
-            Schema::HEIGHT          => $height ,
-            Schema::CONTENT_URL     => $contentUrl ,
-            Schema::THUMBNAIL       => $pictured ? mediaThumbnail( $rules , $contentUrl , $width , $height , self::text( $media , Schema::SHA256 ) ) : [] ,
+            Schema::_KEY                  => $media->{ Schema::_KEY         } ?? null ,
+            Schema::NAME                  => $media->{ Schema::NAME         } ?? null ,
+            Schema::ENCODING_FORMAT       => $mimeType ,
+            Schema::CONTENT_SIZE          => $media->{ Schema::CONTENT_SIZE } ?? null ,
+            Schema::WIDTH                 => $width ,
+            Schema::HEIGHT                => $height ,
+            Schema::CONTENT_URL           => $contentUrl ,
+            Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , static fn( array $copy ) :bool => self::refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
+            MediaShareLinkField::VIEWABLE => self::isViewable( $mimeType ) && self::refusalOf( $link , $media , $rules , false , null ) === null ,
         ] ;
     }
 
@@ -896,7 +1192,26 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Returns what is served of a link : its end, and the folder or the media it opens.
+     * Returns the conditions of the media a visitor reads : hosted here, out of the trash and of any closed folder.
+     *
+     * @param array<mixed> $binds The bind variables of the query, by reference.
+     *
+     * @return list<string>
+     *
+     * @throws BindException
+     */
+    private static function readable( array &$binds ) :array
+    {
+        return
+        [
+            mediaTrashCondition() ,
+            equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , AQL::NULL ) ,
+            equal( key( MediaProp::NATURE    , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ,
+        ] ;
+    }
+
+    /**
+     * Returns what is served of a link : its end, what it lets, and the folder or the media it opens.
      *
      * @param object $link   The link.
      * @param object $object Its object.
@@ -913,9 +1228,45 @@ class MediaSharePublicController extends Controller
         [
             MediaShareLinkField::PASSWORD_REQUIRED => false ,
             MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+            MediaShareLinkField::CAN_DOWNLOAD      => MediaShareLinks::letsDownload( $link ) ,
+            MediaShareLinkField::DOWNLOADS_LEFT    => MediaShareLinks::downloadsLeft( $link ) ,
             MediaShareLinkField::TYPE              => $type ,
-            $type                                  => $type === MediaShareObject::FOLDER ? self::folderOf( $object ) : ( $media === null ? null : $this->mediaOf( $media , $token ) ) ,
+            $type                                  => $type === MediaShareObject::FOLDER ? self::folderOf( $object ) : ( $media === null ? null : $this->mediaOf( $link , $media , $token ) ) ,
         ] ;
+    }
+
+    /**
+     * Returns why a link does not give a file that way.
+     *
+     * @param object         $link     The link.
+     * @param object         $media    The media.
+     * @param Catalogue|null $rules    Its catalogue.
+     * @param bool           $download Whether the file is asked for as a download.
+     * @param mixed          $size     The copy asked for ; null for the file itself.
+     *
+     * @return string|null One of {@see MediaShareRefusal} ; null when it gives it.
+     */
+    private static function refusalOf( object $link , object $media , ?Catalogue $rules , bool $download , mixed $size ) :?string
+    {
+        $mimeType = self::text( $media , Schema::ENCODING_FORMAT ) ;
+
+        if ( !MediaShareLinks::letsDownload( $link ) )
+        {
+            return $download || !self::isViewable( $mimeType ) ? MediaShareRefusal::VIEW_ONLY : null ;
+        }
+
+        if ( $download || MediaShareLinks::maxDownloads( $link ) === null )
+        {
+            return null ;
+        }
+
+        $small = $rules !== null
+            && $size !== null
+            && $rules->hasCopies()
+            && mediaHasPixels( $mimeType )
+            && ( count( $rules->sizes ) === 1 || $size !== mediaLargestSize( $rules , $media )?->name ) ;
+
+        return $small ? null : MediaShareRefusal::DOWNLOAD_ONLY ;
     }
 
     /**
@@ -933,6 +1284,59 @@ class MediaSharePublicController extends Controller
             HttpStatusCode::PARTIAL_CONTENT => str_starts_with( $response->getHeaderLine( HttpHeader::CONTENT_RANGE ) , 'bytes 0-' ) ,
             default                         => false ,
         } ;
+    }
+
+    /**
+     * Returns the condition of what lies under a folder, at any depth.
+     *
+     * @param string       $key   The key of the folder.
+     * @param array<mixed> $binds The bind variables of the query, by reference.
+     *
+     * @return string
+     *
+     * @throws BindException
+     */
+    private static function under( string $key , array &$binds ) :string
+    {
+        return in( aqlBind( $key , $binds , self::BIND_UNDER ) , key( MediaProp::ANCESTORS . Operator::ARRAY_EXPANSION , AQL::DOC ) ) ;
+    }
+
+    /**
+     * Answers that the archive could not be made, before anything is sent.
+     *
+     * @param Request|null $request  The request.
+     * @param Response     $response The response.
+     * @param string       $error    What failed, for the log : the visitor is not told.
+     * @param int          $status   The status of the answer.
+     *
+     * @return mixed
+     */
+    private function unsent( ?Request $request , Response $response , string $error , int $status = HttpStatusCode::INTERNAL_SERVER_ERROR ) :mixed
+    {
+        $this->logger?->error( 'The archive of a share link cannot be made : ' . $error ) ;
+
+        return $this->fail( $request , $response , $status ) ;
+    }
+
+    /**
+     * Gives the pieces of an archive, and stops at the first error : the answer has left, only the log can tell it. The
+     * archive is then cut before its table of contents, and does not open.
+     *
+     * @param Generator<int,string> $chunks The pieces.
+     * @param string                $key    The key of the folder.
+     *
+     * @return Generator<int,string>
+     */
+    private function watched( Generator $chunks , string $key ) :Generator
+    {
+        try
+        {
+            yield from $chunks ;
+        }
+        catch ( Throwable $exception )
+        {
+            $this->logger?->error( sprintf( 'The archive of the folder "%s", asked for by a share link, is cut : %s' , $key , $exception->getMessage() ) ) ;
+        }
     }
 
     /**

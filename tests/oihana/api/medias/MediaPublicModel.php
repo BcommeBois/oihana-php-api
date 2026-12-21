@@ -77,12 +77,13 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
         {
             $kept = match ( true )
             {
-                isset( $binds[ MediaSharePublicController::BIND_FOLDER ] ) && ( $document[ Schema::IS_PART_OF ] ?? null ) !== $binds[ MediaSharePublicController::BIND_FOLDER ] => false ,
-                isset( $binds[ MediaSharePublicController::BIND_NATURE ] ) && ( $document[ MediaProp::NATURE  ] ?? null ) !== $binds[ MediaSharePublicController::BIND_NATURE ] => false ,
-                isset( $binds[ MediaSharePublicController::BIND_PATH   ] ) && !in_array( (string) $key , (array) $binds[ MediaSharePublicController::BIND_PATH ] , true )       => false ,
-                in_array( self::OPEN , $conditions , true ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== null                                                           => false ,
-                in_array( mediaTrashCondition() , $conditions , true ) && ( $document[ MediaProp::TRASHED ] ?? null ) !== null                                                  => false ,
-                default                                                                                                                                                         => true ,
+                isset( $binds[ MediaSharePublicController::BIND_FOLDER ] ) && ( $document[ Schema::IS_PART_OF ] ?? null ) !== $binds[ MediaSharePublicController::BIND_FOLDER ]                          => false ,
+                isset( $binds[ MediaSharePublicController::BIND_NATURE ] ) && ( $document[ MediaProp::NATURE  ] ?? null ) !== $binds[ MediaSharePublicController::BIND_NATURE ]                          => false ,
+                isset( $binds[ MediaSharePublicController::BIND_UNDER  ] ) && !in_array( $binds[ MediaSharePublicController::BIND_UNDER ] , (array) ( $document[ MediaProp::ANCESTORS ] ?? [] ) , true ) => false ,
+                isset( $binds[ MediaSharePublicController::BIND_PATH   ] ) && !in_array( (string) $key , (array) $binds[ MediaSharePublicController::BIND_PATH ] , true )                                => false ,
+                in_array( self::OPEN , $conditions , true ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== null                                                                                    => false ,
+                in_array( mediaTrashCondition() , $conditions , true ) && ( $document[ MediaProp::TRASHED ] ?? null ) !== null                                                                           => false ,
+                default                                                                                                                                                                                  => true ,
             } ;
 
             if ( $kept )

@@ -20,6 +20,11 @@ class MediaShareStatus
     public const string ACTIVE = 'active' ;
 
     /**
+     * The link gave all the downloads it may give : it opens nothing, until its cap is raised.
+     */
+    public const string EXHAUSTED = 'exhausted' ;
+
+    /**
      * The end of the share is past : it opens nothing, and goes with the purge once kept long enough.
      */
     public const string EXPIRED = 'expired' ;

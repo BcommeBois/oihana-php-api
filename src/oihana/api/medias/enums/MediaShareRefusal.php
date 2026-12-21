@@ -20,9 +20,25 @@ class MediaShareRefusal
     public const string ALREADY_SHARED = 'alreadyShared' ;
 
     /**
+     * The folder holds too much to be downloaded at once. A route answers `413`.
+     */
+    public const string ARCHIVE_TOO_LARGE = 'archiveTooLarge' ;
+
+    /**
      * The object lies in a closed folder : only the folder itself is shared. A route answers `409`.
      */
     public const string CLOSED = 'closed' ;
+
+    /**
+     * What a link says of the downloads cannot be read : whether they are let is a boolean, their cap a whole number from
+     * 1, and a link that lets none has no cap. A route answers `422`.
+     */
+    public const string DOWNLOADS = 'downloads' ;
+
+    /**
+     * The link counts its downloads : the file is saved, not shown, else reading it would not count. A route answers `403`.
+     */
+    public const string DOWNLOAD_ONLY = 'downloadOnly' ;
 
     /**
      * The share has ended : it is no longer announced. A route answers `409`.
@@ -97,4 +113,9 @@ class MediaShareRefusal
      * The media lies in the trash : what is thrown away is not shared. A route answers `409`.
      */
     public const string TRASHED = 'trashed' ;
+
+    /**
+     * The link lets see, not download — or the browser could only save the file. A route answers `403`.
+     */
+    public const string VIEW_ONLY = 'viewOnly' ;
 }
