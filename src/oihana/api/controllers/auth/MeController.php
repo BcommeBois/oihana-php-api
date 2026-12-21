@@ -9,6 +9,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -20,12 +21,15 @@ use oihana\exceptions\BindException;
 use org\schema\constants\Schema;
 
 use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\constants\Oihana;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use function oihana\core\accessors\getKeyValue;
+use function oihana\core\accessors\setKeyValue;
 use function oihana\core\container\resolveDependency;
 
 /**
@@ -35,6 +39,11 @@ use function oihana\core\container\resolveDependency;
  * GET resolves the user from ArangoDB using the Zitadel identifier
  * (JWT sub claim) and returns the full document including roles and
  * permissions (skin = FULL).
+ *
+ * With a base role ({@see self::BASE_ROLE}), the role every other role inherits
+ * from, GET tells in `inheritedPermissions` what it gives the caller beyond his
+ * own permissions and those of his roles : the graph does not show them, and a
+ * client that builds its menu from `roles[].permissions` would hide them.
  *
  * PATCH validates the body against the /me-specific contract (no
  * `status` allowed, ever — anti self-disable lockout) and delegates
@@ -49,7 +58,15 @@ use function oihana\core\container\resolveDependency;
  */
 class MeController extends Controller
 {
-    use CurrentUserTrait ;
+    use CurrentUserTrait ,
+        RolesModelTrait  ;
+
+    /**
+     * Initialization key for the name of the role every other role inherits
+     * from. Empty by default : `inheritedPermissions` is not told, nor is it
+     * without {@see self::ROLES_MODEL}, the model that reads this role.
+     */
+    public const string BASE_ROLE = 'baseRole' ;
 
     /**
      * Initialization key for the {@see UsersController} dependency.
@@ -60,6 +77,11 @@ class MeController extends Controller
      * to keep the DI graph lazy.
      */
     public const string USERS_CONTROLLER = 'usersController' ;
+
+    /**
+     * The name of the role every other role inherits from ; empty, none.
+     */
+    protected string $baseRole = '' ;
 
     /**
      * Reference to the {@see UsersController} used by PATCH /me to
@@ -83,8 +105,12 @@ class MeController extends Controller
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeRolesModel( $init , $container ) ;
         $this->initializeUsersModel( $init , $container ) ;
 
+        $baseRole = $init[ self::BASE_ROLE ] ?? null ;
+
+        $this->baseRole        = is_string( $baseRole ) ? $baseRole : '' ;
         $this->usersController = resolveDependency( $init[ self::USERS_CONTROLLER ] ?? null , $container ) ;
     }
 
@@ -143,6 +169,13 @@ class MeController extends Controller
         if( !$user )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
+        }
+
+        $inherited = $this->inheritedPermissions( $user ) ;
+
+        if( $inherited !== null )
+        {
+            $user = setKeyValue( $user , User::INHERITED_PERMISSIONS , $inherited ) ;
         }
 
         return $this->success( $request , $response , $user ) ;
@@ -235,5 +268,91 @@ class MeController extends Controller
             $response ,
             [ Arango::ID => $userKey ]
         ) ;
+    }
+
+    /**
+     * Returns the permissions the base role gives a user, beyond those he and his roles hold on their own.
+     *
+     * The inheritance goes through a role : a user without any inherits nothing. When the user is read without
+     * roles — the caller may not read them, for example —, what they inherit is not told either.
+     *
+     * @param object $user The user, read with his roles, their permissions and his own.
+     *
+     * @return list<mixed>|null The permissions ; null when the inheritance is not told.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    private function inheritedPermissions( object $user ) :?array
+    {
+        $roles = $user->{ User::ROLES } ?? null ;
+
+        if( $this->baseRole === '' || $this->rolesModel === null || !is_array( $roles ) )
+        {
+            return null ;
+        }
+
+        if( $roles === [] )
+        {
+            return [] ;
+        }
+
+        // Read without the authorizer of the caller : these permissions are his own, not those of a role he looks at.
+        $base = $this->rolesModel->get
+        ([
+            Arango::KEY   => Schema::NAME ,
+            Arango::VALUE => $this->baseRole ,
+            Arango::SKIN  => Skin::FULL ,
+        ]) ;
+
+        if( $base === null )
+        {
+            $this->warning( "GET /me does not tell the inherited permissions : the base role \"$this->baseRole\" is not found." ) ;
+            return null ;
+        }
+
+        $held = self::subjectsOf( $user->{ User::PERMISSIONS } ?? null ) ;
+
+        foreach( $roles as $role )
+        {
+            $held = [ ...$held , ...self::subjectsOf( is_array( $role ) || is_object( $role ) ? getKeyValue( $role , User::PERMISSIONS ) : null ) ] ;
+        }
+
+        $permissions = $base->{ User::PERMISSIONS } ?? null ;
+
+        return array_values( array_filter
+        (
+            is_array( $permissions ) ? $permissions : [] ,
+            fn( mixed $permission ) :bool => array_diff( self::subjectsOf( [ $permission ] ) , $held ) !== []
+        ) ) ;
+    }
+
+    /**
+     * Returns the subjects of a list of permissions, each an object or an array.
+     *
+     * @param mixed $permissions The permissions ; anything but a list has no subject.
+     *
+     * @return list<string>
+     */
+    private static function subjectsOf( mixed $permissions ) :array
+    {
+        $subjects = [] ;
+
+        foreach( is_array( $permissions ) ? $permissions : [] as $permission )
+        {
+            $subject = is_array( $permission ) || is_object( $permission ) ? getKeyValue( $permission , Oihana::SUBJECT ) : null ;
+
+            if( is_string( $subject ) )
+            {
+                $subjects[] = $subject ;
+            }
+        }
+
+        return $subjects ;
     }
 }

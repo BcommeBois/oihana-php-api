@@ -13,7 +13,9 @@ use oihana\enums\Output;
 
 use org\schema\constants\Schema;
 
+use xyz\oihana\schema\auth\Permission;
 use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\constants\Oihana;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -35,6 +37,7 @@ use tests\oihana\api\controllers\ControllerContainer;
 #[CoversClass( MeController::class )]
 final class MeControllerTest extends TestCase
 {
+    private const string BASE_ROLE  = 'member' ;
     private const string CALLER_ID  = '600001' ;
     private const string CALLER_KEY = '500001' ;
 
@@ -146,6 +149,90 @@ final class MeControllerTest extends TestCase
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertSame( $authorizer , $read[ Arango::AUTHORIZER ] ?? null ) ;
+    }
+
+    // =========================================================================
+    // GET : the inherited permissions
+    // =========================================================================
+
+    /**
+     * What the base role gives, without what the caller or one of his roles holds on its own — a permission read
+     * as an object or as an array.
+     */
+    public function testTheInheritedPermissionsAreThoseNobodyHoldsOnTheirOwn() :void
+    {
+        $user = (object)
+        [
+            User::ROLES       => [ (object) [ User::PERMISSIONS => [ [ Oihana::SUBJECT => 'articles:list' ] ] ] , [ User::PERMISSIONS => null ] ] ,
+            User::PERMISSIONS => [ new Permission([ Oihana::SUBJECT => 'articles:get' ]) ] ,
+        ] ;
+
+        $result = $this->readWithBaseRole( $user , [ 'articles:list' , 'articles:get' , 'articles:create' , 'comments:list' ] ) ;
+
+        $this->assertSame( [ 'articles:create' , 'comments:list' ] , array_column( $result[ User::INHERITED_PERMISSIONS ] ?? [] , Oihana::SUBJECT ) ) ;
+        $this->assertSame( [ 'articles:get' ] , array_column( $result[ User::PERMISSIONS ] , Oihana::SUBJECT ) , 'the own permissions do not change' ) ;
+    }
+
+    /**
+     * The base role is read by its name with the full skin, and without the authorizer of the caller, who may
+     * not be allowed to look at a role.
+     */
+    public function testTheBaseRoleIsReadWithoutTheAuthorizerOfTheCaller() :void
+    {
+        $read = null ;
+
+        $this->readWithBaseRole( (object) [ User::ROLES => [ (object) [] ] ] , [ 'articles:list' ] , $read ) ;
+
+        $this->assertSame( [ Arango::KEY => Schema::NAME , Arango::VALUE => self::BASE_ROLE , Arango::SKIN => Skin::FULL ] , $read ) ;
+    }
+
+    /**
+     * The inheritance goes through a role : an account without any inherits nothing, and the base role is not read.
+     */
+    public function testAnAccountWithoutRoleInheritsNothing() :void
+    {
+        $read   = null ;
+        $result = $this->readWithBaseRole( (object) [ User::ROLES => [] ] , [ 'articles:list' ] , $read ) ;
+
+        $this->assertSame( [] , $result[ User::INHERITED_PERMISSIONS ] ?? null ) ;
+        $this->assertNull( $read ) ;
+    }
+
+    /**
+     * Everything held already : the list is empty, and stays a list.
+     */
+    public function testNothingMoreThanTheOwnOnesIsAnEmptyList() :void
+    {
+        $user = (object) [ User::ROLES => [ (object) [ User::PERMISSIONS => [ [ Oihana::SUBJECT => 'articles:list' ] ] ] ] ] ;
+
+        $this->assertSame( [] , $this->readWithBaseRole( $user , [ 'articles:list' ] )[ User::INHERITED_PERMISSIONS ] ?? null ) ;
+    }
+
+    /**
+     * 🚨 The roles the caller may not read are absent : what they inherit is not told either.
+     */
+    public function testTheInheritanceOfHiddenRolesIsNotTold() :void
+    {
+        $read   = null ;
+        $result = $this->readWithBaseRole( (object) [ Schema::NAME => 'Alice' ] , [ 'articles:list' ] , $read ) ;
+
+        $this->assertArrayNotHasKey( User::INHERITED_PERMISSIONS , $result ) ;
+        $this->assertNull( $read ) ;
+    }
+
+    public function testABaseRoleNotFoundIsNotTold() :void
+    {
+        $this->assertArrayNotHasKey( User::INHERITED_PERMISSIONS , $this->readWithBaseRole( (object) [ User::ROLES => [ (object) [] ] ] , null ) ) ;
+    }
+
+    /**
+     * Without a base role, the answer is the one of before.
+     */
+    public function testWithoutBaseRoleNothingIsTold() :void
+    {
+        $response = $this->controller( $this->usersModel( (object) [ User::ROLES => [ (object) [] ] ] ) )->get( $this->callerRequest( 'GET' ) , new Response() ) ;
+
+        $this->assertArrayNotHasKey( User::INHERITED_PERMISSIONS , $this->body( $response )[ Output::RESULT ] ) ;
     }
 
     // =========================================================================
@@ -277,6 +364,49 @@ final class MeControllerTest extends TestCase
                 MeController::USERS_CONTROLLER => $usersController ? UsersController::class : null ,
             ]
         ) ;
+    }
+
+    /**
+     * Reads `GET /me` with a base role, and returns the served user.
+     *
+     * @param object            $user     The caller, as the users model reads him.
+     * @param list<string>|null $subjects The permissions of the base role ; null, the role is not found.
+     * @param array|null        $read     Receives the options the base role is read with ; null when it is not read.
+     *
+     * @return array<string, mixed>
+     */
+    private function readWithBaseRole( object $user , ?array $subjects , ?array &$read = null ) :array
+    {
+        $rolesModel = $this->usersModel( null ) ;
+
+        $rolesModel->method( 'get' )->willReturnCallback
+        (
+            function( array $init ) use ( &$read , $subjects ) :?object
+            {
+                $read = $init ;
+
+                return $subjects === null ? null : (object)
+                [
+                    User::PERMISSIONS => array_map( fn( string $subject ) :Permission => new Permission([ Oihana::SUBJECT => $subject ]) , $subjects ) ,
+                ] ;
+            }
+        ) ;
+
+        $controller = new MeController
+        (
+            ControllerContainer::create() ,
+            [
+                MeController::BASE_ROLE   => self::BASE_ROLE ,
+                MeController::ROLES_MODEL => $rolesModel ,
+                MeController::USERS_MODEL => $this->usersModel( $user ) ,
+            ]
+        ) ;
+
+        $response = $controller->get( $this->callerRequest( 'GET' ) , new Response() ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+
+        return $this->body( $response )[ Output::RESULT ] ;
     }
 
     /**

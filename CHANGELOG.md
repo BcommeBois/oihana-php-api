@@ -27,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`GET /me` tells the permissions the roles of the caller inherit** (2026-12-21) — when every role inherits from a base
+  role, only Casbin knew it : the caller was let through, but the `permissions` of his roles did not show why, and a client
+  that builds its menu from them hid what he may open. With `MeController::BASE_ROLE` (the name of the base role) and
+  `MeController::ROLES_MODEL`, the answer holds `inheritedPermissions`, of the shape of `permissions` : those of the base
+  role that neither the caller nor one of his roles holds on their own. Empty when nothing more is inherited ; absent when
+  the user is read without `roles` — the caller may not read them, or has none —, or when the base role is not found (a
+  warning is logged). `roles`, `permissions` and
+  `GET /users/{id}` do not change, nor does anything without the two options. Needs an `oihana/php-schema` that has
+  `User::$inheritedPermissions`.
 - **A share, and the ownership of a media, open the writing** (2026-12-21) — until now every gate of the writing read
   the capabilities of the catalogue only : the role of a share changed nothing, and an owner could not throw away his
   own file. `MediaAccess` says what a caller may do with a media or a folder from every source at once, the strongest
