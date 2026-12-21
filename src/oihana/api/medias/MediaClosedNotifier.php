@@ -17,6 +17,8 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
+use function oihana\api\mail\helpers\maskEmailsIn ;
+
 /**
  * Tells those who manage a closed folder, by mail, what an administrator who does not manage it did to it : someone added,
  * changed or removed, or the folder emptied. Nobody enters a closed folder without them knowing.
@@ -317,7 +319,7 @@ final readonly class MediaClosedNotifier
         }
         catch ( Throwable $error )
         {
-            $this->logger?->warning( sprintf( 'The mail that tells what an administrator did to a closed folder did not leave (share "%s") : %s' , $key , $error->getMessage() ) ) ;
+            $this->logger?->warning( sprintf( 'The mail that tells what an administrator did to a closed folder did not leave (share "%s") : %s' , $key , maskEmailsIn( $error->getMessage() ) ) ) ;
         }
     }
 

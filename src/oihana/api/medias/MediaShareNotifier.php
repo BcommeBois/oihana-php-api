@@ -17,6 +17,8 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
+use function oihana\api\mail\helpers\maskEmailsIn ;
+
 /**
  * Tells a user, by mail, that a folder or a media is shared with him : who shares, what, with which role, until when,
  * the words of the sender, and a link that opens the share in the application.
@@ -209,7 +211,7 @@ final readonly class MediaShareNotifier
         }
         catch ( Throwable $error )
         {
-            $this->logger?->warning( sprintf( 'The mail of the share "%s" did not leave : %s' , $key , $error->getMessage() ) ) ;
+            $this->logger?->warning( sprintf( 'The mail of the share "%s" did not leave : %s' , $key , maskEmailsIn( $error->getMessage() ) ) ) ;
             $this->shares->markMail( $key , MediaShareMailStatus::FAILED ) ;
             return false ;
         }

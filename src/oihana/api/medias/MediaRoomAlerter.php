@@ -23,6 +23,7 @@ use Symfony\Component\Mime\Address ;
 use Symfony\Component\Mime\Email ;
 
 use function oihana\api\helpers\alerts\alertOrigin ;
+use function oihana\api\mail\helpers\maskEmailsIn ;
 use function oihana\core\date\isValidTimezone ;
 use function oihana\files\formatFileSize ;
 
@@ -485,7 +486,7 @@ final class MediaRoomAlerter
         }
         catch ( Throwable $exception )
         {
-            $this->logger?->warning( 'An alert about the room of the media library cannot leave : ' . $exception->getMessage() ) ;
+            $this->logger?->warning( 'An alert about the room of the media library cannot leave : ' . maskEmailsIn( $exception->getMessage() ) ) ;
             return false ;
         }
 

@@ -51,6 +51,8 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
 
+use function oihana\api\mail\helpers\maskEmailsIn;
+
 /**
  * Shared email-change orchestration used by the two email controllers
  * ({@see \oihana\api\controllers\auth\MeEmailController},
@@ -1119,12 +1121,12 @@ trait EmailChangeTrait
         }
         catch( TransportExceptionInterface $e )
         {
-            $this->logger?->warning( 'Email-change confirmed mail dispatch failed: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change confirmed mail dispatch failed: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
         catch( Throwable $e )
         {
-            $this->logger?->warning( 'Email-change confirmed mail unexpected failure: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change confirmed mail unexpected failure: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
     }
@@ -1170,7 +1172,7 @@ trait EmailChangeTrait
         }
         catch( TransportExceptionInterface $e )
         {
-            $this->logger?->warning( 'Email-change request mail dispatch failed: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change request mail dispatch failed: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
         catch( Throwable $e )
@@ -1179,7 +1181,7 @@ trait EmailChangeTrait
             // failures so the controller still returns 200 with the
             // pending state visible — the operator can retry by
             // cancelling + re-requesting once the template ships.
-            $this->logger?->warning( 'Email-change request mail unexpected failure: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change request mail unexpected failure: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
     }
@@ -1241,12 +1243,12 @@ trait EmailChangeTrait
         }
         catch( TransportExceptionInterface $e )
         {
-            $this->logger?->warning( 'Email-change requested-notice mail dispatch failed: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change requested-notice mail dispatch failed: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
         catch( Throwable $e )
         {
-            $this->logger?->warning( 'Email-change requested-notice mail unexpected failure: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Email-change requested-notice mail unexpected failure: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
     }

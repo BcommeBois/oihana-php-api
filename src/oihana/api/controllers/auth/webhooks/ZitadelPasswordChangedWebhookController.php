@@ -34,6 +34,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 
+use function oihana\api\mail\helpers\maskEmailsIn;
 use function oihana\core\container\resolveDependency;
 
 /**
@@ -380,7 +381,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
         }
         catch( Throwable $e )
         {
-            $this->logger?->warning( 'Password-changed email dispatch failed: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Password-changed email dispatch failed: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
     }

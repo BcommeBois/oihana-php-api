@@ -11,6 +11,9 @@ use Symfony\Component\Mime\Email;
 
 use Throwable;
 
+use function oihana\api\mail\helpers\maskEmailsIn;
+use function oihana\masking\maskEmailPartially;
+
 /**
  * High-level service for sending templated transactional emails.
  *
@@ -59,7 +62,6 @@ class MailerService
      * The keys of the context logged with each e-mail sent or refused.
      */
     private const string LOG_FIELD_ERROR    = 'error'    ;
-    private const string LOG_FIELD_SUBJECT  = 'subject'  ;
     private const string LOG_FIELD_TEMPLATE = 'template' ;
     private const string LOG_FIELD_TO       = 'to'       ;
 
@@ -124,6 +126,9 @@ class MailerService
      *
      * The subject gets the brand and the environment at its head ({@see formatSubject()}).
      *
+     * The log tells that a mail left, or not, with its template and the address of its recipient partly hidden. It never
+     * holds the subject, which may name a person or a folder.
+     *
      * @param string               $to        Recipient email address.
      * @param string               $subject   Email subject (already interpolated), without the brand.
      * @param string               $template  Template base name (e.g. "invitation").
@@ -160,7 +165,7 @@ class MailerService
             $this->logger?->info
             (
                 'MailerService: email sent' ,
-                [ self::LOG_FIELD_TO => $to , self::LOG_FIELD_TEMPLATE => $template , self::LOG_FIELD_SUBJECT => $subject ]
+                [ self::LOG_FIELD_TO => maskEmailPartially( $to ) , self::LOG_FIELD_TEMPLATE => $template ]
             ) ;
         }
         catch( TransportExceptionInterface $e )
@@ -169,9 +174,9 @@ class MailerService
             (
                 'MailerService: transport failure' ,
                 [
-                    self::LOG_FIELD_TO       => $to ,
+                    self::LOG_FIELD_TO       => maskEmailPartially( $to ) ,
                     self::LOG_FIELD_TEMPLATE => $template ,
-                    self::LOG_FIELD_ERROR    => $e->getMessage() ,
+                    self::LOG_FIELD_ERROR    => maskEmailsIn( $e->getMessage() ) ,
                 ]
             ) ;
             throw $e ;

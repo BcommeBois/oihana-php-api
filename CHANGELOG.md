@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The log no longer holds the address of who receives a mail** (2026-12-21) — `MailerService` wrote the whole address and
+  the subject of every mail it sent, and a subject may name a person or a folder. The address is now partly hidden
+  (`a•••@example.com`), and the subject is left out : a line still tells that a mail left, when and with which template.
+  - `maskEmailsIn()` hides the addresses a text holds. The senders of mails pass it the error of the mail server, which often
+    repeats the address of the recipient ; the error they receive does not change.
+
+  ⚠️ A search in the log by whole address no longer finds a mail. The log files already written keep theirs until they are
+  removed.
 - **The `Referrer-Policy` a controller sets is kept** (2026-12-21) — `SecurityHeaders`, the outermost middleware, wrote its
   own value over it : the visitor of a share link was answered `strict-origin-when-cross-origin` where
   `MediaSharePublicController` asks for `no-referrer`. The middleware now gives its value to a response that holds none ; the

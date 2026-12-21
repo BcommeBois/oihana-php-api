@@ -132,7 +132,7 @@ class MailerServiceTest extends TestCase
     public function testATransportFailureIsLoggedThenThrownAgain() :void
     {
         $mailer = $this->createStub( MailerInterface::class ) ;
-        $mailer->method( 'send' )->willThrowException( new TransportException( 'smtp down' ) ) ;
+        $mailer->method( 'send' )->willThrowException( new TransportException( '550 <alice@example.com> unknown' ) ) ;
 
         $logger   = new RecordingLogger() ;
         $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'reset.html' => '<p>{{ firstName }}</p>' ] ) ) ) ;
@@ -145,13 +145,13 @@ class MailerServiceTest extends TestCase
         }
         catch( TransportException $exception )
         {
-            $this->assertSame( 'smtp down' , $exception->getMessage() ) ;
+            $this->assertSame( '550 <alice@example.com> unknown' , $exception->getMessage() , 'the caller gets the error as it is' ) ;
         }
 
         $this->assertCount( 1 , $logger->lines ) ;
         $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
         $this->assertSame( 'MailerService: transport failure' , $logger->lines[ 0 ][ 'message' ] ) ;
-        $this->assertSame( [ 'to' => 'alice@example.com' , 'template' => 'reset' , 'error' => 'smtp down' ] , $logger->lines[ 0 ][ 'context' ] ) ;
+        $this->assertSame( [ 'to' => 'a•••@example.com' , 'template' => 'reset' , 'error' => '550 <a•••@example.com> unknown' ] , $logger->lines[ 0 ][ 'context' ] ) ;
     }
 
     /**
@@ -166,6 +166,6 @@ class MailerServiceTest extends TestCase
         $service->sendTemplate( to : 'alice@example.com' , subject : 'Reset' , template : 'reset' , variables : [ 'firstName' => 'Alice' ] ) ;
 
         $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
-        $this->assertSame( [ 'to' => 'alice@example.com' , 'template' => 'reset' , 'subject' => 'Reset' ] , $logger->lines[ 0 ][ 'context' ] ) ;
+        $this->assertSame( [ 'to' => 'a•••@example.com' , 'template' => 'reset' ] , $logger->lines[ 0 ][ 'context' ] , 'neither the whole address nor the subject' ) ;
     }
 }

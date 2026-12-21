@@ -108,8 +108,8 @@ final class MediaShareLinkNotifierTest extends TestCase
         $this->assertSame
         (
             [
-                'warning The mail "media-share-code" of the share link "9001" did not leave : SMTP is down.' ,
-                'warning The mail "media-share-link" of the share link "9001" did not leave : SMTP is down.' ,
+                'warning The mail "media-share-code" of the share link "9001" did not leave : SMTP is down for <m•••@example.org>.' ,
+                'warning The mail "media-share-link" of the share link "9001" did not leave : SMTP is down for <m•••@example.org>.' ,
             ] ,
             $this->logged
         ) ;

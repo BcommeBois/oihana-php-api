@@ -41,6 +41,7 @@ use Throwable;
 
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
+use function oihana\api\mail\helpers\maskEmailsIn;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
 use function oihana\core\strings\key;
@@ -406,7 +407,7 @@ class UsersInviteController extends DocumentsController
             }
             catch( TransportExceptionInterface $e )
             {
-                $this->logger?->warning( "Invitation email dispatch failed: " . $e->getMessage() ) ;
+                $this->logger?->warning( "Invitation email dispatch failed: " . maskEmailsIn( $e->getMessage() ) ) ;
 
                 return $this->fail
                 (

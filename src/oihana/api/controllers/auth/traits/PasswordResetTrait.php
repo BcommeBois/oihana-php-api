@@ -26,6 +26,8 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 use xyz\oihana\schema\auth\PasswordReset;
 
+use function oihana\api\mail\helpers\maskEmailsIn;
+
 /**
  * Shared password-reset orchestration used by the three reset controllers
  * ({@see \oihana\api\controllers\auth\MePasswordResetController},
@@ -341,7 +343,7 @@ trait PasswordResetTrait
         }
         catch( TransportExceptionInterface $e )
         {
-            $this->logger?->warning( 'Password-reset email dispatch failed: ' . $e->getMessage() ) ;
+            $this->logger?->warning( 'Password-reset email dispatch failed: ' . maskEmailsIn( $e->getMessage() ) ) ;
             return false ;
         }
     }

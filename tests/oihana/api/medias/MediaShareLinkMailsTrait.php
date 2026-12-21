@@ -58,7 +58,7 @@ trait MediaShareLinkMailsTrait
         {
             if ( $this->mailDown )
             {
-                throw new RuntimeException( 'SMTP is down.' ) ;
+                throw new RuntimeException( 'SMTP is down for <m.durand@example.org>.' ) ;
             }
 
             if ( $message instanceof Email )

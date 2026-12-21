@@ -16,6 +16,8 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
+use function oihana\api\mail\helpers\maskEmailsIn ;
+
 /**
  * Writes to the recipient of a personal share link ({@see MediaShareLinks}), who has no account :
  *
@@ -250,7 +252,7 @@ final readonly class MediaShareLinkNotifier
         }
         catch ( Throwable $error )
         {
-            $this->logger?->warning( sprintf( 'The mail "%s" of the share link "%s" did not leave : %s' , $template , self::string( $link->{ Schema::_KEY } ?? null ) , $error->getMessage() ) ) ;
+            $this->logger?->warning( sprintf( 'The mail "%s" of the share link "%s" did not leave : %s' , $template , self::string( $link->{ Schema::_KEY } ?? null ) , maskEmailsIn( $error->getMessage() ) ) ) ;
             return false ;
         }
 

@@ -120,7 +120,8 @@
             "src/oihana/api/init/initRoutes.php" ,
             "src/oihana/api/init/routesFingerprint.php" ,
             "src/oihana/api/mail/helpers/buildSmtpDsn.php" ,
-            "src/oihana/api/mail/helpers/getMailer.php"
+            "src/oihana/api/mail/helpers/getMailer.php" ,
+            "src/oihana/api/mail/helpers/maskEmailsIn.php"
         ]
     } ,
     "autoload-dev" : {
