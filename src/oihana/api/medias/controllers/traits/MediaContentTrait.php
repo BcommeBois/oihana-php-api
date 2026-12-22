@@ -8,8 +8,6 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\enums\MediaCapability ;
@@ -33,6 +31,8 @@ use oihana\files\exceptions\FileException ;
 
 use org\schema\constants\Schema ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
@@ -173,16 +173,18 @@ trait MediaContentTrait
      * @param Container            $container The container.
      * @param array<string, mixed> $init      The options of the controller.
      *
-     * @return void
+     * @return static
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
-    protected function initializeContent( Container $container , array $init ) :void
+    protected function initializeContent( Container $container , array $init ) :static
     {
         $events = resolveDependency( $init[ self::EVENTS ] ?? null , $container ) ;
 
         $this->events = $events instanceof MediaShareEvents ? $events : null ;
+
+        return $this ;
     }
 
     /**

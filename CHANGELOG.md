@@ -974,9 +974,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MediaMoveTrait` : `move()` (`MOVER`).
   - `MediaUsagesTrait` : `usages()` (`ATTACHER`, `RESOURCES`).
 
-  Each trait reads its options in its own `initialize…()` method, which the constructor calls, and holds the constants
-  of its routes : they are read through the class as before, `MediasController::LINKS` among them. The class keeps the
-  reading, the sending and the change of a record, and the rule they share.
+  Each trait reads its options in its own `initialize…()` method, which the constructor calls and which returns the
+  controller (`static`), as `initializeMediaRelations()` does ; it holds the constants of its routes : they are read
+  through the class as before, `MediasController::LINKS` among them. The class keeps the reading, the sending and the
+  change of a record, and the rule they share.
 
 - **`linkRules` is served to who makes a personal link only** (2026-12-22) — a folder or a file told the rules its
   catalogue sets on the links to who could make an ordinary link only, while `canDownload` also binds a personal link :

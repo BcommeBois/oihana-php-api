@@ -7,8 +7,6 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\enums\MediaUsageField ;
 use oihana\api\medias\MediaAttacher ;
@@ -25,6 +23,8 @@ use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
@@ -117,18 +117,20 @@ trait MediaUsagesTrait
      * @param Container            $container The container.
      * @param array<string, mixed> $init      The options of the controller.
      *
-     * @return void
+     * @return static
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
-    protected function initializeUsages( Container $container , array $init ) :void
+    protected function initializeUsages( Container $container , array $init ) :static
     {
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
         $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
 
         $this->attacher  = $attacher  instanceof MediaAttacher  ? $attacher  : null ;
         $this->resources = $resources instanceof MediaResources ? $resources : null ;
+
+        return $this ;
     }
 
     /**

@@ -8,8 +8,6 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -21,6 +19,8 @@ use oihana\exceptions\BindException ;
 
 use org\schema\constants\Schema ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
@@ -144,15 +144,17 @@ trait MediaMoveTrait
      * @param Container            $container The container.
      * @param array<string, mixed> $init      The options of the controller.
      *
-     * @return void
+     * @return static
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
-    protected function initializeMove( Container $container , array $init ) :void
+    protected function initializeMove( Container $container , array $init ) :static
     {
         $mover = resolveDependency( $init[ self::MOVER ] ?? null , $container ) ;
 
         $this->mover = $mover instanceof MediaMover ? $mover : null ;
+
+        return $this ;
     }
 }

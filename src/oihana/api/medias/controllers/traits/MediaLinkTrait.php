@@ -10,8 +10,6 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
@@ -36,6 +34,8 @@ use oihana\middleware\enums\CacheDirective ;
 
 use org\schema\constants\Schema ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
@@ -413,13 +413,13 @@ trait MediaLinkTrait
      * @param Container            $container The container.
      * @param array<string, mixed> $init      The options of the controller.
      *
-     * @return void
+     * @return static
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
      * @throws InvalidArgumentException If the public address or the duration of the public cache is not of its type.
+     * @throws NotFoundExceptionInterface
      */
-    protected function initializeLinks( Container $container , array $init ) :void
+    protected function initializeLinks( Container $container , array $init ) :static
     {
         $links     = resolveDependency( $init[ self::LINKS ] ?? null , $container ) ;
         $publicUrl = $init[ self::PUBLIC_URL     ] ?? null ;
@@ -438,6 +438,8 @@ trait MediaLinkTrait
         $this->links        = $links instanceof MediaLinks ? $links : null ;
         $this->publicMaxAge = $maxAge ;
         $this->publicUrl    = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
+
+        return $this ;
     }
 
     /**

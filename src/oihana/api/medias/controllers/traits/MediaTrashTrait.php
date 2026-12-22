@@ -9,8 +9,6 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaAccess ;
@@ -226,15 +224,17 @@ trait MediaTrashTrait
      * @param Container            $container The container.
      * @param array<string, mixed> $init      The options of the controller.
      *
-     * @return void
+     * @return static
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
-    protected function initializeTrash( Container $container , array $init ) :void
+    protected function initializeTrash( Container $container , array $init ) :static
     {
         $purger = resolveDependency( $init[ self::PURGER ] ?? null , $container ) ;
 
         $this->purger = $purger instanceof MediaPurger ? $purger : null ;
+
+        return $this ;
     }
 }
