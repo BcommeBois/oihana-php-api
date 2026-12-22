@@ -974,6 +974,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MediaSharePublicController` is split into traits, one for each family of routes** (2026-12-22) — the controller of
+  the visitor of a share link held 1 683 lines, and the search in a folder shared will add to it. The code is moved, not
+  changed : every route answers as before, and the options keep their names.
+  - `MediaShareOpenTrait` : `open()` and `code()`, the password and the code of a personal link (`ATTEMPTS`, `CODES`,
+    `NOTIFIER`).
+  - `MediaShareTreeTrait` : what a link lets read, the queries of the folders and of the media under the folder shared
+    (`FOLDERS`, `MEDIAS`).
+  - `MediaShareBrowseTrait` : `get()` and `list()`, what is served of a folder and of a media (`URL`).
+  - `MediaShareContentTrait` : `content()`, the file whole or by pieces.
+  - `MediaShareArchiveTrait` : `archive()`, the zip of a folder (`ARCHIVER`).
+  - The class keeps the constructor and what every route shares : the links, the journal, the headers of an answer to a
+    visitor, the password asked for.
+
 - **The media controllers name the exceptions their methods let out** (2026-12-22) — the rule of the catalogues reads the
   caller through the users model, which may throw `ArangoException`, `ValidationException`, `ReflectionException` and
   the exceptions of the container : `CatalogueRuleTrait`, `MediaAccountTrait`, `MediaRelationTrait` and
