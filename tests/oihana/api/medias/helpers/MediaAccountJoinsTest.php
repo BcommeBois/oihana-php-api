@@ -3,6 +3,8 @@
 namespace tests\oihana\api\medias\helpers ;
 
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\MediaShareLinks ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
@@ -29,7 +31,7 @@ final class MediaAccountJoinsTest extends TestCase
     {
         $joins = mediaAccountJoins( 'users.model' , 'services.model' ) ;
 
-        foreach ( [ Schema::OWNER , Schema::AUTHOR , Schema::CONTRIBUTOR , MediaProp::PUBLISHED_BY , MediaProp::TRASHED_BY ] as $field )
+        foreach ( [ Schema::OWNER , Schema::AUTHOR , Schema::CONTRIBUTOR , MediaProp::PUBLISHED_BY , MediaProp::TRASHED_BY , MediaShareLinkField::VOUCHED_BY ] as $field )
         {
             $this->assertSame( Schema::_KEY  , $joins[ $field ][ AQL::KEY   ] , $field ) ;
             $this->assertSame( 'users.model' , $joins[ $field ][ AQL::MODEL ] , $field ) ;
@@ -60,6 +62,7 @@ final class MediaAccountJoinsTest extends TestCase
             ...mediaFields( '/medias' ) ,
             ...mediaFolderFields( '/medias/folders' ) ,
             ...mediaPropertyFields( '/medias/properties' ) ,
+            ...MediaShareLinks::FIELDS ,
         ] ;
 
         foreach ( $fields as $name => $field )

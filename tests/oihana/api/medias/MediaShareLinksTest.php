@@ -141,10 +141,12 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertNotNull( $this->links->visit( $folder ) ) ;
         $this->assertNotNull( $this->links->visit( $media ) ) ;
+        $this->assertNull( $this->pauseFor( '73005' ) , 'an active link has no reason' ) ;
 
         $this->ends[ 'folder' ]->documents[ '200' ][ 'closedIn' ] = '200' ;
 
         $this->assertNull( $this->links->visit( $folder ) , 'the folder is closed' ) ;
+        $this->assertSame( 'closed' , $this->pauseFor( '73005' ) ) ;
         $this->assertSame( 'paused' , $this->links->present( $this->links->of( 'folder' , '200' ) , '73005' )[ 0 ][ 'status' ] ?? null ) ;
         $this->assertNull( $this->links->present( $this->links->of( 'folder' , '200' ) , '73005' , false )[ 0 ][ 'object' ][ 'name' ] ?? null , 'and no longer named' ) ;
 
@@ -155,19 +157,30 @@ final class MediaShareLinksTest extends TestCase
         $this->ends[ 'media' ]->documents[ '100042' ][ 'trashed' ] = '2027-01-12T09:00:00Z' ;
 
         $this->assertNull( $this->links->visit( $media ) , 'in the trash' ) ;
+        $this->assertSame( 'trashed' , $this->pauseFor( '73005' , '9002' ) ) ;
+
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'catalogue' ] = 'invoices' ;
+
+        $this->assertSame( 'trashed' , $this->pauseFor( '73005' , '9002' ) , 'the trash comes before the catalogue' ) ;
 
         $this->ends[ 'media' ]->documents[ '100042' ][ 'trashed'   ] = null ;
         $this->ends[ 'media' ]->documents[ '100042' ][ 'catalogue' ] = 'invoices' ;
 
         $this->assertNull( $this->links->visit( $media ) , 'a catalogue that lets nothing out' ) ;
+        $this->assertSame( 'notAllowed' , $this->pauseFor( '73005' , '9002' ) ) ;
 
         $this->ends[ 'user' ]->documents[ '73005' ][ 'status' ] = 'disabled' ;
 
         $this->assertNull( $this->links->visit( $folder ) , 'its author is disabled' ) ;
+        $this->assertSame( 'authorDisabled' , $this->pauseFor( '73006' ) ) ;
+        $this->assertSame( 'notAllowed'     , $this->pauseFor( '73006' , '9002' ) , 'the catalogue comes before the author' ) ;
 
         unset( $this->ends[ 'user' ]->documents[ '73005' ] ) ;
 
         $this->assertNull( $this->links->visit( $folder ) , 'its author is gone' ) ;
+        $this->assertSame( 'authorDisabled' , $this->pauseFor( '73006' ) ) ;
+        $this->assertSame( 'authorDisabled' , $this->links->pauseOf( $this->links->get( '9001' ) ?? (object) [] , $this->links->objectOf( $this->links->get( '9001' ) ?? (object) [] ) ) ) ;
+        $this->assertNull( $this->links->pauseOf( $this->links->get( '9001' ) ?? (object) [] , null ) , 'its object is gone : no reason' ) ;
     }
 
     public function testAnotherAddressCutsTheFormerOne() :void
@@ -407,6 +420,18 @@ final class MediaShareLinksTest extends TestCase
         return [ $served[ 'status' ] ?? null , $served[ 'canResume' ] ?? null ] ;
     }
 
+    /**
+     * Why a link is paused, as a user is served it.
+     */
+    private function pauseFor( string $user , string $key = '9001' ) :mixed
+    {
+        $served = $this->links->present( [ $this->links->get( $key ) ?? (object) [] ] , $user )[ 0 ] ?? [] ;
+
+        $this->assertArrayHasKey( 'pauseReason' , $served ) ;
+
+        return $served[ 'pauseReason' ] ;
+    }
+
     public function testAPersonalLinkOpensTheClosedFolderItsAuthorManages() :void
     {
         $share = $this->enter( '73005' ) ;
@@ -419,13 +444,14 @@ final class MediaShareLinksTest extends TestCase
 
         $served = $this->links->present( [ $this->links->get( '9001' ) ?? (object) [] ] , '73005' )[ 0 ] ?? [] ;
 
-        $this->assertArrayNotHasKey( 'vouchedBy'  , $served ) ;
+        $this->assertSame( '73005' , $served[ 'vouchedBy' ] ?? null , 'who answers for it, joined by the model' ) ;
         $this->assertArrayNotHasKey( 'closedDate' , $served ) ;
 
         $this->edges->edges[ $share ][ 'role' ] = 'contribute' ;
 
         $this->assertNull( $this->links->visit( $token ) , 'she no longer manages the folder' ) ;
         $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) ) ;
+        $this->assertSame( 'notManager' , $this->pauseFor( '73005' ) ) ;
         $this->assertSame( [] , $this->links->countActive( 'folder' , [ '220' ] ) ) ;
 
         $this->edges->edges[ $share ] = [ ...$this->edges->edges[ $share ] , 'role' => 'manage' , 'expires' => '2027-01-12T07:00:00Z' ] ;
@@ -443,6 +469,7 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertNull( $this->links->visit( $token ) ) ;
         $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) , 'nobody resumes what the catalogue pauses' ) ;
+        $this->assertSame( 'notAllowed' , $this->pauseFor( '73005' ) ) ;
         $this->assertSame( 'paused' , self::reason( fn() :object => $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73005' ) ) ) ;
         $this->assertSame( 'notAllowed' , self::reason( fn() :object => $this->linkToPrices() ) ) ;
     }
@@ -458,8 +485,12 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertSame( [ 'paused' , true  ] , $this->stateFor( '73006' ) ) ;
         $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' ) ) ;
+        $this->assertSame( 'notManager' , $this->pauseFor( '73006' ) ) ;
 
         $link = $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73006' ) ;
+
+        $this->assertNull( $this->pauseFor( '73006' ) ) ;
+        $this->assertSame( '73006' , $this->links->present( [ $link ] , '73006' )[ 0 ][ 'vouchedBy' ] ?? null , 'Paul answers for it now' ) ;
 
         $this->assertNotNull( $this->links->visit( $token ) , 'at the same address' ) ;
         $this->assertSame( '73005' , MediaShareLinks::authorOf( $link ) ) ;
@@ -494,6 +525,12 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' , '9001' ) , 'a link that is not personal' ) ;
         $this->assertSame( [ 'paused' , true  ] , $this->stateFor( '73005' , '9002' ) , 'even for its author, who manages the folder' ) ;
+        $this->assertSame( 'closed'      , $this->pauseFor( '73005' , '9001' ) ) ;
+        $this->assertSame( 'closedAgain' , $this->pauseFor( '73005' , '9002' ) , 'made while the folder was open' ) ;
+        $served = $this->links->present( [ $this->links->get( '9002' ) ?? (object) [] ] , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertArrayHasKey( 'vouchedBy' , $served ) ;
+        $this->assertNull( $served[ 'vouchedBy' ] , 'nobody answers for it yet' ) ;
         $this->assertSame( 'closed' , self::reason( fn() :object => $this->links->resume( $this->links->get( '9001' ) ?? (object) [] , '73005' ) ) ) ;
 
         $this->links->resume( $this->links->get( '9002' ) ?? (object) [] , '73005' ) ;
@@ -503,11 +540,19 @@ final class MediaShareLinksTest extends TestCase
         $close( null ) ;
 
         $this->assertNotNull( $this->links->visit( $token ) , 'the folder is open again' ) ;
+        $this->assertNull( $this->links->present( [ $this->links->get( '9002' ) ?? (object) [] ] , '73005' )[ 0 ][ 'vouchedBy' ] ?? null , 'nobody needs to answer for it' ) ;
+        $this->assertNotNull( $this->records->links[ '9002' ][ 'vouchedBy' ] ?? null , 'though it is kept' ) ;
 
         $close( '2027-01-12T09:00:00.000Z' ) ;
 
         $this->assertNull( $this->links->visit( $token ) , 'closed once more : resumed before, paused again' ) ;
         $this->assertSame( [ 'paused' , true ] , $this->stateFor( '73005' , '9002' ) ) ;
+        $this->assertSame( 'closedAgain' , $this->pauseFor( '73005' , '9002' ) ) ;
+
+        $this->edges->edges = [] ;
+
+        $this->assertSame( 'closedAgain' , $this->pauseFor( '73005' , '9002' ) , 'closed again comes before who answers' ) ;
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' , '9002' ) , 'she manages it no longer' ) ;
     }
 
     public function testWhatHasEndedIsNotResumed() :void
@@ -522,11 +567,13 @@ final class MediaShareLinksTest extends TestCase
         $this->records->links[ '9001' ][ 'downloads'    ] = 1 ;
 
         $this->assertSame( 'exhausted' , self::reason( $resume ) ) ;
+        $this->assertNull( $this->pauseFor( '73005' ) ) ;
 
         $this->now = '2027-03-12T08:00:00Z' ;
 
         $this->assertSame( 'expired' , self::reason( $resume ) ) ;
         $this->assertSame( [ 'expired' , false ] , $this->stateFor( '73005' ) ) ;
+        $this->assertNull( $this->pauseFor( '73005' ) , 'an ended link is not paused' ) ;
     }
 
     public function testAClosedFolderIsNamedToItsAuthorWhileHeManagesIt() :void

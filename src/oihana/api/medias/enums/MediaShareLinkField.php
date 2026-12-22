@@ -26,7 +26,8 @@ class MediaShareLinkField
     public const string CAN_DOWNLOAD = 'canDownload' ;
 
     /**
-     * Whether who reads the link may resume it : it is personal, its folder was closed since, and he manages that folder.
+     * Whether who reads the link may resume it : it is personal, paused for {@see MediaSharePause::CLOSED_AGAIN} or
+     * {@see MediaSharePause::NOT_MANAGER}, and they manage its closed folder.
      */
     public const string CAN_RESUME = 'canResume' ;
 
@@ -138,6 +139,12 @@ class MediaShareLinkField
     public const string PATH = 'path' ;
 
     /**
+     * Why the link is paused, one of {@see MediaSharePause} ; null when it is not. Served to who governs the link, never
+     * to who opens it.
+     */
+    public const string PAUSE_REASON = 'pauseReason' ;
+
+    /**
      * The seconds before another code may be asked for.
      */
     public const string RETRY_AFTER = 'retryAfter' ;
@@ -174,8 +181,9 @@ class MediaShareLinkField
     public const string VIEWABLE = 'viewable' ;
 
     /**
-     * The key of the user who answers for a link to a closed folder : who made it there, or resumed it last. The link opens
-     * while he manages the folder. It is never served.
+     * The user who answers for a link to a closed folder : who made it there, or resumed it last. The link opens while
+     * they manage the folder. Kept as the key of the user ; served to who governs the link as a join, as the `author`, and
+     * null for a link whose object lies in no closed folder.
      */
     public const string VOUCHED_BY = 'vouchedBy' ;
 }

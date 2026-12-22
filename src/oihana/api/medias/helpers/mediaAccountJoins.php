@@ -3,6 +3,7 @@
 namespace oihana\api\medias\helpers ;
 
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Filter ;
 
@@ -16,12 +17,13 @@ use org\schema\constants\Schema ;
  *
  * | Field                                                      | Joined to    | Served                             |
  * | :--                                                        | :--          | :--                                |
- * | `owner`, `author`, `publishedBy`, `trashedBy`              | a user       | `_key`, `givenName`, `familyName`  |
+ * | `owner`, `author`, `publishedBy`, `trashedBy`, `vouchedBy` | a user       | `_key`, `givenName`, `familyName`  |
  * | `contributor` (a list)                                     | users        | idem, for each                     |
  * | `service`                                                  | a service    | `_key`, `name`                     |
  *
- * The fields of {@see mediaFields()}, {@see mediaFolderFields()}, {@see mediaPropertyFields()} and the links of
- * {@see \oihana\api\medias\MediaAttacher::FIELDS} read these fields as joins : their model spreads these joins.
+ * The fields of {@see mediaFields()}, {@see mediaFolderFields()}, {@see mediaPropertyFields()}, the links of
+ * {@see \oihana\api\medias\MediaAttacher::FIELDS} and the share links of {@see \oihana\api\medias\MediaShareLinks::FIELDS}
+ * read these fields as joins : their model spreads these joins.
  *
  * ```php
  * AQL::FIELDS => mediaFields( '/medias' ) ,
@@ -52,12 +54,13 @@ function mediaAccountJoins( string $users , string $services ) :array
 
     return
     [
-        Schema::OWNER           => $user ,
-        Schema::AUTHOR          => $user ,
-        Schema::CONTRIBUTOR     => $user ,
-        MediaProp::PUBLISHED_BY => $user ,
-        MediaProp::TRASHED_BY   => $user ,
-        MediaProp::SERVICE      =>
+        Schema::OWNER                   => $user ,
+        Schema::AUTHOR                  => $user ,
+        Schema::CONTRIBUTOR             => $user ,
+        MediaProp::PUBLISHED_BY         => $user ,
+        MediaProp::TRASHED_BY           => $user ,
+        MediaShareLinkField::VOUCHED_BY => $user ,
+        MediaProp::SERVICE              =>
         [
             AQL::KEY    => Schema::_KEY ,
             AQL::MODEL  => $services ,

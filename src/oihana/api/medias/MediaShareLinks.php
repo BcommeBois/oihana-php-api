@@ -12,6 +12,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaSharePause ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
@@ -57,14 +58,16 @@ use function oihana\core\strings\key ;
  * - {@see create()} makes a link, {@see update()} changes what its author chose, {@see renew()} gives it another address,
  *   {@see resume()} lets it into its folder closed since, {@see remove()} removes it ;
  * - {@see of()} reads the links of an object, {@see by()} those a user made, {@see present()} serves them ;
- * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}) —,
+ * - {@see visit()} finds the link a token opens, and its object — only while the link holds ({@see statusOf()}, and
+ *   {@see pauseOf()} for why it does not) —,
  *   {@see unlocks()} checks its password, {@see sealOf()} seals the code of a personal one ;
  * - {@see opened()} counts an opening ; {@see takeDownload()} counts a download, unless the link has none left, and
  *   {@see giveBackDownload()} gives it back when nothing was sent ;
  * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} and {@see forget()} those of an
  *   object that goes, {@see orphans()} those whose object or author is gone.
  *
- * A link opens nothing, without being removed, while one of these is true :
+ * A link opens nothing, without being removed, while one of these is true — each has its reason, one of
+ * {@see MediaSharePause} :
  *
  * - its object lies in a closed folder, or is one it was not let into (see below) ;
  * - its object is a media of the trash ;
@@ -144,7 +147,8 @@ final readonly class MediaShareLinks
     private const int DAY_SECONDS = 86400 ;
 
     /**
-     * The fields of a link read. Its `author` is a join, as that of a share ({@see MediaShares::FIELDS}).
+     * The fields of a link read. Its `author` and its `vouchedBy` are joins, as the `author` of a share
+     * ({@see MediaShares::FIELDS}).
      */
     public const array FIELDS =
     [
@@ -165,7 +169,7 @@ final readonly class MediaShareLinks
         MediaShareLinkField::DOWNLOADS     => Filter::DEFAULT  ,
         MediaShareLinkField::MAX_DOWNLOADS => Filter::DEFAULT  ,
         MediaShareLinkField::CAN_DOWNLOAD  => Filter::DEFAULT  ,
-        MediaShareLinkField::VOUCHED_BY    => Filter::DEFAULT  ,
+        MediaShareLinkField::VOUCHED_BY    => Filter::JOIN     ,
         MediaShareLinkField::CLOSED_DATE   => Filter::DEFAULT  ,
         Schema::AUTHOR                     => Filter::JOIN     ,
         Schema::CREATED                    => Filter::DATETIME ,
@@ -521,7 +525,7 @@ final readonly class MediaShareLinks
             (
                 $this->read( [] , [] ) ,
                 fn( object $link ) :bool => $this->objectOf( $link ) === null
-                    || ( $this->shares->user( self::authorOf( $link ) ) === null && $this->shares->user( self::text( $link , MediaShareLinkField::VOUCHED_BY ) ) === null )
+                    || ( $this->shares->user( self::authorOf( $link ) ) === null && $this->shares->user( self::voucherOf( $link ) ) === null )
             )
         ) ;
     }
@@ -552,8 +556,25 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns why a link is paused : the first true of {@see MediaSharePause}, in the order it gives.
+     *
+     * @param object      $link   The link.
+     * @param object|null $object Its object, as {@see objectOf()} reads it.
+     *
+     * @return string|null One of {@see MediaSharePause} ; null when the link is not paused — active, ended or
+     *                     exhausted —, and when its object is gone.
+     *
+     * @throws BindException
+     */
+    public function pauseOf( object $link , ?object $object ) :?string
+    {
+        return $this->stateOf( $link , $object )[ 1 ] ;
+    }
+
+    /**
      * Serves links to those who govern them : the object named, whether there is a password — never the password, nor
-     * the salt —, the state and the counts. The address is served to the author of the link only.
+     * the salt —, the state, why it is paused, and the counts. The address is served to the author of the link only ; who
+     * answers for it, for a link whose object lies in a closed folder only.
      *
      * ```json
      * {
@@ -568,6 +589,7 @@ final readonly class MediaShareLinks
      *     "mailStatus"   : null ,
      *     "notified"     : null ,
      *     "status"       : "active" ,
+     *     "pauseReason"  : null ,
      *     "canResume"    : false ,
      *     "opened"       : 3 ,
      *     "lastOpened"   : "2026-12-22T14:03:00Z" ,
@@ -575,6 +597,7 @@ final readonly class MediaShareLinks
      *     "maxDownloads" : null ,
      *     "canDownload"  : true ,
      *     "author"       : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
+     *     "vouchedBy"    : null ,
      *     "created"      : "2026-12-21T09:12:00.000Z" ,
      *     "modified"     : "2026-12-21T09:12:00.000Z"
      * }
@@ -593,8 +616,10 @@ final readonly class MediaShareLinks
 
         foreach ( $links as $link )
         {
-            $object = $this->objectOf( $link ) ;
-            $hidden = $object === null || ( !$reads && self::isClosed( $object ) && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
+            $object             = $this->objectOf( $link ) ;
+            $closed             = $object !== null && self::isClosed( $object ) ;
+            $hidden             = $object === null || ( !$reads && $closed && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
+            [ $status , $pause ] = $this->stateOf( $link , $object ) ;
 
             $served[] =
             [
@@ -613,14 +638,16 @@ final readonly class MediaShareLinks
                 MediaShareLinkField::EMAIL         => self::recipientOf( $link ) ,
                 MediaShareLinkField::MAIL_STATUS   => $this->shares->mailStatusOf( $link ) ,
                 MediaShareLinkField::NOTIFIED      => $link->{ MediaShareLinkField::NOTIFIED } ?? null ,
-                MediaShareLinkField::STATUS        => $this->statusOf( $link , $object ) ,
-                MediaShareLinkField::CAN_RESUME    => $viewer !== null && $object !== null && $this->isResumable( $link , $object ) && $this->manages( $viewer , $object ) ,
+                MediaShareLinkField::STATUS        => $status ,
+                MediaShareLinkField::PAUSE_REASON  => $pause ,
+                MediaShareLinkField::CAN_RESUME    => $viewer !== null && $object !== null && self::isResumable( $pause ) && $this->manages( $viewer , $object ) ,
                 MediaShareLinkField::OPENED        => self::number( $link , MediaShareLinkField::OPENED ) ,
                 MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
                 MediaShareLinkField::DOWNLOADS     => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
                 MediaShareLinkField::MAX_DOWNLOADS => self::maxDownloads( $link ) ,
                 MediaShareLinkField::CAN_DOWNLOAD  => self::letsDownload( $link ) ,
                 Schema::AUTHOR                     => $link->{ Schema::AUTHOR } ?? null ,
+                MediaShareLinkField::VOUCHED_BY    => $closed ? $link->{ MediaShareLinkField::VOUCHED_BY } ?? null : null ,
                 Schema::CREATED                    => $link->{ Schema::CREATED } ?? null ,
                 Schema::MODIFIED                   => $link->{ Schema::MODIFIED } ?? null ,
             ] ;
@@ -715,15 +742,15 @@ final readonly class MediaShareLinks
      */
     public function resume( object $link , string $user ) :object
     {
-        $object = $this->objectOf( $link ) ;
-        $status = $this->statusOf( $link , $object ) ;
+        $object              = $this->objectOf( $link ) ;
+        [ $status , $pause ] = $this->stateOf( $link , $object ) ;
 
         if ( $status === MediaShareStatus::ACTIVE )
         {
             return $link ;
         }
 
-        if ( $object !== null && $this->isResumable( $link , $object ) )
+        if ( $object !== null && self::isResumable( $pause ) )
         {
             return $this->write( $link , self::vouch( $object , $user ) ) ;
         }
@@ -732,10 +759,10 @@ final readonly class MediaShareLinks
         (
             match ( true )
             {
-                $status === MediaShareStatus::EXPIRED                                                     => MediaShareRefusal::EXPIRED   ,
-                $status === MediaShareStatus::EXHAUSTED                                                   => MediaShareRefusal::EXHAUSTED ,
-                $object !== null && $this->refusalOfLink( $link , $object ) === MediaShareRefusal::CLOSED => MediaShareRefusal::CLOSED    ,
-                default                                                                                   => MediaShareRefusal::PAUSED    ,
+                $status === MediaShareStatus::EXPIRED   => MediaShareRefusal::EXPIRED   ,
+                $status === MediaShareStatus::EXHAUSTED => MediaShareRefusal::EXHAUSTED ,
+                $pause  === MediaSharePause::CLOSED     => MediaShareRefusal::CLOSED    ,
+                default                                 => MediaShareRefusal::PAUSED    ,
             } ,
             'The link is not resumed : it was not paused by the closing of its folder alone.'
         ) ;
@@ -767,23 +794,7 @@ final readonly class MediaShareLinks
      */
     public function statusOf( object $link , ?object $object ) :string
     {
-        $expires = self::momentOf( self::text( $link , MediaShareLinkField::EXPIRES ) ) ;
-
-        if ( $expires === null || $expires <= $this->moment() )
-        {
-            return MediaShareStatus::EXPIRED ;
-        }
-
-        if ( self::downloadsLeft( $link ) === 0 )
-        {
-            return MediaShareStatus::EXHAUSTED ;
-        }
-
-        $holds = $object !== null
-            && $this->refusalOfLink( $link , $object ) === null
-            && $this->isAnswered( $link , $object ) ;
-
-        return $holds ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED ;
+        return $this->stateOf( $link , $object )[ 0 ] ;
     }
 
     /**
@@ -1136,30 +1147,6 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Whether someone answers for a link : its author, whose account is not disabled ; for a closed folder, a user who
-     * manages it and let the link into it since it was last closed.
-     *
-     * @param object $link   The link.
-     * @param object $object Its object.
-     *
-     * @return bool
-     *
-     * @throws BindException
-     */
-    private function isAnswered( object $link , object $object ) :bool
-    {
-        if ( self::isClosed( $object ) )
-        {
-            return self::text( $link , MediaShareLinkField::CLOSED_DATE ) === self::text( $object , MediaProp::CLOSED_DATE )
-                && $this->manages( self::text( $link , MediaShareLinkField::VOUCHED_BY ) , $object ) ;
-        }
-
-        $author = $this->shares->user( self::authorOf( $link ) ) ;
-
-        return $author !== null && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ;
-    }
-
-    /**
      * Whether an object is a closed folder, or lies in one.
      *
      * @param object $object The object.
@@ -1172,20 +1159,15 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Whether a link opens nothing only because nobody answers for it in its closed folder.
+     * Whether a pause is lifted by resuming the link : nobody answers for it in its closed folder.
      *
-     * @param object $link   The link.
-     * @param object $object Its object.
+     * @param string|null $pause Why the link is paused, one of {@see MediaSharePause} ; null when it is not.
      *
      * @return bool
-     *
-     * @throws BindException
      */
-    private function isResumable( object $link , object $object ) :bool
+    private static function isResumable( ?string $pause ) :bool
     {
-        return self::isClosed( $object )
-            && $this->refusalOfLink( $link , $object ) === null
-            && $this->statusOf( $link , $object ) === MediaShareStatus::PAUSED ;
+        return $pause === MediaSharePause::CLOSED_AGAIN || $pause === MediaSharePause::NOT_MANAGER ;
     }
 
     /**
@@ -1371,6 +1353,41 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns the state of a link, and why it is paused.
+     *
+     * @param object      $link   The link.
+     * @param object|null $object Its object, as {@see objectOf()} reads it.
+     *
+     * @return array{string, string|null} One of {@see MediaShareStatus}, and one of {@see MediaSharePause} when it is
+     *                                     paused — null else, and when its object is gone.
+     *
+     * @throws BindException
+     */
+    private function stateOf( object $link , ?object $object ) :array
+    {
+        $expires = self::momentOf( self::text( $link , MediaShareLinkField::EXPIRES ) ) ;
+
+        if ( $expires === null || $expires <= $this->moment() )
+        {
+            return [ MediaShareStatus::EXPIRED , null ] ;
+        }
+
+        if ( self::downloadsLeft( $link ) === 0 )
+        {
+            return [ MediaShareStatus::EXHAUSTED , null ] ;
+        }
+
+        if ( $object === null )
+        {
+            return [ MediaShareStatus::PAUSED , null ] ;
+        }
+
+        $pause = $this->refusalOfLink( $link , $object ) ?? $this->unanswered( $link , $object ) ;
+
+        return [ $pause === null ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED , $pause ] ;
+    }
+
+    /**
      * A property of a document, as a text.
      *
      * @param object $document The document.
@@ -1383,6 +1400,35 @@ final readonly class MediaShareLinks
         $value = $document->{ $property } ?? null ;
 
         return is_string( $value ) ? $value : Char::EMPTY ;
+    }
+
+    /**
+     * Returns why nobody answers for a link : for a link to a closed folder, the folder was closed again since a user
+     * who manages it let the link in, or that user manages it no longer ; for another, its author is disabled or gone.
+     *
+     * @param object $link   The link.
+     * @param object $object Its object.
+     *
+     * @return string|null {@see MediaSharePause::CLOSED_AGAIN}, {@see MediaSharePause::NOT_MANAGER} or
+     *                     {@see MediaSharePause::AUTHOR_DISABLED} ; null when someone answers for it.
+     *
+     * @throws BindException
+     */
+    private function unanswered( object $link , object $object ) :?string
+    {
+        if ( self::isClosed( $object ) )
+        {
+            return match ( true )
+            {
+                self::text( $link , MediaShareLinkField::CLOSED_DATE ) !== self::text( $object , MediaProp::CLOSED_DATE ) => MediaSharePause::CLOSED_AGAIN ,
+                !$this->manages( self::voucherOf( $link ) , $object )                                                     => MediaSharePause::NOT_MANAGER  ,
+                default                                                                                                   => null                          ,
+            } ;
+        }
+
+        $author = $this->shares->user( self::authorOf( $link ) ) ;
+
+        return $author !== null && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ? null : MediaSharePause::AUTHOR_DISABLED ;
     }
 
     /**
@@ -1441,6 +1487,18 @@ final readonly class MediaShareLinks
             MediaShareLinkField::VOUCHED_BY  => $user ,
             MediaShareLinkField::CLOSED_DATE => $date === Char::EMPTY ? null : $date ,
         ] ;
+    }
+
+    /**
+     * Returns the key of the user who answers for a link to a closed folder, read as a join or as a key.
+     *
+     * @param object $link The link.
+     *
+     * @return string Empty when nobody does, or their account is gone.
+     */
+    private static function voucherOf( object $link ) :string
+    {
+        return MediaShareRights::keyOf( $link->{ MediaShareLinkField::VOUCHED_BY } ?? null ) ;
     }
 
     /**

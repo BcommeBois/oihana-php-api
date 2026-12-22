@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A paused share link tells why, and who answers for it** (2026-12-21) — a link served to who governs it
+  (`MediaShareLinks::present()`) said `paused` for every reason alike : the application could not tell its user what
+  happened, nor whether resuming the link would help.
+  - `pauseReason`, one of `MediaSharePause` : `closed`, `trashed`, `notAllowed`, `authorDisabled`, `closedAgain` or
+    `notManager`. One reason is given, the first true in this order ; the last two alone are lifted by resuming the link, so
+    `canResume` is true only with them. Null when the link is not paused. `MediaShareLinks::pauseOf()` gives it, and
+    `statusOf()` reads the same state : the two never disagree.
+  - `vouchedBy`, the user who answers for a link to a closed folder — who made it there, or resumed it last —, joined as
+    the `author` (`mediaAccountJoins()`), and null for a link whose object lies in no closed folder. After a resuming, the
+    `author` still names who made the link ; `vouchedBy` names who resumed it.
+
+  Who opens the link learns nothing more : the same `404` for every reason.
+
+  ⚠️ `MediaShareLinks::FIELDS` reads `vouchedBy` as a join : the model of the links spreads `mediaAccountJoins()`, as it
+  does for its `author`.
 - **A personal share link may open a closed folder** (2026-12-21) — when the catalogue of the folder lets it, with `closed`
   (`MediaExternal::CLOSED`) in `security.external` ; none does by default. Who manages the folder makes the link, always
   personal. It opens the folder with what it holds, but not another closed folder that lies in it : the visitor is not told
