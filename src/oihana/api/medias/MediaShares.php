@@ -21,6 +21,7 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Logic ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
+use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
@@ -41,6 +42,8 @@ use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
 use function oihana\arango\db\operators\notEqual ;
+use function oihana\core\date\formatDate ;
+use function oihana\core\date\parseDateTime ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\core\strings\predicates ;
@@ -467,7 +470,7 @@ final readonly class MediaShares
             Arango::CONDITIONS   =>
             [
                 notEqual( key( MediaShareField::EXPIRES , AQL::DOC ) , AQL::NULL ) ,
-                lessThan( key( MediaShareField::EXPIRES , AQL::DOC ) , aqlBind( self::zulu( $before ) , $binds , self::BIND_BEFORE ) ) ,
+                lessThan( key( MediaShareField::EXPIRES , AQL::DOC ) , aqlBind( formatDate( $before , DateFormat::ZULU ) , $binds , self::BIND_BEFORE ) ) ,
             ] ,
             Arango::BINDS        => $binds ,
             Arango::QUERY_FIELDS => self::FIELDS ,
@@ -653,7 +656,7 @@ final readonly class MediaShares
             return $status ;
         }
 
-        $asked = self::momentOf( self::text( $share , MediaShareField::MAIL_ASKED ) ) ;
+        $asked = parseDateTime( self::text( $share , MediaShareField::MAIL_ASKED ) ) ;
 
         return $asked !== null && $this->moment()->getTimestamp() - $asked->getTimestamp() < self::MAIL_PENDING_SECONDS
              ? MediaShareMailStatus::PENDING
@@ -731,7 +734,7 @@ final readonly class MediaShares
 
         if ( $dated !== null )
         {
-            $fields[ $dated ] = self::zulu( $this->moment() ) ;
+            $fields[ $dated ] = formatDate( $this->moment() , DateFormat::ZULU ) ;
         }
 
         $this->shares->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
@@ -936,7 +939,7 @@ final readonly class MediaShares
                     (
                         [
                             equal( $field , AQL::NULL ) ,
-                            greaterThan( $field , aqlBind( self::zulu( $this->moment() ) , $binds , self::BIND_NOW ) ) ,
+                            greaterThan( $field , aqlBind( formatDate( $this->moment() , DateFormat::ZULU ) , $binds , self::BIND_NOW ) ) ,
                         ] ,
                         Logic::OR ,
                         true
@@ -1040,7 +1043,7 @@ final readonly class MediaShares
      */
     public function statusOf( object $share ) :string
     {
-        $expires = self::momentOf( self::text( $share , MediaShareField::EXPIRES ) ) ;
+        $expires = parseDateTime( self::text( $share , MediaShareField::EXPIRES ) ) ;
 
         return $expires === null || $expires > $this->moment() ? MediaShareStatus::ACTIVE : MediaShareStatus::EXPIRED ;
     }
@@ -1147,7 +1150,7 @@ final readonly class MediaShares
 
         foreach ( $giving as $offer )
         {
-            $end = self::momentOf( $offer->expires ) ;
+            $end = parseDateTime( $offer->expires ) ;
 
             if ( $end === null )
             {
@@ -1157,7 +1160,7 @@ final readonly class MediaShares
             $limit = $limit === null || $end > $limit ? $end : $limit ;
         }
 
-        $expires = self::momentOf( $rights[ MediaShareField::EXPIRES ] ) ;
+        $expires = parseDateTime( $rights[ MediaShareField::EXPIRES ] ) ;
 
         if ( $expires !== null && $expires <= $limit )
         {
@@ -1166,10 +1169,10 @@ final readonly class MediaShares
 
         if ( !$default )
         {
-            throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'The share ends with the one that allows it, %s at the latest.' , self::zulu( $limit ) ) ) ;
+            throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'The share ends with the one that allows it, %s at the latest.' , formatDate( $limit , DateFormat::ZULU ) ) ) ;
         }
 
-        return [ ...$rights , MediaShareField::EXPIRES => self::zulu( $limit ) ] ;
+        return [ ...$rights , MediaShareField::EXPIRES => formatDate( $limit , DateFormat::ZULU ) ] ;
     }
 
     /**
@@ -1315,9 +1318,9 @@ final readonly class MediaShares
      */
     private static function kept( mixed $expires ) :?string
     {
-        $moment = self::momentOf( is_string( $expires ) ? $expires : null ) ;
+        $moment = parseDateTime( is_string( $expires ) ? $expires : null ) ;
 
-        return $moment === null ? null : self::zulu( $moment ) ;
+        return $moment === null ? null : formatDate( $moment , DateFormat::ZULU ) ;
     }
 
     /**
@@ -1585,13 +1588,13 @@ final readonly class MediaShares
 
             if ( $default )
             {
-                return self::zulu( $limit ) ;
+                return formatDate( $limit , DateFormat::ZULU ) ;
             }
 
             throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'A share lasts %d days at most : it needs an end.' , $this->internalExpires ) ) ;
         }
 
-        $moment = is_string( $expires ) ? self::momentOf( $expires ) : null ;
+        $moment = is_string( $expires ) ? parseDateTime( $expires ) : null ;
 
         if ( $moment === null )
         {
@@ -1608,6 +1611,6 @@ final readonly class MediaShares
             throw self::refuse( MediaShareRefusal::EXPIRES , sprintf( 'A share lasts %d days at most.' , $this->internalExpires ) ) ;
         }
 
-        return self::zulu( $moment ) ;
+        return formatDate( $moment , DateFormat::ZULU ) ;
     }
 }

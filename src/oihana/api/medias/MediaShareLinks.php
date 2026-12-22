@@ -21,6 +21,7 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
+use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\DeleteModel ;
@@ -43,6 +44,8 @@ use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
 use function oihana\arango\db\operators\logicalOr ;
+use function oihana\core\date\formatDate ;
+use function oihana\core\date\parseDateTime ;
 use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 
@@ -393,7 +396,7 @@ final readonly class MediaShareLinks
     public function expired( ?int $limit = null ) :array
     {
         $binds  = [] ;
-        $before = self::zulu( $this->moment()->modify( sprintf( '-%d days' , $this->expiredRetention ) ) ) ;
+        $before = formatDate( $this->moment()->modify( sprintf( '-%d days' , $this->expiredRetention ) ) , DateFormat::ZULU ) ;
 
         return $this->read( [ lessThan( key( MediaShareLinkField::EXPIRES , AQL::DOC ) , aqlBind( $before , $binds , self::BIND_BEFORE ) ) ] , $binds , $limit ) ;
     }
@@ -490,7 +493,7 @@ final readonly class MediaShareLinks
 
         if ( $dated !== null )
         {
-            $fields[ $dated ] = self::zulu( $this->moment() ) ;
+            $fields[ $dated ] = formatDate( $this->moment() , DateFormat::ZULU ) ;
         }
 
         $this->count( $link , $fields ) ;
@@ -539,7 +542,7 @@ final readonly class MediaShareLinks
             $link ,
             [
                 MediaShareLinkField::OPENED      => self::number( $link , MediaShareLinkField::OPENED ) + 1 ,
-                MediaShareLinkField::LAST_OPENED => self::zulu( $this->moment() ) ,
+                MediaShareLinkField::LAST_OPENED => formatDate( $this->moment() , DateFormat::ZULU ) ,
             ]
         ) ;
     }
@@ -1438,7 +1441,7 @@ final readonly class MediaShareLinks
      */
     private function stateOf( object $link , ?object $object ) :array
     {
-        $expires = self::momentOf( self::text( $link , MediaShareLinkField::EXPIRES ) ) ;
+        $expires = parseDateTime( self::text( $link , MediaShareLinkField::EXPIRES ) ) ;
 
         if ( $expires === null || $expires <= $this->moment() )
         {
@@ -1536,7 +1539,7 @@ final readonly class MediaShareLinks
         $now  = $this->moment() ;
         $days = min( $this->signer->maxExpires , $this->catalogues->get( $catalogue )?->security->maxExpires ?? $this->signer->maxExpires ) ;
         $last = self::later( $now , $days ) ;
-        $ends = array_map( static fn( MediaShareGrant $offer ) :?DateTimeImmutable => self::momentOf( $offer->expires ) , $offers ) ;
+        $ends = array_map( static fn( MediaShareGrant $offer ) :?DateTimeImmutable => parseDateTime( $offer->expires ) , $offers ) ;
 
         if ( $ends !== [] && !in_array( null , $ends , true ) )
         {
@@ -1545,17 +1548,17 @@ final readonly class MediaShareLinks
 
         if ( $expires === null && $default )
         {
-            return self::zulu( min( $last , self::later( $now , $this->signer->expires ) ) ) ;
+            return formatDate( min( $last , self::later( $now , $this->signer->expires ) ) , DateFormat::ZULU ) ;
         }
 
-        $moment = is_string( $expires ) ? self::momentOf( $expires ) : null ;
+        $moment = is_string( $expires ) ? parseDateTime( $expires ) : null ;
 
         if ( $moment === null || $moment <= $now || $moment > $last )
         {
-            throw new MediaShareRefusedException( MediaShareRefusal::EXPIRES , sprintf( 'The end of the link is a date to come, %s at the latest.' , self::zulu( $last ) ) ) ;
+            throw new MediaShareRefusedException( MediaShareRefusal::EXPIRES , sprintf( 'The end of the link is a date to come, %s at the latest.' , formatDate( $last , DateFormat::ZULU ) ) ) ;
         }
 
-        return self::zulu( $moment ) ;
+        return formatDate( $moment , DateFormat::ZULU ) ;
     }
 
     /**

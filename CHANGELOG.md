@@ -974,6 +974,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The dates of the shares are read and written by `oihana/php-core`** (2026-12-22) — `MediaMomentTrait` read a date
+  (`momentOf()`) and wrote it in UTC (`zulu()`) on its own ; `MediaShares` and `MediaShareLinks` now call
+  `parseDateTime()` and `formatDate( $date , DateFormat::ZULU )`, which never throw. The trait keeps `moment()`, the
+  current date on the clock of the class. `MediaShareEventsController::momentOf()`, which reads `since` and `until`,
+  reads through them too : a moment without an offset is now read in UTC, as the journal says, and no longer in the
+  timezone of the server ; a date alone was already. Requires `oihana/php-core` with `formatDate()`.
+
 - **The routes of the visitor of a share link read their link in one place** (2026-12-22) — five routes began with the
   same lines : read the link by its token, answer `404` when it opens nothing, and for three of them `401` without a
   pass. `MediaSharePublicController::visited()` reads the link, for `get()` and `open()` ; `entered()` asks for the pass

@@ -25,12 +25,12 @@ use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\controllers\DocumentsController ;
+use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 
-use org\iso\Iso8601Format ;
 use org\schema\constants\Schema ;
 
 use Psr\Container\ContainerExceptionInterface ;
@@ -40,6 +40,8 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\core\container\resolveDependency ;
+use function oihana\core\date\formatDate ;
+use function oihana\core\date\parseDateTime ;
 
 /**
  * Reads the journal of the shares ({@see MediaShareEvents}), the most recent lines first, by pages :
@@ -348,9 +350,12 @@ class MediaShareEventsController extends DocumentsController
     }
 
     /**
-     * Reads a moment of a filter : a date, or a moment with its offset ; UTC when it has none.
+     * Reads a moment of a filter, `since` or `until` : a date, or a moment with its offset ; UTC when it has none.
      *
-     * @return string|false|null The moment in UTC ; null when none is given ; false when it cannot be read.
+     * @param mixed $value The value of the filter.
+     *
+     * @return string|false|null The moment in UTC, to the second ; null when none is given ; false when it cannot be
+     *                           read.
      */
     private static function momentOf( mixed $value ) :string|false|null
     {
@@ -359,9 +364,9 @@ class MediaShareEventsController extends DocumentsController
             return null ;
         }
 
-        $time = is_string( $value ) ? strtotime( $value . ( preg_match( '/^\d{4}-\d{2}-\d{2}$/' , $value ) === 1 ? ' UTC' : Char::EMPTY ) ) : false ;
+        $moment = is_string( $value ) ? parseDateTime( $value ) : null ;
 
-        return $time === false ? false : gmdate( Iso8601Format::DATE_TIME_ZULU , $time ) ;
+        return $moment === null ? false : formatDate( $moment , DateFormat::ZULU ) ;
     }
 
     /**
