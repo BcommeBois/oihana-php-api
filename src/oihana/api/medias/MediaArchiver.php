@@ -88,8 +88,9 @@ final readonly class MediaArchiver
      * { "files" : 12 , "bytes" : 48000000 , "allowed" : true }
      * ```
      *
-     * `bytes` is the most it should weigh : an image that goes as a copy counts for one byte by pixel of this copy, or for
-     * its original when it is lighter — a photo weighs less, once compressed.
+     * `bytes` is the most it should weigh, and what it weighs when every copy it holds is made : an image that goes as a
+     * copy counts for the bytes of this copy once it is made ({@see MediaCopier::bytesOf()}) ; before, for one byte by
+     * pixel of the copy, or for its original when it is lighter — a photo weighs less, once compressed.
      *
      * @param list<object> $medias The media, {@see self::$maxFiles} at least when there are more.
      * @param int          $files  How many there are in all.
@@ -164,7 +165,7 @@ final readonly class MediaArchiver
     }
 
     /**
-     * Returns the most bytes a media should take.
+     * Returns the most bytes a media should take : those of its copy once it is made.
      *
      * @param object $media The media.
      *
@@ -174,13 +175,25 @@ final readonly class MediaArchiver
     {
         $bytes  = $media->{ Schema::CONTENT_SIZE } ?? null ;
         $bytes  = is_int( $bytes ) ? $bytes : 0 ;
-        $size   = $this->sizeOf( $media )[ 1 ] ?? null ;
+        $copied = $this->sizeOf( $media ) ;
+
+        if ( $copied === null )
+        {
+            return $bytes ;
+        }
+
+        [ $rules , $size ] = $copied ;
+
+        $made   = $this->copier->bytesOf( $rules , self::text( $media , MediaProp::STORAGE ) , self::text( $media , Schema::SHA256 ) , self::text( $media , Schema::ENCODING_FORMAT ) , $size->name ) ;
         $width  = $media->{ Schema::WIDTH  } ?? null ;
         $height = $media->{ Schema::HEIGHT } ?? null ;
 
-        return $size === null || !is_int( $width ) || !is_int( $height ) || $width < 1 || $height < 1
-             ? $bytes
-             : min( $bytes , (int) array_product( $size->dimensions( $width , $height ) ) ) ;
+        return match ( true )
+        {
+            $made !== null                                                       => $made ,
+            !is_int( $width ) || !is_int( $height ) || $width < 1 || $height < 1 => $bytes ,
+            default                                                              => min( $bytes , (int) array_product( $size->dimensions( $width , $height ) ) ) ,
+        } ;
     }
 
     /**

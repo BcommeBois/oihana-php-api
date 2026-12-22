@@ -162,6 +162,44 @@ final class MediaCopier
     private string $temporary ;
 
     /**
+     * Returns the bytes of a copy of an image already made, in the first format of its catalogue : the format a reader
+     * who accepts it gets, and the one an archive holds. Nothing is made, nor read but its size.
+     *
+     * ```php
+     * $copier->bytesOf( $catalogue , 'disk' , $sha256 , 'image/jpeg' , 'large' ) ; // 119808 ; null before the copy is made
+     * ```
+     *
+     * @param Catalogue $catalogue The catalogue of the media.
+     * @param string    $storage   The key of the storage of its original — the storage of its record.
+     * @param string    $sha256    The SHA-256 hash of its original.
+     * @param string    $mimeType  The MIME type of its original.
+     * @param string    $size      The name of the size.
+     *
+     * @return int|null The bytes ; null when the copy is not made yet, when the media has no copy of that size, or when
+     *                  its storage keeps no copies.
+     */
+    public function bytesOf( Catalogue $catalogue , string $storage , string $sha256 , string $mimeType , string $size ) :?int
+    {
+        $box    = $catalogue->hasCopies() && mediaHasPixels( $mimeType ) ? $catalogue->size( $size ) : null ;
+        $copies = $this->storages->cache( $storage ) ;
+        $format = $catalogue->formats[ 0 ] ?? null ;
+
+        if ( $box === null || $copies === null || $format === null )
+        {
+            return null ;
+        }
+
+        try
+        {
+            return $copies->size( $this->key( $sha256 , $box , $format , $catalogue->quality ) ) ;
+        }
+        catch ( StorageException )
+        {
+            return null ;
+        }
+    }
+
+    /**
      * Returns a copy of an image, made when it is missing.
      *
      * @param Catalogue $catalogue The catalogue of the media.

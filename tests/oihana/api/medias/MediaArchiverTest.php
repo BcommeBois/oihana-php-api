@@ -2,6 +2,8 @@
 
 namespace tests\oihana\api\medias ;
 
+use Imagick ;
+use ImagickPixel ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
@@ -49,15 +51,23 @@ final class MediaArchiverTest extends TestCase
 
     private function archiver( int $maxBytes = 1000 , int $maxFiles = 3 ) :MediaArchiver
     {
-        $sizes      = [ new MediaSize( 'thumb' , 10 ) , new MediaSize( 'large' , 20 ) ] ;
-        $storages   = new Storages( [ 'disk' => $this->disk ] , [ 'disk' => new DiskStorage( $this->directory . '/copies' ) ] ) ;
-        $catalogues = new Catalogues
+        return new MediaArchiver( self::catalogues() , $this->storages() , $this->copier() , $maxBytes , $maxFiles ) ;
+    }
+
+    private static function catalogues() :Catalogues
+    {
+        $sizes = [ new MediaSize( 'thumb' , 10 ) , new MediaSize( 'large' , 20 ) ] ;
+
+        return new Catalogues
         ([
             new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , copies : 'demand' , sizes : $sizes ) ,
             new Catalogue( 'leaflets' , 'Leaflets' , [ 'application/pdf' ] , 1048576 ) ,
         ]) ;
+    }
 
-        return new MediaArchiver( $catalogues , $storages , new MediaCopier( $catalogues , $storages , $this->createStub( StreamModel::class ) , $this->directory ) , $maxBytes , $maxFiles ) ;
+    private function copier() :MediaCopier
+    {
+        return new MediaCopier( self::catalogues() , $this->storages() , $this->createStub( StreamModel::class ) , $this->directory ) ;
     }
 
     /**
@@ -86,6 +96,44 @@ final class MediaArchiverTest extends TestCase
             'sha256'         => $sha256 ,
             'ancestors'      => $ancestors ,
         ] ;
+    }
+
+    /**
+     * An image of 40 × 20 kept in the storage : its largest copy is 20 × 10.
+     */
+    private function poster( string $key , string $color ) :object
+    {
+        $image = new Imagick() ;
+        $image->newImage( 40 , 20 , new ImagickPixel( $color ) ) ;
+        $image->setImageFormat( 'jpeg' ) ;
+
+        $blob = $image->getImageBlob() ;
+        $path = $this->directory . '/' . $key ;
+
+        file_put_contents( $path , $blob ) ;
+
+        $sha256 = (string) hash_file( 'sha256' , $path ) ;
+
+        $this->disk->put( $sha256 , $path ) ;
+
+        return (object)
+        [
+            '_key'           => $key ,
+            'name'           => $key ,
+            'catalogue'      => 'posters' ,
+            'encodingFormat' => 'image/jpeg' ,
+            'contentSize'    => strlen( $blob ) ,
+            'width'          => 40 ,
+            'height'         => 20 ,
+            'storage'        => 'disk' ,
+            'sha256'         => $sha256 ,
+            'ancestors'      => [] ,
+        ] ;
+    }
+
+    private function storages() :Storages
+    {
+        return new Storages( [ 'disk' => $this->disk ] , [ 'disk' => new DiskStorage( $this->directory . '/copies' ) ] ) ;
     }
 
     /**
@@ -122,6 +170,37 @@ final class MediaArchiverTest extends TestCase
         $this->assertSame( [ 'files' => 2 , 'bytes' => 1100 , 'allowed' => false ] , $this->archiver()->measure( [ $leaflet , $photo ] , 2 ) ) ;
         $this->assertSame( [ 'files' => 9 , 'bytes' => null , 'allowed' => false ] , $this->archiver()->measure( [ $light ] , 9 ) , 'more files than it holds' ) ;
         $this->assertSame( [ 'files' => 0 , 'bytes' => 0    , 'allowed' => false ] , $this->archiver()->measure( [] , 0 ) ) ;
+    }
+
+    public function testAnImageCountsForItsCopyOnceItIsMade() :void
+    {
+        $red   = $this->poster( '1' , 'red'  ) ;
+        $blue  = $this->poster( '2' , 'blue' ) ;
+        $made  = $this->copier()->copy( self::catalogues()->get( 'posters' ) ?? $this->fail() , 'disk' , $red->sha256 , 'image/jpeg' , 'large' ) ;
+        $bytes = $made->path === null ? null : filesize( $made->path ) ;
+
+        $this->assertIsInt( $bytes ) ;
+        $this->assertLessThan( 200 , $bytes , 'a copy weighs less than a byte by pixel' ) ;
+        $this->assertSame( [ 'files' => 2 , 'bytes' => $bytes + 200 , 'allowed' => true ] , $this->archiver()->measure( [ $red , $blue ] , 2 ) , 'the copy made, and the estimate of the other' ) ;
+    }
+
+    public function testAnArchiveRefusedOnItsEstimateIsAllowedOnceItsCopiesAreMade() :void
+    {
+        $red  = $this->poster( '1' , 'red'  ) ;
+        $blue = $this->poster( '2' , 'blue' ) ;
+
+        $this->assertFalse( $this->archiver( 300 )->measure( [ $red , $blue ] , 2 )[ 'allowed' ] , '2 × 200 estimated' ) ;
+
+        $sum = 0 ;
+
+        foreach ( [ $red , $blue ] as $poster )
+        {
+            $path = $this->copier()->copy( self::catalogues()->get( 'posters' ) ?? $this->fail() , 'disk' , $poster->sha256 , 'image/jpeg' , 'large' )->path ;
+            $sum += $path === null ? 0 : (int) filesize( $path ) ;
+        }
+
+        $this->assertLessThanOrEqual( 300 , $sum ) ;
+        $this->assertSame( [ 'files' => 2 , 'bytes' => $sum , 'allowed' => true ] , $this->archiver( 300 )->measure( [ $red , $blue ] , 2 ) ) ;
     }
 
     public function testFindsTheFileThatIsNotThere() :void

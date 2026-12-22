@@ -192,6 +192,54 @@ final class MediaCopierTest extends TestCase
         $this->assertSame( [] , glob( $this->directory . '/' . MediaCopier::TEMPORARY_PREFIX . '*' ) , 'no temporary file is left' ) ;
     }
 
+    public function testTheBytesOfACopyAreReadOnceItIsMadeAndNeverMakeIt() :void
+    {
+        $sha256 = $this->storeImage( 800 , 600 ) ;
+        $copier = $this->copier() ;
+
+        $this->assertNull( $copier->bytesOf( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) , 'not made yet' ) ;
+        $this->assertSame( [] , $this->copyKeys() , 'and not made to be weighed' ) ;
+
+        $copy = $copier->copy( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) ;
+
+        $this->assertNotNull( $copy->path ) ;
+        $this->assertSame( filesize( $copy->path ) , $copier->bytesOf( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) ) ;
+        $this->assertNull( $copier->bytesOf( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'thumb' ) , 'another size, not made' ) ;
+
+        unlink( $copy->path ) ;
+
+        $this->assertNull( $copier->bytesOf( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) , 'gone since' ) ;
+    }
+
+    public function testTheBytesOfACopyAreThoseOfTheFirstFormatOfTheCatalogue() :void
+    {
+        $sha256    = $this->storeImage( 800 , 600 ) ;
+        $catalogue = self::photos( formats : [ ImageFormat::WEBP , ImageFormat::JPEG ] ) ;
+        $copier    = $this->copier( $catalogue ) ;
+
+        $copier->copy( $catalogue , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' , 'image/jpeg' ) ;
+
+        $this->assertNull( $copier->bytesOf( $catalogue , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) , 'the JPEG copy does not count' ) ;
+
+        $webp = $copier->copy( $catalogue , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' , 'image/webp' ) ;
+
+        $this->assertNotNull( $webp->path ) ;
+        $this->assertSame( filesize( $webp->path ) , $copier->bytesOf( $catalogue , 'disk' , $sha256 , ImageMimeType::JPEG , 'medium' ) ) ;
+    }
+
+    public function testAMediaWithoutSuchACopyHasNoBytesOfIt() :void
+    {
+        $sha256 = $this->storeImage( 80 , 60 ) ;
+        $copier = $this->copier() ;
+
+        $copier->copy( self::photos() , 'disk' , $sha256 , ImageMimeType::JPEG , 'thumb' ) ;
+
+        $this->assertNull( $copier->bytesOf( self::photos()                     , 'disk'    , $sha256 , ImageMimeType::JPEG , 'huge'  ) , 'a size the catalogue does not declare' ) ;
+        $this->assertNull( $copier->bytesOf( self::photos()                     , 'disk'    , $sha256 , 'application/pdf'   , 'thumb' ) , 'not an image' ) ;
+        $this->assertNull( $copier->bytesOf( self::photos( MediaCopies::NONE )  , 'disk'    , $sha256 , ImageMimeType::JPEG , 'thumb' ) , 'a catalogue without copies' ) ;
+        $this->assertNull( $copier->bytesOf( self::photos()                     , 'nowhere' , $sha256 , ImageMimeType::JPEG , 'thumb' ) , 'a storage that keeps no copies' ) ;
+    }
+
     public function testCoverFillsTheBoxAndContainNeverMakesAnImageLarger() :void
     {
         $large  = $this->storeImage( 800 , 600 ) ;

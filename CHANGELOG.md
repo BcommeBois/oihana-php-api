@@ -1165,6 +1165,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The visitor of a share link is told the size of what is sent** (2026-12-22) — an image goes to the visitor as its
+  largest copy, never as its original, but `contentSize` gave the size of the original : often several times more than what
+  came. And the archive of a folder counted each image for one byte by pixel of its copy, far above the weight of the
+  copy once compressed : a folder could be refused as too heavy while its archive weighed far less than the limit.
+  - `MediaCopier::bytesOf()`, new : the bytes of a copy already made, in the first format of its catalogue — the one a
+    reader who accepts it gets, and the one an archive holds. It makes nothing, and gives null for a copy not made yet.
+  - `MediaSharePublicController` : the `contentSize` of an image that goes as a copy is the size of this copy once it is
+    made, null before. Unchanged for a document, a drawing, and an image of a catalogue that makes no copies.
+  - `MediaArchiver::measure()` : an image counts for its copy once it is made, for the estimate before. `bytes` stays the
+    most the archive weighs, and is its weight when every copy is made.
 - **A folder that moves carries the path of what it holds** (2026-12-20) — `MediaFolders::carry()` gave
   `updateMany()` a list of changes each with its `_key`, where it reads the changes by their key : the base answered
   « document not found » and the move of a folder that held something failed once the folder itself was written. The

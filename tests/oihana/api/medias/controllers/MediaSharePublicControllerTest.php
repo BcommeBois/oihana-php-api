@@ -413,6 +413,37 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'content' , $args , [ 'size' => 'huge' ] , copies : true )->getStatusCode() ) ;
     }
 
+    public function testTheSizeOfAnImageIsThatOfTheCopySent() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+        $sizes = function( bool $copies ) use ( $token ) :array
+        {
+            $page = self::json( $this->ask( 'list' , [ 'token' => $token ] , copies : $copies ) )[ 'result' ] ?? [] ;
+
+            return array_column( is_array( $page ) ? $page : [] , 'contentSize' , '_key' ) ;
+        } ;
+
+        $original = filesize( $this->directory . '/deck.png' ) ;
+        $before   = $sizes( true ) ;
+
+        $this->assertSame( [ '100042' => null , '100047' => $original ] , $before , 'no copy made yet ; a drawing keeps its recorded size' ) ;
+        $this->assertSame( [] , glob( $this->directory . '/copies/*' ) , 'nothing made to be weighed' ) ;
+
+        $sent = strlen( (string) $this->ask( 'content' , [ 'token' => $token , 'id' => '100042' ] , copies : true )->getBody() ) ;
+
+        $after = $sizes( true ) ;
+
+        $this->assertGreaterThan( 0 , $sent ) ;
+        $this->assertSame( $sent , $after[ '100042' ] ?? null , 'the copy sent, once made' ) ;
+        $this->assertSame( $original , $sizes( false )[ '100042' ] ?? null , 'a catalogue that makes none sends its original' ) ;
+
+        $media  = $this->tokenOf( $this->link( 'media' , '100042' ) ) ;
+        $served = self::served( $this->ask( 'get' , [ 'token' => $media ] , copies : true ) )[ 'media' ] ?? null ;
+
+        $this->assertIsArray( $served ) ;
+        $this->assertSame( $sent , $served[ 'contentSize' ] ?? null , 'a link to the image itself' ) ;
+    }
+
     public function testADownloadIsCountedOnceAndSaved() :void
     {
         $token = $this->tokenOf( $this->link() ) ;

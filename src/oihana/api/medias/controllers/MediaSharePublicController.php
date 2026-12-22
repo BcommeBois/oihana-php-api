@@ -97,7 +97,8 @@ use function oihana\masking\maskEmailPartially ;
  * photo, nor the path above the folder shared.
  *
  * **An image is read through its copies**, whose original may tell the place and the camera of the shot : without a size,
- * the largest one. A catalogue that makes no copies gives its original, as it does for a document.
+ * the largest one. Its `contentSize` is the size of this copy once it is made, null before. A catalogue that makes no copies
+ * gives its original, as it does for a document.
  *
  * **A link that lets see only** shows an image, a sound, a video or a PDF, and gives no file to save : `403`. Nothing keeps
  * a visitor from saving what the browser shows : it is a sign, not a lock.
@@ -1297,7 +1298,9 @@ class MediaSharePublicController extends Controller
 
     /**
      * Returns what is served of a media. `viewable` says whether the page shows the file by its `contentUrl` ; the copies are
-     * those the link lets see.
+     * those the link lets see. `contentSize` is the size of what {@see content()} sends : for an image that goes as its
+     * largest copy, the bytes of this copy in the first format of its catalogue once it is made, null before
+     * ({@see MediaCopier::bytesOf()}) ; never the size of an original that is not sent.
      *
      * @param object $link  The link.
      * @param object $media The media, with the fields of {@see self::MEDIA_FIELDS}.
@@ -1314,13 +1317,17 @@ class MediaSharePublicController extends Controller
         $height     = $media->{ Schema::HEIGHT } ?? null ;
         $pictured   = $rules !== null && mediaHasPixels( $mimeType ) && is_int( $width ) && is_int( $height ) && $width > 0 && $height > 0 ;
         $thumbnail  = $pictured ? mediaThumbnail( $rules , $contentUrl , $width , $height , self::text( $media , Schema::SHA256 ) ) : [] ;
+        $largest    = $rules !== null && $rules->hasCopies() && mediaHasPixels( $mimeType ) ? mediaLargestSize( $rules , $media ) : null ;
+        $size       = $rules === null || $largest === null
+                    ? $media->{ Schema::CONTENT_SIZE } ?? null
+                    : $this->copier?->bytesOf( $rules , self::text( $media , MediaProp::STORAGE ) , self::text( $media , Schema::SHA256 ) , $mimeType , $largest->name ) ;
 
         return
         [
             Schema::_KEY                  => $media->{ Schema::_KEY         } ?? null ,
             Schema::NAME                  => $media->{ Schema::NAME         } ?? null ,
             Schema::ENCODING_FORMAT       => $mimeType ,
-            Schema::CONTENT_SIZE          => $media->{ Schema::CONTENT_SIZE } ?? null ,
+            Schema::CONTENT_SIZE          => $size ,
             Schema::WIDTH                 => $width ,
             Schema::HEIGHT                => $height ,
             Schema::CONTENT_URL           => $contentUrl ,
