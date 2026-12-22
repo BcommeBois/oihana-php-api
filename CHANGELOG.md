@@ -1212,6 +1212,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`MediaShareEvents::forget()` erases the old addresses** (2026-12-22) — it read the lines with a projection named as a
+  list (`[ '_key' ]`), which the collection refuses : the command `command:medias:shares:events:forget` ended on 1 and
+  erased nothing. The projection names its field by its key (`[ '_key' => Filter::DEFAULT ]`) ; the journal in memory of
+  the tests now refuses a projection named as a list, as the collection does.
+
 - **The visitor of a share link is told the size of what is sent** (2026-12-22) — an image goes to the visitor as its
   largest copy, never as its original, but `contentSize` gave the size of the original : often several times more than what
   came. And the archive of a folder counted each image for one byte by pixel of its copy, far above the weight of the

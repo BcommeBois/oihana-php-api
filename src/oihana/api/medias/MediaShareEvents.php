@@ -11,6 +11,7 @@ use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
@@ -198,7 +199,7 @@ final class MediaShareEvents
                 Arango::CONDITIONS   => $this->agedConditions( $binds ) ,
                 Arango::BINDS        => $binds ,
                 Arango::LIMIT        => self::BATCH ,
-                Arango::QUERY_FIELDS => [ Schema::_KEY ] ,
+                Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
             ]) ;
 
             $documents = [] ;

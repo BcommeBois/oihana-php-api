@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias ;
 
+use InvalidArgumentException ;
 use RuntimeException ;
 
 use oihana\api\medias\enums\MediaShareEventField ;
@@ -16,7 +17,8 @@ use org\schema\constants\Schema ;
 
 /**
  * A journal of the shares in memory : it keeps the lines inserted, reads them by link or by folder, by kind and by
- * moment, the most recent first, and erases their addresses, as the collection would.
+ * moment, the most recent first, and erases their addresses, as the collection would. A projection named as a list
+ * fails, as it does on the collection.
  */
 final class MediaShareEventsModel implements CountModel , InsertModel , ListModel , UpdateManyModel
 {
@@ -72,6 +74,13 @@ final class MediaShareEventsModel implements CountModel , InsertModel , ListMode
      */
     public function list( array $init = [] ) :array
     {
+        $fields = $init[ Arango::QUERY_FIELDS ] ?? null ;
+
+        if ( is_array( $fields ) && array_is_list( $fields ) )
+        {
+            throw new InvalidArgumentException( 'The fields of a projection are named by their keys, as the collection reads them.' ) ;
+        }
+
         $lines  = $this->matching( $init ) ;
         $limit  = $init[ Arango::LIMIT  ] ?? null ;
         $offset = $init[ Arango::OFFSET ] ?? 0 ;
