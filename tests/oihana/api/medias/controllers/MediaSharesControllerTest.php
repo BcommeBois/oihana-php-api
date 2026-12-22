@@ -263,6 +263,45 @@ final class MediaSharesControllerTest extends TestCase
         $this->assertSame( $first , $result[ 0 ][ '_key' ] ?? null ) ;
     }
 
+    public function testEveryShareSaysWhetherTheCallerReadsItsJournal() :void
+    {
+        $paul    = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'user' , 'recipient' => '4711' , 'role' => 'view' ] ) ;
+        $sellers = $this->ask( 'post' , self::MANAGER , 'folder' , '200' , [ 'recipientType' => 'role' , 'recipient' => 'sellers' , 'role' => 'view' ] ) ;
+
+        $this->receive( [ 'role' => 'view' ] ) ;
+
+        $this->assertSame( [ 'events' => true  ] , self::json( $paul    )[ 'result' ][ 'can' ] ?? null , 'the share made' ) ;
+        $this->assertSame( [ 'events' => false ] , self::json( $sellers )[ 'result' ][ 'can' ] ?? null , 'a share to a role has no journal' ) ;
+
+        $key  = self::json( $paul )[ 'result' ][ '_key' ] ?? null ;
+        $list = self::json( $this->ask( 'list' , self::MANAGER , 'folder' , '200' ) )[ 'result' ] ?? [] ;
+
+        $this->assertIsString( $key ) ;
+        $this->assertIsArray( $list ) ;
+        $events = array_column( array_map( static fn( array $share ) :array => [ $share[ '_key' ] , $share[ 'can' ][ 'events' ] ?? null ] , $list ) , 1 , 0 ) ;
+
+        $this->assertTrue ( $events[ $key   ] ?? null , 'the share made' ) ;
+        $this->assertFalse( $events[ '8001' ] ?? null , 'not the journal of a share made to the caller' ) ;
+        $this->assertSame( [ 'events' => true ] , self::json( $this->ask( 'patch' , self::MANAGER , null , $key , [ 'role' => 'contribute' ] ) )[ 'result' ][ 'can' ] ?? null , 'the share changed' ) ;
+    }
+
+    public function testThroughAShareOneReadsTheJournalOfEveryShareOfTheFolder() :void
+    {
+        $this->receive( [ 'role' => 'manage' ] ) ;
+
+        $this->edges->edges[ '8002' ] = [ '_key' => '8002' , '_from' => 'medias_folders/200' , '_to' => 'users/4712' , 'catalogue' => 'posters' , 'author' => (object) [ '_key' => '4711' ] , 'role' => 'view' ] ;
+
+        $list = self::json( $this->ask( 'list' , [] , 'folder' , '200' ) )[ 'result' ] ?? [] ;
+
+        $this->assertIsArray( $list ) ;
+        $this->assertSame
+        (
+            [ '8001' => false , '8002' => true ] ,
+            array_column( array_map( static fn( array $share ) :array => [ $share[ '_key' ] , $share[ 'can' ][ 'events' ] ?? null ] , $list ) , 1 , 0 ) ,
+            'a share he did not make, not his own'
+        ) ;
+    }
+
     public function testOnlyWhoMayShareAnObjectSeesOrMakesItsShares() :void
     {
         $this->assertSame( 403 , $this->ask( 'list' , self::READER  , 'folder' , '200'  )->getStatusCode() , 'a reader' ) ;

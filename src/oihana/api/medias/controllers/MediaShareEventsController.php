@@ -14,14 +14,12 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
-use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\controllers\traits\MediaShareJournalTrait ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
-use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRecipient ;
-use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
@@ -146,7 +144,8 @@ class MediaShareEventsController extends DocumentsController
     }
 
     use CatalogueRuleTrait ,
-        MediaAccountTrait ;
+        MediaAccountTrait ,
+        MediaShareJournalTrait ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -292,9 +291,7 @@ class MediaShareEventsController extends DocumentsController
         }
 
         $account = $this->account( $request ) ;
-        $author  = MediaShareRights::keyOf( $share->{ Schema::AUTHOR } ?? null ) ;
-        $owner   = ( $share->{ MediaShareField::ROLE } ?? null ) === MediaShareRole::VIEW && $this->accessOf( $request , $object , $end[ 0 ] , false )->possesses() ;
-        $reader  = $this->readerOf( $request , $object , $end[ 0 ] , ( $author !== Char::EMPTY && $author === $account ) || $owner ) ;
+        $reader  = $this->shareReader( $request , $share , $end[ 0 ] , $object ) ;
 
         if ( !is_array( $reader ) )
         {
@@ -412,43 +409,6 @@ class MediaShareEventsController extends DocumentsController
         }
 
         return $people[ $key ] ;
-    }
-
-    /**
-     * Tells what the caller may read of the journal of an object.
-     *
-     * @param Request|null $request The request.
-     * @param object       $object  The folder or the media.
-     * @param string       $type    Its type, one of {@see MediaShareObject}.
-     * @param bool         $author  Whether the caller made the link read.
-     *
-     * @return array{0: bool, 1: bool, 2: ?string}|int What he reads : the names, the addresses, and the closed folder he
-     *                                               administers without reading it ; else the status of the refusal.
-     *
-     * @throws BindException
-     * @throws CasbinException
-     */
-    private function readerOf( ?Request $request , object $object , string $type , bool $author ) :array|int
-    {
-        $catalogue = $object->{ MediaProp::CATALOGUE } ?? null ;
-        $capable   = is_string( $catalogue ) && $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
-        $reads     = $this->reads( $request , $object , $type ) ;
-
-        if ( $author || ( $reads && $this->accessOf( $request , $object , $type , $capable )->transfers() ) )
-        {
-            return [ true , $capable , null ] ;
-        }
-
-        $closed = $type === MediaShareObject::FOLDER
-               && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === MediaShareRights::keyOf( $object )
-               && $this->administersClosed( $request ) ;
-
-        if ( $closed )
-        {
-            return [ false , false , MediaShareRights::keyOf( $object ) ] ;
-        }
-
-        return $reads ? HttpStatusCode::FORBIDDEN : HttpStatusCode::NOT_FOUND ;
     }
 
     /**

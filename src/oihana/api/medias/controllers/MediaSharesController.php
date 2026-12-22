@@ -15,9 +15,11 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\controllers\traits\MediaShareJournalTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaShareCan ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
@@ -159,7 +161,8 @@ class MediaSharesController extends DocumentsController
     }
 
     use CatalogueRuleTrait ,
-        MediaAccountTrait ;
+        MediaAccountTrait ,
+        MediaShareJournalTrait ;
 
     /**
      * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
@@ -313,7 +316,7 @@ class MediaSharesController extends DocumentsController
 
     /**
      * Reads the shares of an object : `GET /medias/folders/{id}/shares`, `GET /medias/{id}/shares` — the oldest first,
-     * the ended ones too ({@see MediaShares::present()}).
+     * the ended ones too ({@see presented()}).
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -336,7 +339,7 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        return $this->success( $request , $response , $this->shares->present( $this->shares->of( $type , $key ) ) ) ;
+        return $this->success( $request , $response , $this->presented( $request , $this->shares->of( $type , $key ) ) ) ;
     }
 
     /**
@@ -405,7 +408,7 @@ class MediaSharesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' ) ;
         }
 
-        return $this->success( $request , $response , $this->shares->present( [ $this->shares->get( $this->keyOf( $args ) ) ?? $share ] )[ 0 ] ?? null ) ;
+        return $this->success( $request , $response , $this->presented( $request , [ $this->shares->get( $this->keyOf( $args ) ) ?? $share ] )[ 0 ] ?? null ) ;
     }
 
     /**
@@ -459,7 +462,7 @@ class MediaSharesController extends DocumentsController
 
         $this->tellManagers( $request , MediaClosedChange::CHANGED , $changed , $managers ) ;
 
-        return $this->success( $request , $response , $this->shares->present( [ $changed ] )[ 0 ] ?? null ) ;
+        return $this->success( $request , $response , $this->presented( $request , [ $changed ] )[ 0 ] ?? null ) ;
     }
 
     /**
@@ -561,7 +564,7 @@ class MediaSharesController extends DocumentsController
         (
             $request ,
             $response ,
-            $this->shares->present( [ $share ] )[ 0 ] ?? null ,
+            $this->presented( $request , [ $share ] )[ 0 ] ?? null ,
             [ Output::STATUS => HttpStatusCode::CREATED ]
         ) ;
     }
@@ -674,6 +677,34 @@ class MediaSharesController extends DocumentsController
         $folder = $outside === true ? ( $this->shares->objectOf( $share )[ 1 ] ?? null ) : null ;
 
         return $folder === null ? [] : ( $this->shares->managers( [ $folder ] )[ $folder ] ?? [] ) ;
+    }
+
+    /**
+     * Returns the shares as they are served ({@see MediaShares::present()}), each with `can` : `events` says whether the
+     * caller reads its journal ({@see MediaShareCan::EVENTS}). The objects, and what the caller may on each, are read
+     * once for all.
+     *
+     * @param Request|null $request The request.
+     * @param list<object> $shares  The shares.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    private function presented( ?Request $request , array $shares ) :array
+    {
+        $objects = [] ;
+        $owners  = [] ;
+        $readers = [] ;
+        $served  = $this->shares->present( $shares ) ;
+
+        foreach ( $shares as $index => $share )
+        {
+            $served[ $index ][ MediaProp::CAN ] = [ MediaShareCan::EVENTS => $this->readsJournalOf( $request , $share , $objects , $owners , $readers ) ] ;
+        }
+
+        return $served ;
     }
 
     /**

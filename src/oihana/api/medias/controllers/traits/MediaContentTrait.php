@@ -38,7 +38,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
-use function oihana\api\medias\helpers\mediaLargestSize ;
+use function oihana\api\medias\helpers\mediaReadSize ;
 use function oihana\api\medias\helpers\mediaResponseBytes ;
 use function oihana\core\container\resolveDependency ;
 
@@ -107,10 +107,11 @@ trait MediaContentTrait
      *
      * **The journal of the shares**, with the option {@see self::EVENTS}, keeps a line `fileRead` of the file a user
      * opens in a closed folder, or reads through the shares alone ({@see CatalogueRuleTrait::readJournaled()}) : its
-     * original, or the largest copy of an image — the file a link gives —, sent whole or from its first byte. The
-     * smaller copies, a `304` and a piece further in the file write nothing. The line holds the user, the media, its
-     * folder, the address the call came from and the bytes of the whole file ; a journal that cannot be written stops
-     * nothing.
+     * original, or the copy of an image that is a reading of it ({@see mediaReadSize()}), sent whole or from its first
+     * byte : the largest one, the largest size declared when several are as large ; none in a catalogue of one size. The
+     * other copies — the thumbnails of a grid —, a `304` and a piece further in the file write nothing. The line holds the
+     * user, the media, its folder, the address the call came from and the bytes of the whole file ; a journal that cannot
+     * be written stops nothing.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -214,9 +215,9 @@ trait MediaContentTrait
         $whole  = $status === HttpStatusCode::OK
                || ( $status === HttpStatusCode::PARTIAL_CONTENT && str_starts_with( $file->getHeaderLine( HttpHeader::CONTENT_RANGE ) , self::FIRST_BYTES ) ) ;
 
-        $largest = $size === null || ( $rules !== null && $size === mediaLargestSize( $rules , $media )?->name ) ;
+        $read = $size === null || ( $rules !== null && $size === mediaReadSize( $rules , $media )?->name ) ;
 
-        if ( $whole && $largest && $this->readJournaled( $request , $media ) )
+        if ( $whole && $read && $this->readJournaled( $request , $media ) )
         {
             $this->events->writeOf( MediaShareEventType::FILE_READ , $user , $media , ClientIp::from( $request ) , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
         }

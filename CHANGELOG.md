@@ -57,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share tells whether the caller reads its journal** (2026-12-22) — the shares of a folder or of a media did not say it,
+  and the rule is not the one of their change : who manages a folder through a share reads the journal of all its shares,
+  but changes only the ones they made. An application could not tell on which share to offer the journal.
+  - `MediaSharesController` serves `can` on each share it answers — the two lists, a share made, changed or sent again :
+    `MediaShareCan::EVENTS`, `can.events`, true when `GET /medias/shares/{id}/events` would answer `200`. Never on a share to
+    a role, nor for its recipient. The objects, and the rights of the caller on each, are read once for a whole list.
+  - `MediaShareJournalTrait` holds the rule, for the route and for the `can` : `readerOf()`, taken out of
+    `MediaShareEventsController`, `shareReader()` and `readsJournalOf()`.
+
 - **The journal of the shares keeps what a user reads through a share, and every reading in a closed folder** (2026-12-22)
   — the journal told what the visitors of a link did, never what a user who receives a share opens : who shares a folder
   could not know whether it serves, nor see a file of a closed folder opened from an address never seen before.
@@ -1268,6 +1277,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for both guards.
 
 ### Fixed
+
+- **A thumbnail no longer writes a reading in the journal of the shares** (2026-12-22) — a copy of an image counted as a
+  reading when it was its largest copy. Two thumbnails were taken for one : the only copy of a catalogue of one size, and
+  the first of several copies as large, since a copy never enlarges its image. A grid shown, nothing opened, wrote a line
+  `fileRead` by image.
+  - `mediaReadSize()` : the copy whose reading is a reading of the image — the largest one, the largest size declared when
+    several are as large ; none in a catalogue of one size. `MediasController::content()` writes the line on it alone ;
+    the original is read as before.
+  - `mediaLargestSize()` is unchanged : it still tells the copy an archive or a share link sends.
 
 - **The journal of the shares tells the bytes of the whole file, and a download is never answered `304`** (2026-12-22) —
   two faults of `MediaSharePublicController::content()` with `download=1` :

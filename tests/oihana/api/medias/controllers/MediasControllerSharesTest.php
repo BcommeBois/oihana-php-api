@@ -186,6 +186,36 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
     }
 
     /**
+     * Gives the catalogue `posters` copies of these sizes, made in a cache of their own.
+     *
+     * @param MediaSize ...$sizes The sizes.
+     *
+     * @return void
+     */
+    private function copies( MediaSize ...$sizes ) :void
+    {
+        $cache = dirname( $this->root ) . '/copies' ;
+
+        mkdir( $cache , 0700 , true ) ;
+
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue
+            (
+                'posters' ,
+                'Posters' ,
+                [ 'image/*' ] ,
+                1048576 ,
+                maxPixels : 1000000 ,
+                sizes     : array_values( $sizes ) ,
+                formats   : [ ImageFormat::JPEG ]
+            ) ,
+        ]) ;
+
+        $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] , [ 'disk' => new DiskStorage( $cache ) ] ) ;
+    }
+
+    /**
      * Makes a link.
      *
      * @param array<string, mixed>|null $body
@@ -420,27 +450,33 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->assertSame( [ 'fileRead' ] , array_column( array_values( $this->journal->lines ) , 'additionalType' ) , 'its owner too' ) ;
     }
 
+    public function testACatalogueOfOneSizeKeepsNoCopy() :void
+    {
+        $this->copies( new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) ) ;
+
+        $key = $this->photo() ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'thumb' )->getStatusCode() ) ;
+        $this->assertCount( 0 , $this->journal->lines , 'its only copy is the thumbnail of a grid' ) ;
+    }
+
+    public function testOfAsLargeCopiesTheLargestSizeDeclaredAloneIsKept() :void
+    {
+        $this->copies( new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'large' , 80 ) , new MediaSize( 'medium' , 40 ) ) ;
+
+        $key = $this->photo() ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'medium' )->getStatusCode() ) ;
+        $this->assertCount( 0 , $this->journal->lines , 'medium keeps the 20 × 10 of the image, as large does' ) ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'large' )->getStatusCode() ) ;
+
+        $this->assertSame( [ [ 'fileRead' , $key ] ] , array_map( static fn( array $line ) :array => [ $line[ 'additionalType' ] ?? null , $line[ 'media' ] ?? null ] , array_values( $this->journal->lines ) ) ) ;
+    }
+
     public function testOfTheCopiesOfAnImageTheLargestOneAloneIsKept() :void
     {
-        $cache = dirname( $this->root ) . '/copies' ;
-
-        mkdir( $cache , 0700 , true ) ;
-
-        $this->catalogues = new Catalogues
-        ([
-            new Catalogue
-            (
-                'posters' ,
-                'Posters' ,
-                [ 'image/*' ] ,
-                1048576 ,
-                maxPixels : 1000000 ,
-                sizes     : [ new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'medium' , 10 ) ] ,
-                formats   : [ ImageFormat::JPEG ]
-            ) ,
-        ]) ;
-
-        $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] , [ 'disk' => new DiskStorage( $cache ) ] ) ;
+        $this->copies( new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'medium' , 10 ) ) ;
 
         $key = $this->photo() ;
 
