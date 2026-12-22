@@ -4,6 +4,7 @@ namespace oihana\api\medias\controllers\traits ;
 
 use Closure ;
 use InvalidArgumentException ;
+use ReflectionException ;
 use stdClass ;
 use WeakMap ;
 
@@ -26,6 +27,7 @@ use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Logic ;
 use oihana\arango\db\enums\Operator ;
@@ -34,6 +36,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\exceptions\BindException ;
+use oihana\exceptions\ValidationException ;
 
 use org\schema\constants\Schema ;
 
@@ -173,8 +176,13 @@ trait CatalogueRuleTrait
      *
      * @return MediaAccess
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException When the capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function accessOf( ?Request $request , object $record , string $type , ?bool $manages = null ) :MediaAccess
     {
@@ -203,8 +211,13 @@ trait CatalogueRuleTrait
      *
      * @return void
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException When a capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function addCan( ?Request $request , mixed $result , string $type ) :void
     {
@@ -304,10 +317,16 @@ trait CatalogueRuleTrait
      * @param Request|null        $request The current request.
      * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
      * @param string              $bind    The name of the bind variable that holds the catalogues.
+     * @param string              $type    The type of the records read, one of {@see MediaShareObject}.
      *
      * @return bool True when the rule was added, false when it was already there.
      *
+     * @throws ArangoException
      * @throws BindException If the bind variable is already bound to another value.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function addCatalogueRule( ?Request $request , array &$init , string $bind , string $type = MediaShareObject::FOLDER ) :bool
     {
@@ -376,7 +395,12 @@ trait CatalogueRuleTrait
      *
      * @return void
      *
+     * @throws ArangoException
      * @throws BindException If the bind variable is already bound to another value.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function addMediaRule( ?Request $request , array &$init , string $bind ) :void
     {
@@ -404,7 +428,12 @@ trait CatalogueRuleTrait
      * @return array{0: string|null, 1: MediaShareRights|null} Null for the account of a service, or without a user ;
      *                                                         null for the shares without an account, or without them.
      *
+     * @throws ArangoException
      * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function callerOf( ?Request $request ) :array
     {
@@ -435,8 +464,13 @@ trait CatalogueRuleTrait
      *
      * @return void
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function cutAncestors( ?Request $request , mixed $result ) :void
     {
@@ -490,8 +524,13 @@ trait CatalogueRuleTrait
      *                  — the answer of a folder that does not exist — ; null for any that is not there : the folder is
      *                  checked after.
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function folderDenial( ?Request $request , MediaFolders $folders , ?string $key , bool $capable = false ) :?int
     {
@@ -548,7 +587,13 @@ trait CatalogueRuleTrait
      *
      * @return bool
      *
+     * @throws ArangoException
+     * @throws BindException
      * @throws CasbinException When the capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function administersClosed( ?Request $request ) :bool
     {
@@ -585,7 +630,12 @@ trait CatalogueRuleTrait
      *
      * @return MediaShareRights|null
      *
+     * @throws ArangoException
      * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function grants( ?Request $request ) :?MediaShareRights
     {
@@ -661,8 +711,13 @@ trait CatalogueRuleTrait
      *
      * @return bool
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function readJournaled( ?Request $request , object $media ) :bool
     {
@@ -696,8 +751,13 @@ trait CatalogueRuleTrait
      *
      * @return object|null The document ; null when it is not found — or not read by the caller —, or not his to change.
      *
+     * @throws ArangoException
      * @throws BindException   If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function readManaged
     (
@@ -744,8 +804,13 @@ trait CatalogueRuleTrait
      *
      * @return bool
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function reads( ?Request $request , object $record , string $type ) :bool
     {
@@ -765,8 +830,13 @@ trait CatalogueRuleTrait
      *
      * @return int|null A timestamp ; null when nothing bounds it.
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function shareEnd( ?Request $request , object $media ) :?int
     {
@@ -822,8 +892,13 @@ trait CatalogueRuleTrait
      *
      * @return bool
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function readsWithoutShares( ?Request $request , object $media ) :bool
     {

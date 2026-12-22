@@ -36,12 +36,11 @@ use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaLinks ;
-use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
-use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
+use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
@@ -349,12 +348,18 @@ class MediasController extends DocumentsController
      *
      * @return mixed The response, or the record without a response.
      *
+     * @throws ArangoException
      * @throws BindException                If the bind variable of the rule is already bound to another value.
      * @throws CasbinException              When a capability cannot be checked.
+     * @throws ContainerExceptionInterface
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
+     * @throws DependencyException
      * @throws LogicException               When the body names a folder and the controller has no tree of the folders,
      *                                      or names a user and the controller has no users model.
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -572,6 +577,8 @@ class MediasController extends DocumentsController
      *
      * @return mixed The response, or the record without a response.
      *
+     * @throws BindException
+     * @throws CasbinException
      * @throws FileException    When the file sent cannot be read.
      * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
      *                          a folder and the controller has no tree of the folders.
@@ -625,6 +632,8 @@ class MediasController extends DocumentsController
      *
      * @return void
      *
+     * @throws BindException
+     * @throws CasbinException
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      */
@@ -826,7 +835,14 @@ class MediasController extends DocumentsController
      *
      * @return list<string>
      *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
      * @throws LogicException When the accounts name a user and the controller has no users model.
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
      */
     private function missingAccounts( array $accounts ) :array
     {
@@ -892,6 +908,7 @@ class MediasController extends DocumentsController
      * @return mixed The record.
      *
      * @throws BindException If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException
      */
     private function readMedia( ?Request $request , string $key ) :mixed
     {

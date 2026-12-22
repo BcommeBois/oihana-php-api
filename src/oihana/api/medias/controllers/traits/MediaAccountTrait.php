@@ -2,13 +2,18 @@
 
 namespace oihana\api\medias\controllers\traits ;
 
+use ReflectionException ;
+
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\auth\m2m\ServiceCall ;
 use oihana\api\controllers\auth\traits\CurrentUserTrait ;
+use oihana\arango\clients\exceptions\ArangoException ;
+use oihana\exceptions\BindException ;
+use oihana\exceptions\ValidationException ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\core\container\resolveDependency ;
@@ -47,6 +52,13 @@ trait MediaAccountTrait
      * @param Request|null $request The request.
      *
      * @return string|null
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function account( ?Request $request ) :?string
     {
@@ -61,8 +73,8 @@ trait MediaAccountTrait
      *
      * @return void
      *
-     * @throws DependencyException
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
     protected function initializeAccounts( Container $container , array $init ) :void
     {

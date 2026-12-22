@@ -965,6 +965,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The media controllers name the exceptions their methods let out** (2026-12-22) — the rule of the catalogues reads the
+  caller through the users model, which may throw `ArangoException`, `ValidationException`, `ReflectionException` and
+  the exceptions of the container : `CatalogueRuleTrait`, `MediaAccountTrait`, `MediaRelationTrait` and
+  `MediasController` now say so in their `@throws`. Nothing changes in what they do.
+
 - **`MediasController` is split into traits, one for each family of routes** (2026-12-22) — the class held 1 901 lines,
   and each change of the media library added to it. The code is moved, not changed : every route answers as before.
   - `MediaContentTrait` : `content()`, and the journal of the files read through a share (`EVENTS`).

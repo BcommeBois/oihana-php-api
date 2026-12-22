@@ -5,9 +5,9 @@ namespace oihana\api\medias\controllers\traits ;
 use InvalidArgumentException ;
 use stdClass ;
 
+use Casbin\Exceptions\CasbinException ;
+
 use DI\Container ;
-use DI\DependencyException ;
-use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaRelation ;
@@ -15,6 +15,8 @@ use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\RequestAttribute ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
@@ -91,6 +93,8 @@ trait MediaRelationTrait
      * @param Request|null $request The current request.
      *
      * @return list<string> Empty without a request, an authenticated user or a capability enforcer.
+     *
+     * @throws CasbinException
      */
     public function mediaRelationCatalogues( ?Request $request ) :array
     {
@@ -120,6 +124,8 @@ trait MediaRelationTrait
      * @param array<string, mixed> $init    The init array forwarded to the model (by reference).
      *
      * @return void
+     *
+     * @throws CasbinException
      */
     protected function bindMediaRelations( ?Request $request , array &$init ) :void
     {
@@ -142,10 +148,10 @@ trait MediaRelationTrait
      *
      * @return static
      *
-     * @throws DependencyException
-     * @throws InvalidArgumentException If the register of the catalogues or the object is missing, a field is not a
-     *                                  name, or the public address is not a text.
-     * @throws NotFoundException
+     * @throws ContainerExceptionInterface
+     * @throws InvalidArgumentException    If the register of the catalogues or the object is missing, a field is not a
+     *                                     name, or the public address is not a text.
+     * @throws NotFoundExceptionInterface
      */
     protected function initializeMediaRelations( Container $container , array $init ) :static
     {

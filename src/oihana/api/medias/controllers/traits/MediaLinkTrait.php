@@ -45,7 +45,6 @@ use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\formatDateTime ;
-use function oihana\core\date\now ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 
 /**
@@ -188,7 +187,7 @@ trait MediaLinkTrait
 
         $media = $this->model->get
         ([
-            Arango::CONDITIONS   => [ mediaTrashCondition( false ) ] ,
+            Arango::CONDITIONS   => [ mediaTrashCondition() ] ,
             Arango::KEY          => Schema::_KEY ,
             Arango::OPERATION    => ModelOperation::GET ,
             Arango::QUERY_FIELDS => self::FILE_FIELDS ,
