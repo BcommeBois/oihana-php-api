@@ -245,7 +245,7 @@ trait CatalogueRuleTrait
                     MediaFolderCan::SHARE      => $access->ceiling() !== null ,
                     MediaFolderCan::SHARE_CODE => $codes ,
                     MediaFolderCan::SHARE_LINK => $links ,
-                    MediaFolderCan::CLOSE      => $access->manages && $user !== '' ,
+                    MediaFolderCan::CLOSE      => $access->manages && $user !== '' && ( ( $record->{ MediaProp::CLOSED } ?? false ) === true || $security?->closedFolders !== false ) ,
                 ] ;
 
                 if ( $access->closed && $codes )

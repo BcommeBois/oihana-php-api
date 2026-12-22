@@ -72,6 +72,7 @@ use function oihana\core\strings\key ;
  * - its object lies in a closed folder, or is one it was not let into (see below) ;
  * - its object is a media of the trash ;
  * - the catalogue of its object does not let it out by such a link, personal or not ({@see MediaSecurity}) ;
+ * - it is not personal and has no password, while its catalogue asks one ({@see MediaSecurity::$passwordRequired}) ;
  * - the account of its author is disabled, or gone ;
  * - it gave all the downloads it may give.
  *
@@ -140,6 +141,11 @@ final readonly class MediaShareLinks
      * The bind variable of the type of the object of the links.
      */
     public const string BIND_TYPE = 'mediaShareLinksType' ;
+
+    /**
+     * What a link without a password answers, in a catalogue that asks one ({@see MediaSecurity::$passwordRequired}).
+     */
+    public const string PASSWORD_ASKED = 'The catalogue asks a password of every link that is not personal.' ;
 
     /**
      * The seconds of a day.
@@ -242,6 +248,19 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Whether what a link opens may be downloaded now : the link lets it, and so does the security of its catalogue
+     * ({@see MediaSecurity::$canDownload}). The link keeps what it says : it lets download again once its catalogue does.
+     *
+     * @param object $link The link.
+     *
+     * @return bool
+     */
+    public function canDownload( object $link ) :bool
+    {
+        return self::letsDownload( $link ) && $this->securityOf( self::text( $link , MediaProp::CATALOGUE ) )?->canDownload !== false ;
+    }
+
+    /**
      * Counts the links that open objects now.
      *
      * @param string       $type The type of the objects, one of {@see MediaShareObject}.
@@ -276,10 +295,13 @@ final readonly class MediaShareLinks
      * 2. Its end is a date to come, within the longest the configuration, the catalogue and the offers let : else
      *    {@see MediaShareRefusal::EXPIRES}. No end given takes the default one, or the longest when it comes first.
      * 3. Its password, if any, is {@see self::PASSWORD_MIN_LENGTH} characters at least and
-     *    {@see self::PASSWORD_MAX_BYTES} bytes at most : else {@see MediaShareRefusal::PASSWORD}. Its name, a text of
+     *    {@see self::PASSWORD_MAX_BYTES} bytes at most, and there is one when the catalogue asks it of a link that is not
+     *    personal ({@see MediaSecurity::$passwordRequired}) : else {@see MediaShareRefusal::PASSWORD}. Its name, a text of
      *    {@see self::NAME_MAX_LENGTH} characters at most : else {@see MediaShareRefusal::NAME}.
      * 4. It lets download unless `canDownload` is false, and as many times as asked unless `maxDownloads` caps them ; one
-     *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}.
+     *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}. In a catalogue whose links only let
+     *    see ({@see MediaSecurity::$canDownload}), it lets see unless it asks to download, or caps its downloads : else
+     *    {@see MediaShareRefusal::DOWNLOADS}.
      * 5. With `email`, it is personal : the address is one, and no password goes with it, else
      *    {@see MediaShareRefusal::EMAIL}.
      *
@@ -308,10 +330,19 @@ final readonly class MediaShareLinks
             self::assertNoPassword( $fields ) ;
         }
 
-        [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , true , null ) ;
-
         $catalogue = self::text( $object , MediaProp::CATALOGUE ) ;
-        $link      = $this->links->insert
+        $security  = $this->securityOf( $catalogue ) ;
+
+        if ( $email === null && $security?->passwordRequired === true && ( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) === null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD , self::PASSWORD_ASKED ) ;
+        }
+
+        [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , $security?->canDownload !== false , null ) ;
+
+        self::assertDownloads( $canDownload , $maxDownloads , $security ) ;
+
+        $link = $this->links->insert
         ([
             Arango::DOC =>
             [
@@ -645,7 +676,7 @@ final readonly class MediaShareLinks
                 MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
                 MediaShareLinkField::DOWNLOADS     => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
                 MediaShareLinkField::MAX_DOWNLOADS => self::maxDownloads( $link ) ,
-                MediaShareLinkField::CAN_DOWNLOAD  => self::letsDownload( $link ) ,
+                MediaShareLinkField::CAN_DOWNLOAD  => $this->canDownload( $link ) ,
                 Schema::AUTHOR                     => $link->{ Schema::AUTHOR } ?? null ,
                 MediaShareLinkField::VOUCHED_BY    => $closed ? $link->{ MediaShareLinkField::VOUCHED_BY } ?? null : null ,
                 Schema::CREATED                    => $link->{ Schema::CREATED } ?? null ,
@@ -830,7 +861,7 @@ final readonly class MediaShareLinks
      * Changes the name, the end, the password or the downloads of a link ; what is not given is kept. A null password
      * removes it, a null name and a null cap too ; an end is never null. The downloads already given stay counted : a cap
      * raised opens the link again. Another password, or none, makes the passes given fall. A personal link takes no
-     * password.
+     * password ; another keeps one while its catalogue asks it, and lets download only when its catalogue does.
      *
      * @param object                $link   The link, as {@see get()} reads it.
      * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
@@ -859,14 +890,23 @@ final readonly class MediaShareLinks
             self::assertNoPassword( $fields ) ;
         }
 
+        $security = $this->securityOf( self::text( $link , MediaProp::CATALOGUE ) ) ;
+
         if ( array_key_exists( MediaShareLinkField::PASSWORD , $fields ) )
         {
+            if ( $fields[ MediaShareLinkField::PASSWORD ] === null && self::recipientOf( $link ) === null && $security?->passwordRequired === true )
+            {
+                throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD , self::PASSWORD_ASKED ) ;
+            }
+
             $changes[ MediaShareLinkField::PASSWORD ] = self::hash( $fields[ MediaShareLinkField::PASSWORD ] ) ;
         }
 
         if ( array_key_exists( MediaShareLinkField::CAN_DOWNLOAD , $fields ) || array_key_exists( MediaShareLinkField::MAX_DOWNLOADS , $fields ) )
         {
             [ $changes[ MediaShareLinkField::CAN_DOWNLOAD ] , $changes[ MediaShareLinkField::MAX_DOWNLOADS ] ] = self::downloadsOf( $fields , self::letsDownload( $link ) , self::maxDownloads( $link ) ) ;
+
+            self::assertDownloads( $changes[ MediaShareLinkField::CAN_DOWNLOAD ] , $changes[ MediaShareLinkField::MAX_DOWNLOADS ] , $security ) ;
         }
 
         return $changes === [] ? $link : $this->write( $link , $changes ) ;
@@ -983,6 +1023,26 @@ final readonly class MediaShareLinks
         $email = self::text( $link , MediaShareLinkField::EMAIL ) ;
 
         return $email === Char::EMPTY ? null : $email ;
+    }
+
+    /**
+     * Refuses a link that lets download, or caps its downloads, in a catalogue whose links only let see
+     * ({@see MediaSecurity::$canDownload}).
+     *
+     * @param bool               $canDownload  Whether the link lets download.
+     * @param int|null           $maxDownloads The cap of its downloads.
+     * @param MediaSecurity|null $security     The security of its catalogue.
+     *
+     * @return void
+     *
+     * @throws MediaShareRefusedException When the catalogue does not let its links download.
+     */
+    private static function assertDownloads( bool $canDownload , ?int $maxDownloads , ?MediaSecurity $security ) :void
+    {
+        if ( $security?->canDownload === false && ( $canDownload || $maxDownloads !== null ) )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::DOWNLOADS , 'The catalogue does not let its links download : a link there only lets see.' ) ;
+        }
     }
 
     /**
@@ -1353,6 +1413,18 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns the security of a catalogue.
+     *
+     * @param string $catalogue The key of the catalogue.
+     *
+     * @return MediaSecurity|null Null for a catalogue the register does not know.
+     */
+    private function securityOf( string $catalogue ) :?MediaSecurity
+    {
+        return $this->catalogues->get( $catalogue )?->security ;
+    }
+
+    /**
      * Returns the state of a link, and why it is paused.
      *
      * @param object      $link   The link.
@@ -1382,7 +1454,7 @@ final readonly class MediaShareLinks
             return [ MediaShareStatus::PAUSED , null ] ;
         }
 
-        $pause = $this->refusalOfLink( $link , $object ) ?? $this->unanswered( $link , $object ) ;
+        $pause = $this->refusalOfLink( $link , $object ) ?? $this->unlocked( $link ) ?? $this->unanswered( $link , $object ) ;
 
         return [ $pause === null ? MediaShareStatus::ACTIVE : MediaShareStatus::PAUSED , $pause ] ;
     }
@@ -1429,6 +1501,21 @@ final readonly class MediaShareLinks
         $author = $this->shares->user( self::authorOf( $link ) ) ;
 
         return $author !== null && ( $author->{ Schema::STATUS } ?? null ) !== UserStatus::DISABLED ? null : MediaSharePause::AUTHOR_DISABLED ;
+    }
+
+    /**
+     * Returns why a link opens nothing while it has no password : it is not personal, and its catalogue asks one
+     * ({@see MediaSecurity::$passwordRequired}). Giving it a password, or the catalogue asking none, resumes it.
+     *
+     * @param object $link The link.
+     *
+     * @return string|null {@see MediaSharePause::PASSWORD_MISSING} ; null when it may open without one.
+     */
+    private function unlocked( object $link ) :?string
+    {
+        $asked = self::recipientOf( $link ) === null && $this->securityOf( self::text( $link , MediaProp::CATALOGUE ) )?->passwordRequired === true ;
+
+        return $asked && !self::hasPassword( $link ) ? MediaSharePause::PASSWORD_MISSING : null ;
     }
 
     /**

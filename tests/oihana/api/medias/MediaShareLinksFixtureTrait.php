@@ -64,14 +64,7 @@ trait MediaShareLinksFixtureTrait
      */
     protected function openLinks( string $secret = 'a-secret-of-the-tests' ) :void
     {
-        $link = new MediaSecurity( [ 'link' , 'code' , 'closed' ] ) ;
-
-        $this->catalogues = new Catalogues
-        ([
-            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : $link ) ,
-            new Catalogue( 'flyers'   , 'Flyers'   , [ 'application/pdf' ] , 1048576 , security : new MediaSecurity( [ 'link' ] , 10 ) ) ,
-            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
-        ]) ;
+        $this->catalogues = self::cataloguesWith( new MediaSecurity( [ 'link' , 'code' , 'closed' ] ) ) ;
 
         $this->ends =
         [
@@ -109,11 +102,41 @@ trait MediaShareLinksFixtureTrait
         ) ;
 
         $this->records = new MediaShareLinksModel() ;
-        $this->links   = new MediaShareLinks
+        $this->links   = $this->linksOf( $this->catalogues , $secret ) ;
+    }
+
+    /**
+     * Gives `posters` another security, as a superadmin changes it : the links already made stay as they are.
+     */
+    protected function secure( MediaSecurity $security ) :void
+    {
+        $this->catalogues = self::cataloguesWith( $security ) ;
+        $this->links      = $this->linksOf( $this->catalogues ) ;
+    }
+
+    /**
+     * The catalogues of the tests, `posters` with a security.
+     */
+    private static function cataloguesWith( MediaSecurity $posters ) :Catalogues
+    {
+        return new Catalogues
+        ([
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : $posters ) ,
+            new Catalogue( 'flyers'   , 'Flyers'   , [ 'application/pdf' ] , 1048576 , security : new MediaSecurity( [ 'link' ] , 10 ) ) ,
+            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
+        ]) ;
+    }
+
+    /**
+     * The links of the tests, over the links kept.
+     */
+    private function linksOf( Catalogues $catalogues , string $secret = 'a-secret-of-the-tests' ) :MediaShareLinks
+    {
+        return new MediaShareLinks
         (
             $this->records ,
             $this->shares ,
-            $this->catalogues ,
+            $catalogues ,
             new MediaShareLinkSigner( $secret , 'https://app.example.org/l/{token}' ) ,
             fn() :string => $this->now
         ) ;

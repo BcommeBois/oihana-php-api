@@ -50,6 +50,12 @@ class MediaSharePause
     public const string NOT_MANAGER = 'notManager' ;
 
     /**
+     * The link is not personal and has no password, while the catalogue of its object asks one. Giving it a password
+     * resumes it.
+     */
+    public const string PASSWORD_MISSING = 'passwordMissing' ;
+
+    /**
      * The object is in the trash.
      */
     public const string TRASHED = MediaShareRefusal::TRASHED ;

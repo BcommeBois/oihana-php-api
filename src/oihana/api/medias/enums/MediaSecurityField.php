@@ -15,6 +15,18 @@ class MediaSecurityField
     use ConstantsTrait ;
 
     /**
+     * Whether the share links of the catalogue may let download what they open ; true by default. When false, every link
+     * of the catalogue only lets see, whatever it says.
+     */
+    public const string CAN_DOWNLOAD = 'canDownload' ;
+
+    /**
+     * Whether a folder of the catalogue may be closed ; true by default. When false, no folder is made closed, nor closed
+     * — those already closed stay so, and may be opened.
+     */
+    public const string CLOSED_FOLDERS = 'closedFolders' ;
+
+    /**
      * The ways out the catalogue lets, a list of {@see MediaExternal} ; none by default.
      */
     public const string EXTERNAL = 'external' ;
@@ -29,4 +41,10 @@ class MediaSecurityField
      * default.
      */
     public const string NOTIFY_MANAGERS = 'notifyManagers' ;
+
+    /**
+     * Whether a share link of the catalogue that is not personal must have a password ; false by default. A link without
+     * one is paused while it is so.
+     */
+    public const string PASSWORD_REQUIRED = 'passwordRequired' ;
 }

@@ -33,6 +33,9 @@ final class MediaSecurityTest extends TestCase
             'days not a number'      => [ [ 'maxExpires' => '10'       ] ] ,
             'no day'                 => [ [ 'maxExpires' => 0          ] ] ,
             'a mail, yes or no'      => [ [ 'notifyManagers' => 'yes'  ] ] ,
+            'a password, yes or no'  => [ [ 'passwordRequired' => 1    ] ] ,
+            'a download, yes or no'  => [ [ 'canDownload' => 'no'      ] ] ,
+            'closed, yes or no'      => [ [ 'closedFolders' => []      ] ] ,
         ] ;
     }
 
@@ -41,16 +44,28 @@ final class MediaSecurityTest extends TestCase
         $security = MediaSecurity::fromArray( [] ) ;
 
         $this->assertFalse( $security->allows( 'link' ) ) ;
-        $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false ] , $security->toArray() ) ;
+        $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false , 'passwordRequired' => false , 'canDownload' => true , 'closedFolders' => true ] , $security->toArray() ) ;
     }
 
     public function testReadsItsKeys() :void
     {
-        $security = MediaSecurity::fromArray( [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true ] ) ;
+        $security = MediaSecurity::fromArray
+        ([
+            'external'         => [ 'code' , 'closed' ] ,
+            'maxExpires'       => 10 ,
+            'notifyManagers'   => true ,
+            'passwordRequired' => true ,
+            'canDownload'      => false ,
+            'closedFolders'    => false ,
+        ]) ;
 
         $this->assertTrue( $security->allows( 'closed' ) ) ;
         $this->assertFalse( $security->allows( 'link' ) ) ;
-        $this->assertSame( [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true ] , $security->toArray() ) ;
+        $this->assertSame
+        (
+            [ 'external' => [ 'code' , 'closed' ] , 'maxExpires' => 10 , 'notifyManagers' => true , 'passwordRequired' => true , 'canDownload' => false , 'closedFolders' => false ] ,
+            $security->toArray()
+        ) ;
     }
 
     /**

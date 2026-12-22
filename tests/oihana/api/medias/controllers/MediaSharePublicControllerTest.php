@@ -484,6 +484,32 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertFalse( self::served( $this->ask( 'get' , [ 'token' => $token ] ) )[ 'canDownload' ] ?? null ) ;
     }
 
+    public function testACatalogueThatLetsNoDownloadMakesEveryLinkLetSee() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;
+        $image = [ 'token' => $token , 'id' => '100042' ] ;
+
+        $this->secure( new MediaSecurity( [ 'link' ] , canDownload : false ) ) ;
+
+        $page = self::json( $this->ask( 'list' , [ 'token' => $token ] ) ) ;
+
+        $this->assertArrayHasKey( 'archive' , $page ) ;
+        $this->assertNull( $page[ 'archive' ] , 'no archive' ) ;
+
+        $served = self::served( $this->ask( 'get' , [ 'token' => $token ] ) ) ;
+
+        $this->assertFalse( $served[ 'canDownload' ] ?? null ) ;
+        $this->assertArrayHasKey( 'downloadsLeft' , $served ) ;
+        $this->assertNull( $served[ 'downloadsLeft' ] , 'nor told its downloads' ) ;
+
+        foreach ( [ $this->ask( 'content' , $image , [ 'download' => '1' ] ) , $this->ask( 'archive' , [ 'token' => $token ] ) ] as $response )
+        {
+            $this->assertSame( [ 403 , 'viewOnly' ] , [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertStringStartsWith( 'inline' , $this->ask( 'content' , $image )->getHeaderLine( 'Content-Disposition' ) , 'it is still seen' ) ;
+    }
+
     public function testACappedLinkGivesAFileAsADownloadOnly() :void
     {
         $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;

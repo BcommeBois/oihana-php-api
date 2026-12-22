@@ -20,7 +20,8 @@ class MediaFolderCan
 
     /**
      * Whether the caller may close it, or open it again : the capability `manage.<key>` — and, in a closed folder, a
-     * share that manages it. A service (M2M) never does.
+     * share that manages it. A service (M2M) never does. An open folder is never closed in a catalogue whose security
+     * keeps its folders open ({@see \oihana\api\medias\MediaSecurity::$closedFolders}).
      */
     public const string CLOSE = 'close' ;
 

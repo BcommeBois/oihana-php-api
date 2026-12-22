@@ -473,7 +473,7 @@ class MediaSharePublicController extends Controller
             return $this->locked( $request , $response , $link ) ;
         }
 
-        if ( !MediaShareLinks::letsDownload( $link ) )
+        if ( !$this->links->canDownload( $link ) )
         {
             return $this->kept( $request , $response , MediaShareRefusal::VIEW_ONLY ) ;
         }
@@ -686,7 +686,7 @@ class MediaSharePublicController extends Controller
         $attachment = $download || $mimeType === FileMimeType::SVG ;
         $size       = $query[ MediaQuery::SIZE ] ?? null ;
 
-        $refusal = self::refusalOf( $link , $media , $rules , $download , $size ) ;
+        $refusal = $this->refusalOf( $link , $media , $rules , $download , $size ) ;
 
         if ( $refusal !== null )
         {
@@ -893,7 +893,7 @@ class MediaSharePublicController extends Controller
                 Output::TOTAL   => $this->medias->count( $init ) ,
                 Output::OPTIONS =>
                 [
-                    MediaShareLinkField::ARCHIVE => MediaShareLinks::letsDownload( $link ) ? $this->archiver->measure( ...$this->mediasUnder( $folder ) ) : null ,
+                    MediaShareLinkField::ARCHIVE => $this->links->canDownload( $link ) ? $this->archiver->measure( ...$this->mediasUnder( $folder ) ) : null ,
                     MediaShareLinkField::FOLDER  => [ ...self::folderOf( $folder ) , MediaShareLinkField::PATH => $this->pathOf( self::text( $object , Schema::_KEY ) , $folder ) ] ,
                     MediaShareLinkField::FOLDERS => $this->foldersOf( $folder ) ,
                 ] ,
@@ -1331,8 +1331,8 @@ class MediaSharePublicController extends Controller
             Schema::WIDTH                 => $width ,
             Schema::HEIGHT                => $height ,
             Schema::CONTENT_URL           => $contentUrl ,
-            Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , static fn( array $copy ) :bool => self::refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
-            MediaShareLinkField::VIEWABLE => self::isViewable( $mimeType ) && self::refusalOf( $link , $media , $rules , false , null ) === null ,
+            Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , fn( array $copy ) :bool => $this->refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
+            MediaShareLinkField::VIEWABLE => self::isViewable( $mimeType ) && $this->refusalOf( $link , $media , $rules , false , null ) === null ,
         ] ;
     }
 
@@ -1441,8 +1441,8 @@ class MediaSharePublicController extends Controller
             MediaShareLinkField::PASSWORD_REQUIRED => false ,
             MediaShareLinkField::CODE_REQUIRED     => false ,
             MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
-            MediaShareLinkField::CAN_DOWNLOAD      => MediaShareLinks::letsDownload( $link ) ,
-            MediaShareLinkField::DOWNLOADS_LEFT    => MediaShareLinks::downloadsLeft( $link ) ,
+            MediaShareLinkField::CAN_DOWNLOAD      => $this->links->canDownload( $link ) ,
+            MediaShareLinkField::DOWNLOADS_LEFT    => $this->links->canDownload( $link ) ? MediaShareLinks::downloadsLeft( $link ) : null ,
             MediaShareLinkField::TYPE              => $type ,
             $type                                  => $type === MediaShareObject::FOLDER ? self::folderOf( $object ) : ( $media === null ? null : $this->mediaOf( $link , $media , $token ) ) ,
         ] ;
@@ -1459,11 +1459,11 @@ class MediaSharePublicController extends Controller
      *
      * @return string|null One of {@see MediaShareRefusal} ; null when it gives it.
      */
-    private static function refusalOf( object $link , object $media , ?Catalogue $rules , bool $download , mixed $size ) :?string
+    private function refusalOf( object $link , object $media , ?Catalogue $rules , bool $download , mixed $size ) :?string
     {
         $mimeType = self::text( $media , Schema::ENCODING_FORMAT ) ;
 
-        if ( !MediaShareLinks::letsDownload( $link ) )
+        if ( !$this->links->canDownload( $link ) )
         {
             return $download || !self::isViewable( $mimeType ) ? MediaShareRefusal::VIEW_ONLY : null ;
         }

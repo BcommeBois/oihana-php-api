@@ -57,6 +57,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Three more rules in the security of a catalogue** (2026-12-22) — a superadmin sets them for the whole catalogue, by
+  `PATCH /medias/catalogues/{id}/security`, where each link and each folder said it alone. Their defaults keep what was
+  done until now, and `MediaSecurity::toArray()` gives the six keys of the block.
+  - `passwordRequired` (`false`) : a link that is not personal must have a password. One made without it, or losing it,
+    is refused (`password`). A link already made without one is paused, `pauseReason: "passwordMissing"`
+    (`MediaSharePause::PASSWORD_MISSING`), until it is given one ; it is not resumed otherwise. A personal link, opened by a
+    code, is not concerned.
+  - `canDownload` (`true`) : when false, every link of the catalogue only lets see. A link made without a word of it lets
+    see ; one asking to download, or capping its downloads, is refused (`downloads`). The links already made keep what they
+    say, and let download again once the catalogue does : `MediaShareLinks::canDownload()` reads both, for the links served,
+    for the visitor (`canDownload`, `downloadsLeft`, `archive`, the refusal `viewOnly`) and for the mail of a personal link.
+  - `closedFolders` (`true`) : when false, a folder is neither made closed nor closed, answered `422` ; `can.close` of an
+    open folder is `false`. A folder already closed stays so, and may be opened — then it stays open.
+
 - **A paused share link tells why, and who answers for it** (2026-12-21) — a link served to who governs it
   (`MediaShareLinks::present()`) said `paused` for every reason alike : the application could not tell its user what
   happened, nor whether resuming the link would help.

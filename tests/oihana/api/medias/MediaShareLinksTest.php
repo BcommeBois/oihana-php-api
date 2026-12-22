@@ -3,6 +3,7 @@
 namespace tests\oihana\api\medias ;
 
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\signals\notices\Payload ;
@@ -588,5 +589,66 @@ final class MediaShareLinksTest extends TestCase
         unset( $this->edges->edges[ $share ] ) ;
 
         $this->assertNull( $name() ) ;
+    }
+
+    // ------------------------------------------------------------------ the security of the catalogue
+
+    public function testACatalogueThatAsksAPasswordPausesTheLinksWithoutOne() :void
+    {
+        $open     = $this->link() ;
+        $locked   = $this->link( fields : [ 'password' => 'oak-and-pine' ] ) ;
+        $personal = $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' , 'code' ] , passwordRequired : true ) ) ;
+
+        $key = static fn( object $link ) :string => is_string( $link->_key ?? null ) ? $link->_key : '' ;
+
+        $this->assertSame( [ 'paused' , false ] , $this->stateFor( '73005' , $key( $open ) ) ) ;
+        $this->assertSame( 'passwordMissing' , $this->pauseFor( '73005' , $key( $open ) ) ) ;
+        $this->assertNull( $this->links->visit( $this->tokenOf( $open ) ) ) ;
+        $this->assertSame( [ 'active' , false ] , $this->stateFor( '73005' , $key( $locked ) ) , 'it has one' ) ;
+        $this->assertSame( [ 'active' , false ] , $this->stateFor( '73005' , $key( $personal ) ) , 'a code opens it' ) ;
+
+        $this->links->update( $this->links->get( $key( $open ) ) ?? $open , [ 'password' => 'oak-and-pine' ] ) ;
+
+        $this->assertSame( [ 'active' , false ] , $this->stateFor( '73005' , $key( $open ) ) , 'a password resumes it' ) ;
+        $this->assertSame( 'password' , self::reason( fn() :object => $this->links->update( $locked , [ 'password' => null ] ) ) , 'nor is it taken away' ) ;
+        $this->assertSame( 'password' , self::reason( fn() :object => $this->link() ) , 'nor is one made without it' ) ;
+        $this->assertSame( 'active' , $this->links->statusOf( $this->link( fields : [ 'email' => 'john.doe@example.org' ] ) , $this->shares->object( 'folder' , '200' ) ) ) ;
+    }
+
+    public function testACataloguePausesNothingByItsPasswordWhileTheTrashComesFirst() :void
+    {
+        $link = $this->link( 'media' , '100042' ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' ] , passwordRequired : true ) ) ;
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'trashed' ] = '2027-01-11T08:00:00Z' ;
+
+        $this->assertSame( 'trashed' , $this->links->pauseOf( $link , $this->links->objectOf( $link ) ) , 'a password would not open it' ) ;
+    }
+
+    public function testACatalogueThatLetsNoDownloadMakesItsLinksLetSee() :void
+    {
+        $made = $this->link( fields : [ 'maxDownloads' => 3 ] ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' , 'code' ] , canDownload : false ) ) ;
+
+        $stored = $this->links->get( is_string( $made->_key ?? null ) ? $made->_key : '' ) ?? $made ;
+
+        $this->assertTrue( MediaShareLinks::letsDownload( $stored ) , 'the link keeps what it says' ) ;
+        $this->assertFalse( $this->links->canDownload( $stored ) ) ;
+        $this->assertFalse( $this->links->present( [ $stored ] , '73005' )[ 0 ][ 'canDownload' ] ?? null ) ;
+        $this->assertSame( 'active' , $this->links->statusOf( $stored , $this->links->objectOf( $stored ) ) , 'it is not paused' ) ;
+
+        $seen = $this->link() ;
+
+        $this->assertFalse( MediaShareLinks::letsDownload( $seen ) , 'a link that says nothing lets see' ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->link( fields : [ 'canDownload' => true ] ) ) ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->links->update( $seen , [ 'canDownload' => true ] ) ) ) ;
+        $this->assertNull( MediaShareLinks::maxDownloads( $this->links->update( $stored , [ 'canDownload' => false , 'maxDownloads' => null ] ) ) , 'it may let see only' ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' , 'code' ] ) ) ;
+
+        $this->assertTrue( $this->links->canDownload( $made ) , 'it lets download again with its catalogue' ) ;
     }
 }

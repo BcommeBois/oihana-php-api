@@ -227,8 +227,9 @@ final readonly class MediaShareLinkNotifier
      */
     private function accessOf( object $link , string $type ) :string
     {
-        $access = $this->access[ $type ][ MediaShareLinks::letsDownload( $link ) ? self::DOWNLOAD : self::VIEW ] ?? Char::EMPTY ;
-        $left   = MediaShareLinks::downloadsLeft( $link ) ;
+        $lets   = $this->links->canDownload( $link ) ;
+        $access = $this->access[ $type ][ $lets ? self::DOWNLOAD : self::VIEW ] ?? Char::EMPTY ;
+        $left   = $lets ? MediaShareLinks::downloadsLeft( $link ) : null ;
 
         return $left === null ? $access : trim( $access . Char::SPACE . sprintf( $this->limit , $left ) ) ;
     }

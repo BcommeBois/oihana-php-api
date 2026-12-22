@@ -23,6 +23,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
@@ -334,6 +335,11 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' ) ;
         }
 
+        if ( $turned && $closed && !$this->closedFoldersIn( $catalogue ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) ) ;
+        }
+
         if ( $moved )
         {
             $capable = $access?->manages === true || $this->granted( $request , mediaManageCapability( $catalogue ) ) ;
@@ -445,6 +451,11 @@ class MediaFoldersController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' ) ;
         }
 
+        if ( $closed && !$this->closedFoldersIn( $catalogue ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) ) ;
+        }
+
         if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
@@ -524,6 +535,24 @@ class MediaFoldersController extends DocumentsController
      * same.
      */
     private const string FOREIGN_PLACE = 'The parent must be a folder of the same catalogue.' ;
+
+    /**
+     * The message of a folder closed in a catalogue whose security keeps its folders open
+     * ({@see MediaSecurity::$closedFolders}).
+     */
+    private const string NO_CLOSED_FOLDERS = 'The catalogue "%s" does not let its folders be closed.' ;
+
+    /**
+     * Whether the security of a catalogue lets its folders be closed ({@see MediaSecurity::$closedFolders}).
+     *
+     * @param string $catalogue The key of the catalogue.
+     *
+     * @return bool True for a catalogue the register does not know : its refusal comes from elsewhere.
+     */
+    private function closedFoldersIn( string $catalogue ) :bool
+    {
+        return $this->catalogues->get( $catalogue )?->security->closedFolders !== false ;
+    }
 
     /**
      * Whether the caller makes a closed folder in a parent : a user who holds the capability of the catalogue, and in a

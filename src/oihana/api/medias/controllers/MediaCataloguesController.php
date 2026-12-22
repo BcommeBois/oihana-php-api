@@ -661,7 +661,7 @@ class MediaCataloguesController extends DocumentsController
      * Changes the security of a catalogue ({@see MediaSecurity}) : `PATCH /medias/catalogues/{id}/security`, a JSON body.
      *
      * ```json
-     * { "external" : [ "code" , "closed" ] , "maxExpires" : 30 , "notifyManagers" : true }
+     * { "external" : [ "code" , "closed" ] , "maxExpires" : 30 , "notifyManagers" : true , "canDownload" : false }
      * ```
      *
      * The right is that of the route : who holds it changes the security of a catalogue he reads, whether he manages it or

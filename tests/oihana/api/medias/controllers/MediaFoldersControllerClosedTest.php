@@ -394,6 +394,36 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 403 , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'closed' => true ] , [ 'catalogue.posters' ] )->getStatusCode() ) ;
     }
 
+    public function testACatalogueThatKeepsItsFoldersOpenClosesNoneMore() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( closedFolders : false ) ) ] ) ;
+
+        $can = function( string $key ) :mixed
+        {
+            $folder = self::json( $this->ask( 'get' , $key ) )[ 'result' ] ?? null ;
+
+            $this->assertIsArray( $folder ) ;
+            $this->assertIsArray( $folder[ 'can' ] ?? null ) ;
+
+            return $folder[ 'can' ][ 'close' ] ?? null ;
+        } ;
+
+        $this->assertTrue( $can( '101' ) , 'a folder closed before is opened again' ) ;
+        $this->assertFalse( $can( '100' ) ) ;
+
+        $refused = $this->ask( 'post' , null , [ 'name' => 'Salaries' , 'catalogue' => 'posters' , 'closed' => true ] ) ;
+
+        $this->assertSame( 422 , $refused->getStatusCode() ) ;
+        $this->assertStringContainsString( 'does not let its folders be closed' , (string) $refused->getBody() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , '100' , [ 'closed' => true ] )->getStatusCode() ) ;
+        $this->assertSame( 201 , $this->ask( 'post' , null , [ 'name' => 'Salaries' , 'catalogue' => 'posters' ] )->getStatusCode() , 'an open one is made' ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'closed' => false ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => true ] )->getStatusCode() , 'once opened, it stays so' ) ;
+        $this->assertTrue( $this->field( '100' , 'closed' ) !== true ) ;
+    }
+
     public function testAFolderMadeInAClosedOneLiesInIt() :void
     {
         $this->close( '101' ) ;

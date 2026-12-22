@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias ;
 
+use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -84,6 +85,16 @@ final class MediaShareLinkNotifierTest extends TestCase
             $this->assertTrue( $this->linkNotifier( $this->links )->invite( $this->personal( $type , $key , $fields ) ) ) ;
             $this->assertStringContainsString( 'access=' . $access . "\n" , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
         }
+    }
+
+    public function testTheInvitationSaysWhatTheCatalogueLetsDo() :void
+    {
+        $link = $this->personal( fields : [ 'maxDownloads' => 3 ] ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' , 'code' , 'closed' ] , canDownload : false ) ) ;
+
+        $this->assertTrue( $this->linkNotifier( $this->links )->invite( $link ) ) ;
+        $this->assertStringContainsString( "access=Vous pouvez ouvrir ses fichiers, sans les télécharger.\n" , (string) $this->sent[ 0 ]->getHtmlBody() , 'nor told its downloads' ) ;
     }
 
     public function testTheMailOfTheCodeNamesNothingOfTheLink() :void
