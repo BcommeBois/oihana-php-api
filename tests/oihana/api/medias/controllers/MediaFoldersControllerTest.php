@@ -382,8 +382,8 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ '20' ] , $below->ancestors ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
 
-        $this->assertSame( [ 'upload' => false , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
-        $this->assertSame( [ 'upload' => true  , 'create' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
     }
 
     // ------------------------------------------------------------------ the writing through a share
@@ -439,7 +439,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
         $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => false , 'update' => true , 'delete' => true , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
     }
 
     public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void

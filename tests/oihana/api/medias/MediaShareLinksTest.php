@@ -612,8 +612,9 @@ final class MediaShareLinksTest extends TestCase
         $this->links->update( $this->links->get( $key( $open ) ) ?? $open , [ 'password' => 'oak-and-pine' ] ) ;
 
         $this->assertSame( [ 'active' , false ] , $this->stateFor( '73005' , $key( $open ) ) , 'a password resumes it' ) ;
-        $this->assertSame( 'password' , self::reason( fn() :object => $this->links->update( $locked , [ 'password' => null ] ) ) , 'nor is it taken away' ) ;
-        $this->assertSame( 'password' , self::reason( fn() :object => $this->link() ) , 'nor is one made without it' ) ;
+        $this->assertSame( 'passwordRequired' , self::reason( fn() :object => $this->links->update( $locked , [ 'password' => null ] ) ) , 'nor is it taken away' ) ;
+        $this->assertSame( 'passwordRequired' , self::reason( fn() :object => $this->link() ) , 'nor is one made without it' ) ;
+        $this->assertSame( 'password' , self::reason( fn() :object => $this->link( fields : [ 'password' => 'oak' ] ) ) , 'one too short is another refusal' ) ;
         $this->assertSame( 'active' , $this->links->statusOf( $this->link( fields : [ 'email' => 'john.doe@example.org' ] ) , $this->shares->object( 'folder' , '200' ) ) ) ;
     }
 

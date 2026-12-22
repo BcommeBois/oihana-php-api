@@ -99,6 +99,12 @@ class MediaShareRefusal
     public const string PASSWORD = 'password' ;
 
     /**
+     * The link would have no password, while its catalogue asks one of every link that is not personal
+     * ({@see \oihana\api\medias\MediaSecurity::$passwordRequired}). A route answers `422`.
+     */
+    public const string PASSWORD_REQUIRED = 'passwordRequired' ;
+
+    /**
      * The link opens nothing for now : it is not announced. A route answers `409`.
      */
     public const string PAUSED = 'paused' ;

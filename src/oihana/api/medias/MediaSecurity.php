@@ -140,6 +140,26 @@ final readonly class MediaSecurity
     }
 
     /**
+     * Returns the rules the security sets on the share links : whether each ordinary link needs a password, and whether
+     * any link lets download.
+     *
+     * ```php
+     * new MediaSecurity( [ 'link' ] , passwordRequired : true )->linkRules() ;
+     * // [ 'passwordRequired' => true , 'canDownload' => true ]
+     * ```
+     *
+     * @return array{passwordRequired: bool, canDownload: bool}
+     */
+    public function linkRules() :array
+    {
+        return
+        [
+            MediaSecurityField::PASSWORD_REQUIRED => $this->passwordRequired ,
+            MediaSecurityField::CAN_DOWNLOAD      => $this->canDownload ,
+        ] ;
+    }
+
+    /**
      * Returns the security as a block, its six keys always there.
      *
      * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool}

@@ -295,8 +295,9 @@ final readonly class MediaShareLinks
      * 2. Its end is a date to come, within the longest the configuration, the catalogue and the offers let : else
      *    {@see MediaShareRefusal::EXPIRES}. No end given takes the default one, or the longest when it comes first.
      * 3. Its password, if any, is {@see self::PASSWORD_MIN_LENGTH} characters at least and
-     *    {@see self::PASSWORD_MAX_BYTES} bytes at most, and there is one when the catalogue asks it of a link that is not
-     *    personal ({@see MediaSecurity::$passwordRequired}) : else {@see MediaShareRefusal::PASSWORD}. Its name, a text of
+     *    {@see self::PASSWORD_MAX_BYTES} bytes at most : else {@see MediaShareRefusal::PASSWORD}. There is one when the
+     *    catalogue asks it of a link that is not personal ({@see MediaSecurity::$passwordRequired}) : else
+     *    {@see MediaShareRefusal::PASSWORD_REQUIRED}. Its name, a text of
      *    {@see self::NAME_MAX_LENGTH} characters at most : else {@see MediaShareRefusal::NAME}.
      * 4. It lets download unless `canDownload` is false, and as many times as asked unless `maxDownloads` caps them ; one
      *    that lets see only has no cap : else {@see MediaShareRefusal::DOWNLOADS}. In a catalogue whose links only let
@@ -335,7 +336,7 @@ final readonly class MediaShareLinks
 
         if ( $email === null && $security?->passwordRequired === true && ( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) === null )
         {
-            throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD , self::PASSWORD_ASKED ) ;
+            throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD_REQUIRED , self::PASSWORD_ASKED ) ;
         }
 
         [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , $security?->canDownload !== false , null ) ;
@@ -896,7 +897,7 @@ final readonly class MediaShareLinks
         {
             if ( $fields[ MediaShareLinkField::PASSWORD ] === null && self::recipientOf( $link ) === null && $security?->passwordRequired === true )
             {
-                throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD , self::PASSWORD_ASKED ) ;
+                throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD_REQUIRED , self::PASSWORD_ASKED ) ;
             }
 
             $changes[ MediaShareLinkField::PASSWORD ] = self::hash( $fields[ MediaShareLinkField::PASSWORD ] ) ;

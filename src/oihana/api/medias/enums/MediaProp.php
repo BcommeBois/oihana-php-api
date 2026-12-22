@@ -61,6 +61,13 @@ class MediaProp
     public const string IN_CATALOGUE = 'inCatalogue' ;
 
     /**
+     * The rules the security of its catalogue sets on the share links of a folder or a media
+     * ({@see \oihana\api\medias\MediaSecurity}) : `passwordRequired` and `canDownload`. It is computed, and served only
+     * to who may make an ordinary link to it : he does not always read the catalogue.
+     */
+    public const string LINK_RULES = 'linkRules' ;
+
+    /**
      * Where the file lives, one of {@see MediaNature}.
      */
     public const string NATURE = 'nature' ;

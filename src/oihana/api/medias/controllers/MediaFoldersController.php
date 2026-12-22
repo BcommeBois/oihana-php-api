@@ -20,6 +20,7 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaClosing ;
 use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaSecurityField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaFolders ;
@@ -337,7 +338,7 @@ class MediaFoldersController extends DocumentsController
 
         if ( $turned && $closed && !$this->closedFoldersIn( $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
         }
 
         if ( $moved )
@@ -453,7 +454,7 @@ class MediaFoldersController extends DocumentsController
 
         if ( $closed && !$this->closedFoldersIn( $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( self::NO_CLOSED_FOLDERS , $catalogue ) , [ Output::REASON => MediaSecurityField::CLOSED_FOLDERS ] ) ;
         }
 
         if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )

@@ -57,13 +57,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A folder and a media tell the rules of their catalogue, and two refusals tell which rule refuses** (2026-12-22) — who
+  shares a folder through a share does not always read its catalogue : he learnt its rules from a refusal only, and two
+  refusals did not say which rule.
+  - `linkRules` (`MediaProp::LINK_RULES`), `{ passwordRequired , canDownload }` from `MediaSecurity::linkRules()`, on a
+    folder or a media whose `can.shareLink` is true : served only to who may make an ordinary link to it.
+  - `can.createClosed` (`MediaFolderCan::CREATE_CLOSED`) on a folder : the caller may close a folder here, and the catalogue
+    lets its folders be closed.
+  - A link without a password, made or changed in a catalogue that asks one, is refused with
+    `MediaShareRefusal::PASSWORD_REQUIRED` (`passwordRequired`, `422`) ; `password` stays for a password too short or too
+    long.
+  - A folder made or turned closed in a catalogue that keeps its folders open is refused with the reason `closedFolders`
+    (`MediaSecurityField::CLOSED_FOLDERS`, `422`), where it had none.
+
+  ⚠️ A client that read `password` for a missing password now receives `passwordRequired`.
+
 - **Three more rules in the security of a catalogue** (2026-12-22) — a superadmin sets them for the whole catalogue, by
   `PATCH /medias/catalogues/{id}/security`, where each link and each folder said it alone. Their defaults keep what was
   done until now, and `MediaSecurity::toArray()` gives the six keys of the block.
   - `passwordRequired` (`false`) : a link that is not personal must have a password. One made without it, or losing it,
-    is refused (`password`). A link already made without one is paused, `pauseReason: "passwordMissing"`
-    (`MediaSharePause::PASSWORD_MISSING`), until it is given one ; it is not resumed otherwise. A personal link, opened by a
-    code, is not concerned.
+    is refused (`password`, then `passwordRequired` : see above). A link already made without one is paused,
+    `pauseReason: "passwordMissing"` (`MediaSharePause::PASSWORD_MISSING`), until it is given one ; it is not resumed
+    otherwise. A personal link, opened by a code, is not concerned.
   - `canDownload` (`true`) : when false, every link of the catalogue only lets see. A link made without a word of it lets
     see ; one asking to download, or capping its downloads, is refused (`downloads`). The links already made keep what they
     say, and let download again once the catalogue does : `MediaShareLinks::canDownload()` reads both, for the links served,

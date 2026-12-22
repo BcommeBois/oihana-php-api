@@ -349,7 +349,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertIsArray( $folder ) ;
         $this->assertTrue( $folder[ 'closed' ] ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'update' => true , 'delete' => true , 'share' => true , 'shareCode' => false , 'shareLink' => false , 'close' => true ] , $folder[ 'can' ] ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => true , 'update' => true , 'delete' => true , 'share' => true , 'shareCode' => false , 'shareLink' => false , 'close' => true ] , $folder[ 'can' ] ) ;
 
         $this->assertSame( 1 , $this->transactions , 'the folder and what it holds, together' ) ;
         $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;
@@ -407,17 +407,19 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             $this->assertIsArray( $folder ) ;
             $this->assertIsArray( $folder[ 'can' ] ?? null ) ;
 
-            return $folder[ 'can' ][ 'close' ] ?? null ;
+            return [ $folder[ 'can' ][ 'close' ] ?? null , $folder[ 'can' ][ 'createClosed' ] ?? null ] ;
         } ;
 
-        $this->assertTrue( $can( '101' ) , 'a folder closed before is opened again' ) ;
-        $this->assertFalse( $can( '100' ) ) ;
+        $this->assertSame( [ true , false ] , $can( '101' ) , 'a folder closed before is opened again, and holds no closed one more' ) ;
+        $this->assertSame( [ false , false ] , $can( '100' ) ) ;
 
         $refused = $this->ask( 'post' , null , [ 'name' => 'Salaries' , 'catalogue' => 'posters' , 'closed' => true ] ) ;
+        $turned  = $this->ask( 'patch' , '100' , [ 'closed' => true ] ) ;
 
         $this->assertSame( 422 , $refused->getStatusCode() ) ;
         $this->assertStringContainsString( 'does not let its folders be closed' , (string) $refused->getBody() ) ;
-        $this->assertSame( 422 , $this->ask( 'patch' , '100' , [ 'closed' => true ] )->getStatusCode() ) ;
+        $this->assertSame( [ 'closedFolders' , 'closedFolders' ] , [ self::json( $refused )[ 'reason' ] ?? null , self::json( $turned )[ 'reason' ] ?? null ] ) ;
+        $this->assertSame( 422 , $turned->getStatusCode() ) ;
         $this->assertSame( 201 , $this->ask( 'post' , null , [ 'name' => 'Salaries' , 'catalogue' => 'posters' ] )->getStatusCode() , 'an open one is made' ) ;
         $this->assertSame( 200 , $this->ask( 'patch' , '101' , [ 'closed' => false ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => true ] )->getStatusCode() , 'once opened, it stays so' ) ;
@@ -766,6 +768,35 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->letOut( [ 'code' ] , true ) ;
 
         $this->assertArrayNotHasKey( 'notifiesManagers' , $read( '101' , [ 'name' => 'Deals' ] ) , 'its catalogue lets no closed folder out' ) ;
+    }
+
+    public function testWhoMayMakeAnOrdinaryLinkIsToldTheRulesOfTheLinks() :void
+    {
+        $read  = fn( string $key ) :array => (array) ( self::json( $this->ask( 'get' , $key ) )[ 'result' ] ?? [] ) ;
+        $rules = fn( string $key ) :mixed => $read( $key )[ 'linkRules' ] ?? null ;
+        $media = fn() :object => (object) [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::NATURE => 'hosted' ] ;
+        $serve = function( object $media ) :object
+        {
+            new ReflectionClass( MediaFoldersController::class )->getMethod( 'addCan' )->invoke( $this->folders( self::MANAGER ) , $this->request( 'GET' , '/medias/1' ) , $media , 'media' ) ;
+
+            return $media ;
+        } ;
+
+        $this->assertArrayNotHasKey( 'linkRules' , $read( '100' ) , 'its catalogue lets no link out' ) ;
+
+        $this->letOut( [ 'link' ] ) ;
+
+        $this->assertSame( [ 'passwordRequired' => false , 'canDownload' => true ] , $rules( '100' ) ) ;
+
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'link' , 'code' , 'closed' ] , passwordRequired : true , canDownload : false ) ) ] ) ;
+
+        $this->assertSame( [ 'passwordRequired' => true , 'canDownload' => false ] , $rules( '100' ) ) ;
+        $this->assertSame( [ 'passwordRequired' => true , 'canDownload' => false ] , $serve( $media() )->linkRules ?? null , 'a file' ) ;
+
+        $this->close( '101' ) ;
+
+        $this->assertArrayNotHasKey( 'linkRules' , $read( '101' ) , 'a closed folder takes no ordinary link' ) ;
+        $this->assertObjectNotHasProperty( 'linkRules' , $serve( (object) [ ...(array) $media() , MediaProp::NATURE => 'embedded' ] ) , 'a file the library does not hold' ) ;
     }
 
     public function testClosingAFolderAgainPausesTheLinksResumed() :void

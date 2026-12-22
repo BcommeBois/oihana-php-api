@@ -47,6 +47,12 @@ final class MediaSecurityTest extends TestCase
         $this->assertSame( [ 'external' => [] , 'maxExpires' => null , 'notifyManagers' => false , 'passwordRequired' => false , 'canDownload' => true , 'closedFolders' => true ] , $security->toArray() ) ;
     }
 
+    public function testTellsTheRulesOfTheLinks() :void
+    {
+        $this->assertSame( [ 'passwordRequired' => false , 'canDownload' => true ] , new MediaSecurity()->linkRules() ) ;
+        $this->assertSame( [ 'passwordRequired' => true , 'canDownload' => false ] , new MediaSecurity( [ 'link' ] , passwordRequired : true , canDownload : false )->linkRules() ) ;
+    }
+
     public function testReadsItsKeys() :void
     {
         $security = MediaSecurity::fromArray

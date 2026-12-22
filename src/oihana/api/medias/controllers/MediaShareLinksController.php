@@ -235,19 +235,20 @@ class MediaShareLinksController extends DocumentsController
      */
     public const array REFUSAL_STATUS =
     [
-        MediaShareRefusal::CLOSED      => HttpStatusCode::CONFLICT             ,
-        MediaShareRefusal::DOWNLOADS   => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::EMAIL       => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::EXHAUSTED   => HttpStatusCode::CONFLICT             ,
-        MediaShareRefusal::EXPIRED     => HttpStatusCode::CONFLICT             ,
-        MediaShareRefusal::EXPIRES     => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::MESSAGE     => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::NAME        => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::NOT_ALLOWED => HttpStatusCode::FORBIDDEN            ,
-        MediaShareRefusal::NOTIFY      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::PASSWORD    => HttpStatusCode::UNPROCESSABLE_ENTITY ,
-        MediaShareRefusal::PAUSED      => HttpStatusCode::CONFLICT             ,
-        MediaShareRefusal::TRASHED     => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::CLOSED            => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::DOWNLOADS         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::EMAIL             => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::EXHAUSTED         => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::EXPIRED           => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::EXPIRES           => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::MESSAGE           => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::NAME              => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::NOT_ALLOWED       => HttpStatusCode::FORBIDDEN            ,
+        MediaShareRefusal::NOTIFY            => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::PASSWORD          => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::PASSWORD_REQUIRED => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaShareRefusal::PAUSED            => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::TRASHED           => HttpStatusCode::CONFLICT             ,
     ] ;
 
     /**

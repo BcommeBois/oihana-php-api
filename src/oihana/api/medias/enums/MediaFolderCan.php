@@ -31,6 +31,12 @@ class MediaFolderCan
     public const string CREATE = 'create' ;
 
     /**
+     * Whether the caller may make a closed folder in it : he may close a folder here ({@see self::CLOSE}), and the
+     * security of the catalogue lets its folders be closed ({@see \oihana\api\medias\MediaSecurity::$closedFolders}).
+     */
+    public const string CREATE_CLOSED = 'createClosed' ;
+
+    /**
      * Whether the caller may delete it, once empty : the capability `manage.<key>`.
      */
     public const string DELETE = 'delete' ;
