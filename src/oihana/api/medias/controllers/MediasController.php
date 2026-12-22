@@ -19,54 +19,40 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
+use oihana\api\medias\controllers\traits\MediaContentTrait ;
 use oihana\api\medias\controllers\traits\MediaFileTrait ;
+use oihana\api\medias\controllers\traits\MediaLinkTrait ;
+use oihana\api\medias\controllers\traits\MediaMoveTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
+use oihana\api\medias\controllers\traits\MediaTrashTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
+use oihana\api\medias\controllers\traits\MediaUsagesTrait ;
 use oihana\api\medias\enums\MediaCapability ;
-use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
-use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
-use oihana\api\medias\enums\MediaShareEventField ;
-use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
-use oihana\api\medias\enums\MediaUsageField ;
-use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaAccess ;
-use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaLinks ;
 use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
-use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
-use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
-use oihana\api\middlewares\ClientIp ;
-use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\auth\enums\CapabilityAction ;
-use oihana\controllers\traits\RangeTrait ;
-use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
-use oihana\enums\http\HttpHeader ;
-use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
-use oihana\http\enums\SignedUrlField ;
-use oihana\middleware\enums\CacheDirective ;
-use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -77,25 +63,17 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaAdmissionCondition ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
-use function oihana\api\medias\helpers\mediaContentDisposition ;
-use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaInCatalogue ;
-use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
-use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
-use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaPurgeDateOf ;
-use function oihana\api\medias\helpers\mediaResponseBytes ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\container\resolveDependency ;
-use function oihana\core\date\formatDateTime ;
 use function oihana\core\date\now ;
-use function oihana\middleware\helpers\cache\buildCacheControl ;
 
 /**
  * The controller of the media library.
@@ -145,7 +123,13 @@ use function oihana\middleware\helpers\cache\buildCacheControl ;
  * - {@see delete()} puts a media in the trash ; {@see trash()} lists the trash, {@see restore()} takes a media out
  *   of it, {@see purge()} removes it for good ({@see MediaPurger}) ;
  * - {@see file()} returns a file without a token — a published media of a public catalogue, or any media through a
- *   signed link — and {@see link()} makes a signed link ({@see MediaLinks}).
+ *   signed link — and {@see link()} makes a signed link ({@see MediaLinks}) ;
+ * - {@see move()} moves a media to another catalogue, and {@see usages()} tells where it is used.
+ *
+ * Each family of routes lives in its trait, with its options, its constants and its own helpers :
+ * {@see MediaContentTrait} (the file read with a token, and the journal of the shares), {@see MediaLinkTrait} (the
+ * files read without a token), {@see MediaTrashTrait}, {@see MediaMoveTrait} and {@see MediaUsagesTrait}. The class
+ * keeps the reading, the sending and the change of a record, and the rule they share.
  *
  * A media of a public catalogue is published by {@see patch()} (`published`, the capability
  * {@see mediaPublishCapability()}). Its record then gives the public addresses ({@see self::PUBLIC_URL}) : its copies,
@@ -207,47 +191,30 @@ class MediasController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeContent( $container , $init ) ;
+        $this->initializeLinks( $container , $init ) ;
+        $this->initializeMove( $container , $init ) ;
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
+        $this->initializeTrash( $container , $init ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
+        $this->initializeUsages( $container , $init ) ;
 
-        $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
-        $copier    = resolveDependency( $init[ self::COPIER    ] ?? null , $container ) ;
-        $events    = resolveDependency( $init[ self::EVENTS    ] ?? null , $container ) ;
-        $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
-        $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
-        $links     = resolveDependency( $init[ self::LINKS     ] ?? null , $container ) ;
-        $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
-        $storages  = resolveDependency( $init[ self::STORAGES  ] ?? null , $container ) ;
-        $publicUrl = $init[ self::PUBLIC_URL     ] ?? null ;
-        $maxAge    = $init[ self::PUBLIC_MAX_AGE ] ?? self::PUBLIC_MAX_AGE_SECONDS ;
+        $copier   = resolveDependency( $init[ self::COPIER   ] ?? null , $container ) ;
+        $storages = resolveDependency( $init[ self::STORAGES ] ?? null , $container ) ;
 
-        if ( $publicUrl !== null && ( !is_string( $publicUrl ) || $publicUrl === Char::EMPTY ) )
-        {
-            throw new InvalidArgumentException( 'The address of the public route of the media must be a text.' ) ;
-        }
-
-        if ( !is_int( $maxAge ) || $maxAge < 0 )
-        {
-            throw new InvalidArgumentException( 'How long a published file is kept must be a number of seconds.' ) ;
-        }
-
-        $this->attacher  = $attacher  instanceof MediaAttacher    ? $attacher  : null ;
-        $this->copier    = $copier    instanceof MediaCopier      ? $copier    : null ;
-        $this->events    = $events    instanceof MediaShareEvents ? $events    : null ;
-        $this->links     = $links     instanceof MediaLinks       ? $links     : null ;
-        $this->mover     = $mover     instanceof MediaMover       ? $mover     : null ;
-        $this->purger    = $purger    instanceof MediaPurger      ? $purger    : null ;
-        $this->resources = $resources instanceof MediaResources   ? $resources : null ;
-        $this->storages  = $storages  instanceof Storages         ? $storages  : null ;
-
-        $this->publicMaxAge = $maxAge ;
-        $this->publicUrl    = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
+        $this->copier   = $copier   instanceof MediaCopier ? $copier   : null ;
+        $this->storages = $storages instanceof Storages    ? $storages : null ;
     }
 
     use CatalogueRuleTrait ,
+        MediaContentTrait ,
         MediaFileTrait ,
+        MediaLinkTrait ,
+        MediaMoveTrait ,
         MediaPresentationTrait ,
-        MediaUploadTrait ;
+        MediaTrashTrait ,
+        MediaUploadTrait ,
+        MediaUsagesTrait ;
 
     /**
      * The accounts a change may name (`PATCH /medias/{id}`) : `owner` and `author`, the `_key` of a user or null ;
@@ -265,12 +232,6 @@ class MediasController extends DocumentsController
      * The values {@see self::ADMITTED} takes : the media their catalogue takes, then the others.
      */
     public const array ADMITTED_VALUES = [ 'true' , 'false' ] ;
-
-    /**
-     * The option of the links between the media and the resources : a {@see MediaAttacher} instance, or its service in
-     * the container — needed by {@see usages()}.
-     */
-    public const string ATTACHER = 'attacher' ;
 
     /**
      * The name of the bind variable that holds the catalogues the caller may read.
@@ -294,98 +255,15 @@ class MediasController extends DocumentsController
     public const string COPIER = 'copier' ;
 
     /**
-     * The method that returns the file of a media, {@see content()} : the method of its route.
-     *
-     * ```php
-     * new GetRoute( $container ,
-     * [
-     *     Route::CONTROLLER_ID => 'medias' ,
-     *     Route::METHOD        => MediasController::CONTENT ,
-     *     Route::ROUTE         => '/medias/{id:[0-9]+}/content' ,
-     * ]) ;
-     * ```
-     */
-    public const string CONTENT = 'content' ;
-
-    /**
      * What a folder that is not one of the catalogue answers, when a media is filed. A closed folder the caller does not
      * enter answers the same.
      */
     private const string FOREIGN_PLACE = 'The folder must be a folder of the catalogue of the media.' ;
 
     /**
-     * The option of the journal of the shares : a {@see MediaShareEvents} instance, or its service in the container.
-     * Without it, nothing is written of the files read through a share, nor of the signed links asked to them.
-     */
-    public const string EVENTS = 'events' ;
-
-    /**
-     * The method that returns a file without a token, {@see file()} : the method of its route.
-     *
-     * ```php
-     * new GetRoute( $container ,
-     * [
-     *     Route::CONTROLLER_ID => 'medias' ,
-     *     Route::METHOD        => MediasController::FILE ,
-     *     Route::ROUTE         => '/files/{id:[0-9]+}' ,
-     * ]) ;
-     * ```
-     */
-    public const string FILE = 'file' ;
-
-    /**
-     * The fields the reading without a token reads : those of the content, and what decides if the media is public.
-     */
-    public const array FILE_FIELDS =
-    [
-        ...self::CONTENT_FIELDS ,
-        Schema::DATE_PUBLISHED => Filter::DEFAULT ,
-        MediaProp::CLOSED_IN   => Filter::DEFAULT ,
-        MediaProp::TRASHED     => Filter::DEFAULT ,
-    ] ;
-
-    /**
-     * The first bytes of the `Content-Range` of a piece that starts the file.
-     */
-    private const string FIRST_BYTES = 'bytes 0-' ;
-
-    /**
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
      */
     public const string FOLDERS = 'folders' ;
-
-    /**
-     * The method that makes a signed link to a file, {@see link()} : the method of its route (`POST`).
-     */
-    public const string LINK = 'link' ;
-
-    /**
-     * The fields of the body of {@see link()} : the size of a copy, and when the link expires.
-     */
-    public const array LINK_FIELDS = [ MediaQuery::SIZE , Schema::EXPIRES ] ;
-
-    /**
-     * The option of the signed links : a {@see MediaLinks} instance, or its service in the container. Without it, or
-     * without a secret, no link is made ({@see link()} answers `503`) and none opens.
-     */
-    public const string LINKS = 'links' ;
-
-    /**
-     * The fields of a media read to give its file or make a link : those of its file, its dimensions — which tell its
-     * largest copy ({@see mediaLargestSize()}) —, and those that say whether the caller reads it through a share only —
-     * its path and its accounts ({@see CatalogueRuleTrait::shareEnd()}, {@see CatalogueRuleTrait::readJournaled()}).
-     */
-    public const array LINK_MEDIA_FIELDS =
-    [
-        ...self::CONTENT_FIELDS ,
-        Schema::AUTHOR        => Filter::DEFAULT ,
-        Schema::CONTRIBUTOR   => Filter::DEFAULT ,
-        Schema::HEIGHT        => Filter::DEFAULT ,
-        Schema::OWNER         => Filter::DEFAULT ,
-        Schema::WIDTH         => Filter::DEFAULT ,
-        MediaProp::ANCESTORS  => Filter::DEFAULT ,
-        MediaProp::CLOSED_IN  => Filter::DEFAULT ,
-    ] ;
 
     /**
      * The fields of a record read before it is managed : those of the purge, its folder, the date it was
@@ -405,58 +283,9 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
-     * The method that moves a media to another catalogue, {@see move()} : the method of its route.
-     */
-    public const string MOVE = 'move' ;
-
-    /**
-     * The option of the move of a media to another catalogue : a {@see MediaMover} instance, or its service in the
-     * container — needed by {@see move()}.
-     */
-    public const string MOVER = 'mover' ;
-
-    /**
-     * The method that removes a media of the trash for good, {@see purge()} : the method of its route.
-     */
-    public const string PURGE = 'purge' ;
-
-    /**
-     * The option of how long a browser or a proxy keeps a file read without a token by its publication, in seconds —
-     * the time a media unpublished may still be seen ; {@see self::PUBLIC_MAX_AGE_SECONDS} by default.
-     */
-    public const string PUBLIC_MAX_AGE = 'publicMaxAge' ;
-
-    /**
-     * How long a browser or a proxy keeps a file read without a token by its publication, by default : an hour.
-     */
-    public const int PUBLIC_MAX_AGE_SECONDS = 3600 ;
-
-    /**
-     * The option of the absolute address of the route that reads a file without a token — `https://api.example.org/files`.
-     * Without it, every address of a record keeps its token, no link is made and none opens.
-     */
-    public const string PUBLIC_URL = 'publicUrl' ;
-
-    /**
-     * The option of the way out : a {@see MediaPurger} instance, or its service in the container.
-     */
-    public const string PURGER = 'purger' ;
-
-    /**
      * The option of the way in : a {@see MediaRecorder} instance, or its service in the container.
      */
     public const string RECORDER = 'recorder' ;
-
-    /**
-     * The option of the types of resource that hold media : a {@see MediaResources} instance, or its service in the
-     * container — {@see usages()} reads with it the name of a resource.
-     */
-    public const string RESOURCES = 'resources' ;
-
-    /**
-     * The method that takes a media out of the trash, {@see restore()} : the method of its route.
-     */
-    public const string RESTORE = 'restore' ;
 
     /**
      * The rights of use of a media : written only with the capability `FIELDS:` {@see MediaCapability::RIGHTS_UPDATE}.
@@ -479,525 +308,6 @@ class MediasController extends DocumentsController
      * The option of the storages : a {@see Storages} instance, or its service in the container.
      */
     public const string STORAGES = 'storages' ;
-
-    /**
-     * The method that lists the trash, {@see trash()} : the method of its route.
-     */
-    public const string TRASH = 'trash' ;
-
-    /**
-     * The method that reads where a media is used, {@see usages()} : the method of its route.
-     */
-    public const string USAGES = 'usages' ;
-
-    /**
-     * The links between the media and the resources, needed by {@see usages()}.
-     */
-    protected ?MediaAttacher $attacher = null ;
-
-    /**
-     * The journal of the shares, written by {@see content()} and {@see link()}.
-     */
-    protected ?MediaShareEvents $events = null ;
-
-    /**
-     * The signed links, needed by {@see link()} and by {@see file()} to open one.
-     */
-    protected ?MediaLinks $links = null ;
-
-    /**
-     * The move of a media to another catalogue, needed by {@see move()}.
-     */
-    protected ?MediaMover $mover = null ;
-
-    /**
-     * How long a browser or a proxy keeps a file read without a token by its publication, in seconds.
-     */
-    protected int $publicMaxAge = self::PUBLIC_MAX_AGE_SECONDS ;
-
-    /**
-     * The way out, needed by {@see purge()}.
-     */
-    protected ?MediaPurger $purger = null ;
-
-    /**
-     * The types of resource that hold media.
-     */
-    protected ?MediaResources $resources = null ;
-
-    /**
-     * Returns the file of a media : `GET /medias/{id}/content`.
-     *
-     * 1. The record is read under the rule of reading : a media that does not exist, of a catalogue the caller cannot
-     *    read, or whose file the API does not keep (`nature` other than `hosted`) answers `404` — the same answer.
-     * 2. Its `ETag` is its SHA-256 hash : an `If-None-Match` that holds it answers `304`.
-     * 3. The file is sent by {@see RangeTrait::rangeFileResponse()} — `200`, `206` for a `Range`, `416` — with the
-     *    recorded type, `Cache-Control: private, no-cache` (so {@see ConditionalRequest} does not read the file to
-     *    hash it) and a `Content-Disposition` named after the record ({@see mediaContentDisposition()}).
-     *
-     * The original of a media that has copies — an image of pixels ({@see mediaHasPixels()}) of a catalogue that makes
-     * copies — asks in addition for `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`. A media
-     * without copies keeps its original open : it has nothing else to be read in.
-     *
-     * With `?size=<name>`, a copy is returned instead ({@see MediaCopier::copy()}) — in the first format of the
-     * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
-     * the catalogue does not declare, or a media that has no copies, answers `422`, `reason` = `unknownSize`.
-     *
-     * A record whose file is missing in its storage answers `500`, logged : it is a failure, not an absence ; so does a
-     * copy that cannot be made.
-     *
-     * **The journal of the shares**, with the option {@see self::EVENTS}, keeps a line `fileRead` of the file a user
-     * opens in a closed folder, or reads through the shares alone ({@see CatalogueRuleTrait::readJournaled()}) : its
-     * original, or the largest copy of an image — the file a link gives —, sent whole or from its first byte. The
-     * smaller copies, a `304` and a piece further in the file write nothing. The line holds the user, the media, its
-     * folder, the address the call came from and the bytes of the whole file ; a journal that cannot be written stops
-     * nothing.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return Response|null Null without a response.
-     *
-     * @throws BindException            If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException          When the capability cannot be checked.
-     * @throws FileException            When the file of the media cannot be read.
-     * @throws InvalidArgumentException When the hash of the record is not a SHA-256 hash.
-     * @throws LogicException           When the controller has no storages, or no copier to read a copy.
-     */
-    public function content( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :?Response
-    {
-        if ( $response === null )
-        {
-            return null ;
-        }
-
-        $storages = $this->storages ?? throw new LogicException( 'The media controller needs the storages to return a content.' ) ;
-
-        $modelInit =
-        [
-            Arango::KEY          => Schema::_KEY ,
-            Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => self::LINK_MEDIA_FIELDS ,
-            Arango::VALUE        => $args[ Arango::ID ] ?? null ,
-        ] ;
-
-        $this->beforeModelCall( $request , $modelInit ) ;
-
-        $media = $this->model->get( $modelInit ) ;
-
-        if ( !is_object( $media ) || ( $media->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $rules = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $size  = $request?->getQueryParams()[ MediaQuery::SIZE ] ?? null ;
-
-        if ( $size !== null )
-        {
-            return $this->journalRead( $request , $rules , $media , $size , $this->copy( $request , $response , $rules , $media , $size ) ) ;
-        }
-
-        if ( $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
-        }
-
-        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ ) ) ;
-    }
-
-    /**
-     * Puts a media in the trash : `DELETE /medias/{id}`.
-     *
-     * The record keeps everything, plus the date it went to the trash (`trashed`), who put it there (`trashedBy`) and
-     * the day it will be purged (`purgeDate`), written once with the days its catalogue keeps it now : a later change
-     * of the catalogue never moves it ; its file stays where it is. From then on, it is out of every reading but the
-     * trash. A media that does not exist, that is already in the trash, or that the caller cannot read answers `404` ;
-     * one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed `204`, or the record without a response.
-     *
-     * @throws BindException                If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException              When the capability cannot be checked.
-     * @throws DateInvalidTimeZoneException
-     * @throws DateMalformedStringException
-     */
-    public function delete( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $media = $this->managed( $request , $args , false , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
-
-        if ( $media === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $now       = now() ;
-        $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
-        $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
-
-        $trashed = $this->model->update
-        ([
-            Arango::DOC   =>
-            [
-                MediaProp::TRASHED    => $now ,
-                MediaProp::TRASHED_BY => $this->account( $request ) ,
-                MediaProp::PURGE_DATE => $rules === null ? null : mediaPurgeDate( $now , $rules->trashDays ) ,
-            ] ,
-            Arango::VALUE => $this->keyOf( $args ) ,
-        ]) ;
-
-        return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $trashed ;
-    }
-
-    /**
-     * Returns a file without a token : `GET /files/{id}`, with `?size=<name>` for a copy. The route reads no token : it
-     * opens with one of two keys, and answers `404` — without a reason — to anything else, so that an address read
-     * without a token tells nothing of a media it does not open.
-     *
-     * 1. **The signed key** : the address carries `exp` and `sig`, the signature of its path and its query by the secret
-     *    of the links ({@see MediaLinks::verify()}), not expired. It opens any media out of the trash whose catalogue is
-     *    still declared, in the size the link names — or its original, when the link names none ({@see link()} makes
-     *    that link only for a caller who reads the original). The file is kept privately until the link expires :
-     *    `private, max-age=<seconds left>`. The link of a media of a closed folder is bound to that folder : one made
-     *    before the folder was closed, or once it is opened again, no longer opens.
-     * 2. **The public key** : the media is read without a token by its publication ({@see mediaIsPublic()}). Its copies
-     *    are read, and its original only when its catalogue makes no copies of it — as for a caller without
-     *    `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
-     *    `immutable`, so that a media unpublished stops being seen.
-     *
-     * The answer is that of {@see content()} : the same file, `ETag`, `304`, `Range`, name and format of a copy.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return Response|null Null without a response.
-     *
-     * @throws CasbinException          When the capability cannot be checked.
-     * @throws FileException            When the file of the media cannot be read.
-     * @throws InvalidArgumentException When the hash of the record is not a SHA-256 hash.
-     * @throws LogicException           When the controller has no storages, or no copier to read a copy.
-     */
-    public function file( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :?Response
-    {
-        if ( $response === null )
-        {
-            return null ;
-        }
-
-        $storages = $this->storages ?? throw new LogicException( 'The media controller needs the storages to return a file.' ) ;
-
-        $media = $this->model->get
-        ([
-            Arango::CONDITIONS   => [ mediaTrashCondition( false ) ] ,
-            Arango::KEY          => Schema::_KEY ,
-            Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => self::FILE_FIELDS ,
-            Arango::VALUE        => $args[ Arango::ID ] ?? null ,
-        ]) ;
-
-        if ( !is_object( $media ) || self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $rules = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $query = $request?->getQueryParams() ?? [] ;
-        $size  = $query[ MediaQuery::SIZE ] ?? null ;
-
-        if ( array_key_exists( SignedUrlField::SIGNATURE , $query ) )
-        {
-            $path   = $this->publicPath( self::text( $media , Schema::_KEY ) ) ;
-            $signed = $path === null ? null : $path . Char::QUESTION_MARK . $request->getUri()->getQuery() ;
-            $expiry = $rules === null || $signed === null || $this->links?->verify( $signed , self::text( $media , MediaProp::CLOSED_IN ) ) !== true ? null : $this->links->expiry( $signed ) ;
-
-            if ( $expiry === null )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-            }
-
-            $cacheControl = buildCacheControl
-            ([
-                CacheDirective::PRIVATE => true ,
-                CacheDirective::MAX_AGE => max( 0 , $expiry - time() ) ,
-            ]) ;
-        }
-        else
-        {
-            if ( !mediaIsPublic( $rules , $media ) || ( $size === null && $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) ) )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-            }
-
-            $cacheControl = buildCacheControl
-            ([
-                CacheDirective::PUBLIC  => true ,
-                CacheDirective::MAX_AGE => $this->publicMaxAge ,
-            ]) ;
-        }
-
-        return $size === null
-             ? $this->original( $request , $response , $storages , $media , $cacheControl )
-             : $this->copy( $request , $response , $rules , $media , $size , $cacheControl ) ;
-    }
-
-    /**
-     * Makes a signed link to a file : `POST /medias/{id}/links`, a JSON body — an address that opens the file without a
-     * token ({@see file()}), until it expires. Nothing is stored : changing the secret revokes every link.
-     *
-     * 1. The body, optional, holds only `size` — a size of the catalogue, for a copy ; else the original — and
-     *    `expires` — a date ; else the link lives {@see MediaLinks::$ttl}. Anything else answers `422`.
-     * 2. The record : one that does not exist, is in the trash, is of a catalogue the caller cannot read, or whose file
-     *    the API does not keep answers `404` — as `GET /medias/{id}`.
-     * 3. The size : one the catalogue does not declare, or a media that has no copies, answers `422`, `reason` =
-     *    `unknownSize`. A link to the original of a media that has copies asks for `FIELDS:`
-     *    {@see MediaCapability::CONTENT_ORIGINAL} — without it, `403` : a link opens nothing its maker cannot read.
-     * 4. The expiry : not a date, or not in the future, answers `422` ; later than {@see MediaLinks::$maxTtl} from now,
-     *    `422`, `reason` = `tooLong`. A media the caller reads through a share only ({@see CatalogueRuleTrait}) bounds
-     *    its link too : the link expires at the latest end of the shares that cover it — later answers `422`,
-     *    `reason` = `tooLong` ; without `expires`, the link lives until then at most. In a closed folder, a link lives
-     *    {@see MediaLinks::$ttl} at most.
-     * 5. Without a secret, `503` : no link is made.
-     *
-     * With the option {@see self::EVENTS}, a link asked by a user in a closed folder, or to a media they read through
-     * the shares alone ({@see CatalogueRuleTrait::readJournaled()}), writes a line `linkSigned` in the journal of the
-     * shares : the link opens the file without an account, so its asking is all the journal knows of it.
-     *
-     * ```json
-     * { "url" : "https://api.example.org/files/42?exp=1767225600&sig=…&size=medium" , "expires" : "2026-01-01T00:00:00Z" }
-     * ```
-     *
-     * The answer is `201`, with the absolute address of the link and when it expires.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed The response, or the link without a response.
-     *
-     * @throws BindException                If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException              When the capability cannot be checked.
-     * @throws DateInvalidTimeZoneException
-     * @throws DateMalformedStringException
-     * @throws LogicException               When the controller has no address of the public route.
-     */
-    public function link( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $body = $request?->getParsedBody() ;
-        $body = is_array( $body ) ? $body : [] ;
-
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $body ) ) , self::LINK_FIELDS ) ;
-
-        if ( $unknown !== [] )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The body holds properties a link does not take : %s.' , implode( ', ' , $unknown ) ) ) ;
-        }
-
-        $size    = $body[ MediaQuery::SIZE ] ?? null ;
-        $expires = $body[ Schema::EXPIRES  ] ?? null ;
-
-        if ( ( $size !== null && !is_string( $size ) ) || ( $expires !== null && !is_string( $expires ) ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The size and the expiry of a link must be texts.' ) ;
-        }
-
-        $modelInit =
-        [
-            Arango::KEY          => Schema::_KEY ,
-            Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => self::LINK_MEDIA_FIELDS ,
-            Arango::VALUE        => $args[ Arango::ID ] ?? null ,
-        ] ;
-
-        $this->beforeModelCall( $request , $modelInit ) ;
-
-        $media = $this->model->get( $modelInit ) ;
-
-        if ( !is_object( $media ) || self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $rules  = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $copies = $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) ;
-
-        if ( $size !== null && ( !$copies || $rules->size( $size ) === null ) )
-        {
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                self::REJECTION_STATUS[ MediaRejection::UNKNOWN_SIZE ] ,
-                sprintf( 'The media has no copy of the size "%s".' , $size ) ,
-                [ Output::REASON => MediaRejection::UNKNOWN_SIZE ]
-            ) ;
-        }
-
-        if ( $size === null && $copies && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'A link to the original of this media is not allowed.' ) ;
-        }
-
-        if ( $this->links?->enabled() !== true )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No link is made : the media library has no secret to sign them.' ) ;
-        }
-
-        $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
-        $maxTtl   = $closedIn === Char::EMPTY ? $this->links->maxTtl : $this->links->ttl ;
-        $ttl      = $this->links->ttl ;
-        $shareEnd = $this->shareEnd( $request , $media ) ;
-
-        if ( $expires === null && $shareEnd !== null )
-        {
-            $ttl = min( $ttl , $shareEnd - time() ) ;
-        }
-
-        if ( $expires !== null )
-        {
-            $timestamp = strtotime( $expires ) ;
-
-            if ( $timestamp === false || $timestamp <= time() )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date to come.' , Schema::EXPIRES ) ) ;
-            }
-
-            $ttl = $timestamp - time() ;
-
-            if ( $ttl > $maxTtl || ( $shareEnd !== null && $timestamp > $shareEnd ) )
-            {
-                return $this->fail
-                (
-                    $request ,
-                    $response ,
-                    self::REJECTION_STATUS[ MediaRejection::TOO_LONG ] ,
-                    $shareEnd !== null && $timestamp > $shareEnd
-                        ? sprintf( 'A link to a media read through a share expires at %s at the latest.' , formatDateTime( '@' . $shareEnd , format : DateFormat::ZULU ) )
-                        : sprintf( 'A link lives %d seconds at most.' , $maxTtl ) ,
-                    [ Output::REASON => MediaRejection::TOO_LONG ]
-                ) ;
-            }
-        }
-
-        $key  = self::text( $media , Schema::_KEY ) ;
-        $path = $this->publicPath( $key ) ?? throw new LogicException( 'The media controller needs the address of the public route to make a link.' ) ;
-
-        if ( $size !== null )
-        {
-            $path .= Char::QUESTION_MARK . http_build_query( [ MediaQuery::SIZE => $size ] ) ;
-        }
-
-        $signed = $this->links->sign( $path , $ttl , $closedIn ) ;
-        $expiry = $this->links->expiry( $signed ) ?? time() + $ttl ;
-
-        $link =
-        [
-            Schema::URL     => $this->publicUrl . substr( $signed , strlen( (string) $this->publicBase() ) ) ,
-            Schema::EXPIRES => formatDateTime( '@' . $expiry , format : DateFormat::ZULU ) ,
-        ] ;
-
-        $user = $this->account( $request ) ;
-
-        if ( $this->events !== null && $user !== null && $this->readJournaled( $request , $media ) )
-        {
-            $this->events->writeOf( MediaShareEventType::LINK_SIGNED , $user , $media , ClientIp::from( $request ) ) ;
-        }
-
-        return $this->success( $request , $response , $link , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
-    }
-
-    /**
-     * Moves a media to another catalogue : `POST /medias/{id}/move`, the body `{ "catalogue" : … , "isPartOf" : … }`.
-     *
-     * The same record, the same key, the same file — which stays on its storage. The media must be out of the trash
-     * and of a catalogue the caller manages ({@see mediaManageCapability()}) — else `404`, or `403` without the
-     * capability ; the caller must send into the target ({@see mediaUploadCapability()}) — else `403`. The target is
-     * checked by {@see MediaMover} as a sending would check the file, and refuses with the status and the `reason` of
-     * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `tooLarge`, `tooManyPixels`,
-     * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
-     * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
-     * A folder that is not one of the target : `422`, as for a sending.
-     *
-     * The record lies in the folder given, or at the root of the target ; it loses the data of the photo the target
-     * drops, and its publication when the target is not public.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed The record moved, or the response.
-     *
-     * @throws BindException    If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException  When a capability cannot be checked.
-     * @throws LogicException   When the controller has no move.
-     */
-    public function move( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $mover = $this->mover ?? throw new LogicException( 'The media controller needs the move to move a media.' ) ;
-
-        $body      = $request?->getParsedBody() ;
-        $catalogue = is_array( $body ) ? ( $body[ MediaProp::CATALOGUE ] ?? null ) : null ;
-        $folder    = is_array( $body ) ? ( $body[ Schema::IS_PART_OF ] ?? null ) : null ;
-
-        if ( !is_string( $catalogue ) || $catalogue === Char::EMPTY || ( $folder !== null && !is_string( $folder ) ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The move needs the key of the catalogue, and the key of a folder or nothing.' ) ;
-        }
-
-        $media = $this->managed( $request , $args , false , $denial ) ;
-
-        if ( $media === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        if ( !$this->granted( $request , mediaUploadCapability( $catalogue ) ) )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Sending into the target catalogue is not allowed.' ) ;
-        }
-
-        $folder = $folder === Char::EMPTY ? null : $folder ;
-        $denial = $folder === null || $this->folders === null ? null : $this->folderDenial( $request , $this->folders , $folder , true ) ;
-
-        if ( $denial !== null )
-        {
-            return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : 'Sending into the target folder is not allowed.' ) ;
-        }
-
-        $key = $this->keyOf( $args ) ;
-
-        try
-        {
-            $mover->move( $key , $catalogue , $folder ) ;
-        }
-        catch ( MediaRejectedException $rejection )
-        {
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                $rejection->getMessage() ,
-                [ Output::REASON => $rejection->reason , ...$rejection->details ]
-            ) ;
-        }
-        catch ( InvalidArgumentException $exception )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
-        }
-
-        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
-    }
 
     /**
      * Changes the properties of a record : `PATCH /medias/{id}`, a JSON body.
@@ -1305,151 +615,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Removes a media of the trash for good : `DELETE /medias/trash/{id}`.
-     *
-     * The record goes, then its file when no other record holds it ({@see MediaPurger}). A media that is not in the
-     * trash, or that the caller cannot read, answers `404` ; one he may not erase ({@see MediaAccess::purges()}), `403`.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed `204`, or whether the file was erased without a response.
-     *
-     * @throws BindException    If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException  When the capability cannot be checked.
-     * @throws LogicException   When the controller has no way out.
-     * @throws StorageException When the file cannot be erased.
-     */
-    public function purge( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $purger = $this->purger ?? throw new LogicException( 'The media controller needs the way out to purge a media.' ) ;
-
-        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->purges() ) ;
-
-        if ( $media === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $erased = $purger->purge( $media ) ;
-
-        return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $erased ;
-    }
-
-    /**
-     * Takes a media out of the trash : `POST /medias/trash/{id}`.
-     *
-     * `trashed` and `trashedBy` are cleared, and the record is answered. A media whose folder is gone goes back to the
-     * root of its catalogue (`isPartOf` null, `ancestors` empty) — or, in a closed folder, to that folder : a media thrown
-     * away there never comes back out of it. A media that is not in the trash, or that the caller cannot
-     * read, answers `404` ; one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed The response, or the record without a response.
-     *
-     * @throws BindException   If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException When a capability cannot be checked.
-     */
-    public function restore( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $media = $this->managed( $request , $args , true , $denial , static fn( MediaAccess $access ) :bool => $access->leaves() ) ;
-
-        if ( $media === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        $key       = $this->keyOf( $args ) ;
-        $fields    = [ MediaProp::TRASHED => null , MediaProp::TRASHED_BY => null , MediaProp::PURGE_DATE => null ] ;
-        $folder    = $media->{ Schema::IS_PART_OF } ?? null ;
-        $catalogue = $media->{ MediaProp::CATALOGUE  } ?? null ;
-
-        if ( is_string( $folder ) && $folder !== '' && $this->folders?->belongsTo( $folder , is_string( $catalogue ) ? $catalogue : '' ) !== true )
-        {
-            $closedIn = self::text( $media , MediaProp::CLOSED_IN ) ;
-            $closedIn = $closedIn === Char::EMPTY ? null : $closedIn ;
-
-            $fields[ Schema::IS_PART_OF   ] = $closedIn ;
-            $fields[ MediaProp::ANCESTORS ] = $closedIn === null ? [] : ( $this->folders?->ancestorsOf( $closedIn ) ?? [ $closedIn ] ) ;
-        }
-
-        $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
-
-        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
-    }
-
-    /**
-     * Lists the trash : `GET /medias/trash`, the media thrown away of the catalogues the caller may read, with the
-     * options of a list (`limit`, `offset`, `filter`, `sort`…). Each gets the day it will be purged, `purgeDate`
-     * ({@see afterModelCall()}) : null for a media of a catalogue no longer declared.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route.
-     * @param array<string,mixed> $init     The options of a list.
-     *
-     * @return mixed The response, or the list without a response.
-     *
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     */
-    public function trash( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
-        $conditions = is_array( $conditions ) ? $conditions : [ $conditions ] ;
-
-        return $this->list( $request , $response , $args , [ ...$init , Arango::CONDITIONS => [ ...$conditions , mediaTrashCondition( true ) ] ] ) ;
-    }
-
-    /**
-     * Reads where a media is used : `GET /medias/{id}/usages` — the links of the media to the resources, by type,
-     * resource, property and position.
-     *
-     * ```json
-     * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" ,
-     *     "resource" : { "type" : "shops" , "id" : "12" , "name" : "Harbour shop" } } ]
-     * ```
-     *
-     * Each link names its resource ({@see MediaUsageField}) ; its name is read only for a caller who may read the
-     * resource — the route `GET {path}/:id` of its type —, null for any other, for a type the controller does not know,
-     * and for a resource gone.
-     *
-     * A media of a catalogue the caller cannot read answers `404`. A media of the trash keeps its links : they are read
-     * by whoever manages its catalogue — the others get `404`, or `403` when they read the catalogue.
-     *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
-     *
-     * @return mixed The response, or the links without a response.
-     *
-     * @throws BindException   If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException When the capability cannot be checked.
-     * @throws LogicException  When the controller has no links.
-     */
-    public function usages( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
-    {
-        $attacher = $this->attacher ?? throw new LogicException( 'The media controller needs the links to read where a media is used.' ) ;
-
-        $key    = $this->keyOf( $args ) ;
-        $denial = null ;
-
-        if ( !is_object( $this->readMedia( $request , $key ) ) && $this->managed( $request , $args , true , $denial ) === null )
-        {
-            return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        return $this->success( $request , $response , $this->usedBy( $request , $attacher->usages( $key ) ) ) ;
-    }
-
-    /**
      * Gives each media of a list of the trash the day it will be purged, `purgeDate` : the day written when it went to
      * the trash, or for a media thrown away before it was written, the day it went there plus the days its catalogue
      * keeps it ({@see mediaPurgeDateOf()}).
@@ -1612,43 +777,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * Writes in the journal of the shares the file a user opened, when it keeps it : see {@see content()}.
-     *
-     * @param Request|null   $request The request.
-     * @param Catalogue|null $rules   The catalogue of the media.
-     * @param object         $media   The media, read with {@see self::LINK_MEDIA_FIELDS}.
-     * @param mixed          $size    The size of the copy sent ; null for the original.
-     * @param Response|null  $file    The answer.
-     *
-     * @return Response|null The answer, unchanged.
-     *
-     * @throws BindException
-     * @throws CasbinException
-     */
-    private function journalRead( ?Request $request , ?Catalogue $rules , object $media , mixed $size , ?Response $file ) :?Response
-    {
-        $user = $this->account( $request ) ;
-
-        if ( $this->events === null || $user === null || $file === null )
-        {
-            return $file ;
-        }
-
-        $status = $file->getStatusCode() ;
-        $whole  = $status === HttpStatusCode::OK
-               || ( $status === HttpStatusCode::PARTIAL_CONTENT && str_starts_with( $file->getHeaderLine( HttpHeader::CONTENT_RANGE ) , self::FIRST_BYTES ) ) ;
-
-        $largest = $size === null || ( $rules !== null && $size === mediaLargestSize( $rules , $media )?->name ) ;
-
-        if ( $whole && $largest && $this->readJournaled( $request , $media ) )
-        {
-            $this->events->writeOf( MediaShareEventType::FILE_READ , $user , $media , ClientIp::from( $request ) , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
-        }
-
-        return $file ;
-    }
-
-    /**
      * Returns the record a caller asks to change — read under the rule of reading, in the trash or out of it — when he
      * may do what he asks with it.
      *
@@ -1756,27 +884,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * The path of the public route, without the host : `/files`. Null without the address of the public route.
-     */
-    private function publicBase() :?string
-    {
-        $path = $this->publicUrl === null ? null : parse_url( $this->publicUrl , PHP_URL_PATH ) ;
-
-        return is_string( $path ) ? $path : null ;
-    }
-
-    /**
-     * The path of the public route of a media, without the host — what a link signs : `/files/42`. Null without the
-     * address of the public route.
-     */
-    private function publicPath( string $key ) :?string
-    {
-        $base = $this->publicBase() ;
-
-        return $base === null ? null : $base . Char::SLASH . rawurlencode( $key ) ;
-    }
-
-    /**
      * Reads a record, as the caller reads it.
      *
      * @param Request|null $request The request.
@@ -1805,32 +912,6 @@ class MediasController extends DocumentsController
     }
 
     /**
-     * The name of a resource, read by the model of its type with the field its type names ; null when the model cannot
-     * read one, or the resource is gone.
-     *
-     * @return string|array<mixed>|object|null A text, or the texts of its languages.
-     */
-    private function resourceName( MediaResource $resource , string $id ) :string|array|object|null
-    {
-        if ( $id === Char::EMPTY || !$this->container->has( $resource->model ) )
-        {
-            return null ;
-        }
-
-        $model = $this->container->get( $resource->model ) ;
-
-        if ( !$model instanceof GetModel )
-        {
-            return null ;
-        }
-
-        $document = $model->get( [ Arango::VALUE => $id , Arango::QUERY_FIELDS => [ $resource->name => Filter::DEFAULT ] ] ) ;
-        $name     = is_object( $document ) ? ( $document->{ $resource->name } ?? null ) : null ;
-
-        return is_string( $name ) || is_array( $name ) || is_object( $name ) ? $name : null ;
-    }
-
-    /**
      * Prepares the records served : their position out, their copies in ({@see present()}), their path cut
      * ({@see cutAncestors()}), their catalogue named ({@see mediaInCatalogue()}), and what the caller may do with each
      * ({@see addCan()}).
@@ -1849,53 +930,5 @@ class MediasController extends DocumentsController
         $this->cutAncestors( $request , $result ) ;
         mediaInCatalogue( $this->catalogues , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::MEDIA ) ;
-    }
-
-    /**
-     * Adds to each link its resource — its type, its key, and its name when the caller may read it
-     * ({@see MediaUsageField}). The right to read a type is asked once.
-     *
-     * @param list<object> $links The links of a media.
-     *
-     * @return list<object>
-     *
-     * @throws CasbinException When a right cannot be checked.
-     */
-    private function usedBy( ?Request $request , array $links ) :array
-    {
-        $userId   = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-        $readable = [] ;
-        $named    = [] ;
-
-        foreach ( $links as $link )
-        {
-            $type     = $link->{ Schema::ADDITIONAL_TYPE } ?? null ;
-            $from     = $link->{ Schema::_FROM } ?? null ;
-            $type     = is_string( $type ) ? $type : Char::EMPTY ;
-            $id       = is_string( $from ) && str_contains( $from , Char::SLASH ) ? substr( $from , strpos( $from , Char::SLASH ) + 1 ) : Char::EMPTY ;
-            $resource = $this->resources?->get( $type ) ;
-            $name     = null ;
-
-            if ( $resource !== null )
-            {
-                $readable[ $type ] ??= is_string( $userId ) && $userId !== Char::EMPTY
-                    && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $resource->path . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::GET ) ?? false ) ;
-
-                $name = $readable[ $type ] ? $this->resourceName( $resource , $id ) : null ;
-            }
-
-            $usage = (object) get_object_vars( $link ) ;
-
-            $usage->{ MediaUsageField::RESOURCE } =
-            [
-                MediaUsageField::TYPE => $type ,
-                MediaUsageField::ID   => $id ,
-                MediaUsageField::NAME => $name ,
-            ] ;
-
-            $named[] = $usage ;
-        }
-
-        return $named ;
     }
 }

@@ -965,6 +965,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MediasController` is split into traits, one for each family of routes** (2026-12-22) — the class held 1 901 lines,
+  and each change of the media library added to it. The code is moved, not changed : every route answers as before.
+  - `MediaContentTrait` : `content()`, and the journal of the files read through a share (`EVENTS`).
+  - `MediaLinkTrait` : `file()` and `link()`, the signed links and the public address (`LINKS`, `PUBLIC_URL`,
+    `PUBLIC_MAX_AGE`).
+  - `MediaTrashTrait` : `delete()`, `trash()`, `restore()` and `purge()` (`PURGER`).
+  - `MediaMoveTrait` : `move()` (`MOVER`).
+  - `MediaUsagesTrait` : `usages()` (`ATTACHER`, `RESOURCES`).
+
+  Each trait reads its options in its own `initialize…()` method, which the constructor calls, and holds the constants
+  of its routes : they are read through the class as before, `MediasController::LINKS` among them. The class keeps the
+  reading, the sending and the change of a record, and the rule they share.
+
 - **`linkRules` is served to who makes a personal link only** (2026-12-22) — a folder or a file told the rules its
   catalogue sets on the links to who could make an ordinary link only, while `canDownload` also binds a personal link :
   in a catalogue that lets the personal links out only, or in a closed folder, an application offered a download the
