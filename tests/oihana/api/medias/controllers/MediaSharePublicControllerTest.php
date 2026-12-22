@@ -13,10 +13,12 @@ use oihana\api\medias\controllers\MediaSharePublicController ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaSecurity ;
+use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShareLinkAttempts ;
 use oihana\api\medias\MediaShareLinkCodes ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
+use oihana\api\middlewares\ClientIp ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\StreamModel ;
 
@@ -31,6 +33,7 @@ use Slim\Psr7\Response as SlimResponse ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCountersTrait ;
 use tests\oihana\api\medias\MediaPublicModel ;
+use tests\oihana\api\medias\MediaShareEventsModel ;
 use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 
@@ -65,6 +68,11 @@ final class MediaSharePublicControllerTest extends TestCase
 
     private MediaPublicModel $folders ;
 
+    /**
+     * The journal of the shares.
+     */
+    private MediaShareEventsModel $journal ;
+
     private MediaPublicModel $medias ;
 
     private Storages $storages ;
@@ -72,6 +80,8 @@ final class MediaSharePublicControllerTest extends TestCase
     protected function setUp() :void
     {
         $this->openLinks() ;
+
+        $this->journal = new MediaShareEventsModel() ;
 
         $this->directory = sys_get_temp_dir() . '/medias-public-' . bin2hex( random_bytes( 6 ) ) ;
 
@@ -153,7 +163,7 @@ final class MediaSharePublicControllerTest extends TestCase
      */
     private function ask( string $method , array $args , array $query = [] , ?array $body = null , array $headers = [] , bool $copies = false , int $maxFiles = 1000 ) :Response
     {
-        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/links/x' )->withQueryParams( $query ) ;
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/links/x' )->withQueryParams( $query )->withAttribute( ClientIp::ATTRIBUTE , '203.0.113.7' ) ;
 
         foreach ( $headers as $name => $value )
         {
@@ -205,6 +215,7 @@ final class MediaSharePublicControllerTest extends TestCase
                 MediaSharePublicController::CATALOGUES => $catalogues ,
                 MediaSharePublicController::CODES      => $this->codes ? new MediaShareLinkCodes( $this->memcached() ) : null ,
                 MediaSharePublicController::COPIER     => $copier ,
+                MediaSharePublicController::EVENTS     => new MediaShareEvents( $this->journal ) ,
                 MediaSharePublicController::FOLDERS    => $this->folders ,
                 MediaSharePublicController::LINKS      => $this->links ,
                 MediaSharePublicController::MEDIAS     => $this->medias ,
@@ -700,6 +711,75 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $this->assertSame( 429 , $closed->getStatusCode() , 'even the right one' ) ;
         $this->assertGreaterThan( 0 , (int) $closed->getHeaderLine( 'Retry-After' ) ) ;
+    }
+
+    public function testEveryVisitOfALinkWithAPasswordIsKeptInTheJournal() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'password' => 'oak-and-pine' ] ) ) ;
+        $right = [ 'password' => 'oak-and-pine' ] ;
+        $wrong = [ 'password' => 'pine-and-oak' ] ;
+
+        $this->ask( 'get' , [ 'token' => $token ] ) ;
+
+        $this->assertCount( 0 , $this->journal->lines , 'nothing is opened before the password' ) ;
+
+        $this->ask( 'open' , [ 'token' => $token ] , body : $wrong ) ;
+
+        $pass    = self::served( $this->ask( 'open' , [ 'token' => $token ] , body : $right ) )[ 'pass' ] ?? '' ;
+        $headers = [ 'X-Share-Pass' => is_string( $pass ) ? $pass : '' ] ;
+
+        $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) ;
+        $this->ask( 'content' , [ 'token' => $token , 'id' => '100046' ] , headers : $headers ) ;
+
+        $file    = $this->ask( 'content' , [ 'token' => $token , 'id' => '100046' ] , [ 'download' => '1' ] , headers : $headers ) ;
+        $archive = $this->ask( 'archive' , [ 'token' => $token ] , headers : $headers ) ;
+
+        for ( $i = 0 ; $i < 5 ; $i++ )
+        {
+            $this->ask( 'open' , [ 'token' => $token ] , body : $wrong ) ;
+        }
+
+        $lines = array_values( $this->journal->lines ) ;
+
+        $this->assertSame
+        (
+            [ 'passwordRefused' , 'linkOpened' , 'fileDownloaded' , 'archiveDownloaded' , 'passwordRefused' , 'passwordRefused' , 'visitorBlocked' ] ,
+            array_column( $lines , 'additionalType' ) ,
+            'seen and read again count nothing ; the first wrong one still counts ; the entry closed once'
+        ) ;
+
+        $this->assertSame( array_fill( 0 , 7 , '203.0.113.7' ) , array_column( $lines , 'ip' ) ) ;
+        $this->assertSame( array_fill( 0 , 7 , '9001' ) , array_column( $lines , 'link' ) ) ;
+        $this->assertSame( [ '100046' , '210' , [ '200' , '210' ] ] , [ $lines[ 2 ][ 'media' ] , $lines[ 2 ][ 'folder' ] , $lines[ 2 ][ 'ancestors' ] ] ) ;
+        $this->assertSame( (int) $file->getHeaderLine( 'Content-Length' ) , $lines[ 2 ][ 'bytes' ] ) ;
+        $this->assertSame( [ 3 , strlen( (string) $archive->getBody() ) , null , [ '100' , '200' ] ] , [ $lines[ 3 ][ 'files' ] , $lines[ 3 ][ 'bytes' ] , $lines[ 3 ][ 'media' ] , $lines[ 3 ][ 'ancestors' ] ] ) ;
+        $this->assertSame( 3 , $lines[ 6 ][ 'attempts' ] ) ;
+        $this->assertStringNotContainsString( $token , (string) json_encode( $lines ) , 'nor the token' ) ;
+    }
+
+    public function testALinkWithoutAPasswordIsOpenedWhenItIsRead() :void
+    {
+        $this->ask( 'get' , [ 'token' => $this->tokenOf( $this->link( 'media' , '100042' ) ) ] ) ;
+
+        $line = array_values( $this->journal->lines )[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'linkOpened' , '100042' , '200' , 'posters' ] , [ $line[ 'additionalType' ] ?? null , $line[ 'media' ] ?? null , $line[ 'folder' ] ?? null , $line[ 'catalogue' ] ?? null ] ) ;
+    }
+
+    public function testTheCodesOfAPersonalLinkAreKeptInTheJournal() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'email' => 'jane.doe@example.org' ] ) ) ;
+
+        $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $code  = $this->lastCode() ;
+        $wrong = $code === '000000' ? '000001' : '000000' ;
+
+        $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $wrong ] ) ;
+        $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $code ] ) ;
+
+        $this->assertSame( [ 'codeSent' , 'codeRefused' , 'linkOpened' ] , array_column( array_values( $this->journal->lines ) , 'additionalType' ) ) ;
+        $this->assertStringNotContainsString( 'jane.doe' , (string) json_encode( $this->journal->lines ) ) ;
     }
 
     public function testAPersonalLinkSaysWhereItsCodeGoesAndSendsNone() :void

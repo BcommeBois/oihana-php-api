@@ -77,6 +77,19 @@ final readonly class MediaShareLinkAttempts
     private MemcachedRateLimitStore $counters ;
 
     /**
+     * Counts an attempt, and tells how many the link took in the current window, this one included : above
+     * {@see self::$limit}, it may not be made ({@see take()}) ; at `limit + 1`, the entry has just closed.
+     *
+     * @param string $link The key of the link.
+     *
+     * @return int
+     */
+    public function attempt( string $link ) :int
+    {
+        return $this->counters->increment( $this->keyOf( $link ) , $this->window ) ;
+    }
+
+    /**
      * Gives back an attempt : the password was right.
      *
      * @param string $link The key of the link.
@@ -107,7 +120,7 @@ final readonly class MediaShareLinkAttempts
      */
     public function take( string $link ) :bool
     {
-        return $this->counters->increment( $this->keyOf( $link ) , $this->window ) <= $this->limit ;
+        return $this->attempt( $link ) <= $this->limit ;
     }
 
     /**

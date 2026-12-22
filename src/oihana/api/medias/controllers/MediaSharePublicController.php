@@ -20,18 +20,22 @@ use oihana\api\medias\enums\MediaArchiveField ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\enums\MediaShareEventField ;
+use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\exceptions\MediaShareCodesUnavailableException ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
+use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShareLinkAttempts ;
 use oihana\api\medias\MediaShareLinkCodes ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\Storages ;
+use oihana\api\middlewares\ClientIp ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Operator ;
@@ -111,6 +115,10 @@ use function oihana\masking\maskEmailPartially ;
  *
  * What lies in another closed folder than the one shared, in the trash, or outside the folder shared is not there : `404`.
  *
+ * **The journal of the shares**, with the option {@see self::EVENTS} ({@see MediaShareEvents}), keeps a line for each
+ * opening, download, archive, wrong password or code, code sent, and entry closed after too many tries — with the
+ * address of the visitor ({@see ClientIp}). A journal that cannot be written stops nothing.
+ *
  * ```php
  * new MediaSharePublicController
  * (
@@ -121,6 +129,7 @@ use function oihana\masking\maskEmailPartially ;
  *         MediaSharePublicController::CATALOGUES => Catalogues::class ,
  *         MediaSharePublicController::CODES      => MediaShareLinkCodes::class ,
  *         MediaSharePublicController::COPIER     => MediaCopier::class ,
+ *         MediaSharePublicController::EVENTS     => MediaShareEvents::class ,
  *         MediaSharePublicController::FOLDERS    => 'medias:folders' ,
  *         MediaSharePublicController::LINKS      => MediaShareLinks::class ,
  *         MediaSharePublicController::MEDIAS     => 'medias' ,
@@ -161,6 +170,7 @@ class MediaSharePublicController extends Controller
         $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
         $codes      = resolveDependency( $init[ self::CODES      ] ?? null , $container ) ;
         $copier     = resolveDependency( $init[ self::COPIER     ] ?? null , $container ) ;
+        $events     = resolveDependency( $init[ self::EVENTS     ] ?? null , $container ) ;
         $folders    = resolveDependency( $init[ self::FOLDERS    ] ?? null , $container ) ;
         $links      = resolveDependency( $init[ self::LINKS      ] ?? null , $container ) ;
         $medias     = resolveDependency( $init[ self::MEDIAS     ] ?? null , $container ) ;
@@ -193,6 +203,7 @@ class MediaSharePublicController extends Controller
         $this->catalogues = $catalogues ;
         $this->codes      = $codes instanceof MediaShareLinkCodes ? $codes : null ;
         $this->copier     = $copier ;
+        $this->events     = $events instanceof MediaShareEvents ? $events : null ;
         $this->folders    = $folders ;
         $this->links      = $links ;
         $this->medias     = $medias ;
@@ -273,6 +284,12 @@ class MediaSharePublicController extends Controller
      * The parameter of the address that has the browser save a file.
      */
     public const string DOWNLOAD = 'download' ;
+
+    /**
+     * The option of the journal of the shares : a {@see MediaShareEvents} instance, or its service in the container ;
+     * none keeps no line.
+     */
+    public const string EVENTS = 'events' ;
 
     /**
      * The fields read of a folder ; `ancestors` and `closedIn` are never served.
@@ -408,6 +425,11 @@ class MediaSharePublicController extends Controller
     protected ?MediaShareLinkCodes $codes = null ;
 
     /**
+     * The journal of the shares ; null keeps no line.
+     */
+    protected ?MediaShareEvents $events = null ;
+
+    /**
      * The model of the folders.
      */
     protected GetModel&ListModel $folders ;
@@ -540,6 +562,8 @@ class MediaSharePublicController extends Controller
 
         $size     = $zip->size() ;
         $name     = self::text( $folder , Schema::NAME ) ;
+
+        $this->journal( $request , MediaShareEventType::ARCHIVE_DOWNLOADED , $link , $folder , null , [ MediaShareEventField::FILES => $files , MediaShareEventField::BYTES => $size ] ) ;
         $response = $size === null ? $response : $response->withHeader( HttpHeader::CONTENT_LENGTH , (string) $size ) ;
 
         return $response->withHeader( HttpHeader::CONTENT_TYPE        , FileMimeType::ZIP )
@@ -573,7 +597,8 @@ class MediaSharePublicController extends Controller
     public function code( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
     {
         $response = $response === null ? null : self::guarded( $response ) ;
-        $link     = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) )[ 0 ] ?? null ;
+        $visit    = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
+        $link     = $visit[ 0 ] ?? null ;
         $email    = $link === null ? null : MediaShareLinks::recipientOf( $link ) ;
 
         if ( $link === null || $email === null )
@@ -618,13 +643,17 @@ class MediaSharePublicController extends Controller
             return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the code did not leave.' ) ;
         }
 
+        $ttl = $this->codes->ttl ;
+
+        $this->journal( $request , MediaShareEventType::CODE_SENT , $link , $visit[ 1 ] ?? null ) ;
+
         return $this->success
         (
             $request ,
             $response ,
             [
                 MediaShareLinkField::EMAIL       => maskEmailPartially( $email ) ,
-                MediaShareLinkField::TTL         => $this->codes->ttl ,
+                MediaShareLinkField::TTL         => $ttl ,
                 MediaShareLinkField::RETRY_AFTER => MediaShareLinkCodes::PAUSE ,
             ]
         ) ;
@@ -732,17 +761,19 @@ class MediaSharePublicController extends Controller
             }
         }
 
-        if ( $capped )
-        {
-            return $file?->withHeader( HttpHeader::ACCEPT_RANGES , self::NO_RANGES ) ;
-        }
-
         if ( $download && $sent )
         {
-            $this->links->takeDownload( $link ) ;
+            if ( !$capped )
+            {
+                $this->links->takeDownload( $link ) ;
+            }
+
+            $length = $file->getHeaderLine( HttpHeader::CONTENT_LENGTH ) ;
+
+            $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => is_numeric( $length ) ? (int) $length : null ] ) ;
         }
 
-        return $file ;
+        return $capped ? $file?->withHeader( HttpHeader::ACCEPT_RANGES , self::NO_RANGES ) : $file ;
     }
 
     /**
@@ -808,6 +839,7 @@ class MediaSharePublicController extends Controller
         if ( !MediaShareLinks::isLocked( $link ) )
         {
             $this->links->opened( $link ) ;
+            $this->journal( $request , MediaShareEventType::LINK_OPENED , $link , $object ) ;
         }
 
         return $this->success( $request , $response , $this->record( $link , $object , $token ) ) ;
@@ -953,8 +985,15 @@ class MediaSharePublicController extends Controller
                 return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::askedFor( $link ) ) ;
             }
 
-            if ( !$this->attempts->take( $key ) )
+            $tries = $this->attempts->attempt( $key ) ;
+
+            if ( $tries > $this->attempts->limit )
             {
+                if ( $tries === $this->attempts->limit + 1 )
+                {
+                    $this->journal( $request , MediaShareEventType::VISITOR_BLOCKED , $link , $object , null , [ MediaShareEventField::ATTEMPTS => $this->attempts->limit ] ) ;
+                }
+
                 return $this->fail
                 (
                     $request ,
@@ -975,6 +1014,8 @@ class MediaSharePublicController extends Controller
 
             if ( !$right )
             {
+                $this->journal( $request , $personal ? MediaShareEventType::CODE_REFUSED : MediaShareEventType::PASSWORD_REFUSED , $link , $object ) ;
+
                 return $this->locked( $request , $response , $link ) ;
             }
 
@@ -982,6 +1023,7 @@ class MediaSharePublicController extends Controller
         }
 
         $this->links->opened( $link ) ;
+        $this->journal( $request , MediaShareEventType::LINK_OPENED , $link , $object ) ;
 
         return $this->success
         (
@@ -1193,6 +1235,23 @@ class MediaSharePublicController extends Controller
     private static function isViewable( string $mimeType ) :bool
     {
         return $mimeType !== FileMimeType::SVG && mediaIsShown( $mimeType ) ;
+    }
+
+    /**
+     * Writes a line in the journal of the shares, with the address of the visitor ; nothing without a journal.
+     *
+     * @param Request|null         $request The request.
+     * @param string               $type    The kind of the line, of {@see MediaShareEventType}.
+     * @param object               $link    The link.
+     * @param object|null          $object  What the line is about : the folder, or the media of a link to a media.
+     * @param object|null          $media   The media, in the folder of a link.
+     * @param array<string, mixed> $fields  What the line tells more.
+     *
+     * @return void
+     */
+    private function journal( ?Request $request , string $type , object $link , ?object $object , ?object $media = null , array $fields = [] ) :void
+    {
+        $this->events?->write( $type , $link , $object , $media , ClientIp::from( $request ) , $fields ) ;
     }
 
     /**

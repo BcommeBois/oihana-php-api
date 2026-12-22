@@ -57,6 +57,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The journal of the shares** (2026-12-22) — who made a share link knew how many times it was opened and downloaded,
+  never what, when, nor that someone tried ten wrong passwords.
+  - `MediaShareEvents` : a line for each event of a link, in its own collection, never changed but to erase the address
+    of the visitor, removed by an index TTL (`purgeAt`) — a year by default (`keepDays`), the address six months
+    (`ipDays`). It keeps the keys of the link, the folder, the media, the catalogue and the path (`ancestors`), never a
+    token, a password, a code nor the address of a recipient. A journal that cannot be written stops nothing.
+  - `MediaShareEventType` : `linkOpened`, `fileDownloaded`, `archiveDownloaded`, `passwordRefused`, `codeRefused`,
+    `codeSent`, `visitorBlocked` — once, at the first refusal of the window ; the display of an image writes nothing.
+    `MediaShareEventField` names the fields and the filters.
+  - `MediaSharePublicController` writes them with the option `EVENTS`, and the address of the visitor (`ClientIp`) ;
+    `MediaShareLinkAttempts::attempt()` tells how many tries a link took in the window.
+  - `MediaShareEventsController` reads them, the most recent first, by pages, filtered by `type`, `since` and `until` :
+    `link()` for a link — its author, who manages its folder, who manages the catalogue ; `folder()` for a folder and
+    what it holds — who manages it by a share, who manages the catalogue. Only who manages the catalogue receives the
+    address ; who administers the closed folders reads their journal without the names of the media.
+  - `MediasShareEventsForgetCommand` (`command:medias:shares:events:forget`) erases the addresses older than `ipDays` ;
+    it counts only, without `--yes`.
+
 - **A folder and a media tell the rules of their catalogue, and two refusals tell which rule refuses** (2026-12-22) — who
   shares a folder through a share does not always read its catalogue : he learnt its rules from a refusal only, and two
   refusals did not say which rule.

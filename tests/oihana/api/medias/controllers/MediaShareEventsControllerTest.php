@@ -1,0 +1,265 @@
+<?php
+
+namespace tests\oihana\api\medias\controllers ;
+
+use InvalidArgumentException ;
+use ReflectionClass ;
+
+use oihana\api\medias\controllers\MediaShareEventsController ;
+use oihana\api\medias\MediaShareEvents ;
+use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\CapabilityAction ;
+use oihana\enums\http\RequestAttribute ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+use Psr\Http\Message\ResponseInterface as Response ;
+
+use Slim\Psr7\Factory\ServerRequestFactory ;
+use Slim\Psr7\Response as SlimResponse ;
+
+use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\MediaShareEventsModel ;
+use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
+
+/**
+ * The journal of the shares, read by link and by folder.
+ *
+ * The caller is Lea ({@see self::USER}) ; {@see MediaShareLinksFixtureTrait} says what there is. Lea made the link
+ * `9001` to « Decks », Paul the link `9002` to the same folder.
+ *
+ * @package tests\oihana\api\medias\controllers
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( MediaShareEventsController::class )]
+final class MediaShareEventsControllerTest extends TestCase
+{
+    use MediaAccountsStubTrait ,
+        MediaShareLinksFixtureTrait ;
+
+    /**
+     * The capabilities of an administrator of the closed folders.
+     */
+    private const array ADMIN = [ 'closed.admin' , 'catalogue.posters' , 'manage.posters' ] ;
+
+    /**
+     * The capabilities of a manager of the posters.
+     */
+    private const array MANAGER = [ 'catalogue.posters' , 'manage.posters' ] ;
+
+    /**
+     * The capabilities of a reader of the posters.
+     */
+    private const array READER = [ 'catalogue.posters' ] ;
+
+    private MediaShareEvents $events ;
+
+    private MediaShareEventsModel $journal ;
+
+    private int $clock = 1_799_740_800 ; // 2027-01-12T08:00:00Z
+
+    protected function setUp() :void
+    {
+        $this->openLinks() ;
+
+        $this->journal = new MediaShareEventsModel() ;
+        $this->events  = new MediaShareEvents( $this->journal , clock : fn() :int => $this->clock ) ;
+
+        $decks = $this->shares->object( 'folder' , '200' ) ;
+        $deck  = $this->shares->object( 'media' , '100042' ) ;
+        $mine  = $this->link( fields : [ 'name' => 'Notary' ] ) ;
+        $other = $this->link( author : self::OTHER_USER ) ;
+
+        $this->events->write( 'linkOpened' , $mine , $decks , ip : '203.0.113.7' ) ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'fileDownloaded' , $mine , $decks , $deck , '203.0.113.7' , [ 'bytes' => 482113 ] ) ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'passwordRefused' , $other , $decks , ip : '198.51.100.4' ) ;
+    }
+
+    /**
+     * Asks a method of the controller, and returns its status and its body.
+     *
+     * @param list<string>          $granted The capabilities of the caller.
+     * @param array<string, string> $query   The query.
+     *
+     * @return array{0: int, 1: array<mixed>}
+     */
+    private function ask( string $method , array $granted , string $key , array $query = [] ) :array
+    {
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/x/events' )->withAttribute( RequestAttribute::USER_ID , 'u42' )->withQueryParams( $query ) ;
+        $response = $this->controller( $granted )->{ $method }( $request , new SlimResponse() , [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        $json = json_decode( (string) $response->getBody() , true ) ;
+
+        return [ $response->getStatusCode() , is_array( $json ) ? $json : [] ] ;
+    }
+
+    /**
+     * @param list<string> $granted
+     */
+    private function controller( array $granted ) :object
+    {
+        $reflection = new ReflectionClass( MediaShareEventsController::class ) ;
+        $controller = $reflection->newInstanceWithoutConstructor() ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+
+        $enforcer->method( 'has' )->willReturnCallback
+        (
+            fn( string $userId , string $object , string $capability , string $prefix = CapabilityAction::PARAM ) :bool =>
+                $userId === 'u42' && $object === '/medias' && $prefix === CapabilityAction::PARAM && in_array( $capability , $granted , true )
+        ) ;
+
+        $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
+        $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
+        $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'events'             )->setValue( $controller , $this->events ) ;
+        $reflection->getProperty( 'links'              )->setValue( $controller , $this->links ) ;
+        $reflection->getProperty( 'readShares'         )->setValue( $controller , $this->shares ) ;
+        $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
+
+        return $this->withAccounts( $controller ) ;
+    }
+
+    /**
+     * The first line served.
+     *
+     * @param array<mixed> $json
+     *
+     * @return array<mixed>
+     */
+    private static function first( array $json ) :array
+    {
+        $result = $json[ 'result' ] ?? [] ;
+        $line   = is_array( $result ) ? ( $result[ 0 ] ?? [] ) : [] ;
+
+        return is_array( $line ) ? $line : [] ;
+    }
+
+    /**
+     * The kinds of the lines of the journal of « Decks », read by a manager.
+     *
+     * @param array<string, string> $query
+     *
+     * @return list<mixed>
+     */
+    private function kindsOf( array $query ) :array
+    {
+        return self::kinds( $this->ask( 'folder' , self::MANAGER , '200' , $query )[ 1 ] ) ;
+    }
+
+    /**
+     * The kinds of the lines served.
+     *
+     * @param array<mixed> $json
+     *
+     * @return list<mixed>
+     */
+    private static function kinds( array $json ) :array
+    {
+        return array_column( (array) ( $json[ 'result' ] ?? [] ) , 'type' ) ;
+    }
+
+    public function testTheControllerNeedsItsServices() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        new MediaShareEventsController( ControllerContainer::create() , [ MediaShareEventsController::CATALOGUES => $this->catalogues , MediaShareEventsController::LINKS => $this->links , MediaShareEventsController::SHARES => $this->shares ] ) ;
+    }
+
+    public function testTheAuthorReadsTheJournalOfHisLinkWithoutTheAddresses() :void
+    {
+        [ $status , $json ] = $this->ask( 'link' , self::READER , '9001' ) ;
+
+        $this->assertSame( [ 200 , [ 'fileDownloaded' , 'linkOpened' ] , 2 ] , [ $status , self::kinds( $json ) , $json[ 'total' ] ?? null ] ) ;
+        $this->assertSame
+        (
+            [
+                '_key'   => '7301' ,
+                'type'   => 'fileDownloaded' ,
+                'time'   => '2027-01-12T08:01:00Z' ,
+                'link'   => [ '_key' => '9001'   , 'name' => 'Notary'   ] ,
+                'folder' => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
+                'media'  => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
+                'bytes'  => 482113 ,
+            ] ,
+            self::first( $json )
+        ) ;
+    }
+
+    public function testTheLinkOfAnotherIsReadByWhoManagesTheCatalogueWithTheAddresses() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'link' , self::READER , '9002' )[ 0 ] , 'he reads the folder' ) ;
+        $this->assertSame( 404 , $this->ask( 'link' , [] , '9002' )[ 0 ] , 'he does not' ) ;
+        $this->assertSame( 404 , $this->ask( 'link' , self::MANAGER , '9999' )[ 0 ] ) ;
+
+        [ $status , $json ] = $this->ask( 'link' , self::MANAGER , '9002' ) ;
+
+        $this->assertSame( [ 200 , [ 'passwordRefused' ] , '198.51.100.4' ] , [ $status , self::kinds( $json ) , self::first( $json )[ 'ip' ] ?? null ] ) ;
+    }
+
+    public function testTheJournalOfAFolderIsReadByWhoManagesItAndTheAddressesByWhoManagesTheCatalogue() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'folder' , self::READER , '200' )[ 0 ] , 'a reader' ) ;
+
+        [ $status , $json ] = $this->ask( 'folder' , self::MANAGER , '200' ) ;
+
+        $this->assertSame( [ 200 , [ 'passwordRefused' , 'fileDownloaded' , 'linkOpened' ] ] , [ $status , self::kinds( $json ) ] ) ;
+        $this->assertSame( [ '198.51.100.4' , '203.0.113.7' , '203.0.113.7' ] , array_column( (array) $json[ 'result' ] , 'ip' ) ) ;
+
+        $this->enter( self::USER , folder : '200' ) ;
+
+        [ $status , $json ] = $this->ask( 'folder' , self::READER , '200' ) ;
+
+        $this->assertSame( [ 200 , 3 ] , [ $status , $json[ 'total' ] ?? null ] , 'a share that manages it' ) ;
+        $this->assertSame( [] , array_column( (array) $json[ 'result' ] , 'ip' ) , 'without the addresses' ) ;
+    }
+
+    public function testTheFiltersAndThePagesOfTheJournal() :void
+    {
+
+        $this->assertSame( [ 'passwordRefused' , 'linkOpened' ] , $this->kindsOf( [ 'type' => 'linkOpened, passwordRefused' ] ) ) ;
+        $this->assertSame( [ 'passwordRefused' , 'fileDownloaded' ] , $this->kindsOf( [ 'since' => '2027-01-12T08:01:00Z' ] ) ) ;
+        $this->assertSame( [ 'linkOpened' ] , $this->kindsOf( [ 'since' => '2027-01-12' , 'until' => '2027-01-12T09:01:00+01:00' ] ) , 'a date, and a moment with its offset' ) ;
+        $this->assertSame( [] , $this->kindsOf( [ 'until' => '2027-01-12' ] ) ) ;
+
+        [ , $page ] = $this->ask( 'folder' , self::MANAGER , '200' , [ 'limit' => '1' , 'offset' => '1' ] ) ;
+
+        $this->assertSame( [ [ 'fileDownloaded' ] , 1 , 1 , 1 , 3 ] , [ self::kinds( $page ) , $page[ 'count' ] ?? null , $page[ 'limit' ] ?? null , $page[ 'offset' ] ?? null , $page[ 'total' ] ?? null ] ) ;
+        $this->assertSame( 200 , $this->ask( 'folder' , self::MANAGER , '200' , [ 'limit' => '5000' ] )[ 1 ][ 'limit' ] ?? null , 'no more than a page' ) ;
+
+        foreach ( [ 'type' => 'linkOpened,songPlayed' , 'since' => 'yesterday-ish' , 'until' => '2027-13-45' ] as $filter => $value )
+        {
+            [ $status , $json ] = $this->ask( 'folder' , self::MANAGER , '200' , [ $filter => $value ] ) ;
+
+            $this->assertSame( [ 422 , $filter ] , [ $status , $json[ 'reason' ] ?? null ] ) ;
+        }
+    }
+
+    public function testWhoAdministersTheClosedFoldersReadsTheirJournalWithoutTheNamesOfTheFiles() :void
+    {
+        $this->enter( self::OTHER_USER ) ;
+
+        $prices = $this->shares->object( 'folder' , '220' ) ;
+        $link   = $this->linkToPrices( self::OTHER_USER ) ;
+        $media  = (object) [ '_key' => '100042' , 'catalogue' => 'posters' , 'ancestors' => [ '200' , '220' ] ] ;
+
+        $this->events->write( 'fileDownloaded' , $link , $prices , $media , '192.0.2.1' ) ;
+
+        $this->assertSame( 404 , $this->ask( 'folder' , self::MANAGER , '220' )[ 0 ] , 'who manages the catalogue does not read a closed folder' ) ;
+
+        [ $status , $json ] = $this->ask( 'folder' , self::ADMIN , '220' ) ;
+        $line               = self::first( $json ) ;
+
+        $this->assertSame( [ 200 , [ '_key' => '100042' ] , [ '_key' => '220' , 'name' => 'Prices' ] , false ] , [ $status , $line[ 'media' ] ?? null , $line[ 'folder' ] ?? null , array_key_exists( 'ip' , $line ) ] ) ;
+        $this->assertSame( 200 , $this->ask( 'link' , self::ADMIN , '9003' )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'folder' , self::ADMIN , '221' )[ 0 ] , 'never what the folder holds' ) ;
+    }
+}

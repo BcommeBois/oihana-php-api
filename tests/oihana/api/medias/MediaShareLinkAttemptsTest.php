@@ -28,6 +28,15 @@ final class MediaShareLinkAttemptsTest extends TestCase
         $this->assertTrue( $attempts->take( '9002' ) , 'another link has its own' ) ;
     }
 
+    public function testTellsHowManyTriesTheLinkTookInTheWindow() :void
+    {
+        $attempts = new MediaShareLinkAttempts( $this->memcached() , 2 , 86400 ) ;
+
+        $this->assertSame( [ 1 , 2 , 3 , 4 ] , array_map( static fn() :int => $attempts->attempt( '9001' ) , range( 1 , 4 ) ) ) ;
+        $this->assertFalse( $attempts->take( '9001' ) , 'the entry closed once the limit was passed' ) ;
+        $this->assertSame( 1 , $attempts->attempt( '9002' ) , 'another link has its own' ) ;
+    }
+
     public function testARightPasswordIsNotCounted() :void
     {
         $attempts = new MediaShareLinkAttempts( $this->memcached() , 2 , 86400 ) ;
