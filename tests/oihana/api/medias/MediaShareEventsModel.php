@@ -16,8 +16,8 @@ use oihana\models\interfaces\UpdateManyModel ;
 use org\schema\constants\Schema ;
 
 /**
- * A journal of the shares in memory : it keeps the lines inserted, reads them by link or by folder, by kind and by
- * moment, the most recent first, and erases their addresses, as the collection would. A projection named as a list
+ * A journal of the shares in memory : it keeps the lines inserted, reads them by link, by folder — but the lines of
+ * a user left out — or by user under a key, by kind and by moment, the most recent first, and erases their addresses, as the collection would. A projection named as a list
  * fails, as it does on the collection.
  */
 final class MediaShareEventsModel implements CountModel , InsertModel , ListModel , UpdateManyModel
@@ -140,6 +140,8 @@ final class MediaShareEventsModel implements CountModel , InsertModel , ListMode
         $conditions = $init[ Arango::CONDITIONS ] ?? [] ;
         $first      = is_array( $conditions ) ? ( $conditions[ 0 ] ?? '' ) : '' ;
         $byLink     = is_string( $first ) && str_contains( $first , MediaShareEventField::LINK ) ;
+        $byUser     = is_string( $first ) && str_contains( $first , MediaShareEventField::USER ) ;
+        $user       = $binds[ MediaShareEvents::BIND_USER  ] ?? null ;
         $types      = $binds[ MediaShareEvents::BIND_TYPES ] ?? null ;
         $key        = $binds[ MediaShareEvents::BIND_KEY   ] ?? null ;
         $before     = $binds[ MediaShareEvents::BIND_BEFORE ] ?? null ;
@@ -152,11 +154,15 @@ final class MediaShareEventsModel implements CountModel , InsertModel , ListMode
             $time      = $line[ Schema::START_TIME ] ;
             $ancestors = $line[ MediaShareEventField::ANCESTORS ] ?? [] ;
 
+            $under = ( $line[ MediaShareEventField::MEDIA ] ?? null ) === $key || ( is_array( $ancestors ) && in_array( $key , $ancestors , true ) ) ;
+            $owner = $line[ MediaShareEventField::USER ] ?? null ;
+
             $kept = match ( true )
             {
                 $before !== null => $time < $before && ( $line[ MediaShareEventField::IP ] ?? null ) !== null ,
                 $byLink          => ( $line[ MediaShareEventField::LINK ] ?? null ) === $key ,
-                default          => is_array( $ancestors ) && in_array( $key , $ancestors , true ) ,
+                $byUser          => $owner === $user && $under ,
+                default          => is_array( $ancestors ) && in_array( $key , $ancestors , true ) && ( $user === null || $owner !== $user ) ,
             } ;
 
             $kept = $kept

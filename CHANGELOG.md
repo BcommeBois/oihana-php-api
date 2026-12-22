@@ -57,6 +57,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The journal of the shares keeps what a user reads through a share, and every reading in a closed folder** (2026-12-22)
+  — the journal told what the visitors of a link did, never what a user who receives a share opens : who shares a folder
+  could not know whether it serves, nor see a file of a closed folder opened from an address never seen before.
+  - `MediaShareEventType::FILE_READ` (`fileRead`) : the file a user opens through `GET /medias/{id}/content` — its
+    original, or the largest copy of an image, sent whole or from its first byte ; the smaller copies, a `304` and a piece
+    further in the file write nothing. `MediaShareEventType::LINK_SIGNED` (`linkSigned`) : a signed link asked through
+    `POST /medias/{id}/links`, which opens the file without an account — its asking is all the journal knows of it.
+  - Both are written when the media lies in a closed folder, whoever reads it, or when the user reads it through the
+    shares alone — neither by its catalogue, nor as its owner, author or contributor :
+    `CatalogueRuleTrait::readJournaled()`. `MediasController` writes them with the option `EVENTS`.
+  - `MediaShareEvents::writeOf()` : a line names the user (`MediaShareEventField::USER`, their `_key`) in place of a link,
+    with the address the call came from — kept and served as the address of a visitor. It names no share : a user may
+    hold a folder through a share to them and through a share to their role.
+  - `MediaShareEventsController` serves `user` on each line — `_key`, `givenName`, `familyName`, null on a line of a link
+    — and never serves to a caller the lines that name them : `MediaShareEvents::ofFolder()` takes `$except`.
+  - `MediaShareEventsController::share()`, `GET /medias/shares/{id}/events`, reads the lines of the recipient of a share
+    under its folder or its media (`MediaShareEvents::ofShare()`) : its author, who manages its object or the catalogue,
+    who owns a media shared to be seen, who administers the closed folders on a closed folder. Its recipient is answered
+    `403` ; a share to a role `422`, `reason` = `role`, since a line names a user and not the role they held.
+  - `mediaResponseBytes()` : the bytes of the file a response gives, the whole of it for a piece — taken out of
+    `MediaSharePublicController`, which uses it.
+  - `MediasController::LINK_MEDIA_FIELDS`, which `content()` now reads too, holds the `width` and the `height` of the
+    media, which tell its largest copy.
+
+  ⚠️ The model of the journal needs an index on `[ user , startTime ]`, which `ofShare()` reads.
+
 - **A folder tells who reads the journal of its links** (2026-12-22) — `GET /medias/folders/{id}/events` answers `200` to
   who manages the folder, and `can.share` is also true for who only reads it and may share it again : an application could
   not tell to whom it shows the journal.

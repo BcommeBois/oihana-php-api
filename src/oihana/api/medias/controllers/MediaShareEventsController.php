@@ -17,8 +17,11 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
+use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaShareRecipient ;
+use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareRights ;
@@ -44,9 +47,10 @@ use function oihana\core\container\resolveDependency ;
  * Reads the journal of the shares ({@see MediaShareEvents}), the most recent lines first, by pages :
  *
  * - {@see link()} — the lines of a link : `GET /medias/shares/links/{id}/events` ;
- * - {@see folder()} — the lines of a folder, and of the folders and the media it holds : `GET /medias/folders/{id}/events`.
+ * - {@see folder()} — the lines of a folder, and of the folders and the media it holds : `GET /medias/folders/{id}/events` ;
+ * - {@see share()} — the lines of the recipient of a share under what it shares : `GET /medias/shares/{id}/events`.
  *
- * Both take `type` — kinds of {@see MediaShareEventType}, separated by commas —, `since` and `until` — a date or a moment,
+ * All take `type` — kinds of {@see MediaShareEventType}, separated by commas —, `since` and `until` — a date or a moment,
  * `until` excluded —, `limit` ({@see self::LIMIT} by default, {@see self::MAX_LIMIT} at most) and `offset`. A filter
  * that cannot be read answers `422`, its name under `reason`.
  *
@@ -55,6 +59,7 @@ use function oihana\core\container\resolveDependency ;
  *   "_key"  : "7300" ,
  *   "type"  : "fileDownloaded" ,
  *   "time"  : "2027-01-04T09:13:10Z" ,
+ *   "user"  : null ,
  *   "link"  : { "_key" : "4100" , "name" : "Notary" } ,
  *   "folder": { "_key" : "200"  , "name" : "Leases 2027" } ,
  *   "media" : { "_key" : "100042" , "name" : "lease.pdf" } ,
@@ -75,6 +80,15 @@ use function oihana\core\container\resolveDependency ;
  * a `folder` and such a `link` hold their key alone ; the closed folder and its own links keep their names. Any other
  * caller who reads the object, `403` ; who does not, `404`. The address of the visitor, `ip`, is served while the journal
  * keeps it.
+ *
+ * A line written by a user — a file read through a share, or in a closed folder (`fileRead`), a signed link asked
+ * (`linkSigned`) — names them under `user` : `_key`, `givenName`, `familyName` ; a line of a link has `user` null. Who
+ * reads a journal never reads their own lines.
+ *
+ * The journal of a share is read as the journal of a link, by who may change the share : its author, who manages its
+ * object, who holds the capability of the catalogue, who owns a media shared to be seen, and who administers the closed
+ * folders on a closed folder shared. Its recipient never reads it : `403`. A share to a role answers `422`, `reason` =
+ * `role` : a line names a user, not the role they held, and the journal of the folder tells every reading.
  *
  * ```php
  * new MediaShareEventsController
@@ -170,6 +184,11 @@ class MediaShareEventsController extends DocumentsController
     public const int MAX_LIMIT = 200 ;
 
     /**
+     * The method that reads the journal of a share, {@see share()}.
+     */
+    public const string SHARE = 'share' ;
+
+    /**
      * The option of the shares : a {@see MediaShares} instance, or its service in the container.
      */
     public const string SHARES = 'shares' ;
@@ -213,7 +232,7 @@ class MediaShareEventsController extends DocumentsController
             return $this->fail( $request , $response , $reader ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        return $this->serve( $request , $response , $reader , fn( array $types , ?string $since , ?string $until , int $limit , int $offset ) :array => $this->events->ofFolder( $key , $types , $since , $until , $limit , $offset ) ) ;
+        return $this->serve( $request , $response , $reader , fn( array $types , ?string $since , ?string $until , int $limit , int $offset ) :array => $this->events->ofFolder( $key , $types , $since , $until , $limit , $offset , $this->account( $request ) ) ) ;
     }
 
     /**
@@ -243,6 +262,65 @@ class MediaShareEventsController extends DocumentsController
         }
 
         return $this->serve( $request , $response , $reader , fn( array $types , ?string $since , ?string $until , int $limit , int $offset ) :array => $this->events->ofLink( $key , $types , $since , $until , $limit , $offset ) ) ;
+    }
+
+    /**
+     * Reads the journal of a share : `GET /medias/shares/{id}/events` — the files its recipient read, and the signed links
+     * they asked, under the folder or the media shared.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the share.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the lines without a response.
+     *
+     * @throws BindException   If a bind variable is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    public function share( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        $key       = $this->keyOf( $args ) ;
+        $share     = $key === Char::EMPTY ? null : $this->shares->get( $key ) ;
+        $end       = $share === null ? null : $this->shares->objectOf( $share ) ;
+        $object    = $end === null ? null : $this->shares->object( $end[ 0 ] , $end[ 1 ] ) ;
+        $recipient = $share === null ? null : $this->shares->recipientOf( $share ) ;
+
+        if ( $share === null || $end === null || $object === null || $recipient === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $account = $this->account( $request ) ;
+        $author  = MediaShareRights::keyOf( $share->{ Schema::AUTHOR } ?? null ) ;
+        $owner   = ( $share->{ MediaShareField::ROLE } ?? null ) === MediaShareRole::VIEW && $this->accessOf( $request , $object , $end[ 0 ] , false )->possesses() ;
+        $reader  = $this->readerOf( $request , $object , $end[ 0 ] , ( $author !== Char::EMPTY && $author === $account ) || $owner ) ;
+
+        if ( !is_array( $reader ) )
+        {
+            return $this->fail( $request , $response , $reader ) ;
+        }
+
+        [ $type , $user ] = $recipient ;
+
+        if ( $type === MediaShareRecipient::USER && $user === $account )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'The recipient of a share does not read their own lines.' ) ;
+        }
+
+        if ( $type !== MediaShareRecipient::USER )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::UNPROCESSABLE_ENTITY ,
+                'A share to a role has no journal of its own : read the journal of its folder.' ,
+                [ Output::REASON => MediaShareRecipient::ROLE ]
+            ) ;
+        }
+
+        return $this->serve( $request , $response , $reader , fn( array $types , ?string $since , ?string $until , int $limit , int $offset ) :array => $this->events->ofShare( $user , $end[ 1 ] , $types , $since , $until , $limit , $offset ) ) ;
     }
 
     /**
@@ -307,6 +385,33 @@ class MediaShareEventsController extends DocumentsController
         }
 
         return $names[ $id ] ;
+    }
+
+    /**
+     * Reads who a line names, once by request : the key and the names of the user.
+     *
+     * @param string                                $key    The key of the user.
+     * @param array<string, array<string, ?string>> $people The users already read.
+     *
+     * @return array<string, ?string>
+     */
+    private function personOf( string $key , array &$people ) :array
+    {
+        if ( !array_key_exists( $key , $people ) )
+        {
+            $user   = $this->shares->user( $key ) ;
+            $fields = $user === null ? [] : get_object_vars( $user ) ;
+            $person = [ Schema::_KEY => $key ] ;
+
+            foreach ( [ Schema::GIVEN_NAME , Schema::FAMILY_NAME ] as $field )
+            {
+                $person[ $field ] = is_string( $fields[ $field ] ?? null ) ? $fields[ $field ] : null ;
+            }
+
+            $people[ $key ] = $person ;
+        }
+
+        return $people[ $key ] ;
     }
 
     /**
@@ -383,7 +488,8 @@ class MediaShareEventsController extends DocumentsController
 
         $names   = [] ;
         $objects = [] ;
-        $served  = array_map( fn( object $line ) :array => $this->served( $line , $reader , $names , $objects ) , $lines ) ;
+        $people  = [] ;
+        $served  = array_map( fn( object $line ) :array => $this->served( $line , $reader , $names , $objects , $people ) , $lines ) ;
 
         return $this->success
         (
@@ -404,19 +510,21 @@ class MediaShareEventsController extends DocumentsController
      *
      * Who administers a closed folder without reading it reads the names of the folder itself and of its own links only.
      *
-     * @param object                             $line    The line.
-     * @param array{0: bool, 1: bool, 2: ?string} $reader  What the caller reads : the names, the addresses, the closed
-     *                                                    folder he administers without reading it.
-     * @param array<string, ?string>             $names   The names already read.
-     * @param array<string, ?string>             $objects The folders the links read are made on.
+     * @param object                                $line    The line.
+     * @param array{0: bool, 1: bool, 2: ?string}   $reader  What the caller reads : the names, the addresses, the
+     *                                                       closed folder he administers without reading it.
+     * @param array<string, ?string>                $names   The names already read.
+     * @param array<string, ?string>                $objects The folders the links read are made on.
+     * @param array<string, array<string, ?string>> $people  The users already read.
      *
      * @return array<string, mixed>
      */
-    private function served( object $line , array $reader , array &$names , array &$objects ) :array
+    private function served( object $line , array $reader , array &$names , array &$objects , array &$people ) :array
     {
         [ $showsNames , $ip , $closed ] = $reader ;
 
         $fields = get_object_vars( $line ) ;
+        $user   = $fields[ MediaShareEventField::USER ] ?? null ;
         $named  = function( string $field , string $type , bool $shown = true ) use ( $fields , &$names ) :?array
         {
             $key = $fields[ $field ] ?? null ;
@@ -434,6 +542,7 @@ class MediaShareEventsController extends DocumentsController
             Schema::_KEY                 => $fields[ Schema::_KEY ] ?? null ,
             MediaShareEventField::TYPE   => $fields[ Schema::ADDITIONAL_TYPE ] ?? null ,
             MediaShareEventField::TIME   => $fields[ Schema::START_TIME ] ?? null ,
+            MediaShareEventField::USER   => is_string( $user ) && $user !== Char::EMPTY ? $this->personOf( $user , $people ) : null ,
             MediaShareEventField::LINK   => $named( MediaShareEventField::LINK   , MediaShareEventField::LINK , $showsNames || $this->folderOfLink( $fields[ MediaShareEventField::LINK ] ?? null , $objects ) === $closed ) ,
             MediaShareEventField::FOLDER => $named( MediaShareEventField::FOLDER , MediaShareObject::FOLDER   , $showsNames || ( $fields[ MediaShareEventField::FOLDER ] ?? null ) === $closed ) ,
             MediaShareEventField::MEDIA  => $named( MediaShareEventField::MEDIA  , MediaShareObject::MEDIA    , $showsNames ) ,

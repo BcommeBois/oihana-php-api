@@ -29,7 +29,8 @@ use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
  * The journal of the shares, read by link and by folder.
  *
  * The caller is Lea ({@see self::USER}) ; {@see MediaShareLinksFixtureTrait} says what there is. Lea made the link
- * `9001` to « Decks », Paul the link `9002` to the same folder.
+ * `9001` to « Decks », Paul the link `9002` to the same folder ; the journal of a share reads what Paul
+ * ({@see self::OTHER_USER}) opened through it.
  *
  * @package tests\oihana\api\medias\controllers
  * @author  Marc Alcaraz
@@ -119,6 +120,36 @@ final class MediaShareEventsControllerTest extends TestCase
     }
 
     /**
+     * Writes the files Paul and Lea open in « Decks », and one Paul opens in « Fairs ».
+     */
+    private function reads() :void
+    {
+        $deck  = $this->shares->object( 'media' , '100042' ) ?? (object) [] ;
+        $fairs = (object) [ '_key' => '100050' , 'catalogue' => 'flyers' , 'ancestors' => [ '202' ] ] ;
+
+        $this->clock += 60 ;
+        $this->events->writeOf( 'fileRead' , self::OTHER_USER , $deck , '192.0.2.8' , [ 'bytes' => 482113 ] ) ;
+
+        $this->clock += 60 ;
+        $this->events->writeOf( 'linkSigned' , self::USER , $deck , '192.0.2.9' ) ;
+
+        $this->clock += 60 ;
+        $this->events->writeOf( 'fileRead' , self::OTHER_USER , $fairs , '192.0.2.8' ) ;
+    }
+
+    /**
+     * Shares a folder or a media, and returns the key of the share.
+     */
+    private function share( string $object , string $recipient , string $role = 'view' , string $author = self::USER ) :string
+    {
+        $key = 'share-' . count( $this->edges->edges ) ;
+
+        $this->edges->edges[ $key ] = [ '_key' => $key , '_from' => $object , '_to' => $recipient , 'role' => $role , 'author' => $author , 'catalogue' => 'posters' ] ;
+
+        return $key ;
+    }
+
+    /**
      * @param list<string> $granted
      */
     private function controller( array $granted ) :object
@@ -202,6 +233,7 @@ final class MediaShareEventsControllerTest extends TestCase
                 '_key'   => '7301' ,
                 'type'   => 'fileDownloaded' ,
                 'time'   => '2027-01-12T08:01:00Z' ,
+                'user'   => null ,
                 'link'   => [ '_key' => '9001'   , 'name' => 'Notary'   ] ,
                 'folder' => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
                 'media'  => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
@@ -323,5 +355,60 @@ final class MediaShareEventsControllerTest extends TestCase
             $named ,
             'the closed folder and its own links keep their names ; a folder it holds, and a link made on it before, their key alone'
         ) ;
+    }
+
+    public function testTheJournalOfAFolderNamesWhoReadAFileButNeverTheCaller() :void
+    {
+        $this->reads() ;
+
+        [ $status , $json ] = $this->ask( 'folder' , self::MANAGER , '200' ) ;
+        $line               = self::first( $json ) ;
+
+        $this->assertSame( [ 200 , [ 'fileRead' , 'passwordRefused' , 'fileDownloaded' , 'linkOpened' ] ] , [ $status , self::kinds( $json ) ] , 'not the signed link Lea asked' ) ;
+        $this->assertSame
+        (
+            [
+                '_key'   => '7303' ,
+                'type'   => 'fileRead' ,
+                'time'   => '2027-01-12T08:03:00Z' ,
+                'user'   => [ '_key' => self::OTHER_USER , 'givenName' => 'Paul' , 'familyName' => 'Martin' ] ,
+                'link'   => null ,
+                'folder' => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
+                'media'  => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
+                'bytes'  => 482113 ,
+                'ip'     => '192.0.2.8' ,
+            ] ,
+            $line
+        ) ;
+    }
+
+    public function testTheJournalOfAShareIsWhatItsRecipientReadUnderIt() :void
+    {
+        $this->reads() ;
+
+        $toPaul = $this->share( 'medias_folders/200' , 'users/' . self::OTHER_USER ) ;
+
+        [ $status , $json ] = $this->ask( 'share' , self::READER , $toPaul ) ;
+
+        $this->assertSame( [ 200 , [ 'fileRead' ] , 1 ] , [ $status , self::kinds( $json ) , $json[ 'total' ] ?? null ] , 'its author, without the file of « Fairs »' ) ;
+        $this->assertFalse( array_key_exists( 'ip' , self::first( $json ) ) , 'its author reads no address' ) ;
+        $this->assertSame( '192.0.2.8' , self::first( $this->ask( 'share' , self::MANAGER , $toPaul )[ 1 ] )[ 'ip' ] ?? null , 'who manages the catalogue does' ) ;
+
+        $byPaul = $this->share( 'medias_folders/200' , 'users/' . self::OTHER_USER , author : self::OTHER_USER ) ;
+
+        $this->assertSame( 403 , $this->ask( 'share' , self::READER , $byPaul )[ 0 ] , 'who reads the folder, and did not make the share' ) ;
+        $this->assertSame( 404 , $this->ask( 'share' , [] , $byPaul )[ 0 ] , 'who does not read it' ) ;
+        $this->assertSame( 404 , $this->ask( 'share' , self::MANAGER , 'share-99' )[ 0 ] ) ;
+    }
+
+    public function testTheRecipientOfAShareAndAShareToARoleHaveNoJournal() :void
+    {
+        $toLea = $this->share( 'medias_folders/200' , 'users/' . self::USER , author : self::OTHER_USER ) ;
+
+        $this->assertSame( 403 , $this->ask( 'share' , self::MANAGER , $toLea )[ 0 ] , 'Lea never reads what she read herself' ) ;
+
+        [ $status , $json ] = $this->ask( 'share' , self::MANAGER , $this->share( 'medias_folders/200' , 'roles/editors' ) ) ;
+
+        $this->assertSame( [ 422 , 'role' ] , [ $status , $json[ 'reason' ] ?? null ] ) ;
     }
 }

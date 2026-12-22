@@ -79,4 +79,9 @@ class MediaShareEventField
      * The filter of the lines written before a moment, excluded.
      */
     public const string UNTIL = 'until' ;
+
+    /**
+     * The user a line is about : the `_key` of who read a file or asked a signed link ; served with its names.
+     */
+    public const string USER = 'user' ;
 }

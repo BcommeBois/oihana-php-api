@@ -27,6 +27,8 @@ use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaShareEventField ;
+use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\enums\MediaUsageField ;
@@ -41,8 +43,10 @@ use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\Storages ;
+use oihana\api\middlewares\ClientIp ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
@@ -52,6 +56,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\controllers\traits\RangeTrait ;
 use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
+use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
@@ -77,10 +82,12 @@ use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaInCatalogue ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
+use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaPurgeDateOf ;
+use function oihana\api\medias\helpers\mediaResponseBytes ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
@@ -183,7 +190,8 @@ class MediasController extends DocumentsController
      *                                       {@see self::MOVER} for the sending, the content, the purge, the folders,
      *                                       the copies, the usages and the move ;
      *                                       {@see self::PUBLIC_URL}, {@see self::PUBLIC_MAX_AGE} and {@see self::LINKS}
-     *                                       for the reading without a token.
+     *                                       for the reading without a token ; {@see self::EVENTS} for the journal of
+     *                                       the shares.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -204,6 +212,7 @@ class MediasController extends DocumentsController
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
         $copier    = resolveDependency( $init[ self::COPIER    ] ?? null , $container ) ;
+        $events    = resolveDependency( $init[ self::EVENTS    ] ?? null , $container ) ;
         $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
         $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
         $links     = resolveDependency( $init[ self::LINKS     ] ?? null , $container ) ;
@@ -222,13 +231,14 @@ class MediasController extends DocumentsController
             throw new InvalidArgumentException( 'How long a published file is kept must be a number of seconds.' ) ;
         }
 
-        $this->attacher  = $attacher  instanceof MediaAttacher  ? $attacher  : null ;
-        $this->copier    = $copier    instanceof MediaCopier    ? $copier    : null ;
-        $this->links     = $links     instanceof MediaLinks     ? $links     : null ;
-        $this->mover     = $mover     instanceof MediaMover     ? $mover     : null ;
-        $this->purger    = $purger    instanceof MediaPurger    ? $purger    : null ;
-        $this->resources = $resources instanceof MediaResources ? $resources : null ;
-        $this->storages  = $storages  instanceof Storages       ? $storages  : null ;
+        $this->attacher  = $attacher  instanceof MediaAttacher    ? $attacher  : null ;
+        $this->copier    = $copier    instanceof MediaCopier      ? $copier    : null ;
+        $this->events    = $events    instanceof MediaShareEvents ? $events    : null ;
+        $this->links     = $links     instanceof MediaLinks       ? $links     : null ;
+        $this->mover     = $mover     instanceof MediaMover       ? $mover     : null ;
+        $this->purger    = $purger    instanceof MediaPurger      ? $purger    : null ;
+        $this->resources = $resources instanceof MediaResources   ? $resources : null ;
+        $this->storages  = $storages  instanceof Storages         ? $storages  : null ;
 
         $this->publicMaxAge = $maxAge ;
         $this->publicUrl    = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
@@ -304,6 +314,12 @@ class MediasController extends DocumentsController
     private const string FOREIGN_PLACE = 'The folder must be a folder of the catalogue of the media.' ;
 
     /**
+     * The option of the journal of the shares : a {@see MediaShareEvents} instance, or its service in the container.
+     * Without it, nothing is written of the files read through a share, nor of the signed links asked to them.
+     */
+    public const string EVENTS = 'events' ;
+
+    /**
      * The method that returns a file without a token, {@see file()} : the method of its route.
      *
      * ```php
@@ -329,6 +345,11 @@ class MediasController extends DocumentsController
     ] ;
 
     /**
+     * The first bytes of the `Content-Range` of a piece that starts the file.
+     */
+    private const string FIRST_BYTES = 'bytes 0-' ;
+
+    /**
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
      */
     public const string FOLDERS = 'folders' ;
@@ -350,15 +371,18 @@ class MediasController extends DocumentsController
     public const string LINKS = 'links' ;
 
     /**
-     * The fields of a media read to make a link : those of its file, and those that say whether the caller reads it
-     * through a share only — its path and its accounts ({@see CatalogueRuleTrait::shareEnd()}).
+     * The fields of a media read to give its file or make a link : those of its file, its dimensions — which tell its
+     * largest copy ({@see mediaLargestSize()}) —, and those that say whether the caller reads it through a share only —
+     * its path and its accounts ({@see CatalogueRuleTrait::shareEnd()}, {@see CatalogueRuleTrait::readJournaled()}).
      */
     public const array LINK_MEDIA_FIELDS =
     [
         ...self::CONTENT_FIELDS ,
         Schema::AUTHOR        => Filter::DEFAULT ,
         Schema::CONTRIBUTOR   => Filter::DEFAULT ,
+        Schema::HEIGHT        => Filter::DEFAULT ,
         Schema::OWNER         => Filter::DEFAULT ,
+        Schema::WIDTH         => Filter::DEFAULT ,
         MediaProp::ANCESTORS  => Filter::DEFAULT ,
         MediaProp::CLOSED_IN  => Filter::DEFAULT ,
     ] ;
@@ -472,6 +496,11 @@ class MediasController extends DocumentsController
     protected ?MediaAttacher $attacher = null ;
 
     /**
+     * The journal of the shares, written by {@see content()} and {@see link()}.
+     */
+    protected ?MediaShareEvents $events = null ;
+
+    /**
      * The signed links, needed by {@see link()} and by {@see file()} to open one.
      */
     protected ?MediaLinks $links = null ;
@@ -517,6 +546,13 @@ class MediasController extends DocumentsController
      * A record whose file is missing in its storage answers `500`, logged : it is a failure, not an absence ; so does a
      * copy that cannot be made.
      *
+     * **The journal of the shares**, with the option {@see self::EVENTS}, keeps a line `fileRead` of the file a user
+     * opens in a closed folder, or reads through the shares alone ({@see CatalogueRuleTrait::readJournaled()}) : its
+     * original, or the largest copy of an image — the file a link gives —, sent whole or from its first byte. The
+     * smaller copies, a `304` and a piece further in the file write nothing. The line holds the user, the media, its
+     * folder, the address the call came from and the bytes of the whole file ; a journal that cannot be written stops
+     * nothing.
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
@@ -543,7 +579,7 @@ class MediasController extends DocumentsController
         [
             Arango::KEY          => Schema::_KEY ,
             Arango::OPERATION    => ModelOperation::GET ,
-            Arango::QUERY_FIELDS => self::CONTENT_FIELDS ,
+            Arango::QUERY_FIELDS => self::LINK_MEDIA_FIELDS ,
             Arango::VALUE        => $args[ Arango::ID ] ?? null ,
         ] ;
 
@@ -561,7 +597,7 @@ class MediasController extends DocumentsController
 
         if ( $size !== null )
         {
-            return $this->copy( $request , $response , $rules , $media , $size ) ;
+            return $this->journalRead( $request , $rules , $media , $size , $this->copy( $request , $response , $rules , $media , $size ) ) ;
         }
 
         if ( $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
@@ -569,7 +605,7 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
         }
 
-        return $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ ) ;
+        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ ) ) ;
     }
 
     /**
@@ -731,6 +767,10 @@ class MediasController extends DocumentsController
      *    {@see MediaLinks::$ttl} at most.
      * 5. Without a secret, `503` : no link is made.
      *
+     * With the option {@see self::EVENTS}, a link asked by a user in a closed folder, or to a media they read through
+     * the shares alone ({@see CatalogueRuleTrait::readJournaled()}), writes a line `linkSigned` in the journal of the
+     * shares : the link opens the file without an account, so its asking is all the journal knows of it.
+     *
      * ```json
      * { "url" : "https://api.example.org/files/42?exp=1767225600&sig=…&size=medium" , "expires" : "2026-01-01T00:00:00Z" }
      * ```
@@ -864,6 +904,13 @@ class MediasController extends DocumentsController
             Schema::URL     => $this->publicUrl . substr( $signed , strlen( (string) $this->publicBase() ) ) ,
             Schema::EXPIRES => formatDateTime( '@' . $expiry , format : DateFormat::ZULU ) ,
         ] ;
+
+        $user = $this->account( $request ) ;
+
+        if ( $this->events !== null && $user !== null && $this->readJournaled( $request , $media ) )
+        {
+            $this->events->writeOf( MediaShareEventType::LINK_SIGNED , $user , $media , ClientIp::from( $request ) ) ;
+        }
 
         return $this->success( $request , $response , $link , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
     }
@@ -1562,6 +1609,43 @@ class MediasController extends DocumentsController
         }
 
         return $accounts ;
+    }
+
+    /**
+     * Writes in the journal of the shares the file a user opened, when it keeps it : see {@see content()}.
+     *
+     * @param Request|null   $request The request.
+     * @param Catalogue|null $rules   The catalogue of the media.
+     * @param object         $media   The media, read with {@see self::LINK_MEDIA_FIELDS}.
+     * @param mixed          $size    The size of the copy sent ; null for the original.
+     * @param Response|null  $file    The answer.
+     *
+     * @return Response|null The answer, unchanged.
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    private function journalRead( ?Request $request , ?Catalogue $rules , object $media , mixed $size , ?Response $file ) :?Response
+    {
+        $user = $this->account( $request ) ;
+
+        if ( $this->events === null || $user === null || $file === null )
+        {
+            return $file ;
+        }
+
+        $status = $file->getStatusCode() ;
+        $whole  = $status === HttpStatusCode::OK
+               || ( $status === HttpStatusCode::PARTIAL_CONTENT && str_starts_with( $file->getHeaderLine( HttpHeader::CONTENT_RANGE ) , self::FIRST_BYTES ) ) ;
+
+        $largest = $size === null || ( $rules !== null && $size === mediaLargestSize( $rules , $media )?->name ) ;
+
+        if ( $whole && $largest && $this->readJournaled( $request , $media ) )
+        {
+            $this->events->writeOf( MediaShareEventType::FILE_READ , $user , $media , ClientIp::from( $request ) , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
+        }
+
+        return $file ;
     }
 
     /**

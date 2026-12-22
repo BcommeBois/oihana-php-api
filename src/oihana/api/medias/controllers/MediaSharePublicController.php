@@ -68,6 +68,7 @@ use function oihana\api\medias\helpers\mediaFolderCondition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsShown ;
 use function oihana\api\medias\helpers\mediaLargestSize ;
+use function oihana\api\medias\helpers\mediaResponseBytes ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -782,7 +783,7 @@ class MediaSharePublicController extends Controller
                 $this->links->takeDownload( $link ) ;
             }
 
-            $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => self::bytesOf( $file ) ] ) ;
+            $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
         }
 
         if ( $validated )
@@ -1077,23 +1078,6 @@ class MediaSharePublicController extends Controller
         return MediaShareLinks::recipientOf( $link ) === null
              ? 'The link is opened with its password.'
              : 'The link is opened with the code sent to its recipient.' ;
-    }
-
-    /**
-     * Returns the bytes of the file a response gives : its `Content-Length`, or for a piece the whole the `Content-Range`
-     * tells after its slash (`bytes 0-4/51370`).
-     *
-     * @param Response $response The response.
-     *
-     * @return int|null Null when they are not known.
-     */
-    private static function bytesOf( Response $response ) :?int
-    {
-        $bytes = $response->getStatusCode() === HttpStatusCode::PARTIAL_CONTENT
-               ? substr( strrchr( $response->getHeaderLine( HttpHeader::CONTENT_RANGE ) , Char::SLASH ) ?: Char::EMPTY , 1 )
-               : $response->getHeaderLine( HttpHeader::CONTENT_LENGTH ) ;
-
-        return ctype_digit( $bytes ) ? (int) $bytes : null ;
     }
 
     /**

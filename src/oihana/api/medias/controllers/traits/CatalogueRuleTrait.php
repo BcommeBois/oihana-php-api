@@ -652,6 +652,25 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Whether the journal of the shares keeps the reading of a media by the caller : one that lies in a closed folder,
+     * whoever reads it ; any other, when the caller reads it through the shares alone — neither by its catalogue, nor as
+     * its owner, its author or one of its contributors.
+     *
+     * @param Request|null $request The current request.
+     * @param object       $media   The media, with its catalogue, its closed folder, owner, author and contributors.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    protected function readJournaled( ?Request $request , object $media ) :bool
+    {
+        return MediaShareRights::keyOf( $media->{ MediaProp::CLOSED_IN } ?? null ) !== ''
+            || !$this->readsWithoutShares( $request , $media ) ;
+    }
+
+    /**
      * Returns the document a caller asks to change — read under the rule of reading — when he may do what he asks with it
      * ({@see accessOf()}).
      *
@@ -758,26 +777,9 @@ trait CatalogueRuleTrait
             return self::latest( array_map( static fn( MediaShareGrant $grant ) :?string => $grant->expires , $this->grants( $request )?->closed( $closedIn ) ?? [] ) ) ;
         }
 
-        if ( in_array( $media->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
+        if ( $this->readsWithoutShares( $request , $media ) )
         {
             return null ;
-        }
-
-        $account = $this->callerOf( $request )[ 0 ] ;
-
-        if ( $account !== null )
-        {
-            $contributors = $media->{ Schema::CONTRIBUTOR } ?? [] ;
-
-            if
-            (
-                ( $media->{ Schema::OWNER  } ?? null ) === $account ||
-                ( $media->{ Schema::AUTHOR } ?? null ) === $account ||
-                ( is_array( $contributors ) && in_array( $account , $contributors , true ) )
-            )
-            {
-                return null ;
-            }
         }
 
         $key       = $media->{ Schema::_KEY } ?? null ;
@@ -809,6 +811,39 @@ trait CatalogueRuleTrait
         $times = array_filter( array_map( static fn( ?string $end ) :int|false => strtotime( (string) $end ) , $ends ) , is_int( ... ) ) ;
 
         return $times === [] ? null : max( $times ) ;
+    }
+
+    /**
+     * Whether the caller reads a media out of a closed folder without a share : by its catalogue, or as its owner, its
+     * author or one of its contributors.
+     *
+     * @param Request|null $request The current request.
+     * @param object       $media   The media, with its catalogue, owner, author and contributors.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     * @throws CasbinException
+     */
+    private function readsWithoutShares( ?Request $request , object $media ) :bool
+    {
+        if ( in_array( $media->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
+        {
+            return true ;
+        }
+
+        $account = $this->callerOf( $request )[ 0 ] ;
+
+        if ( $account === null )
+        {
+            return false ;
+        }
+
+        $contributors = $media->{ Schema::CONTRIBUTOR } ?? [] ;
+
+        return ( $media->{ Schema::OWNER  } ?? null ) === $account
+            || ( $media->{ Schema::AUTHOR } ?? null ) === $account
+            || ( is_array( $contributors ) && in_array( $account , $contributors , true ) ) ;
     }
 
     /**

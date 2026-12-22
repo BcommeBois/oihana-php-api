@@ -122,6 +122,49 @@ final class MediaShareEventsTest extends TestCase
         $this->model->broken = true ;
 
         $this->assertFalse( $this->events()->write( MediaShareEventType::CODE_SENT , self::link( '4100' ) , self::folder( '200' , [] ) ) ) ;
+        $this->assertFalse( $this->events()->writeOf( MediaShareEventType::FILE_READ , '73006' , self::media( '100042' , [ '200' ] ) ) ) ;
+    }
+
+    public function testALineAboutAUserHoldsTheUserInPlaceOfALink() :void
+    {
+        $this->assertTrue( $this->events( keepDays : 2 , ipDays : 1 )->writeOf( MediaShareEventType::FILE_READ , '73006' , self::media( '100046' , [ '100' , '200' ] ) , '192.0.2.8' , [ MediaShareEventField::BYTES => 482113 ] ) ) ;
+
+        $this->assertSame
+        (
+            [
+                Schema::_KEY                    => '7300' ,
+                Schema::AT_TYPE                 => 'Action' ,
+                Schema::ADDITIONAL_TYPE         => 'fileRead' ,
+                Schema::START_TIME              => '2027-01-03T08:00:00Z' ,
+                MediaShareEventField::CATALOGUE => 'contracts' ,
+                MediaShareEventField::USER      => '73006' ,
+                MediaShareEventField::FOLDER    => '200' ,
+                MediaShareEventField::MEDIA     => '100046' ,
+                MediaShareEventField::ANCESTORS => [ '100' , '200' ] ,
+                MediaShareEventField::IP        => '192.0.2.8' ,
+                MediaShareEventField::BYTES     => 482113 ,
+                MediaShareEvents::PURGE_AT      => '2027-01-05T08:00:00Z' ,
+            ] ,
+            $this->line( '7300' )
+        ) ;
+    }
+
+    public function testTheJournalOfAShareIsWhatItsRecipientDidUnderItAndAFolderLeavesOutTheCaller() :void
+    {
+        $events = $this->events() ;
+
+        $events->writeOf( 'fileRead'   , '73006' , self::media( '100046' , [ '100' , '200' ] ) ) ;
+        $events->writeOf( 'linkSigned' , '73006' , self::media( '100047' , [ '100' , '230' ] ) ) ;
+        $events->writeOf( 'fileRead'   , '73005' , self::media( '100046' , [ '100' , '200' ] ) ) ;
+        $events->write( 'linkOpened' , self::link( '4100' ) , self::folder( '200' , [ '100' ] ) ) ;
+
+        $this->assertSame( [ 'linkSigned' , 'fileRead' ] , self::kinds( $events->ofShare( '73006' , '100' ) ) ) ;
+        $this->assertSame( [ 'fileRead' ] , self::kinds( $events->ofShare( '73006' , '200' ) ) ) ;
+        $this->assertSame( [ 'fileRead' ] , self::kinds( $events->ofShare( '73006' , '100046' ) ) , 'a media shared' ) ;
+        $this->assertSame( 0 , $events->ofShare( '73007' , '100' )[ 1 ] ) ;
+
+        $this->assertSame( 4 , $events->ofFolder( '100' )[ 1 ] ) ;
+        $this->assertSame( [ 'linkOpened' , 'linkSigned' , 'fileRead' ] , self::kinds( $events->ofFolder( '100' , except : '73005' ) ) , 'the lines of a link stay' ) ;
     }
 
     public function testTheDaysAreOneAtLeastAndTheAddressDoesNotOutliveTheLine() :void

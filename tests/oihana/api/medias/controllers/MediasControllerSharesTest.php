@@ -11,9 +11,16 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaLinks ;
+use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShares ;
+use oihana\api\medias\MediaSize ;
+use oihana\api\medias\Storages ;
 use oihana\arango\enums\Arango ;
+use oihana\files\enums\ImageFit ;
+use oihana\files\enums\ImageFormat ;
+use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
 
@@ -21,12 +28,14 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use tests\oihana\api\medias\MediaCopiesModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaShareEventsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
 /**
- * Tests of what the shares open in {@see MediasController} : the rule of reading, the path cut, `can`, and the links a
- * share bounds.
+ * Tests of what the shares open in {@see MediasController} : the rule of reading, the path cut, `can`, the links a
+ * share bounds, and the journal of what is read through a share.
  *
  * The fixture : the path `Clients` (10) › `Dupont` (20) › `Photos` (30), in `posters` ; the caller (`u42`, the user
  * 73005) receives `Dupont`, until two days from now. Of the three catalogues, he reads `datasheets` only.
@@ -49,14 +58,17 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
     private MediaSharesModel $edges ;
 
+    private MediaShareEventsModel $journal ;
+
     private int $end ;
 
     protected function setUp() :void
     {
         parent::setUp() ;
 
-        $this->end   = time() + 2 * 86400 ;
-        $this->edges = new MediaSharesModel() ;
+        $this->end     = time() + 2 * 86400 ;
+        $this->edges   = new MediaSharesModel() ;
+        $this->journal = new MediaShareEventsModel() ;
 
         $this->edges->edges[ '9001' ] =
         [
@@ -78,6 +90,7 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
     {
         $controller = $this->controller( $granted ) ;
 
+        new ReflectionProperty( MediasController::class , 'events'     )->setValue( $controller , new MediaShareEvents( $this->journal ) ) ;
         new ReflectionProperty( MediasController::class , 'links'      )->setValue( $controller , new MediaLinks( 'a-fictitious-secret' ) ) ;
         new ReflectionProperty( MediasController::class , 'publicUrl'  )->setValue( $controller , 'https://api.example.org/files' ) ;
         new ReflectionProperty( MediasController::class , 'readShares' )->setValue( $controller , $shares ? $this->shares() : null ) ;
@@ -97,6 +110,32 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         new ReflectionClass( MediasController::class )->getMethod( 'beforeModelCall' )->invokeArgs( $controller , [ $this->request( 'GET' , '/medias' ) , &$init ] ) ;
 
         return $init ;
+    }
+
+    /**
+     * Reads the file of a media.
+     *
+     * @param array<string, string> $headers
+     * @param list<string>          $granted
+     */
+    private function read( string $key , array $headers = [] , array $granted = self::READER , ?string $size = null ) :Response
+    {
+        $request = $this->request( 'GET' , '/medias/' . $key . '/content' )->withQueryParams( $size === null ? [] : [ 'size' => $size ] ) ;
+
+        foreach ( $headers as $name => $value )
+        {
+            $request = $request->withHeader( $name , $value ) ;
+        }
+
+        $controller = $this->sharing( $granted ) ;
+
+        new ReflectionProperty( MediasController::class , 'copier' )->setValue( $controller , new MediaCopier( $this->catalogues , $this->storages , new MediaCopiesModel() , temporary : $this->work ) ) ;
+
+        $response = $controller->content( $request , $this->response() , [ 'id' => $key ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
     }
 
     /**
@@ -334,5 +373,82 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->present( $this->sharing( [ 'catalogue.datasheets' ] ) , [ $hosted , $trashed , $embedded , $other ] ) ;
 
         $this->assertSame( [ true , false , false , false ] , array_map( static fn( object $media ) :mixed => ( (array) ( $media->can ?? [] ) )[ 'shareLink' ] ?? null , [ $hosted , $trashed , $embedded , $other ] ) ) ;
+    }
+
+    // ------------------------------------------------------------------ the journal
+
+    public function testTheJournalKeepsWhatIsReadThroughAShareOnly() :void
+    {
+        $key   = $this->photo() ;
+        $whole = $this->read( $key ) ;
+        $etag  = $whole->getHeaderLine( 'ETag' ) ;
+        $bytes = (int) $whole->getHeaderLine( 'Content-Length' ) ;
+
+        $this->assertSame( 206 , $this->read( $key , [ 'Range' => 'bytes=0-3' ] )->getStatusCode() , 'the start of the file' ) ;
+        $this->assertSame( 206 , $this->read( $key , [ 'Range' => 'bytes=4-9' ] )->getStatusCode() , 'further in it' ) ;
+        $this->assertSame( 304 , $this->read( $key , [ 'If-None-Match' => $etag ] )->getStatusCode() , 'already held' ) ;
+        $this->assertSame( 201 , $this->link( $key )->getStatusCode() ) ;
+
+        $this->assertSame( 200 , $this->read( $key , granted : [ 'catalogue.posters' ] )->getStatusCode() , 'read by its catalogue' ) ;
+        $this->assertSame( 201 , $this->link( $key , granted : [ 'catalogue.posters' ] )->getStatusCode() ) ;
+
+        $lines = array_map
+        (
+            static fn( array $line ) :array => [ $line[ 'additionalType' ] ?? null , $line[ 'user' ] ?? null , $line[ 'media' ] ?? null , $line[ 'folder' ] ?? null , $line[ 'bytes' ] ?? null , $line[ 'link' ] ?? null ] ,
+            array_values( $this->journal->lines )
+        ) ;
+
+        $this->assertGreaterThan( 0 , $bytes ) ;
+        $this->assertSame
+        (
+            [
+                [ 'fileRead'   , self::USER , $key , '30' , $bytes , null ] ,
+                [ 'fileRead'   , self::USER , $key , '30' , $bytes , null ] ,
+                [ 'linkSigned' , self::USER , $key , '30' , null   , null ] ,
+            ] ,
+            $lines
+        ) ;
+    }
+
+    public function testEveryReadingInAClosedFolderIsKept() :void
+    {
+        $key = $this->photo() ;
+
+        $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::CLOSED_IN => '20' , Schema::OWNER => self::USER ] ] ) ;
+
+        $this->assertSame( 200 , $this->read( $key )->getStatusCode() ) ;
+        $this->assertSame( [ 'fileRead' ] , array_column( array_values( $this->journal->lines ) , 'additionalType' ) , 'its owner too' ) ;
+    }
+
+    public function testOfTheCopiesOfAnImageTheLargestOneAloneIsKept() :void
+    {
+        $cache = dirname( $this->root ) . '/copies' ;
+
+        mkdir( $cache , 0700 , true ) ;
+
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue
+            (
+                'posters' ,
+                'Posters' ,
+                [ 'image/*' ] ,
+                1048576 ,
+                maxPixels : 1000000 ,
+                sizes     : [ new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'medium' , 10 ) ] ,
+                formats   : [ ImageFormat::JPEG ]
+            ) ,
+        ]) ;
+
+        $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] , [ 'disk' => new DiskStorage( $cache ) ] ) ;
+
+        $key = $this->photo() ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'thumb' )->getStatusCode() ) ;
+        $this->assertCount( 0 , $this->journal->lines , 'a thumbnail' ) ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'medium' )->getStatusCode() ) ;
+
+        $this->assertSame( [ [ 'fileRead' , $key ] ] , array_map( static fn( array $line ) :array => [ $line[ 'additionalType' ] ?? null , $line[ 'media' ] ?? null ] , array_values( $this->journal->lines ) ) ) ;
     }
 }

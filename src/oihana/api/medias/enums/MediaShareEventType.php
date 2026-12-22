@@ -6,7 +6,8 @@ use oihana\reflect\traits\ConstantsTrait ;
 
 /**
  * The kinds of the lines of the journal of the shares ({@see \oihana\api\medias\MediaShareEvents}) : the
- * `additionalType` of each line.
+ * `additionalType` of each line. The visitor of a link writes all of them but {@see FILE_READ} and {@see LINK_SIGNED},
+ * which a user writes.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\enums
@@ -36,10 +37,22 @@ class MediaShareEventType
     public const string FILE_DOWNLOADED = 'fileDownloaded' ;
 
     /**
+     * A file opened by a user who reads it through the shares alone, or in a closed folder : its original, or the
+     * largest copy of an image, and its size.
+     */
+    public const string FILE_READ = 'fileRead' ;
+
+    /**
      * A link opened : read without a password, or with the right password or code. Counted where the link counts its
      * openings.
      */
     public const string LINK_OPENED = 'linkOpened' ;
+
+    /**
+     * A signed link to a file asked by a user who reads it through the shares alone, or in a closed folder : the link
+     * opens the file without an account, so its asking is all the journal knows of it.
+     */
+    public const string LINK_SIGNED = 'linkSigned' ;
 
     /**
      * A wrong password given to a link.

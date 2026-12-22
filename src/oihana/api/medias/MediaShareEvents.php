@@ -27,7 +27,9 @@ use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\greaterThanOrEqual ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
+use function oihana\arango\db\operators\logicalOr ;
 use function oihana\arango\db\operators\notEqual ;
+use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 
 /**
@@ -56,9 +58,14 @@ use function oihana\core\strings\key ;
  * A line never holds the token of a link, its password, a code, nor the address of the recipient of a personal link :
  * the key of the link, whose record tells the rest while it exists.
  *
+ * A user who reads a file through a share writes a line too ({@see writeOf()}) : it holds the `_key` of the user
+ * (`user`) in place of a link, and the address the call came from. It names no share : a user may hold a folder through
+ * a share to them and through a share to their role at once.
+ *
  * `ancestors` holds the folders above what the line is about, and its folder : the journal of a folder reads the lines
  * of the folders it holds as well. The model of the collection must allow the sort on `startTime` ({@see self::SORTABLE}) ;
- * an index on `[ link , startTime ]`, and one on `[ ancestors[*] , startTime ]`, keep the readings cheap.
+ * an index on `[ link , startTime ]`, one on `[ ancestors[*] , startTime ]`, and one on `[ user , startTime ]`, keep the
+ * readings cheap.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -123,6 +130,11 @@ final class MediaShareEvents
      * The bind variable of the moment the reading stops at.
      */
     public const string BIND_UNTIL = 'mediaShareEventsUntil' ;
+
+    /**
+     * The bind variable of a user : the one read, or the one left out.
+     */
+    public const string BIND_USER = 'mediaShareEventsUser' ;
 
     /**
      * The addresses erased in one writing.
@@ -235,16 +247,24 @@ final class MediaShareEvents
      * @param string|null  $until  The moment the reading stops at, excluded, ISO 8601 in UTC.
      * @param int          $limit  The most lines read.
      * @param int          $offset The lines skipped.
+     * @param string|null  $except The `_key` of a user whose lines are left out : who reads the journal never reads the
+     *                             files they opened themselves.
      *
      * @return array{0: list<object>, 1: int} The lines, and how many there are in all.
      *
      * @throws BindException
      */
-    public function ofFolder( string $folder , array $types = [] , ?string $since = null , ?string $until = null , int $limit = 50 , int $offset = 0 ) :array
+    public function ofFolder( string $folder , array $types = [] , ?string $since = null , ?string $until = null , int $limit = 50 , int $offset = 0 , ?string $except = null ) :array
     {
-        $binds = [] ;
+        $binds      = [] ;
+        $conditions = [ in( aqlBind( $folder , $binds , self::BIND_KEY ) , key( MediaShareEventField::ANCESTORS , AQL::DOC ) ) ] ;
 
-        return $this->read( in( aqlBind( $folder , $binds , self::BIND_KEY ) , key( MediaShareEventField::ANCESTORS , AQL::DOC ) ) , $binds , $types , $since , $until , $limit , $offset ) ;
+        if ( $except !== null )
+        {
+            $conditions[] = notEqual( key( MediaShareEventField::USER , AQL::DOC ) , aqlBind( $except , $binds , self::BIND_USER ) ) ;
+        }
+
+        return $this->read( $conditions , $binds , $types , $since , $until , $limit , $offset ) ;
     }
 
     /**
@@ -265,7 +285,37 @@ final class MediaShareEvents
     {
         $binds = [] ;
 
-        return $this->read( equal( key( MediaShareEventField::LINK , AQL::DOC ) , aqlBind( $link , $binds , self::BIND_KEY ) ) , $binds , $types , $since , $until , $limit , $offset ) ;
+        return $this->read( [ equal( key( MediaShareEventField::LINK , AQL::DOC ) , aqlBind( $link , $binds , self::BIND_KEY ) ) ] , $binds , $types , $since , $until , $limit , $offset ) ;
+    }
+
+    /**
+     * Reads the lines of a user under what was shared with them, the most recent first : the files they read, and the
+     * signed links they asked, in the folder shared and the folders it holds, or on the media shared.
+     *
+     * @param string       $user   The `_key` of the recipient of the share.
+     * @param string       $object The key of the folder or the media shared.
+     * @param list<string> $types  The kinds read ; all of them when empty.
+     * @param string|null  $since  The first moment read, included, ISO 8601 in UTC.
+     * @param string|null  $until  The moment the reading stops at, excluded, ISO 8601 in UTC.
+     * @param int          $limit  The most lines read.
+     * @param int          $offset The lines skipped.
+     *
+     * @return array{0: list<object>, 1: int} The lines, and how many there are in all.
+     *
+     * @throws BindException
+     */
+    public function ofShare( string $user , string $object , array $types = [] , ?string $since = null , ?string $until = null , int $limit = 50 , int $offset = 0 ) :array
+    {
+        $binds = [] ;
+        $key   = aqlBind( $object , $binds , self::BIND_KEY ) ;
+
+        $conditions =
+        [
+            equal( key( MediaShareEventField::USER , AQL::DOC ) , aqlBind( $user , $binds , self::BIND_USER ) ) ,
+            betweenParentheses( logicalOr( equal( key( MediaShareEventField::MEDIA , AQL::DOC ) , $key ) , in( $key , key( MediaShareEventField::ANCESTORS , AQL::DOC ) ) ) ) ,
+        ] ;
+
+        return $this->read( $conditions , $binds , $types , $since , $until , $limit , $offset ) ;
     }
 
     /**
@@ -303,34 +353,55 @@ final class MediaShareEvents
             $ancestors   = self::keys( $ancestors ) ;
         }
 
-        $place = $ancestors === [] ? null : $ancestors[ array_key_last( $ancestors ) ] ;
+        return $this->insert
+        (
+            $type ,
+            [
+                MediaShareEventField::CATALOGUE => self::text( $object ?? $media , MediaProp::CATALOGUE ) ,
+                MediaShareEventField::LINK      => self::text( $link , Schema::_KEY ) ,
+                MediaShareEventField::FOLDER    => $ancestors === [] ? null : $ancestors[ array_key_last( $ancestors ) ] ,
+                MediaShareEventField::MEDIA     => $media === null ? null : self::text( $media , Schema::_KEY ) ,
+                MediaShareEventField::ANCESTORS => array_values( array_unique( $ancestors ) ) ,
+                MediaShareEventField::IP        => $ip ,
+                ...$fields ,
+            ]
+        ) ;
+    }
 
-        try
-        {
-            $this->model->insert
-            ([
-                Arango::DOC =>
-                [
-                    Schema::AT_TYPE                  => self::TYPE ,
-                    Schema::ADDITIONAL_TYPE          => $type ,
-                    Schema::START_TIME               => gmdate( Iso8601Format::DATE_TIME_ZULU , $now ) ,
-                    MediaShareEventField::CATALOGUE  => self::text( $object ?? $media , MediaProp::CATALOGUE ) ,
-                    MediaShareEventField::LINK       => self::text( $link , Schema::_KEY ) ,
-                    MediaShareEventField::FOLDER     => $place ,
-                    MediaShareEventField::MEDIA      => $media === null ? null : self::text( $media , Schema::_KEY ) ,
-                    MediaShareEventField::ANCESTORS  => array_values( array_unique( $ancestors ) ) ,
-                    MediaShareEventField::IP         => $ip ,
-                    ...$fields ,
-                    self::PURGE_AT                   => gmdate( Iso8601Format::DATE_TIME_ZULU , $now + $this->keepDays * self::DAY_SECONDS ) ,
-                ] ,
-            ]) ;
-        }
-        catch ( Throwable )
-        {
-            return false ;
-        }
+    /**
+     * Writes a line about a user who read a file, or asked a signed link to it. A journal that cannot be written does not
+     * stop what the user asked for : the line is lost, and the answer is false.
+     *
+     * ```php
+     * $events->writeOf( MediaShareEventType::FILE_READ , '100900' , $media , $ip , [ MediaShareEventField::BYTES => 482113 ] ) ;
+     * ```
+     *
+     * @param string               $type   The kind of the line : {@see \oihana\api\medias\enums\MediaShareEventType::FILE_READ}
+     *                                     or {@see \oihana\api\medias\enums\MediaShareEventType::LINK_SIGNED}.
+     * @param string               $user   The `_key` of the user.
+     * @param object               $media  The media, with its catalogue and its path.
+     * @param string|null          $ip     The address the call came from.
+     * @param array<string, mixed> $fields What the line tells more : {@see MediaShareEventField::BYTES}.
+     *
+     * @return bool Whether the line is written.
+     */
+    public function writeOf( string $type , string $user , object $media , ?string $ip = null , array $fields = [] ) :bool
+    {
+        $ancestors = self::keys( get_object_vars( $media )[ MediaProp::ANCESTORS ] ?? null ) ;
 
-        return true ;
+        return $this->insert
+        (
+            $type ,
+            [
+                MediaShareEventField::CATALOGUE => self::text( $media , MediaProp::CATALOGUE ) ,
+                MediaShareEventField::USER      => $user ,
+                MediaShareEventField::FOLDER    => $ancestors === [] ? null : $ancestors[ array_key_last( $ancestors ) ] ,
+                MediaShareEventField::MEDIA     => self::text( $media , Schema::_KEY ) ,
+                MediaShareEventField::ANCESTORS => array_values( array_unique( $ancestors ) ) ,
+                MediaShareEventField::IP        => $ip ,
+                ...$fields ,
+            ]
+        ) ;
     }
 
     /**
@@ -354,6 +425,40 @@ final class MediaShareEvents
     }
 
     /**
+     * Inserts a line, dated now, with the date its retention removes it.
+     *
+     * @param string               $type   The kind of the line.
+     * @param array<string, mixed> $fields What it is about.
+     *
+     * @return bool Whether the line is written.
+     */
+    private function insert( string $type , array $fields ) :bool
+    {
+        $now = $this->now() ;
+
+        try
+        {
+            $this->model->insert
+            ([
+                Arango::DOC =>
+                [
+                    Schema::AT_TYPE         => self::TYPE ,
+                    Schema::ADDITIONAL_TYPE => $type ,
+                    Schema::START_TIME      => gmdate( Iso8601Format::DATE_TIME_ZULU , $now ) ,
+                    ...$fields ,
+                    self::PURGE_AT          => gmdate( Iso8601Format::DATE_TIME_ZULU , $now + $this->keepDays * self::DAY_SECONDS ) ,
+                ] ,
+            ]) ;
+        }
+        catch ( Throwable )
+        {
+            return false ;
+        }
+
+        return true ;
+    }
+
+    /**
      * The keys of a list : the texts it holds.
      *
      * @return list<string>
@@ -374,17 +479,16 @@ final class MediaShareEvents
     /**
      * Reads lines, the most recent first.
      *
-     * @param array<string, mixed> $binds
-     * @param list<string>         $types
+     * @param list<string> $conditions
+     * @param array<mixed> $binds
+     * @param list<string> $types
      *
      * @return array{0: list<object>, 1: int}
      *
      * @throws BindException
      */
-    private function read( string $condition , array $binds , array $types , ?string $since , ?string $until , int $limit , int $offset ) :array
+    private function read( array $conditions , array $binds , array $types , ?string $since , ?string $until , int $limit , int $offset ) :array
     {
-        $conditions = [ $condition ] ;
-
         if ( $types !== [] )
         {
             $conditions[] = in( key( Schema::ADDITIONAL_TYPE , AQL::DOC ) , aqlBind( $types , $binds , self::BIND_TYPES ) ) ;
