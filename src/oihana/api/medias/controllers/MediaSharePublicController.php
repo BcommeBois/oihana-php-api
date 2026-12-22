@@ -271,6 +271,15 @@ class MediaSharePublicController extends Controller
     public const string CODES = 'codes' ;
 
     /**
+     * The headers that ask for no file when the visitor already holds it : a download is sent and counted each time.
+     */
+    public const array CONDITIONAL_HEADERS =
+    [
+        HttpHeader::IF_MODIFIED_SINCE ,
+        HttpHeader::IF_NONE_MATCH     ,
+    ] ;
+
+    /**
      * The method that reads a file ({@see content()}), for a route.
      */
     public const string CONTENT = 'content' ;
@@ -373,10 +382,9 @@ class MediaSharePublicController extends Controller
      */
     public const array PARTIAL_HEADERS =
     [
-        HttpHeader::IF_MODIFIED_SINCE ,
-        HttpHeader::IF_NONE_MATCH     ,
-        HttpHeader::IF_RANGE          ,
-        HttpHeader::RANGE             ,
+        ...self::CONDITIONAL_HEADERS ,
+        HttpHeader::IF_RANGE ,
+        HttpHeader::RANGE    ,
     ] ;
 
     /**
@@ -664,7 +672,8 @@ class MediaSharePublicController extends Controller
      *
      * - `size` names a copy of an image ; without it, the largest one, or the original of a catalogue that makes none ;
      * - `download=1` has the browser save the file, and counts a download. A drawing (SVG) is always saved : opened, it
-     *   could run what it holds.
+     *   could run what it holds. The file is sent again to who already holds it : a download is never answered `304`. A
+     *   piece from the first byte counts, and the journal tells the bytes of the whole file.
      *
      * A link that lets see only answers `403` to `download=1`, and to a file a browser does not show. One that caps its
      * downloads answers `403` without `download=1`, but for the copies of an image smaller than the largest ; the download is
@@ -736,11 +745,11 @@ class MediaSharePublicController extends Controller
             {
                 return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
             }
+        }
 
-            foreach ( self::PARTIAL_HEADERS as $header )
-            {
-                $request = $request?->withoutHeader( $header ) ;
-            }
+        foreach ( $capped ? self::PARTIAL_HEADERS : ( $download ? self::CONDITIONAL_HEADERS : [] ) as $header )
+        {
+            $request = $request?->withoutHeader( $header ) ;
         }
 
         $sent = false ;
@@ -768,9 +777,7 @@ class MediaSharePublicController extends Controller
                 $this->links->takeDownload( $link ) ;
             }
 
-            $length = $file->getHeaderLine( HttpHeader::CONTENT_LENGTH ) ;
-
-            $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => is_numeric( $length ) ? (int) $length : null ] ) ;
+            $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => self::bytesOf( $file ) ] ) ;
         }
 
         return $capped ? $file?->withHeader( HttpHeader::ACCEPT_RANGES , self::NO_RANGES ) : $file ;
@@ -1060,6 +1067,23 @@ class MediaSharePublicController extends Controller
         return MediaShareLinks::recipientOf( $link ) === null
              ? 'The link is opened with its password.'
              : 'The link is opened with the code sent to its recipient.' ;
+    }
+
+    /**
+     * Returns the bytes of the file a response gives : its `Content-Length`, or for a piece the whole the `Content-Range`
+     * tells after its slash (`bytes 0-4/51370`).
+     *
+     * @param Response $response The response.
+     *
+     * @return int|null Null when they are not known.
+     */
+    private static function bytesOf( Response $response ) :?int
+    {
+        $bytes = $response->getStatusCode() === HttpStatusCode::PARTIAL_CONTENT
+               ? substr( strrchr( $response->getHeaderLine( HttpHeader::CONTENT_RANGE ) , Char::SLASH ) ?: Char::EMPTY , 1 )
+               : $response->getHeaderLine( HttpHeader::CONTENT_LENGTH ) ;
+
+        return ctype_digit( $bytes ) ? (int) $bytes : null ;
     }
 
     /**

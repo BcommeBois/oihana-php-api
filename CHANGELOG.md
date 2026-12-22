@@ -1224,6 +1224,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The journal of the shares tells the bytes of the whole file, and a download is never answered `304`** (2026-12-22) —
+  two faults of `MediaSharePublicController::content()` with `download=1` :
+  - a piece from the first byte counts as a download, and the line told the bytes of that piece : `Range: bytes=0-4` on a
+    file of 51370 bytes gave `"bytes" : 5`. The line now tells the whole after the slash of `Content-Range`
+    (`bytes 0-4/51370`), or nothing when it is unknown ;
+  - a visitor who already held the file in their cache was answered `304`, without a line in the journal nor a download
+    counted, but on a link that caps its downloads. `CONDITIONAL_HEADERS`, new, `If-Modified-Since` and `If-None-Match`,
+    are now taken off every download ; `Range` and `If-Range` are kept but on a capped link, so that a download cut on the
+    way goes on. A file only seen keeps its cache.
+- **Who administers the closed folders no longer reads the names of what a closed folder holds in its journal**
+  (2026-12-22) — `MediaShareEventsController` hid the name of the media, but named every folder and every link. Such a
+  reader now reads the names of the closed folder and of the links made on it only, as `GET /medias/folders/closed` and
+  the links of the folder give them ; a folder it holds, and a link made on such a folder before it was closed, hold their
+  key alone.
+
 - **`MediaShareEvents::forget()` erases the old addresses** (2026-12-22) — it read the lines with a projection named as a
   list (`[ '_key' ]`), which the collection refuses : the command `command:medias:shares:events:forget` ended on 1 and
   erased nothing. The projection names its field by its key (`[ '_key' => Filter::DEFAULT ]`) ; the journal in memory of

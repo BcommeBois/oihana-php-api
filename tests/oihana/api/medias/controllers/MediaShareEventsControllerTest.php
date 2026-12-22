@@ -7,6 +7,7 @@ use ReflectionClass ;
 
 use oihana\api\medias\controllers\MediaShareEventsController ;
 use oihana\api\medias\MediaShareEvents ;
+use oihana\api\medias\MediaShareRights ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
@@ -99,6 +100,22 @@ final class MediaShareEventsControllerTest extends TestCase
         $json = json_decode( (string) $response->getBody() , true ) ;
 
         return [ $response->getStatusCode() , is_array( $json ) ? $json : [] ] ;
+    }
+
+    /**
+     * Sets the closed folder some folders lie in.
+     *
+     * @param list<string> $folders  The keys of the folders.
+     * @param string|null  $closedIn The key of the closed folder ; null for none.
+     */
+    private function closedIn( array $folders , ?string $closedIn ) :void
+    {
+        $model = $this->ends[ 'folder' ] ;
+
+        foreach ( $folders as $key )
+        {
+            $model->documents[ $key ] = [ ...$model->documents[ $key ] ?? [] , 'closedIn' => $closedIn ] ;
+        }
     }
 
     /**
@@ -261,5 +278,50 @@ final class MediaShareEventsControllerTest extends TestCase
         $this->assertSame( [ 200 , [ '_key' => '100042' ] , [ '_key' => '220' , 'name' => 'Prices' ] , false ] , [ $status , $line[ 'media' ] ?? null , $line[ 'folder' ] ?? null , array_key_exists( 'ip' , $line ) ] ) ;
         $this->assertSame( 200 , $this->ask( 'link' , self::ADMIN , '9003' )[ 0 ] ) ;
         $this->assertSame( 404 , $this->ask( 'folder' , self::ADMIN , '221' )[ 0 ] , 'never what the folder holds' ) ;
+    }
+
+    public function testWhoAdministersTheClosedFoldersReadsTheNamesOfTheFolderAndOfItsOwnLinksOnly() :void
+    {
+        $this->enter( self::OTHER_USER ) ;
+
+        $this->closedIn( [ '220' , '221' ] , null ) ;
+
+        $beforeClosed = MediaShareRights::keyOf( $this->link( 'folder' , '221' , [ 'name' => 'Sawmill' ] , self::OTHER_USER ) ) ;
+
+        $this->closedIn( [ '220' , '221' ] , '220' ) ;
+
+        $onPrices = $this->link( 'folder' , '220' , [ 'email' => 'jane.doe@example.org' , 'name' => 'Notary' ] , self::OTHER_USER ) ;
+        $prices   = $this->shares->object( 'folder' , '220' ) ;
+        $oaks     = $this->shares->object( 'folder' , '221' ) ;
+        $media    = (object) [ '_key' => '100042' , 'catalogue' => 'posters' , 'ancestors' => [ '200' , '220' , '221' ] ] ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'fileDownloaded' , $this->links->get( $beforeClosed ) ?? (object) [] , $oaks , $media , '192.0.2.1' ) ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'fileDownloaded' , $onPrices , $prices , $media , '192.0.2.1' ) ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'linkOpened' , $onPrices , $prices , ip : '192.0.2.1' ) ;
+
+        $notary = MediaShareRights::keyOf( $onPrices ) ;
+        $result = $this->ask( 'folder' , self::ADMIN , '220' )[ 1 ][ 'result' ] ?? [] ;
+        $named  = [] ;
+
+        foreach ( is_array( $result ) ? $result : [] as $line )
+        {
+            $named[] = is_array( $line ) ? [ $line[ 'link' ] ?? null , $line[ 'folder' ] ?? null ] : null ;
+        }
+
+        $this->assertSame
+        (
+            [
+                [ [ '_key' => $notary , 'name' => 'Notary' ] , [ '_key' => '220' , 'name' => 'Prices' ] ] ,
+                [ [ '_key' => $notary , 'name' => 'Notary' ] , [ '_key' => '221' ] ] ,
+                [ [ '_key' => $beforeClosed ]                , [ '_key' => '221' ] ] ,
+            ] ,
+            $named ,
+            'the closed folder and its own links keep their names ; a folder it holds, and a link made on it before, their key alone'
+        ) ;
     }
 }

@@ -71,8 +71,10 @@ use function oihana\core\container\resolveDependency ;
  * | holds the capability {@see mediaManageCapability()} of the catalogue | yes    | yes      | yes         |
  * | administers the closed folders, on a closed folder ¹                 | yes    | yes      | no          |
  *
- * ¹ Without the names of the media : `media` holds its key alone. Any other caller who reads the object, `403` ; who does
- * not, `404`. The address of the visitor, `ip`, is served while the journal keeps it.
+ * ¹ Without the names of the media, of the folders the closed folder holds, and of the links made on them : `media`, such
+ * a `folder` and such a `link` hold their key alone ; the closed folder and its own links keep their names. Any other
+ * caller who reads the object, `403` ; who does not, `404`. The address of the visitor, `ip`, is served while the journal
+ * keeps it.
  *
  * ```php
  * new MediaShareEventsController
@@ -244,6 +246,33 @@ class MediaShareEventsController extends DocumentsController
     }
 
     /**
+     * Reads the folder a link is made on, once by request.
+     *
+     * @param mixed                  $key     The key of the link.
+     * @param array<string, ?string> $objects The folders already read.
+     *
+     * @return string|null The key of the folder ; null for a link on a media, or a link that is no longer.
+     */
+    private function folderOfLink( mixed $key , array &$objects ) :?string
+    {
+        if ( !is_string( $key ) || $key === Char::EMPTY )
+        {
+            return null ;
+        }
+
+        if ( !array_key_exists( $key , $objects ) )
+        {
+            $link = $this->links->get( $key ) ;
+
+            $objects[ $key ] = $link !== null && ( $link->{ MediaShareLinkField::TYPE } ?? null ) === MediaShareObject::FOLDER
+                             ? MediaShareRights::keyOf( $link->{ MediaShareLinkField::OBJECT } ?? null )
+                             : null ;
+        }
+
+        return $objects[ $key ] ;
+    }
+
+    /**
      * Reads a moment of a filter : a date, or a moment with its offset ; UTC when it has none.
      *
      * @return string|false|null The moment in UTC ; null when none is given ; false when it cannot be read.
@@ -288,8 +317,8 @@ class MediaShareEventsController extends DocumentsController
      * @param string       $type    Its type, one of {@see MediaShareObject}.
      * @param bool         $author  Whether the caller made the link read.
      *
-     * @return array{0: bool, 1: bool}|int What he reads : the names of the media, and the addresses ; else the status of
-     *                                    the refusal.
+     * @return array{0: bool, 1: bool, 2: ?string}|int What he reads : the names, the addresses, and the closed folder he
+     *                                               administers without reading it ; else the status of the refusal.
      *
      * @throws BindException
      * @throws CasbinException
@@ -302,7 +331,7 @@ class MediaShareEventsController extends DocumentsController
 
         if ( $author || ( $reads && $this->accessOf( $request , $object , $type , $capable )->transfers() ) )
         {
-            return [ true , $capable ] ;
+            return [ true , $capable , null ] ;
         }
 
         $closed = $type === MediaShareObject::FOLDER
@@ -311,7 +340,7 @@ class MediaShareEventsController extends DocumentsController
 
         if ( $closed )
         {
-            return [ false , false ] ;
+            return [ false , false , MediaShareRights::keyOf( $object ) ] ;
         }
 
         return $reads ? HttpStatusCode::FORBIDDEN : HttpStatusCode::NOT_FOUND ;
@@ -322,7 +351,7 @@ class MediaShareEventsController extends DocumentsController
      *
      * @param Request|null                                    $request The request.
      * @param Response|null                                   $response The response.
-     * @param array{0: bool, 1: bool}                        $reader  What the caller reads.
+     * @param array{0: bool, 1: bool, 2: ?string}             $reader  What the caller reads.
      * @param callable(list<string>, ?string, ?string, int, int):array{0: list<object>, 1: int} $read The reading : the
      *                                                                                          kinds, the moments, the
      *                                                                                          page.
@@ -352,8 +381,9 @@ class MediaShareEventsController extends DocumentsController
 
         [ $lines , $total ] = $read( $types , $since ?: null , $until ?: null , $limit , $offset ) ;
 
-        $names  = [] ;
-        $served = array_map( fn( object $line ) :array => $this->served( $line , $reader , $names ) , $lines ) ;
+        $names   = [] ;
+        $objects = [] ;
+        $served  = array_map( fn( object $line ) :array => $this->served( $line , $reader , $names , $objects ) , $lines ) ;
 
         return $this->success
         (
@@ -372,15 +402,19 @@ class MediaShareEventsController extends DocumentsController
     /**
      * Serves a line : its kind, its moment, the link, the folder and the media named, what it tells more.
      *
-     * @param object                       $line   The line.
-     * @param array{0: bool, 1: bool}  $reader What the caller reads : the names of the media, the addresses.
-     * @param array<string, ?string>   $names  The names already read.
+     * Who administers a closed folder without reading it reads the names of the folder itself and of its own links only.
+     *
+     * @param object                             $line    The line.
+     * @param array{0: bool, 1: bool, 2: ?string} $reader  What the caller reads : the names, the addresses, the closed
+     *                                                    folder he administers without reading it.
+     * @param array<string, ?string>             $names   The names already read.
+     * @param array<string, ?string>             $objects The folders the links read are made on.
      *
      * @return array<string, mixed>
      */
-    private function served( object $line , array $reader , array &$names ) :array
+    private function served( object $line , array $reader , array &$names , array &$objects ) :array
     {
-        [ $showsNames , $ip ] = $reader ;
+        [ $showsNames , $ip , $closed ] = $reader ;
 
         $fields = get_object_vars( $line ) ;
         $named  = function( string $field , string $type , bool $shown = true ) use ( $fields , &$names ) :?array
@@ -400,8 +434,8 @@ class MediaShareEventsController extends DocumentsController
             Schema::_KEY                 => $fields[ Schema::_KEY ] ?? null ,
             MediaShareEventField::TYPE   => $fields[ Schema::ADDITIONAL_TYPE ] ?? null ,
             MediaShareEventField::TIME   => $fields[ Schema::START_TIME ] ?? null ,
-            MediaShareEventField::LINK   => $named( MediaShareEventField::LINK   , MediaShareEventField::LINK ) ,
-            MediaShareEventField::FOLDER => $named( MediaShareEventField::FOLDER , MediaShareObject::FOLDER   ) ,
+            MediaShareEventField::LINK   => $named( MediaShareEventField::LINK   , MediaShareEventField::LINK , $showsNames || $this->folderOfLink( $fields[ MediaShareEventField::LINK ] ?? null , $objects ) === $closed ) ,
+            MediaShareEventField::FOLDER => $named( MediaShareEventField::FOLDER , MediaShareObject::FOLDER   , $showsNames || ( $fields[ MediaShareEventField::FOLDER ] ?? null ) === $closed ) ,
             MediaShareEventField::MEDIA  => $named( MediaShareEventField::MEDIA  , MediaShareObject::MEDIA    , $showsNames ) ,
         ] ;
 

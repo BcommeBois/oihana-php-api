@@ -470,6 +470,28 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertStringStartsWith( 'attachment' , $this->ask( 'content' , [ 'token' => $token , 'id' => '100047' ] )->getHeaderLine( 'Content-Disposition' ) , 'a drawing is always saved' ) ;
     }
 
+    public function testADownloadIsSentAgainToWhoHoldsItAndTellsTheBytesOfTheWholeFile() :void
+    {
+        $args  = [ 'token' => $this->tokenOf( $this->link() ) , 'id' => '100042' ] ;
+        $whole = $this->ask( 'content' , $args , [ 'download' => '1' ] ) ;
+        $bytes = (int) $whole->getHeaderLine( 'Content-Length' ) ;
+        $held  = [ 'If-None-Match' => $whole->getHeaderLine( 'ETag' ) ] ;
+
+        $this->assertSame( 304 , $this->ask( 'content' , $args , headers : $held )->getStatusCode() , 'seen : the cache is kept' ) ;
+        $this->assertSame( 200 , $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : $held )->getStatusCode() , 'downloaded : sent again' ) ;
+
+        $first = $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : [ 'Range' => 'bytes=0-4' ] ) ;
+
+        $this->assertSame( [ 206 , '5' , 'bytes 0-4/' . $bytes ] , [ $first->getStatusCode() , $first->getHeaderLine( 'Content-Length' ) , $first->getHeaderLine( 'Content-Range' ) ] ) ;
+        $this->assertSame( 206 , $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : [ 'Range' => 'bytes=5-' ] )->getStatusCode() ) ;
+
+        $lines = array_values( array_filter( $this->journal->lines , static fn( array $line ) :bool => $line[ 'additionalType' ] === 'fileDownloaded' ) ) ;
+
+        $this->assertGreaterThan( 5 , $bytes ) ;
+        $this->assertSame( [ $bytes , $bytes , $bytes ] , array_column( $lines , 'bytes' ) , 'the whole file, the first piece too ; the one that follows writes nothing' ) ;
+        $this->assertSame( 3 , $this->records->links[ '9001' ][ 'downloads' ] ?? null ) ;
+    }
+
     public function testALinkThatLetsSeeOnlyGivesNoFileToSave() :void
     {
         $token  = $this->tokenOf( $this->link( fields : [ 'canDownload' => false ] ) ) ;
