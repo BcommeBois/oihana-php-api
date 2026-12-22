@@ -252,6 +252,31 @@ class MediaSharePublicController extends Controller
     }
 
     /**
+     * Reads the link of a route that asks for its pass, as {@see visited()} does : without the pass, the answer of
+     * {@see locked()}, `401`, goes in `$refusal`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `token`.
+     * @param mixed               $refusal  The answer of the refusal, when the link is not entered.
+     *
+     * @return array{0: object, 1: object}|null The link and its object ; null when the link is not entered.
+     */
+    private function entered( ?Request $request , ?Response $response , array $args , mixed &$refusal = null ) :?array
+    {
+        $visit = $this->visited( $request , $response , $args , $refusal ) ;
+
+        if ( $visit !== null && !$this->passes( $request , $visit[ 0 ] ) )
+        {
+            $refusal = $this->locked( $request , $response , $visit[ 0 ] ) ;
+
+            return null ;
+        }
+
+        return $visit ;
+    }
+
+    /**
      * Sets the headers of every answer to a visitor : no search engine keeps it, no other site is told its address.
      *
      * @param Response $response The response.
@@ -336,6 +361,29 @@ class MediaSharePublicController extends Controller
     private function passes( ?Request $request , object $link ) :bool
     {
         return $this->links->passes( $link , $request?->getHeaderLine( self::PASS_HEADER ) ) ;
+    }
+
+    /**
+     * Reads the link a route names by its token : the link and its object ; else the answer `404` goes in `$refusal`, for
+     * a link unknown, removed, ended, exhausted or paused.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `token`.
+     * @param mixed               $refusal  The answer of the refusal, when the link opens nothing.
+     *
+     * @return array{0: object, 1: object}|null The link and its object ; null when the link opens nothing.
+     */
+    private function visited( ?Request $request , ?Response $response , array $args , mixed &$refusal = null ) :?array
+    {
+        $visit = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
+
+        if ( $visit === null )
+        {
+            $refusal = $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        return $visit ;
     }
 
 }

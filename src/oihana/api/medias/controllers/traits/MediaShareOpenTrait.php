@@ -202,11 +202,11 @@ trait MediaShareOpenTrait
     {
         $response = $response === null ? null : self::guarded( $response ) ;
         $token    = self::argument( $args , MediaShareLinkField::TOKEN ) ;
-        $visit    = $this->links->visit( $token ) ;
+        $visit    = $this->visited( $request , $response , $args , $refusal ) ;
 
         if ( $visit === null )
         {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+            return $refusal ;
         }
 
         [ $link , $object ] = $visit ;

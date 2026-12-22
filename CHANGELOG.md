@@ -974,6 +974,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The routes of the visitor of a share link read their link in one place** (2026-12-22) — five routes began with the
+  same lines : read the link by its token, answer `404` when it opens nothing, and for three of them `401` without a
+  pass. `MediaSharePublicController::visited()` reads the link, for `get()` and `open()` ; `entered()` asks for the pass
+  too, for `list()`, `content()` and `archive()`. The answer of a refusal goes in their last argument : without a
+  response, `fail()` returns an array, as a link is. `code()` keeps its own entry, for a personal link only. Every route
+  answers as before.
+
 - **`MediaSharePublicController` is split into traits, one for each family of routes** (2026-12-22) — the controller of
   the visitor of a share link held 1 683 lines, and the search in a folder shared will add to it. The code is moved, not
   changed : every route answers as before, and the options keep their names.

@@ -9,7 +9,6 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
-use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\enums\Arango ;
@@ -105,19 +104,14 @@ trait MediaShareContentTrait
         }
 
         $response = self::guarded( $response ) ;
-        $visit    = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
+        $visit    = $this->entered( $request , $response , $args , $refusal ) ;
 
         if ( $visit === null )
         {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+            return $refusal ;
         }
 
         [ $link , $object ] = $visit ;
-
-        if ( !$this->passes( $request , $link ) )
-        {
-            return $this->locked( $request , $response , $link ) ;
-        }
 
         $media = $this->mediaIn( $link , $object , self::argument( $args , Arango::ID ) ) ;
 

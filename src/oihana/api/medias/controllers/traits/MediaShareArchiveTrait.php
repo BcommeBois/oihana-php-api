@@ -13,7 +13,6 @@ use oihana\api\medias\enums\MediaArchiveField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
-use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\enums\http\HttpHeader ;
@@ -86,19 +85,14 @@ trait MediaShareArchiveTrait
         }
 
         $response = self::guarded( $response ) ;
-        $visit    = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
+        $visit    = $this->entered( $request , $response , $args , $refusal ) ;
 
         if ( $visit === null )
         {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+            return $refusal ;
         }
 
         [ $link , $object ] = $visit ;
-
-        if ( !$this->passes( $request , $link ) )
-        {
-            return $this->locked( $request , $response , $link ) ;
-        }
 
         if ( !$this->links->canDownload( $link ) )
         {
