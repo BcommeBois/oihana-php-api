@@ -1233,6 +1233,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     counted, but on a link that caps its downloads. `CONDITIONAL_HEADERS`, new, `If-Modified-Since` and `If-None-Match`,
     are now taken off every download ; `Range` and `If-Range` are kept but on a capped link, so that a download cut on the
     way goes on. A file only seen keeps its cache.
+  - the HTTP cache of Slim, after the controller, still compared the `ETag` with the request as it came, and answered
+    `304` to a download the controller had sent and counted — on a capped link too, which lost a download without sending
+    the file. A download asked with `If-None-Match` or `If-Modified-Since` now goes without its `ETag` ; one asked without
+    them keeps it, for `If-Range`.
 - **Who administers the closed folders no longer reads the names of what a closed folder holds in its journal**
   (2026-12-22) — `MediaShareEventsController` hid the name of the media, but named every folder and every link. Such a
   reader now reads the names of the closed folder and of the links made on it only, as `GET /medias/folders/closed` and

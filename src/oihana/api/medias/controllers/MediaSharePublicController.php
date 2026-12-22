@@ -271,7 +271,9 @@ class MediaSharePublicController extends Controller
     public const string CODES = 'codes' ;
 
     /**
-     * The headers that ask for no file when the visitor already holds it : a download is sent and counted each time.
+     * The headers that ask for no file when the visitor already holds it : a download is sent and counted each time. A
+     * download asked with one of them goes without its `ETag` : a middleware that compares it with the request, as the
+     * HTTP cache of Slim does after the controller, would answer `304` anyway.
      */
     public const array CONDITIONAL_HEADERS =
     [
@@ -672,8 +674,9 @@ class MediaSharePublicController extends Controller
      *
      * - `size` names a copy of an image ; without it, the largest one, or the original of a catalogue that makes none ;
      * - `download=1` has the browser save the file, and counts a download. A drawing (SVG) is always saved : opened, it
-     *   could run what it holds. The file is sent again to who already holds it : a download is never answered `304`. A
-     *   piece from the first byte counts, and the journal tells the bytes of the whole file.
+     *   could run what it holds. The file is sent again to who already holds it : a download is never answered `304`, and
+     *   goes without its `ETag` when it is asked with `If-None-Match` or `If-Modified-Since`. A piece from the first byte
+     *   counts, and the journal tells the bytes of the whole file.
      *
      * A link that lets see only answers `403` to `download=1`, and to a file a browser does not show. One that caps its
      * downloads answers `403` without `download=1`, but for the copies of an image smaller than the largest ; the download is
@@ -747,6 +750,8 @@ class MediaSharePublicController extends Controller
             }
         }
 
+        $validated = $download && array_any( self::CONDITIONAL_HEADERS , static fn( string $header ) :bool => $request?->hasHeader( $header ) === true ) ;
+
         foreach ( $capped ? self::PARTIAL_HEADERS : ( $download ? self::CONDITIONAL_HEADERS : [] ) as $header )
         {
             $request = $request?->withoutHeader( $header ) ;
@@ -778,6 +783,11 @@ class MediaSharePublicController extends Controller
             }
 
             $this->journal( $request , MediaShareEventType::FILE_DOWNLOADED , $link , $object , $media , [ MediaShareEventField::BYTES => self::bytesOf( $file ) ] ) ;
+        }
+
+        if ( $validated )
+        {
+            $file = $file?->withoutHeader( HttpHeader::ETAG ) ; // the HTTP cache compares it with the request as it came, and would answer 304
         }
 
         return $capped ? $file?->withHeader( HttpHeader::ACCEPT_RANGES , self::NO_RANGES ) : $file ;

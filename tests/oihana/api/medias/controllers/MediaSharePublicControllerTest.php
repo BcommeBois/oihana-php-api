@@ -478,7 +478,10 @@ final class MediaSharePublicControllerTest extends TestCase
         $held  = [ 'If-None-Match' => $whole->getHeaderLine( 'ETag' ) ] ;
 
         $this->assertSame( 304 , $this->ask( 'content' , $args , headers : $held )->getStatusCode() , 'seen : the cache is kept' ) ;
-        $this->assertSame( 200 , $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : $held )->getStatusCode() , 'downloaded : sent again' ) ;
+        $again = $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : $held ) ;
+
+        $this->assertSame( [ 200 , '' ] , [ $again->getStatusCode() , $again->getHeaderLine( 'ETag' ) ] , 'downloaded : sent again, without the ETag a cache would answer 304 with' ) ;
+        $this->assertNotSame( '' , $held[ 'If-None-Match' ] , 'a download asked without it keeps its ETag, to go on after a cut' ) ;
 
         $first = $this->ask( 'content' , $args , [ 'download' => '1' ] , headers : [ 'Range' => 'bytes=0-4' ] ) ;
 
