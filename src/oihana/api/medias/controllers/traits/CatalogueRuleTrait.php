@@ -194,8 +194,8 @@ trait CatalogueRuleTrait
      * once per catalogue.
      *
      * A closed folder he may make a share link to also tells whether the others who manage it would be told by mail
-     * ({@see MediaProp::NOTIFIES_MANAGERS}). A folder or a media he may make an ordinary link to tells the rules its
-     * catalogue sets on the links ({@see MediaProp::LINK_RULES}).
+     * ({@see MediaProp::NOTIFIES_MANAGERS}). A folder or a media he may make a link to, ordinary or personal, tells the
+     * rules its catalogue sets on the links ({@see MediaProp::LINK_RULES}).
      *
      * @param Request|null $request The current request.
      * @param mixed        $result  A record, a list of records, or anything else (left as it is).
@@ -246,6 +246,7 @@ trait CatalogueRuleTrait
                     MediaFolderCan::CREATE_CLOSED => $closes && $security?->closedFolders !== false ,
                     MediaFolderCan::UPDATE        => $access->updates() ,
                     MediaFolderCan::DELETE        => $access->leaves() ,
+                    MediaFolderCan::EVENTS        => $access->transfers() ,
                     MediaFolderCan::SHARE         => $access->ceiling() !== null ,
                     MediaFolderCan::SHARE_CODE    => $codes ,
                     MediaFolderCan::SHARE_LINK    => $links ,
@@ -257,7 +258,7 @@ trait CatalogueRuleTrait
                     $record->{ MediaProp::NOTIFIES_MANAGERS } = $security->notifyManagers ;
                 }
 
-                if ( $links )
+                if ( $links || $codes )
                 {
                     $record->{ MediaProp::LINK_RULES } = $security->linkRules() ;
                 }
@@ -280,7 +281,7 @@ trait CatalogueRuleTrait
                 MediaCan::LINK       => !$trashed && $hosted ,
             ] ;
 
-            if ( !$trashed && $hosted && $links )
+            if ( !$trashed && $hosted && ( $links || $codes ) )
             {
                 $record->{ MediaProp::LINK_RULES } = $security->linkRules() ;
             }

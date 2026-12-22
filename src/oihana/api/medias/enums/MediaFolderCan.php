@@ -8,7 +8,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * What the caller may do with a folder : the keys of its `can` map, as the routes of the folders serve it.
  *
  * ```json
- * "can" : { "upload" : true , "create" : false , "update" : false , "delete" : false , "share" : false , "close" : false }
+ * "can" : { "upload" : true , "create" : false , "update" : false , "delete" : false , "share" : false , "close" : false , "events" : false }
  * ```
  *
  * @author  Marc Alcaraz
@@ -40,6 +40,13 @@ class MediaFolderCan
      * Whether the caller may delete it, once empty : the capability `manage.<key>`.
      */
     public const string DELETE = 'delete' ;
+
+    /**
+     * Whether the caller reads the journal of the share links of the folder and of what it holds
+     * (`GET /medias/folders/{id}/events`) : the capability `manage.<key>` outside a closed folder, or a share that
+     * manages the folder. The administrator of the closed folders reads it on each closed folder he lists.
+     */
+    public const string EVENTS = 'events' ;
 
     /**
      * Whether the caller may share it : the capability `manage.<key>`.

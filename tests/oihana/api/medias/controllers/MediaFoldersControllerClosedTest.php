@@ -349,7 +349,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertIsArray( $folder ) ;
         $this->assertTrue( $folder[ 'closed' ] ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => true , 'update' => true , 'delete' => true , 'share' => true , 'shareCode' => false , 'shareLink' => false , 'close' => true ] , $folder[ 'can' ] ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => true , 'update' => true , 'delete' => true , 'events' => true , 'share' => true , 'shareCode' => false , 'shareLink' => false , 'close' => true ] , $folder[ 'can' ] ) ;
 
         $this->assertSame( 1 , $this->transactions , 'the folder and what it holds, together' ) ;
         $this->assertSame( '101' , $this->field( '101' , 'closedIn' ) ) ;
@@ -770,7 +770,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertArrayNotHasKey( 'notifiesManagers' , $read( '101' , [ 'name' => 'Deals' ] ) , 'its catalogue lets no closed folder out' ) ;
     }
 
-    public function testWhoMayMakeAnOrdinaryLinkIsToldTheRulesOfTheLinks() :void
+    public function testWhoMayMakeALinkIsToldTheRulesOfTheLinks() :void
     {
         $read  = fn( string $key ) :array => (array) ( self::json( $this->ask( 'get' , $key ) )[ 'result' ] ?? [] ) ;
         $rules = fn( string $key ) :mixed => $read( $key )[ 'linkRules' ] ?? null ;
@@ -795,8 +795,45 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->close( '101' ) ;
 
-        $this->assertArrayNotHasKey( 'linkRules' , $read( '101' ) , 'a closed folder takes no ordinary link' ) ;
+        $this->assertSame( [ 'passwordRequired' => true , 'canDownload' => false ] , $rules( '101' ) , 'a closed folder takes a personal link' ) ;
         $this->assertObjectNotHasProperty( 'linkRules' , $serve( (object) [ ...(array) $media() , MediaProp::NATURE => 'embedded' ] ) , 'a file the library does not hold' ) ;
+
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( [ 'code' ] , canDownload : false ) ) ] ) ;
+
+        $this->assertSame( [ 'passwordRequired' => false , 'canDownload' => false ] , $rules( '100' ) , 'its catalogue lets the personal links out only' ) ;
+        $this->assertSame( [ 'passwordRequired' => false , 'canDownload' => false ] , $serve( $media() )->linkRules ?? null , 'a file, by a personal link' ) ;
+        $this->assertArrayNotHasKey( 'linkRules' , $read( '101' ) , 'its catalogue lets no closed folder out' ) ;
+    }
+
+    // ------------------------------------------------------------------ the journal of the shares
+
+    public function testWhoManagesAFolderIsToldHeReadsTheJournalOfItsLinks() :void
+    {
+        $events = fn( string $key , bool $reader = false ) :mixed => ( (array) ( ( (array) ( self::json( $this->ask( 'get' , $key , granted : $reader ? [ 'catalogue.posters' ] : self::MANAGER ) )[ 'result' ] ?? [] ) )[ 'can' ] ?? [] ) )[ 'events' ] ?? null ;
+
+        $this->assertTrue( $events( '100' ) , 'who manages the catalogue' ) ;
+        $this->assertFalse( $events( '100' , true ) , 'who reads it only' ) ;
+
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'view' , 'canShare' => true ] ) ;
+        $this->give( '103' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
+
+        $this->assertFalse( $events( '101' , true ) , 'who reads it, and shares it again' ) ;
+        $this->assertTrue( $events( '103' , true ) , 'who manages it by a share' ) ;
+    }
+
+    public function testWhoManagesAClosedFolderIsToldHeReadsTheJournalOfItsLinks() :void
+    {
+        $events = fn( string $key ) :mixed => ( (array) ( ( (array) ( self::json( $this->ask( 'get' , $key ) )[ 'result' ] ?? [] ) )[ 'can' ] ?? [] ) )[ 'events' ] ?? null ;
+
+        $this->close( '101' ) ;
+
+        $this->assertTrue( $events( '101' ) , 'who closed it manages it' ) ;
+        $this->assertTrue( $events( '102' ) , 'and what it holds' ) ;
+
+        $this->leave( '101' ) ;
+        $this->give( '101' , 'users/' . self::USER , [ 'role' => 'contribute' ] ) ;
+
+        $this->assertFalse( $events( '101' ) , 'who adds to it, whatever his capability' ) ;
     }
 
     public function testClosingAFolderAgainPausesTheLinksResumed() :void
@@ -850,11 +887,12 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->assertIsArray( $folders[ 0 ] ) ;
         $this->assertSame( [ 'Contracts' , 'posters' , 1 , 1 , 100 , 1 ] , array_map( static fn( string $name ) :mixed => $folders[ 0 ][ $name ] , [ 'name' , 'catalogue' , 'medias' , 'folders' , 'bytes' , 'trash' ] ) ) ;
+        $this->assertSame( [ [ 'events' => true ] , [ 'events' => true ] ] , array_column( $folders , 'can' ) , 'he reads the journal of each' ) ;
         $this->assertIsArray( $folders[ 0 ][ 'inCatalogue' ] ) ;
         $this->assertSame( 'posters' , $folders[ 0 ][ 'inCatalogue' ][ '_key' ] ) ;
         $this->assertStringNotContainsString( '.pdf' , (string) $response->getBody() ) ;
 
-        $this->assertSame( 200 , $this->askClosed( 'get' , '101' )->getStatusCode() ) ;
+        $this->assertSame( [ 'events' => true ] , ( (array) ( self::json( $this->askClosed( 'get' , '101' ) )[ 'result' ] ?? [] ) )[ 'can' ] ?? null ) ;
         $this->assertSame( 404 , $this->askClosed( 'get' , '102' )->getStatusCode() , 'lies in a closed folder, is not one' ) ;
         $this->assertSame( 404 , $this->askClosed( 'get' , '100' )->getStatusCode() , 'open' ) ;
     }

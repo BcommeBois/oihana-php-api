@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A folder tells who reads the journal of its links** (2026-12-22) — `GET /medias/folders/{id}/events` answers `200` to
+  who manages the folder, and `can.share` is also true for who only reads it and may share it again : an application could
+  not tell to whom it shows the journal.
+  - `MediaFolderCan::EVENTS`, `can.events` : true when the caller manages the folder — the capability `manage.<key>`
+    outside a closed folder, or a share that manages it —, by the rule of the route.
+  - `MediaClosedFoldersController` : each closed folder it serves holds `"can" : { "events" : true }`, since who
+    administers the closed folders reads the journal of each.
 - **The journal of the shares** (2026-12-22) — who made a share link knew how many times it was opened and downloaded,
   never what, when, nor that someone tried ten wrong passwords.
   - `MediaShareEvents` : a line for each event of a link, in its own collection, never changed but to erase the address
@@ -932,6 +939,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`linkRules` is served to who makes a personal link only** (2026-12-22) — a folder or a file told the rules its
+  catalogue sets on the links to who could make an ordinary link only, while `canDownload` also binds a personal link :
+  in a catalogue that lets the personal links out only, or in a closed folder, an application offered a download the
+  creation then refused (`422 downloads`). `linkRules` is now served when `can.shareLink` or `can.shareCode` is true ;
+  `passwordRequired` concerns the ordinary links only.
 - **The mails of the shares say what was done, and what one may do** (2026-12-21) — « Votre accès : Contribuer » told
   nothing to who had never opened the application, and « Un administrateur est intervenu » neither who, nor what.
   - `MediaSharePhrases`, new : what a share lets someone do, in full sentences, to himself (`own()`) or about someone else

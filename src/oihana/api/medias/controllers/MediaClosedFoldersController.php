@@ -18,6 +18,8 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaClosedField ;
+use oihana\api\medias\enums\MediaFolderCan ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\arango\controllers\DocumentsController ;
@@ -43,7 +45,8 @@ use function oihana\core\container\resolveDependency ;
  * - {@see empty()} — `POST /medias/folders/closed/{id}/empty`, what it holds goes to the trash.
  *
  * All three ask for `PARAM:` {@see MediaCapability::CLOSED_ADMIN}, held by a user — a service answers `403`. None names a
- * file. The users of a closed folder are read and changed on the routes of its shares ({@see MediaSharesController}).
+ * file. Each closed folder served tells that he reads the journal of its share links (`"can" : { "events" : true }`).
+ * The users of a closed folder are read and changed on the routes of its shares ({@see MediaSharesController}).
  *
  * ```php
  * new MediaClosedFoldersController
@@ -208,7 +211,7 @@ class MediaClosedFoldersController extends DocumentsController
             $this->notifier?->notify( MediaClosedChange::EMPTIED , $name , $managers , $account , count : $emptied ) ;
         }
 
-        return $this->success( $request , $response , [ ...get_object_vars( $this->closed->find( $key ) ?? $folder ) , self::EMPTIED => $emptied ] ) ;
+        return $this->success( $request , $response , [ ...get_object_vars( self::withCan( $this->closed->find( $key ) ?? $folder ) ) , self::EMPTIED => $emptied ] ) ;
     }
 
     /**
@@ -234,7 +237,7 @@ class MediaClosedFoldersController extends DocumentsController
 
         $folder = $this->closed->find( $this->keyOf( $args ) ) ;
 
-        return $folder === null ? $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) : $this->success( $request , $response , $folder ) ;
+        return $folder === null ? $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) : $this->success( $request , $response , self::withCan( $folder ) ) ;
     }
 
     /**
@@ -254,7 +257,20 @@ class MediaClosedFoldersController extends DocumentsController
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
         return $this->administersClosed( $request )
-             ? $this->success( $request , $response , $this->closed->all() )
+             ? $this->success( $request , $response , array_map( self::withCan( ... ) , $this->closed->all() ) )
              : $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
+    }
+
+    /**
+     * Tells what the administrator of the closed folders may do with one of them, its `can` map : read the journal of
+     * its share links ({@see MediaFolderCan::EVENTS}).
+     *
+     * @param object $folder A closed folder, as {@see MediaClosedFolders} serves it.
+     *
+     * @return object The folder, with its `can` map.
+     */
+    private static function withCan( object $folder ) :object
+    {
+        return (object) [ ...get_object_vars( $folder ) , MediaProp::CAN => [ MediaFolderCan::EVENTS => true ] ] ;
     }
 }

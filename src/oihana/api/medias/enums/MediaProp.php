@@ -63,7 +63,8 @@ class MediaProp
     /**
      * The rules the security of its catalogue sets on the share links of a folder or a media
      * ({@see \oihana\api\medias\MediaSecurity}) : `passwordRequired` and `canDownload`. It is computed, and served only
-     * to who may make an ordinary link to it : he does not always read the catalogue.
+     * to who may make a link to it, ordinary or personal : he does not always read the catalogue. `passwordRequired`
+     * concerns the ordinary links only.
      */
     public const string LINK_RULES = 'linkRules' ;
 
