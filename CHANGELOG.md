@@ -57,6 +57,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A visitor is told how long a sound lasts, its waveform and the pages of a PDF** (2026-12-23) — the page of a share link
+  showed a sound with a plain time bar, and a PDF without its number of pages, though the library now knows them.
+  - Every file served to a visitor holds `duration`, `numberOfPages` and `peaks`, in a folder, in a search and for a link to a
+    file ; null when nothing is known. `peaks` is null too for a file the page does not play, as on a link with a limited
+    number of downloads.
+  - The texts of a record stay out — its caption, its description, its keywords : the caption of a photo may come from the
+    camera, and whoever shares the file may not have read it.
+  - `MediaShareTreeTrait::SHOWN_FIELDS` lists the fields read of a media that is shown. `MEDIA_FIELDS` does not change : the
+    archive of a folder is weighed without reading a waveform.
+
+  ⚠️ The links already made serve them at once.
 - **What the sender tells of a sound, of a video or of a PDF** (2026-12-23) — the media library measured the size of an image,
   and nothing else : a player did not know how long a sound lasts before loading it, nor how many pages a PDF has. The
   application that sends the file often knows ; it may now tell it, with five fields, all optional.

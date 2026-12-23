@@ -330,9 +330,93 @@ final class MediaSharePublicControllerTest extends TestCase
         $media = self::served( $this->ask( 'get' , [ 'token' => $token ] , copies : true ) )[ 'media' ] ?? null ;
 
         $this->assertIsArray( $media ) ;
-        $this->assertSame( [ '_key' , 'name' , 'additionalType' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
+        $this->assertSame( [ '_key' , 'name' , 'additionalType' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'duration' , 'numberOfPages' , 'peaks' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
         $this->assertSame( 'https://api.example.org/links/' . $token . '/medias/100042/content' , $media[ 'contentUrl' ] ) ;
         $this->assertSame( [ 'thumb' , 'large' , 'medium' ] , array_column( (array) $media[ 'thumbnail' ] , 'name' ) ) ;
+    }
+
+    /**
+     * The length of a sound, its waveform and the pages of a PDF : in a folder, in a search and for a link to a file.
+     */
+    public function testTheVisitorIsToldWhatTheSenderToldOfAFile() :void
+    {
+        $told =
+        [
+            '100042' => [ 'encodingFormat' => 'audio/mpeg'      , 'duration' => 192.4 , 'peaks' => [ 0.06 , 0.42 , 1.0 ] ] ,
+            '100047' => [ 'encodingFormat' => 'application/pdf' , 'numberOfPages' => 4 ] ,
+        ] ;
+
+        foreach ( $told as $key => $facts )
+        {
+            $this->medias->documents[ $key ] = [ ...$this->medias->documents[ $key ] , ...$facts ] ;
+        }
+
+        $sound  = [ 192.4 , null , [ 0.06 , 0.42 , 1 ] ] ;
+        $pages  = [ null  , 4    , null                ] ;
+        $facts  = static fn( mixed $media ) :array => is_array( $media ) ? [ $media[ 'duration' ] ?? null , $media[ 'numberOfPages' ] ?? null , $media[ 'peaks' ] ?? null ] : [] ;
+        $listed = static fn( Response $response ) :array => array_map( $facts , array_column( (array) ( self::json( $response )[ 'result' ] ?? [] ) , null , '_key' ) ) ;
+        $folder = $this->tokenOf( $this->link() ) ;
+
+        $this->assertSame( [ '100042' => $sound , '100047' => $pages ] , array_intersect_key( $listed( $this->ask( 'list' , [ 'token' => $folder ] ) ) , $told ) ) ;
+        $this->assertSame( [ '100042' => $sound ] , $listed( $this->ask( 'list' , [ 'token' => $folder ] , [ 'search' => 'deck' ] ) ) ) ;
+        $this->assertSame( $sound , $facts( self::served( $this->ask( 'get' , [ 'token' => $this->tokenOf( $this->link( 'media' , '100042' ) ) ] ) )[ 'media' ] ?? null ) ) ;
+
+        $seen = $this->tokenOf( $this->link( fields : [ 'canDownload' => false ] ) ) ;
+
+        $this->assertSame( $sound , $listed( $this->ask( 'list' , [ 'token' => $seen ] ) )[ '100042' ] ?? null , 'a link that lets see only plays the sound' ) ;
+
+        $capped = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;
+
+        $this->assertSame( [ 192.4 , null , null ] , $listed( $this->ask( 'list' , [ 'token' => $capped ] ) )[ '100042' ] ?? null , 'no waveform of a sound the page does not play' ) ;
+    }
+
+    /**
+     * To weigh an archive, the media under a folder are read by the thousand : without their waveforms.
+     */
+    public function testTheWaveformsAreOnlyReadForTheMediaShown() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+
+        $this->medias->forget() ;
+        $this->ask( 'list' , [ 'token' => $token ] ) ;
+
+        $read = array_map( static fn( array $init ) :bool => array_key_exists( 'peaks' , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) , $this->medias->asked() ) ;
+
+        $this->assertSame( [ true , false ] , $read , 'the page, then the archive' ) ;
+    }
+
+    /**
+     * Whoever shares a file may not have read what is written of it : the camera writes the caption of a photo.
+     */
+    public function testTheTextsOfARecordAreNeitherReadNorServed() :void
+    {
+        $texts =
+        [
+            'alternateName'   => 'secret' ,
+            'author'          => 'secret' ,
+            'caption'         => 'secret' ,
+            'contentLocation' => [ 'name' => 'secret' ] ,
+            'copyrightHolder' => 'secret' ,
+            'creditText'      => 'secret' ,
+            'description'     => 'secret' ,
+            'exifData'        => [ [ 'name' => 'model' , 'value' => 'secret' ] ] ,
+            'keywords'        => [ 'secret' ] ,
+            'owner'           => 'secret' ,
+            'source'          => [ 'name' => 'secret' ] ,
+        ] ;
+
+        $this->medias->documents[ '100042' ] = [ ...$this->medias->documents[ '100042' ] , ...$texts ] ;
+
+        $folder = $this->tokenOf( $this->link() ) ;
+        $file   = $this->tokenOf( $this->link( 'media' , '100042' ) ) ;
+
+        $this->assertSame( [] , array_intersect_key( MediaSharePublicController::SHOWN_FIELDS , $texts ) ) ;
+
+        foreach ( [ $this->ask( 'list' , [ 'token' => $folder ] ) , $this->ask( 'list' , [ 'token' => $folder ] , [ 'search' => 'deck' ] ) , $this->ask( 'get' , [ 'token' => $file ] ) ] as $response )
+        {
+            $this->assertStringContainsString( 'deck.png' , (string) $response->getBody() ) ;
+            $this->assertStringNotContainsString( 'secret' , (string) $response->getBody() ) ;
+        }
     }
 
     public function testEveryDeadLinkAnswersTheSame() :void
@@ -368,7 +452,7 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $this->assertSame( [ 1 , 2 ] , [ $first[ 'count' ] ?? null , $first[ 'total' ] ?? null ] ) ;
         $this->assertSame( [ 'deck.png' ] , array_column( (array) ( $first[ 'result' ] ?? [] ) , 'name' ) ) ;
-        $this->assertSame( [ 'plan.svg' ] , array_column( (array) ( $next[ 'result' ] ?? [] ) , 'name' ) ) ;
+        $this->assertSame( [ 'plan.svg' => false ] , array_column( (array) ( $next[ 'result' ] ?? [] ) , 'viewable' , 'name' ) , 'a drawing is saved, never shown' ) ;
         $this->assertSame( [ [ '_key' => '210' , 'name' => 'Oak' ] ] , $first[ 'folders' ] ?? null , 'the closed one is not there' ) ;
         $this->assertSame( [ '_key' => '200' , 'name' => 'Decks' , 'path' => [ [ '_key' => '200' , 'name' => 'Decks' ] ] ] , $first[ 'folder' ] ?? null ) ;
     }

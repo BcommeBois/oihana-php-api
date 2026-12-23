@@ -15,7 +15,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
 
 /**
  * An in-memory model of the media, or of the folders, that a visitor reads : a query keeps what its bind variables name,
- * and what its conditions leave.
+ * what its conditions leave, and only the fields it asks for.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -40,6 +40,16 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
      * @var list<array<string, mixed>>
      */
     private array $asked = [] ;
+
+    /**
+     * What every list was asked, in order, since the last {@see forget()}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function asked() :array
+    {
+        return $this->asked ;
+    }
 
     /**
      * @param array<string, mixed> $init
@@ -82,7 +92,7 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
     {
         $key = $init[ Arango::VALUE ] ?? null ;
 
-        return is_string( $key ) && isset( $this->documents[ $key ] ) ? (object) [ Schema::_KEY => $key , ...$this->documents[ $key ] ] : null ;
+        return is_string( $key ) && isset( $this->documents[ $key ] ) ? self::read( $key , $this->documents[ $key ] , $init ) : null ;
     }
 
     /**
@@ -128,12 +138,25 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
 
             if ( $kept )
             {
-                $found[] = (object) [ Schema::_KEY => (string) $key , ...$document ] ;
+                $found[] = self::read( (string) $key , $document , $init ) ;
             }
         }
 
         usort( $found , static fn( object $a , object $b ) :int => ( $a->name ?? null ) <=> ( $b->name ?? null ) ) ;
 
         return is_int( $limit ) && is_int( $offset ) ? array_slice( $found , $offset , $limit ) : $found ;
+    }
+
+    /**
+     * A document with the fields a query asks for, all of them when it names none.
+     *
+     * @param array<string, mixed> $document
+     * @param array<string, mixed> $init
+     */
+    private static function read( string $key , array $document , array $init ) :object
+    {
+        $fields = $init[ Arango::QUERY_FIELDS ] ?? null ;
+
+        return (object) [ Schema::_KEY => $key , ...( is_array( $fields ) ? array_intersect_key( $document , $fields ) : $document ) ] ;
     }
 }

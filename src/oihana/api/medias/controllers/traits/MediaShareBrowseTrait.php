@@ -16,6 +16,7 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaSort ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
+use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaTypes ;
 use oihana\arango\enums\Arango ;
@@ -223,7 +224,7 @@ trait MediaShareBrowseTrait
             ...$init ,
             Arango::LIMIT        => $limit ,
             Arango::OFFSET       => $offset ,
-            Arango::QUERY_FIELDS => self::MEDIA_FIELDS ,
+            Arango::QUERY_FIELDS => self::SHOWN_FIELDS ,
             Arango::SORT         => self::orderOf( $search , $sort ) ,
         ]) ;
 
@@ -361,8 +362,11 @@ trait MediaShareBrowseTrait
      * largest copy, the bytes of this copy in the first format of its catalogue once it is made, null before
      * ({@see MediaCopier::bytesOf()}) ; never the size of an original that is not sent.
      *
+     * `duration`, `numberOfPages` and `peaks` are what the sender told of the file ({@see MediaFacts}), null when nothing is
+     * known. The waveform is only served with a file the page plays.
+     *
      * @param object $link  The link.
-     * @param object $media The media, with the fields of {@see self::MEDIA_FIELDS}.
+     * @param object $media The media, with the fields of {@see self::SHOWN_FIELDS}.
      * @param string $token The token of the link, for the addresses.
      *
      * @return array<string,mixed>
@@ -380,6 +384,7 @@ trait MediaShareBrowseTrait
         $size       = $rules === null || $largest === null
                     ? $media->{ Schema::CONTENT_SIZE } ?? null
                     : $this->copier?->bytesOf( $rules , self::text( $media , MediaProp::STORAGE ) , self::text( $media , Schema::SHA256 ) , $mimeType , $largest->name ) ;
+        $viewable   = self::isViewable( $mimeType ) && $this->refusalOf( $link , $media , $rules , false , null ) === null ;
 
         return
         [
@@ -390,9 +395,12 @@ trait MediaShareBrowseTrait
             Schema::CONTENT_SIZE          => $size ,
             Schema::WIDTH                 => $width ,
             Schema::HEIGHT                => $height ,
+            Schema::DURATION              => $media->{ Schema::DURATION        } ?? null ,
+            Schema::NUMBER_OF_PAGES       => $media->{ Schema::NUMBER_OF_PAGES } ?? null ,
+            MediaProp::PEAKS              => $viewable ? $media->{ MediaProp::PEAKS } ?? null : null ,
             Schema::CONTENT_URL           => $contentUrl ,
             Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , fn( array $copy ) :bool => $this->refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
-            MediaShareLinkField::VIEWABLE => self::isViewable( $mimeType ) && $this->refusalOf( $link , $media , $rules , false , null ) === null ,
+            MediaShareLinkField::VIEWABLE => $viewable ,
         ] ;
     }
 
@@ -427,7 +435,7 @@ trait MediaShareBrowseTrait
     private function record( object $link , object $object , string $token ) :array
     {
         $type  = self::text( $link , MediaShareLinkField::TYPE ) ;
-        $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , $object , self::text( $link , MediaShareLinkField::OBJECT ) ) : null ;
+        $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , $object , self::text( $link , MediaShareLinkField::OBJECT ) , self::SHOWN_FIELDS ) : null ;
 
         return
         [

@@ -87,7 +87,7 @@ trait MediaShareTreeTrait
     public const string FOLDERS = 'folders' ;
 
     /**
-     * The fields read of a media ; {@see mediaOf()} says which are served.
+     * The fields read of a media, whatever is done with it : to send its file, to weigh an archive.
      */
     public const array MEDIA_FIELDS =
     [
@@ -112,6 +112,20 @@ trait MediaShareTreeTrait
      * The option of the model of the media : a {@see CountModel}, {@see GetModel} and {@see ListModel}, or its service.
      */
     public const string MEDIAS = 'medias' ;
+
+    /**
+     * The fields read of a media that is shown ; {@see mediaOf()} says which are served.
+     *
+     * 🚨 The texts of a record are never among them — its caption, its description, its keywords : they were written for
+     * those who hold an account, or by the camera, and whoever shares a file may not have read them.
+     */
+    public const array SHOWN_FIELDS =
+    [
+        ...self::MEDIA_FIELDS ,
+        Schema::DURATION        => Filter::DEFAULT ,
+        Schema::NUMBER_OF_PAGES => Filter::DEFAULT ,
+        MediaProp::PEAKS        => Filter::DEFAULT ,
+    ] ;
 
     /**
      * The order of what a folder holds : by name, the key next so that no page repeats a media.
@@ -319,18 +333,19 @@ trait MediaShareTreeTrait
      * Returns a media a link opens : the one shared, or one that lies in the folder shared, at any depth ; hosted here,
      * out of the trash and of any other closed folder.
      *
-     * @param object $link   The link.
-     * @param object $shared Its object.
-     * @param string $key    The key of the media.
+     * @param object               $link   The link.
+     * @param object               $shared Its object.
+     * @param string               $key    The key of the media.
+     * @param array<string, mixed> $fields The fields read : {@see self::MEDIA_FIELDS}, or {@see self::SHOWN_FIELDS}.
      *
      * @return object|null Null when it is not there.
      */
-    private function mediaIn( object $link , object $shared , string $key ) :?object
+    private function mediaIn( object $link , object $shared , string $key , array $fields = self::MEDIA_FIELDS ) :?object
     {
         $media = $key === Char::EMPTY ? null : $this->medias->get
         ([
             Arango::KEY          => Schema::_KEY ,
-            Arango::QUERY_FIELDS => self::MEDIA_FIELDS ,
+            Arango::QUERY_FIELDS => $fields ,
             Arango::VALUE        => $key ,
         ]) ;
 
