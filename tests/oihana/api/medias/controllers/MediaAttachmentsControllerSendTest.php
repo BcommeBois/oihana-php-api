@@ -60,7 +60,12 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
     {
         parent::setUp() ;
 
-        $this->catalogues = new Catalogues( [ ...$this->catalogues->values() , new Catalogue( 'docs' , 'Docs' , [ 'text/markdown' , 'text/plain' ] , 1048576 ) ] ) ;
+        $this->catalogues = new Catalogues
+        ([
+            ...$this->catalogues->values() ,
+            new Catalogue( 'docs'  , 'Docs'  , [ 'text/markdown' , 'text/plain' ] , 1048576 ) ,
+            new Catalogue( 'films' , 'Films' , [ 'image/*' , 'video/*' ]          , 1048576 , maxPixels : 1000000 ) ,
+        ]) ;
 
         $this->links = new MediaLinksModel() ;
         $this->shops = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
@@ -69,6 +74,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 6 , 'minWidth' => 10 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'banner' , 'catalogues' => [ 'posters' ] , 'minWidth' => 100 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'films'  , 'catalogues' => [ 'films' ] , 'minWidth' => 100 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'guides' , 'catalogues' => [ 'docs' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'notes'  , 'catalogues' => [ 'docs' ] , 'mimeTypes' => [ 'text/plain' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'sheets' , 'catalogues' => [ 'datasheets' , 'invoices' ] , 'max' => 6 ] ) ;
@@ -224,6 +230,22 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $this->assertSame( 'notAdmitted' , self::json( $response )[ 'reason' ] ?? null ) ;
         $this->assertSame( [] , $this->records->records , 'the record written is removed' ) ;
         $this->assertSame( [] , $this->links->edges ) ;
+    }
+
+    /**
+     * The form of a property takes what the sender tells of the file, and the size told of a video gives it no place.
+     */
+    public function testWhatIsToldOfAFileSentThroughAProperty() :void
+    {
+        $this->assertSame( 201 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'datasheets' , 'numberOfPages' => '12' ] )->getStatusCode() ) ;
+        $this->assertSame( 12 , $this->records->records[ 0 ][ Schema::NUMBER_OF_PAGES ] ?? null ) ;
+        $this->assertSame( 422 , $this->send( 'sheets' , $this->pdf( 'other' ) , [ 'catalogue' => 'datasheets' , 'numberOfPages' => '0' ] )->getStatusCode() ) ;
+
+        $response = $this->send( 'films' , $this->mp4() , [ 'width' => '1920' , 'height' => '1080' ] , [ 'catalogue.films' , 'upload.films' ] ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() ) ;
+        $this->assertSame( 'notAdmitted' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertCount( 1 , $this->records->records , 'the video written is removed' ) ;
     }
 
     public function testAFileAlreadyInTheMediaLibraryStaysWhenThePropertyRefusesIt() :void

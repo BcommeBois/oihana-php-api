@@ -10,6 +10,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\enums\MediaProp ;
@@ -140,8 +141,10 @@ trait MediaUploadTrait
      *
      * 1. The form : the key of the catalogue under `catalogue` — it may be left out when `$catalogues` names one only —,
      *    and only the properties of {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on
-     *    the data of the photo, `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else
-     *    answers `422` ; so does a catalogue `$catalogues` does not name.
+     *    the data of the photo, `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}), and what the
+     *    sender tells of the file, {@see MediaUploadField::FACT_FIELDS} ({@see MediaFacts}) — a value that cannot be read
+     *    answers `422`, one that tells nothing of the type of the file is left aside. Anything else answers `422` ; so
+     *    does a catalogue `$catalogues` does not name.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
      *    catalogue exists or not. With `$readable`, a share that lets the caller send into the folder is enough
      *    ({@see folderDenial()}) : `404` for a folder he does not read. The rules of the catalogue hold all the same.
@@ -215,7 +218,7 @@ trait MediaUploadTrait
             return null ;
         }
 
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , Schema::IS_PART_OF ] ) ;
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , ...MediaUploadField::FACT_FIELDS , Schema::IS_PART_OF ] ) ;
 
         if ( $unknown !== [] )
         {
@@ -240,6 +243,20 @@ trait MediaUploadTrait
                 $fields[ (string) $field ] = $value ;
             }
         }
+
+        $told = array_flip( MediaUploadField::FACT_FIELDS ) ;
+
+        try
+        {
+            $facts = new MediaFacts( array_intersect_key( $fields , $told ) ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+            return null ;
+        }
+
+        $fields = array_diff_key( $fields , $told ) ;
 
         $authorizer = $this->buildAuthorizer( $request ) ;
 
@@ -351,7 +368,8 @@ trait MediaUploadTrait
                 photoRules : $photoRules ,
                 reusable   : $capable ? null : $readable ,
                 filename   : $file->getClientFilename() ,
-                mimeTypes  : $mimeTypes
+                mimeTypes  : $mimeTypes ,
+                facts      : $facts
             ) ;
         }
         catch ( MediaRejectedException $rejection )

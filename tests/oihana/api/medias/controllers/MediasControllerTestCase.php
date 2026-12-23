@@ -171,6 +171,18 @@ abstract class MediasControllerTestCase extends TestCase
     }
 
     /**
+     * Writes the start of a video in the directory of the test.
+     */
+    protected function mp4( string $text = 'film' ) :string
+    {
+        $file = $this->work . '/' . bin2hex( random_bytes( 4 ) ) . '.mp4' ;
+
+        file_put_contents( $file , "\0\0\0\x18ftypmp42\0\0\0\0mp42isom" . $text ) ;
+
+        return $file ;
+    }
+
+    /**
      * The way out, over the catalogues, the storages and the records of the test.
      */
     protected function purger() :MediaPurger

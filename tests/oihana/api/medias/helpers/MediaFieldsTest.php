@@ -7,6 +7,7 @@ use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
+use oihana\controllers\enums\Skin ;
 
 use org\schema\constants\Schema ;
 
@@ -14,6 +15,7 @@ use PHPUnit\Framework\TestCase ;
 
 use function oihana\api\medias\helpers\mediaFields ;
 use function oihana\arango\db\helpers\aqlFields ;
+use function oihana\arango\db\helpers\matchesSkin ;
 
 /**
  * Tests of {@see mediaFields()}.
@@ -98,7 +100,35 @@ final class MediaFieldsTest extends TestCase
             $this->assertArrayHasKey( $field , $fields ) ;
         }
 
-        $this->assertSame( Filter::NUMBER   , $fields[ Schema::WIDTH       ] ) ;
         $this->assertSame( Filter::DATETIME , $fields[ Schema::UPLOAD_DATE ] ) ;
+    }
+
+    /**
+     * A size nobody knows is null, where a number alone would read `0`.
+     */
+    public function testASizeNobodyKnowsIsNull() :void
+    {
+        $fields = mediaFields( '/medias' ) ;
+
+        foreach ( [ Schema::WIDTH , Schema::HEIGHT ] as $field )
+        {
+            $this->assertSame( [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] , $fields[ $field ] ) ;
+            $this->assertStringContainsString( 'null' , (string) aqlFields( [ $field => $fields[ $field ] ] , 'doc' ) ) ;
+        }
+    }
+
+    /**
+     * The waveform of a sound is read in the skin `full` only ; its duration and the pages of a PDF, in every one.
+     */
+    public function testTheWaveformIsReadInFullOnly() :void
+    {
+        $fields = mediaFields( '/medias' ) ;
+        $peaks  = $fields[ MediaProp::PEAKS ] ?? null ;
+
+        $this->assertIsArray( $peaks ) ;
+        $this->assertTrue( matchesSkin( $peaks[ Field::SKINS ] ?? null , Skin::FULL ) ) ;
+        $this->assertFalse( matchesSkin( $peaks[ Field::SKINS ] ?? null , Skin::DEFAULT ) ) ;
+        $this->assertSame( Filter::DEFAULT , $fields[ Schema::DURATION        ] ) ;
+        $this->assertSame( Filter::DEFAULT , $fields[ Schema::NUMBER_OF_PAGES ] ) ;
     }
 }

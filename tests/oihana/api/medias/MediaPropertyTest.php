@@ -223,4 +223,22 @@ final class MediaPropertyTest extends TestCase
         $this->assertNull( self::property( [ MediaPropertyField::MIME_TYPES => [ 'application/pdf' ] ] )->narrowed( self::catalogues() ) ) ;
         $this->assertNull( self::property( [ MediaPropertyField::CATALOGUES => [ 'invoices' ] ] )->narrowed( self::catalogues() ) , 'no catalogue declared' ) ;
     }
+
+    /**
+     * The size of an image is measured ; that of a video is told by its sender, and gives it no right.
+     */
+    public function testOnlyTheSizeOfAnImageAnswersASmallestOne() :void
+    {
+        foreach ( [ MediaPropertyField::MIN_WIDTH , MediaPropertyField::MIN_HEIGHT ] as $limit )
+        {
+            $property = self::property( [ $limit => 800 ] ) ;
+
+            $this->assertNull( $property->refusal( 'posters' , 'image/png' , 1024 , 800 , 800 ) , $limit ) ;
+            $this->assertNotNull( $property->refusal( 'posters' , 'image/png' , 1024 , 799 , 799 ) , $limit ) ;
+            $this->assertNotNull( $property->refusal( 'posters' , 'image/png' , 1024 ) , $limit ) ;
+            $this->assertNotNull( $property->refusal( 'posters' , 'video/mp4' , 1024 , 9999 , 9999 ) , $limit ) ;
+        }
+
+        $this->assertNull( self::property()->refusal( 'posters' , 'video/mp4' , 1024 , 9999 , 9999 ) , 'no smallest size asked' ) ;
+    }
 }

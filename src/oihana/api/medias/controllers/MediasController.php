@@ -35,6 +35,7 @@ use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaCopier ;
+use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaLinks ;
 use oihana\api\medias\MediaPurger ;
@@ -351,7 +352,10 @@ class MediasController extends DocumentsController
      *    the way in read from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires`
      *    must be a date. It may name accounts too ({@see self::ACCOUNT_FIELDS}) : `owner` and `author`, the `_key` of
      *    a user or null ; `contributor`, a list of `_key` of users — `[]` or null clears it. A key no user holds
-     *    answers `422`. `service` never changes : `422`.
+     *    answers `422`. `service` never changes : `422`. It may give what is told of the file
+     *    ({@see MediaUploadField::FACT_FIELDS}, {@see MediaFacts}) : a number, a list, or null to clear it — a value that
+     *    cannot be read, or that tells nothing of the type of the file, answers `422`. The size of an image is measured,
+     *    and never changes.
      * 2. The record : one that does not exist, is in the trash, or that the caller cannot read answers `404`.
      * 3. The rights : what the caller may do with the media ({@see MediaAccess}) — `updates()` for its texts,
      *    `credits()` for `author` and `contributor`, `transfers()` for `owner`, `leaves()` for its folder. The rights of
@@ -423,6 +427,18 @@ class MediasController extends DocumentsController
         }
 
         $body = array_diff_key( $body , array_flip( self::ACCOUNT_FIELDS ) ) ;
+        $told = array_flip( MediaUploadField::FACT_FIELDS ) ;
+
+        try
+        {
+            $facts = new MediaFacts( array_intersect_key( $body , $told ) ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+
+        $body = array_diff_key( $body , $told ) ;
 
         $names   = array_map( strval( ... ) , array_keys( $body ) ) ;
         $unknown = array_diff( $names , [ ...MediaUploadField::RECORD_FIELDS , ...self::RIGHTS_FIELDS , Schema::IS_PART_OF ] ) ;
@@ -477,6 +493,13 @@ class MediasController extends DocumentsController
         if ( array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$this->granted( $request , MediaCapability::RIGHTS_UPDATE , CapabilityAction::FIELDS ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
+        }
+
+        $foreign = $facts->foreignTo( self::text( $media , Schema::ENCODING_FORMAT ) ) ;
+
+        if ( $foreign !== [] )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'These properties tell nothing of this type of file : %s.' , implode( ', ' , $foreign ) ) ) ;
         }
 
         $missing = $this->missingAccounts( $accounts ) ;
@@ -569,7 +592,7 @@ class MediasController extends DocumentsController
         }
 
         $key    = $this->keyOf( $args ) ;
-        $fields = [ ...$fields , ...$accounts ] ;
+        $fields = [ ...$fields , ...$accounts , ...$facts->values ] ;
 
         if ( $fields !== [] )
         {
@@ -588,8 +611,9 @@ class MediasController extends DocumentsController
      * Sends a file into a catalogue : `POST /medias`, a `multipart/form-data` form.
      *
      * 1. The form : the key of the catalogue under `catalogue`, and only the properties of
-     *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on the data of the photo,
-     *    `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}). Anything else answers `422`.
+     *    {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, the choices on the data of the photo,
+     *    `photoData[<data>]` = `keep` or `drop` ({@see mediaKeptPhotoData()}), and what the sender tells of the file
+     *    ({@see MediaUploadField::FACT_FIELDS}, {@see MediaFacts}). Anything else answers `422`.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue — or a share that lets the caller
      *    send into the folder. Without them, `403` — whether the catalogue exists or not —, or `404` for a folder he
      *    does not read.

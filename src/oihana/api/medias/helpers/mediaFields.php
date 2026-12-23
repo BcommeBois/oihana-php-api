@@ -7,6 +7,7 @@ use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
+use oihana\controllers\enums\Skin ;
 
 use org\schema\constants\Schema ;
 
@@ -29,7 +30,8 @@ use org\schema\constants\Schema ;
  * | :--          | :--                                                                                             |
  * | Identity     | `_key`, `url`, `additionalType`, `name`, `alternateName`, `description`, `caption`, `keywords`, `inLanguage` |
  * | Rules        | `catalogue`, `isPartOf` (its folder, null at the root), `ancestors` (its path), `closedIn` (its closed folder, null when there is none), `nature` |
- * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `duration`, `uploadDate`          |
+ * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `uploadDate`                      |
+ * | Told of it   | `duration`, `numberOfPages`, `peaks`, and the `width` and `height` of a video                   |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
  * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`              |
  * | Photo        | `contentLocation` (its position), `exifData` (its camera, its author, its copyright)            |
@@ -38,7 +40,12 @@ use org\schema\constants\Schema ;
  * | Trash        | `trashed`, `trashedBy`, `purgeDate` — null out of the trash                                     |
  * | Publication  | `datePublished`, `publishedBy` — null while the media is not published                         |
  *
- * `width` and `height` are those of the original turned upright — as it is seen —, read once when the file comes in.
+ * `width` and `height` are those of the original turned upright — as it is seen —, read once when the file comes in ;
+ * those of a video, its `duration`, its `peaks` and the `numberOfPages` of a PDF are what its sender told
+ * ({@see \oihana\api\medias\MediaFacts}). Each is null when it is not known.
+ *
+ * `peaks`, the waveform of a sound, is read in the skin `full` only : a list of media would weigh twice as much.
+ *
  * `contentLocation` and `exifData` are what a photo tells of itself, kept as its catalogue says ; the controller reads
  * `contentLocation` only for a caller who may read the position (`FIELDS:location.read`).
  *
@@ -76,9 +83,11 @@ function mediaFields( string $path ) :array
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,
         Schema::CONTENT_SIZE     => Filter::NUMBER ,
         Schema::SHA256           => Filter::DEFAULT ,
-        Schema::WIDTH            => Filter::NUMBER ,
-        Schema::HEIGHT           => Filter::NUMBER ,
+        Schema::WIDTH            => [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] ,
+        Schema::HEIGHT           => [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] ,
         Schema::DURATION         => Filter::DEFAULT ,
+        Schema::NUMBER_OF_PAGES  => Filter::DEFAULT ,
+        MediaProp::PEAKS         => [ Field::FILTER => Filter::DEFAULT , Field::SKINS => [ Skin::FULL ] ] ,
         Schema::UPLOAD_DATE      => Filter::DATETIME ,
 
         Schema::CONTENT_URL      =>

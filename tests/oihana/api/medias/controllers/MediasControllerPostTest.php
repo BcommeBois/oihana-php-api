@@ -6,6 +6,7 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaAttachmentsController ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaRejection ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -229,5 +230,56 @@ final class MediasControllerPostTest extends MediasControllerTestCase
     {
         $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::CATALOGUE_FULL ] ) ;
         $this->assertSame( 507 , MediasController::REJECTION_STATUS[ MediaRejection::STORAGE_FULL   ] ) ;
+    }
+
+    /**
+     * What the sender tells of a video is read in the texts of the form, and written in its record ; the answer gives it.
+     */
+    public function testWhatIsToldOfAVideoEntersItsRecord() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'films' , 'Films' , [ 'video/*' ] , 1048576 , duplicates : MediaDuplicates::REUSE ) ] ) ;
+
+        $told     = [ 'duration' => '192.4' , 'width' => '1920' , 'height' => '1080' , 'peaks' => '[0.061,0.42,1]' , 'numberOfPages' => '3' ] ;
+        $file     = $this->mp4() ;
+        $copy     = $this->work . '/copy.mp4' ;
+        $expected = [ 'duration' => 192.4 , 'height' => 1080 , 'peaks' => [ 0.06 , 0.42 , 1.0 ] , 'width' => 1920 ] ;
+
+        copy( $file , $copy ) ;
+
+        $response = $this->send( [ 'upload.films' ] , [ 'catalogue' => 'films' , ...$told ] , $file ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+        $record   = $this->records->records[ 0 ] ?? [] ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( 192.4 , $result[ 'duration' ] ?? null ) ;
+        $this->assertEquals( $expected , array_intersect_key( $record , [ ...$expected , 'numberOfPages' => 0 ] ) , 'a video has no page' ) ;
+
+        $again = $this->send( [ 'upload.films' ] , [ 'catalogue' => 'films' , 'duration' => '5' ] , $copy ) ;
+
+        $this->assertSame( 200 , $again->getStatusCode() ) ;
+        $this->assertSame( [ $record ] , $this->records->records , 'the record reused stays as it is' ) ;
+    }
+
+    /**
+     * An image is measured : what the form tells of its size changes nothing.
+     */
+    public function testTheSizeOfAnImageIsMeasuredWhateverTheFormTells() :void
+    {
+        $response = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' , 'width' => '9999' , 'height' => '9999' , 'duration' => '12' ] , $this->png() ) ;
+        $record   = $this->records->records[ 0 ] ?? [] ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertSame( [ 20 , 10 ] , [ $record[ 'width' ] ?? null , $record[ 'height' ] ?? null ] ) ;
+        $this->assertNull( $record[ 'duration' ] ?? null ) ;
+    }
+
+    public function testAValueToldThatCannotBeReadIsNamed() :void
+    {
+        $response = $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' , 'duration' => 'long' ] , $this->png() ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() , 'even for an image, that has no duration' ) ;
+        $this->assertStringContainsString( 'duration' , (string) $response->getBody() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
     }
 }

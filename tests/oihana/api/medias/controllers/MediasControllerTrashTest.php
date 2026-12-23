@@ -2,9 +2,12 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaUploadField ;
 use oihana\arango\enums\Arango ;
 
 use org\schema\constants\Schema ;
@@ -82,6 +85,18 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         return $key ;
     }
 
+    /**
+     * Changes a media, and returns the status of the response ; the caller manages the posters and the sheets, unless he is
+     * given other capabilities.
+     *
+     * @param array<string, mixed> $body
+     * @param list<string>         $granted
+     */
+    private function changed( string $key , array $body , array $granted = [ ...self::MANAGER , 'catalogue.sheets' , 'manage.sheets' ] ) :int
+    {
+        return $this->ask( 'patch' , $granted , $key , $body )->getStatusCode() ;
+    }
+
     public function testAManagerChangesTheProperties() :void
     {
         $key = $this->record( 'posters' , $this->png() ) ;
@@ -115,6 +130,42 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         }
 
         $this->assertSame( 'posters' , $this->records->find( $key )[ MediaProp::CATALOGUE ] ?? null ) ;
+    }
+
+    /**
+     * What is told of a file is changed with the right of its caption, for the type of the file only ; null clears it.
+     */
+    public function testWhatIsToldOfAFileIsChangedForItsType() :void
+    {
+        $this->catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters' , 'Posters' , [ 'image/*' , 'video/*' ] , 1048576 , maxPixels : 1000000 ) ,
+            new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ]     , 1048576 ) ,
+        ]) ;
+
+        $film  = $this->record( 'posters' , $this->mp4() ) ;
+        $image = $this->record( 'posters' , $this->png() ) ;
+        $sheet = $this->record( 'sheets'  , $this->pdf() ) ;
+        $told  = fn( string $key ) :array => array_intersect_key( $this->records->find( $key ) ?? [] , array_flip( MediaUploadField::FACT_FIELDS ) ) ;
+
+        $this->assertSame( 200 , $this->changed( $film , [ 'duration' => 192.4 , 'width' => 1920 , 'height' => 1080 , 'peaks' => [ 0.061 , 1 ] ] ) ) ;
+        $this->assertEquals( [ 'duration' => 192.4 , 'width' => 1920 , 'height' => 1080 , 'peaks' => [ 0.06 , 1.0 ] ] , $told( $film ) ) ;
+
+        $this->assertSame( 200 , $this->changed( $film , [ 'peaks' => null , Schema::CAPTION => 'The fair' ] ) ) ;
+        $this->assertEquals( [ 'duration' => 192.4 , 'width' => 1920 , 'height' => 1080 , 'peaks' => null ] , $told( $film ) , 'the others stay' ) ;
+
+        $this->assertSame( 200 , $this->changed( $sheet , [ 'numberOfPages' => 12 ] ) ) ;
+        $this->assertSame( [ 'numberOfPages' => 12 ] , $told( $sheet ) ) ;
+
+        $before = $this->records->records ;
+
+        $this->assertSame( 422 , $this->changed( $film  , [ 'numberOfPages' => 12 ] ) ) ;
+        $this->assertSame( 422 , $this->changed( $film  , [ 'width' => null ] ) , 'the height would stay alone' ) ;
+        $this->assertSame( 422 , $this->changed( $film  , [ 'duration' => 'long' ] ) ) ;
+        $this->assertSame( 422 , $this->changed( $image , [ 'width' => 9999 , 'height' => 9999 ] ) , 'the size of an image is measured' ) ;
+        $this->assertSame( 422 , $this->changed( $image , [ 'width' => null , 'height' => null ] ) ) ;
+        $this->assertSame( 403 , $this->changed( $film  , [ 'duration' => 12 ] , [ 'catalogue.posters' ] ) , 'reading is not changing' ) ;
+        $this->assertSame( $before , $this->records->records ) ;
     }
 
     public function testAnUnreadableBodyIsRefused() :void

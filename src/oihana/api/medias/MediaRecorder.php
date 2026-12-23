@@ -69,7 +69,8 @@ use function oihana\files\normalizeMimeType ;
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
  *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
  *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
- *    —, and returned.
+ *    —, and returned. What the sender tells of the file and the library does not measure is written with it, for the type
+ *    of file it tells something of ({@see MediaFacts}) : no check above reads it.
  *
  * The data of the photo are read in the file, never an error : a data the file does not give, or cannot be read, is
  * left out. The file stored keeps them all, as it came.
@@ -156,7 +157,8 @@ final class MediaRecorder
     public const string BYTES = 'bytes' ;
 
     /**
-     * The properties the way in writes itself : the fields given by the caller can never write them.
+     * The properties the way in writes itself : the fields given by the caller can never write them. What the sender
+     * tells of the file comes by its own way ({@see MediaFacts}).
      */
     public const array COMPUTED =
     [
@@ -165,15 +167,18 @@ final class MediaRecorder
         Schema::CONTENT_LOCATION ,
         Schema::CONTENT_SIZE    ,
         Schema::CREATED         ,
+        Schema::DURATION        ,
         Schema::ENCODING_FORMAT ,
         Schema::EXIF_DATA       ,
         Schema::HEIGHT          ,
         Schema::MODIFIED        ,
+        Schema::NUMBER_OF_PAGES ,
         Schema::SHA256          ,
         Schema::UPLOAD_DATE     ,
         Schema::WIDTH           ,
         MediaProp::CATALOGUE    ,
         MediaProp::NATURE       ,
+        MediaProp::PEAKS        ,
         MediaProp::PROVENANCE   ,
         MediaProp::SOURCE       ,
         MediaProp::STORAGE      ,
@@ -216,6 +221,7 @@ final class MediaRecorder
      * @param Closure(string):bool|null $reusable   Whether the rule `reuse` may return the record of a key ; null for any. A file held only by records it may not return gets a new one.
      * @param string|null               $filename   The name of the file where it comes from, with its extension : it tells the type of a text, and is not kept. Without an extension, the `name` of the fields is read instead.
      * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name tells a type only when the property takes it ; the property itself judges the media afterwards.
+     * @param MediaFacts|null           $facts      What the sender tells of the file, that the library does not measure ; what tells nothing of its type is left aside. A record the rule `reuse` returns stays as it is.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -226,17 +232,18 @@ final class MediaRecorder
      */
     public function record
     (
-        string   $catalogue ,
-        string   $file ,
-        string   $provenance ,
-        array    $fields     = [] ,
-        ?array   $source     = null ,
-        bool     &$reused    = false ,
-        array    $photoData  = [] ,
-        array    $photoRules = [] ,
-        ?Closure $reusable   = null ,
-        ?string  $filename   = null ,
-        array    $mimeTypes  = []
+        string      $catalogue ,
+        string      $file ,
+        string      $provenance ,
+        array       $fields     = [] ,
+        ?array      $source     = null ,
+        bool        &$reused    = false ,
+        array       $photoData  = [] ,
+        array       $photoRules = [] ,
+        ?Closure    $reusable   = null ,
+        ?string     $filename   = null ,
+        array       $mimeTypes  = [] ,
+        ?MediaFacts $facts      = null
     )
     :mixed
     {
@@ -359,6 +366,7 @@ final class MediaRecorder
         [
             ...( $dimensions === null ? [] : $this->photoFields( $file , $kept , $fields ) ) ,
             ...$fields ,
+            ...( $facts?->of( $mimeType ) ?? [] ) ,
             MediaProp::CATALOGUE    => $catalogue ,
             MediaProp::NATURE       => MediaNature::HOSTED ,
             MediaProp::PROVENANCE   => $provenance ,

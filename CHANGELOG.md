@@ -57,6 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What the sender tells of a sound, of a video or of a PDF** (2026-12-23) — the media library measured the size of an image,
+  and nothing else : a player did not know how long a sound lasts before loading it, nor how many pages a PDF has. The
+  application that sends the file often knows ; it may now tell it, with five fields, all optional.
+  - `MediaFacts` checks them : `duration`, in seconds, seven days at most ; `width` and `height` of a video, from 1 to
+    16,384, both together ; `peaks`, the waveform, 1 to 1,000 numbers from 0 to 1, given as one text, its JSON ;
+    `numberOfPages` of a PDF, from 1 to 100,000.
+  - `POST /medias` and the sending through a property take them. A value that cannot be read answers `422` and names its
+    field ; one that tells nothing of the type of the file is left aside. A record the rule `reuse` returns does not change.
+  - `PATCH /medias/{id}` takes them too, with the right of the caption : `null` clears one, and a field that tells nothing
+    of the type of the file answers `422`.
+  - 🚨 They are declarations, never measures, and decide nothing : the size of an image is still the one measured, and a
+    property that asks for a smallest width or height still refuses a video, whatever size is told.
+  - `mediaFields()` reads `numberOfPages`, and `peaks` in the skin `full` only.
+
+  ⚠️ To keep the waveforms out of its lists, an API declares both skins on its controller of the media, `default` for the
+  lists and `full` for one record : a model asked without a skin serves every field.
 - **The texts of the media library** (2026-12-23) — `finfo` reads the content of a file, and is often wrong about a text : a
   `README.md` or a `notes.txt` that holds an example of code was read as a script or a page, and refused ; a CSV written
   with semicolons was read as a plain text.
@@ -1009,6 +1025,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **A media without a size answers `null`** (2026-12-23) — the `width` and `height` of a sound, of a PDF or of a video were
+  read as `0`. `mediaFields()` and `mediaRelationFields()` now read `null` : the size is not known.
+- **The media of a resource are read in the skin `default`** (2026-12-23) — `MediaAttachmentsController` gave its model no
+  skin, and the model served every field, those kept for the skin `full` included.
 - **A plain text keeps its extension when it is saved** (2026-12-23) — a record named `server.log` or `notes.md` was saved as
   `server.log.txt` and `notes.md.txt`. `mediaFileName()` keeps the extensions of `MediaTextExtension::KEPT`. Any other gets
   `.txt`, as before : `page.html` is saved as `page.html.txt`.

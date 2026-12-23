@@ -9,6 +9,7 @@ use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\enums\Char ;
 
+use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\files\matchesMimeType ;
 
 /**
@@ -382,7 +383,9 @@ final readonly class MediaProperty
      * Tells why the property does not take a media, or null when it takes it : its catalogue is one of the property,
      * its type one the property takes, its weight and its dimensions within the limits of the property.
      *
-     * A limit the property does not set is not checked ; a dimension the media does not tell fails a smallest one.
+     * A limit the property does not set is not checked ; a dimension the media does not tell fails a smallest one. Only
+     * the dimensions of an image count : they are measured. Those of a video are told by its sender ({@see MediaFacts}),
+     * and a video always fails a smallest one.
      *
      * ```php
      * $photos->refusal( 'posters' , 'image/webp' , 204800 , 1600 , 1200 ) ; // null : taken
@@ -416,12 +419,14 @@ final readonly class MediaProperty
             return sprintf( 'The property "%s" takes files of %d bytes at most.' , $label , $this->maxBytes ) ;
         }
 
-        if ( $this->minWidth !== null && ( $width ?? 0 ) < $this->minWidth )
+        $measured = mediaHasPixels( $mimeType ) ;
+
+        if ( $this->minWidth !== null && ( !$measured || ( $width ?? 0 ) < $this->minWidth ) )
         {
             return sprintf( 'The property "%s" takes images %d pixels wide at least.' , $label , $this->minWidth ) ;
         }
 
-        if ( $this->minHeight !== null && ( $height ?? 0 ) < $this->minHeight )
+        if ( $this->minHeight !== null && ( !$measured || ( $height ?? 0 ) < $this->minHeight ) )
         {
             return sprintf( 'The property "%s" takes images %d pixels high at least.' , $label , $this->minHeight ) ;
         }

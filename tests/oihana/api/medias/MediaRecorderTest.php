@@ -8,6 +8,7 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
@@ -580,6 +581,9 @@ final class MediaRecorderTest extends TestCase
             'the catalogue' => [ [ MediaProp::CATALOGUE => 'datasheets' ] ] ,
             'the storage'   => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
             'the width'     => [ [ Schema::WIDTH => 1 ] ] ,
+            'the duration'  => [ [ Schema::DURATION => 12.5 ] ] ,
+            'the pages'     => [ [ Schema::NUMBER_OF_PAGES => 3 ] ] ,
+            'the waveform'  => [ [ MediaProp::PEAKS => [ 0.5 ] ] ] ,
             'the key'       => [ [ Schema::_KEY => '42' ] ] ,
             'the type'      => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' ] ] ,
         ] ;
@@ -594,6 +598,24 @@ final class MediaRecorderTest extends TestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->recorder()->record( 'posters' , $this->png() , MediaProvenance::UPLOADED , $fields ) ;
+    }
+
+    /**
+     * What the sender tells is written for the type read in the file, and never over the size measured in an image.
+     */
+    public function testWhatIsToldOfAFileIsWrittenForItsType() :void
+    {
+        $facts = new MediaFacts( [ 'duration' => 12.5 , 'height' => 9999 , 'numberOfPages' => 3 , 'peaks' => [ 0.5 ] , 'width' => 9999 ] ) ;
+
+        $this->recorder()->record( 'posters'    , $this->png() , MediaProvenance::UPLOADED , facts : $facts ) ;
+        $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , facts : $facts ) ;
+
+        [ $poster , $sheet ] = $this->model->records ;
+
+        $this->assertSame( [ 20 , 10 ] , [ $poster[ Schema::WIDTH ] ?? null , $poster[ Schema::HEIGHT ] ?? null ] , 'measured' ) ;
+        $this->assertSame( [] , array_intersect( [ 'duration' , 'numberOfPages' , 'peaks' ] , array_keys( $poster ) ) ) ;
+        $this->assertSame( 3 , $sheet[ Schema::NUMBER_OF_PAGES ] ?? null ) ;
+        $this->assertSame( [] , array_intersect( [ 'duration' , 'height' , 'peaks' , 'width' ] , array_keys( $sheet ) ) ) ;
     }
 
     public function testAnUnknownProvenanceIsRefused() :void

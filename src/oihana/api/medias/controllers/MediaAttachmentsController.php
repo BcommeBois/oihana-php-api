@@ -33,6 +33,7 @@ use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
+use oihana\controllers\enums\Skin ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Char ;
 use oihana\enums\Output ;
@@ -671,7 +672,8 @@ class MediaAttachmentsController extends DocumentsController
     }
 
     /**
-     * Reads the records of keys, under the rule of the catalogues : those out of the trash, or those in it.
+     * Reads the records of keys, under the rule of the catalogues : those out of the trash, or those in it. They are read
+     * as a list is, in the skin `default` : without one, the model serves every field, a waveform included.
      *
      * @param list<string> $keys    The keys.
      * @param bool         $trashed Whether to read the media of the trash.
@@ -697,6 +699,7 @@ class MediaAttachmentsController extends DocumentsController
             Arango::CONDITIONS => $conditions ,
             Arango::LIMIT      => count( $keys ) ,
             Arango::OPERATION  => ModelOperation::LIST ,
+            Arango::SKIN       => Skin::DEFAULT ,
         ] ;
 
         $this->beforeModelCall( $request , $init ) ;

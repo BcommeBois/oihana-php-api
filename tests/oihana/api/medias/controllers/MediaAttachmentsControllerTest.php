@@ -13,6 +13,7 @@ use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\controllers\MediaAttachmentsController ;
 use oihana\arango\enums\Arango ;
+use oihana\controllers\enums\Skin ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
@@ -57,6 +58,13 @@ final class MediaAttachmentsControllerTest extends TestCase
     private Catalogues $catalogues ;
 
     private MediaLinksModel $links ;
+
+    /**
+     * The skins the media were read in.
+     *
+     * @var list<mixed>
+     */
+    private array $skins = [] ;
 
     /**
      * @var array<int|string, array<string, mixed>>
@@ -154,6 +162,8 @@ final class MediaAttachmentsControllerTest extends TestCase
         (
             function( array $init = [] ) :array
             {
+                $this->skins[] = $init[ Arango::SKIN ] ?? null ;
+
                 $binds      = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
                 $keys       = (array) ( $binds[ MediaAttachmentsController::BIND_KEYS ] ?? [] ) ;
                 $readable   = (array) ( $binds[ MediaAttachmentsController::BIND ] ?? [] ) ;
@@ -255,6 +265,23 @@ final class MediaAttachmentsControllerTest extends TestCase
         $this->assertSame( 0 , self::item( $items , 1 , 'position' ) ) ;
 
         $this->assertCount( 1 , self::resultOf( $this->ask( 'list' , [ 'id' => '12' , 'property' => 'logo' ] ) ) ) ;
+    }
+
+    /**
+     * Without a skin, a model serves every field : the waveform of every sound would come with the media of a resource.
+     */
+    public function testTheMediaOfAResourceAreReadAsAList() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        $this->ask( 'list' , [ 'id' => '12' ] ) ;
+
+        $this->assertNotSame( [] , $this->skins ) ;
+
+        foreach ( $this->skins as $skin )
+        {
+            $this->assertSame( Skin::DEFAULT , $skin ) ;
+        }
     }
 
     public function testAResourceThatIsNotThereAnswers404() :void

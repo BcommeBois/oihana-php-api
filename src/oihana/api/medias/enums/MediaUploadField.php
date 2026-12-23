@@ -2,6 +2,8 @@
 
 namespace oihana\api\medias\enums ;
 
+use oihana\api\medias\MediaFacts ;
+
 use org\schema\constants\Schema ;
 
 /**
@@ -11,10 +13,14 @@ use org\schema\constants\Schema ;
  * file        the file, one only
  * catalogue   the key of the catalogue it enters
  * name, alternateName, description, caption, keywords, inLanguage   the properties of the record, all optional
+ * duration, width, height, peaks, numberOfPages   what the sender tells of the file, all optional ({@see MediaFacts})
  * photoData[<data>]   keep or drop one data the photo tells of itself (photoData[location]=keep), optional
  * ```
  *
  * A choice of `photoData` never keeps more than the catalogue allows ({@see MediaPhotoRule}).
+ *
+ * A field of {@see self::FACT_FIELDS} that tells nothing of the type of the file is left aside : the size of an image is
+ * measured, never told.
  *
  * Any other field refuses the sending : the record writes what it measures itself, and the rights of use wait for
  * the edition of a record, where they are guarded field by field.
@@ -28,6 +34,18 @@ final class MediaUploadField
      * The key of the catalogue the file enters.
      */
     public const string CATALOGUE = 'catalogue' ;
+
+    /**
+     * What the sender may tell of the file, that the media library does not measure ({@see MediaFacts}).
+     */
+    public const array FACT_FIELDS =
+    [
+        Schema::DURATION        ,
+        Schema::HEIGHT          ,
+        Schema::NUMBER_OF_PAGES ,
+        MediaProp::PEAKS        ,
+        Schema::WIDTH           ,
+    ] ;
 
     /**
      * The file.
