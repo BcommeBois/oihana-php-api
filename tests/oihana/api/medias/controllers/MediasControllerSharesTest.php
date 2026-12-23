@@ -478,6 +478,30 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->assertCount( 0 , $this->journal->lines , 'its only copy is the thumbnail of a grid' ) ;
     }
 
+    public function testNoCopyOfThePictureOfADocumentIsAReadingOfIt() :void
+    {
+        $this->copies( new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'large' , 80 ) ) ;
+
+        $key   = $this->photo() ;
+        $photo = (array) $this->records->find( $key ) ;
+
+        $this->records->update
+        ([
+            Arango::VALUE => $key ,
+            Arango::DOC   =>
+            [
+                Schema::ENCODING_FORMAT => 'application/pdf' ,
+                MediaProp::COMPANIONS   => [ [ 'role' => 'thumbnail' , 'sha256' => $photo[ Schema::SHA256 ] ?? null , 'encodingFormat' => 'image/png' , 'width' => 20 , 'height' => 10 ] ] ,
+            ] ,
+        ]) ;
+
+        $this->assertSame( 200 , $this->read( $key , size : 'large' )->getStatusCode() ) ;
+        $this->assertCount( 0 , $this->journal->lines , 'the document was seen, not opened' ) ;
+
+        $this->assertSame( 200 , $this->read( $key )->getStatusCode() ) ;
+        $this->assertCount( 1 , $this->journal->lines ) ;
+    }
+
     public function testOfAsLargeCopiesTheLargestSizeDeclaredAloneIsKept() :void
     {
         $this->copies( new MediaSize( 'thumb' , 2 , 2 , ImageFit::COVER ) , new MediaSize( 'large' , 80 ) , new MediaSize( 'medium' , 40 ) ) ;

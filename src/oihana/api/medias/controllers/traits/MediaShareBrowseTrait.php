@@ -37,6 +37,7 @@ use function oihana\api\medias\helpers\mediaFolderCondition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsShown ;
 use function oihana\api\medias\helpers\mediaLargestSize ;
+use function oihana\api\medias\helpers\mediaPicture ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\masking\maskEmailPartially ;
 
@@ -376,10 +377,8 @@ trait MediaShareBrowseTrait
         $contentUrl = implode( Char::SLASH , [ $this->url , $token , self::MEDIAS , rawurlencode( self::text( $media , Schema::_KEY ) ) , self::CONTENT ] ) ;
         $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
         $rules      = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $width      = $media->{ Schema::WIDTH  } ?? null ;
-        $height     = $media->{ Schema::HEIGHT } ?? null ;
-        $pictured   = $rules !== null && mediaHasPixels( $mimeType ) && is_int( $width ) && is_int( $height ) && $width > 0 && $height > 0 ;
-        $thumbnail  = $pictured ? mediaThumbnail( $rules , $contentUrl , $width , $height , self::text( $media , Schema::SHA256 ) ) : [] ;
+        $picture    = mediaPicture( $media ) ;
+        $thumbnail  = $rules !== null && $picture?->width > 0 && $picture->height > 0 ? mediaThumbnail( $rules , $contentUrl , $picture->width , $picture->height , $picture->sha256 ) : [] ;
         $largest    = $rules !== null && $rules->hasCopies() && mediaHasPixels( $mimeType ) ? mediaLargestSize( $rules , $media ) : null ;
         $size       = $rules === null || $largest === null
                     ? $media->{ Schema::CONTENT_SIZE } ?? null
@@ -393,8 +392,8 @@ trait MediaShareBrowseTrait
             Schema::ADDITIONAL_TYPE       => $media->{ Schema::ADDITIONAL_TYPE } ?? null ,
             Schema::ENCODING_FORMAT       => $mimeType ,
             Schema::CONTENT_SIZE          => $size ,
-            Schema::WIDTH                 => $width ,
-            Schema::HEIGHT                => $height ,
+            Schema::WIDTH                 => $media->{ Schema::WIDTH           } ?? null ,
+            Schema::HEIGHT                => $media->{ Schema::HEIGHT          } ?? null ,
             Schema::DURATION              => $media->{ Schema::DURATION        } ?? null ,
             Schema::NUMBER_OF_PAGES       => $media->{ Schema::NUMBER_OF_PAGES } ?? null ,
             MediaProp::PEAKS              => $viewable ? $media->{ MediaProp::PEAKS } ?? null : null ,
@@ -452,6 +451,10 @@ trait MediaShareBrowseTrait
     /**
      * Returns why a link does not give a file that way.
      *
+     * The copies made from the picture kept with a media ({@see mediaPicture()}) follow the rule of those of an image : a
+     * link that lets see only gives them, even for a file its page does not show ; one that caps its downloads gives those
+     * smaller than the largest.
+     *
      * @param object         $link     The link.
      * @param object         $media    The media.
      * @param Catalogue|null $rules    Its catalogue.
@@ -462,11 +465,11 @@ trait MediaShareBrowseTrait
      */
     private function refusalOf( object $link , object $media , ?Catalogue $rules , bool $download , mixed $size ) :?string
     {
-        $mimeType = self::text( $media , Schema::ENCODING_FORMAT ) ;
+        $picture = $rules?->hasCopies() === true && $size !== null ? mediaPicture( $media ) : null ;
 
         if ( !$this->links->canDownload( $link ) )
         {
-            return $download || !self::isViewable( $mimeType ) ? MediaShareRefusal::VIEW_ONLY : null ;
+            return $download || ( $picture === null && !self::isViewable( self::text( $media , Schema::ENCODING_FORMAT ) ) ) ? MediaShareRefusal::VIEW_ONLY : null ;
         }
 
         if ( $download || MediaShareLinks::maxDownloads( $link ) === null )
@@ -475,10 +478,8 @@ trait MediaShareBrowseTrait
         }
 
         $small = $rules !== null
-            && $size !== null
-            && $rules->hasCopies()
-            && mediaHasPixels( $mimeType )
-            && ( count( $rules->sizes ) === 1 || $size !== mediaLargestSize( $rules , $media )?->name ) ;
+            && $picture !== null
+            && ( count( $rules->sizes ) === 1 || $size !== mediaLargestSize( $rules , $picture )?->name ) ;
 
         return $small ? null : MediaShareRefusal::DOWNLOAD_ONLY ;
     }

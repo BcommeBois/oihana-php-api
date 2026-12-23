@@ -166,11 +166,17 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
      * @param array<string, mixed> $form
      * @param list<string>         $granted
      */
-    private function send( string $property , string $file , array $form = [] , array $granted = self::SENDER , string $id = '12' ) :Response
+    private function send( string $property , string $file , array $form = [] , array $granted = self::SENDER , string $id = '12' , ?string $thumbnail = null ) :Response
     {
+        $files = array_map
+        (
+            static fn( string $path ) :UploadedFile => new UploadedFile( $path , basename( $path ) , 'application/octet-stream' , (int) filesize( $path ) ) ,
+            array_filter( [ 'file' => $file , 'thumbnail' => $thumbnail ] , is_string( ... ) )
+        ) ;
+
         $request = $this->request( 'POST' , '/shops/' . $id . '/medias/' . $property )
                         ->withParsedBody( $form )
-                        ->withUploadedFiles( [ 'file' => new UploadedFile( $file , basename( $file ) , 'application/octet-stream' , (int) filesize( $file ) ) ] ) ;
+                        ->withUploadedFiles( $files ) ;
 
         $response = $this->attachments( $granted )->post( $request , $this->response() , [ 'id' => $id , 'property' => $property ] ) ;
 
@@ -194,6 +200,20 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $this->assertIsString( $key ) ;
         $this->assertSame( [ '0:medias/' . $key ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testAFileSentThroughAPropertyBringsItsPicture() :void
+    {
+        $response = $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'datasheets' ] , thumbnail : $this->png() ) ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertSame( [ 'thumbnail' ] , array_column( (array) ( $this->records->records[ 0 ][ 'companions' ] ?? [] ) , 'role' ) ) ;
+        $this->assertStringNotContainsString( 'companions' , (string) $response->getBody() ) ;
+
+        $refused = $this->send( 'sheets' , $this->pdf( 'other' ) , [ 'catalogue' => 'datasheets' ] , thumbnail : $this->pdf( 'not a picture' ) ) ;
+
+        $this->assertSame( [ 422 , 'thumbnail' ] , [ $refused->getStatusCode() , self::json( $refused )[ 'reason' ] ?? null ] ) ;
+        $this->assertCount( 1 , $this->records->records ) ;
     }
 
     public function testAFileTheCatalogueOfThePropertyCannotTakeIsRefused() :void

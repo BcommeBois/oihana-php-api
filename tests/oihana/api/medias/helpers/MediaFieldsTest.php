@@ -35,6 +35,11 @@ final class MediaFieldsTest extends TestCase
         $this->assertSame( Filter::DEFAULT , $fields[ Schema::SHA256       ] ) ;
     }
 
+    public function testTheFilesKeptWithAMediaAreReadToBuildItsCopies() :void
+    {
+        $this->assertSame( Filter::DEFAULT , mediaFields( '/medias' )[ MediaProp::COMPANIONS ] ) ;
+    }
+
     public function testTheAccountsAreJoins() :void
     {
         $fields = mediaFields( '/medias' ) ;

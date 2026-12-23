@@ -27,6 +27,7 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\enums\Search ;
+use oihana\files\enums\ImageFit ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\StreamModel ;
 
@@ -879,6 +880,110 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 200 , $this->ask( 'content' , $image , [ 'download' => '1' ] , headers : [ 'If-None-Match' => $etag ] )->getStatusCode() , 'sent again, and counted' ) ;
         $this->assertSame( 404 , $this->ask( 'content' , $image , [ 'download' => '1' ] )->getStatusCode() ) ;
         $this->assertSame( 404 , $this->ask( 'get' , [ 'token' => $token ] )->getStatusCode() , 'the link opens nothing any longer' ) ;
+    }
+
+    /**
+     * Gives the media `100042` another type, and the picture of `100046` to show it.
+     */
+    private function pictured( string $mimeType ) :void
+    {
+        $picture = $this->medias->documents[ '100046' ] ;
+
+        $this->medias->documents[ '100042' ] =
+        [
+            ...$this->medias->documents[ '100047' ] ,
+            'name'           => 'quote' ,
+            'encodingFormat' => $mimeType ,
+            'companions'     => [ [ 'role' => 'thumbnail' , 'sha256' => $picture[ 'sha256' ] , 'encodingFormat' => 'image/png' , 'width' => 40 , 'height' => 20 ] ] ,
+        ] ;
+    }
+
+    /**
+     * The names of the copies of the media `100042`, and whether the page shows it.
+     *
+     * @return array{list<mixed>, mixed}
+     */
+    private function shownOf( string $token ) :array
+    {
+        $page  = self::json( $this->ask( 'list' , [ 'token' => $token ] , copies : true ) )[ 'result' ] ?? null ;
+        $media = array_column( is_array( $page ) ? $page : [] , null , '_key' )[ '100042' ] ?? null ;
+
+        $this->assertIsArray( $media ) ;
+        $this->assertArrayNotHasKey( 'companions' , $media ) ;
+        $this->assertNull( $media[ 'width' ] , 'the size of the picture is not that of the file' ) ;
+
+        return [ array_column( (array) $media[ 'thumbnail' ] , 'name' ) , $media[ 'viewable' ] ] ;
+    }
+
+    public function testAFileThatIsNotAnImageIsShownByItsPictureAndSentItself() :void
+    {
+        $this->pictured( 'application/pdf' ) ;
+
+        $token = $this->tokenOf( $this->link() ) ;
+        $media = [ 'token' => $token , 'id' => '100042' ] ;
+        $file  = $this->ask( 'content' , $media , copies : true ) ;
+        $body  = (string) file_get_contents( $this->directory . '/plan.svg' ) ;
+
+        $this->assertSame( [ [ 'thumb' , 'large' , 'medium' ] , true ] , $this->shownOf( $token ) ) ;
+        $this->assertSame( [ 'application/pdf' , $body ] , [ $file->getHeaderLine( 'Content-Type' ) , (string) $file->getBody() ] ) ;
+        $this->assertSame( 'image/webp' , $this->ask( 'content' , $media , [ 'size' => 'large' ] , copies : true )->getHeaderLine( 'Content-Type' ) ) ;
+
+        $this->namesIn( (string) $this->ask( 'archive' , [ 'token' => $token ] , copies : true )->getBody() , $files ) ;
+
+        $this->assertIsArray( $files ) ;
+        $this->assertContains( $body , $files , 'the archive holds the file, not its picture' ) ;
+        $this->assertArrayNotHasKey( 'quote.webp' , $files ) ;
+    }
+
+    public function testALinkThatLetsSeeOnlyShowsThePictureOfAFileItDoesNotGive() :void
+    {
+        $token = $this->tokenOf( $this->link( fields : [ 'canDownload' => false ] ) ) ;
+        $media = [ 'token' => $token , 'id' => '100042' ] ;
+
+        foreach ( [ 'application/zip' , 'image/svg+xml' ] as $mimeType )
+        {
+            $this->pictured( $mimeType ) ;
+
+            $copy = $this->ask( 'content' , $media , [ 'size' => 'large' ] , copies : true ) ;
+
+            $this->assertSame( [ [ 'thumb' , 'large' , 'medium' ] , false ] , $this->shownOf( $token ) , $mimeType ) ;
+            $this->assertSame( 200 , $copy->getStatusCode() , $mimeType ) ;
+            $this->assertStringStartsWith( 'inline' , $copy->getHeaderLine( 'Content-Disposition' ) , $mimeType ) ;
+            $this->assertSame( 403 , $this->ask( 'content' , $media , copies : true )->getStatusCode() , $mimeType ) ;
+            $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'size' => 'large' , 'download' => '1' ] , copies : true )->getStatusCode() , $mimeType ) ;
+            $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'size' => 'large' ] )->getStatusCode() , 'a catalogue that makes no copies' ) ;
+        }
+    }
+
+    public function testACappedLinkShowsTheSmallCopiesOfAPictureOnly() :void
+    {
+        $this->pictured( 'application/pdf' ) ;
+
+        $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;
+        $media = [ 'token' => $token , 'id' => '100042' ] ;
+
+        $this->assertSame( [ [ 'thumb' , 'medium' ] , false ] , $this->shownOf( $token ) ) ;
+        $this->assertSame( 200 , $this->ask( 'content' , $media , [ 'size' => 'medium' ] , copies : true )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'size' => 'large' ] , copies : true )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'content' , $media , copies : true )->getStatusCode() ) ;
+        $this->assertSame( 'application/pdf' , $this->ask( 'content' , $media , [ 'download' => '1' ] , copies : true )->getHeaderLine( 'Content-Type' ) ) ;
+    }
+
+    /**
+     * A PDF has no size of its own : the widest copy, here a low banner, is not the one that shows the most.
+     */
+    public function testTheCopyACappedLinkKeepsBackIsTheLargestOfThePicture() :void
+    {
+        $this->pictured( 'application/pdf' ) ;
+
+        $sizes = [ new MediaSize( 'banner' , 30 , 2 , ImageFit::COVER ) , new MediaSize( 'medium' , 20 ) ] ;
+
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , sizes : $sizes , security : new MediaSecurity( [ 'link' ] ) ) ] ) ;
+
+        $media = [ 'token' => $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) , 'id' => '100042' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'content' , $media , [ 'size' => 'banner' ] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'size' => 'medium' ] )->getStatusCode() ) ;
     }
 
     public function testTheWholeFolderIsDownloadedInAnArchive() :void

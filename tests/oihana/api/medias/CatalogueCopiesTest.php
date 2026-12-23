@@ -76,6 +76,19 @@ final class CatalogueCopiesTest extends TestCase
         $this->assertFalse( $catalogue->hasCopies() ) ;
     }
 
+    public function testACatalogueThatTakesNoImageMakesCopiesOfThePicturesKeptWithItsMedia() :void
+    {
+        $sizes = [ MediaConfig::SIZES => [ [ MediaConfig::NAME => 'thumb' , MediaConfig::WIDTH => 160 ] ] ] ;
+
+        foreach ( [ 'application/pdf' , 'image/svg+xml' ] as $mimeType )
+        {
+            $catalogue = Catalogue::fromArray( [ ...self::images( $sizes ) , MediaConfig::MIME_TYPES => [ $mimeType ] ] ) ;
+
+            $this->assertTrue( $catalogue->hasCopies() , $mimeType ) ;
+            $this->assertFalse( $catalogue->takesImages() , $mimeType ) ;
+        }
+    }
+
     /**
      * @return array<string, array{0: array<string, mixed>}>
      */
@@ -89,8 +102,6 @@ final class CatalogueCopiesTest extends TestCase
             'a size not a table'         => [ self::images( [ MediaConfig::SIZES => [ 'thumb' ] ] ) ] ,
             'a size declared twice'      => [ self::images( [ MediaConfig::SIZES => [ $thumb , $thumb ] ] ) ] ,
             'an unreadable size'         => [ self::images( [ MediaConfig::SIZES => [ [ MediaConfig::NAME => 'thumb' ] ] ] ) ] ,
-            'sizes without images'       => [ [ ...self::images( [ MediaConfig::SIZES => [ $thumb ] ] ) , MediaConfig::MIME_TYPES => [ 'application/pdf' ] ] ] ,
-            'sizes of SVG only'          => [ [ ...self::images( [ MediaConfig::SIZES => [ $thumb ] ] ) , MediaConfig::MIME_TYPES => [ 'image/svg+xml' ] ] ] ,
             'an unknown moment'          => [ self::images( [ MediaConfig::COPIES => 'weekly' ] ) ] ,
             'a moment not a string'      => [ self::images( [ MediaConfig::COPIES => true ] ) ] ,
             'no format'                  => [ self::images( [ MediaConfig::FORMATS => [] ] ) ] ,

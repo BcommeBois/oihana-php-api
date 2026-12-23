@@ -18,14 +18,13 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
-use oihana\files\storage\Storage ;
-use oihana\files\storage\StorageInventory ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
+use function oihana\api\medias\helpers\mediaAssertStorageRoom ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaPhotoFields ;
@@ -64,7 +63,8 @@ use function oihana\files\normalizeMimeType ;
  * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
  *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
  *    more room on it ;
- * 7. the file is stored by its hash, in the storage of the catalogue ;
+ * 7. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
+ *    not an image : one that cannot be used refuses the file too ({@see MediaThumbnailer}) ;
  * 8. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
  *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
@@ -111,18 +111,21 @@ final class MediaRecorder
      *                                           null : only the caller knows.
      * @param MediaTypes             $types      The types of file the media library takes : a file of any other is
      *                                           refused, whatever its catalogue says.
+     * @param MediaThumbnailer|null  $thumbnailer Keeps the picture sent with a file that is not an image ; null for one made
+     *                                           of the storages, the types and the alerter given here.
      *
      * @throws InvalidArgumentException When the timezone is not one PHP knows.
      */
     public function __construct
     (
-        private readonly Catalogues            $catalogues ,
-        private readonly Storages              $storages   ,
-        private readonly InsertModel&ListModel $model      ,
-        ?callable                              $clock      = null ,
-        ?string                                $timezone   = null ,
-        private readonly ?MediaRoomAlerter     $alerter    = null ,
-        private readonly MediaTypes            $types      = new MediaTypes()
+        private readonly Catalogues            $catalogues  ,
+        private readonly Storages              $storages    ,
+        private readonly InsertModel&ListModel $model       ,
+        ?callable                              $clock       = null ,
+        ?string                                $timezone    = null ,
+        private readonly ?MediaRoomAlerter     $alerter     = null ,
+        private readonly MediaTypes            $types       = new MediaTypes() ,
+        ?MediaThumbnailer                      $thumbnailer = null
     )
     {
         $timezone ??= date_default_timezone_get() ;
@@ -132,8 +135,9 @@ final class MediaRecorder
             throw new InvalidArgumentException( sprintf( 'The timezone "%s" is not one PHP knows.' , $timezone ) ) ;
         }
 
-        $this->clock    = $clock ;
-        $this->timezone = $timezone ;
+        $this->clock       = $clock ;
+        $this->thumbnailer = $thumbnailer ?? new MediaThumbnailer( $storages , $types , $alerter ) ;
+        $this->timezone    = $timezone ;
     }
 
     /**
@@ -204,6 +208,11 @@ final class MediaRecorder
     private $clock ;
 
     /**
+     * Keeps the picture sent with a file that is not an image.
+     */
+    private readonly MediaThumbnailer $thumbnailer ;
+
+    /**
      * The timezone a photo is taken in when its camera writes no offset.
      */
     private readonly string $timezone ;
@@ -223,12 +232,14 @@ final class MediaRecorder
      * @param string|null               $filename   The name of the file where it comes from, with its extension : it tells the type of a text, and is not kept. Without an extension, the `name` of the fields is read instead.
      * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name tells a type only when the property takes it ; the property itself judges the media afterwards.
      * @param MediaFacts|null           $facts      What the sender tells of the file, that the library does not measure ; what tells nothing of its type is left aside. A record the rule `reuse` returns stays as it is.
+     * @param string|null               $thumbnail  The path of the picture that shows a file that is not an image ({@see MediaThumbnailer}) ; left aside for an image, and for a record the rule `reuse` returns.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
      * @throws MediaRejectedException   When the file breaks a rule of its catalogue : nothing is stored, no record is written.
      * @throws InvalidArgumentException When the provenance, the fields, the source or the choices on the data of the photo cannot be read, or the catalogue has no storage.
      * @throws FileException            When the file does not exist or cannot be read.
+     * @throws ImagickException         When the picture that shows the file cannot be written again.
      * @throws StorageException         When the file cannot be stored.
      */
     public function record
@@ -244,7 +255,8 @@ final class MediaRecorder
         ?Closure    $reusable   = null ,
         ?string     $filename   = null ,
         array       $mimeTypes  = [] ,
-        ?MediaFacts $facts      = null
+        ?MediaFacts $facts      = null ,
+        ?string     $thumbnail  = null
     )
     :mixed
     {
@@ -357,7 +369,9 @@ final class MediaRecorder
             }
         }
 
-        $this->assertRoom( $rules , $storage , $storageKey , $sha256 , $size ) ;
+        $this->assertRoom( $rules , $storageKey , $sha256 , $size ) ;
+
+        $companion = $thumbnail === null || mediaHasPixels( $mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
 
         $storage->put( $sha256 , $file ) ;
 
@@ -379,6 +393,11 @@ final class MediaRecorder
             Schema::UPLOAD_DATE     => $now ,
         ] ;
 
+        if ( $companion !== null )
+        {
+            $record[ MediaProp::COMPANIONS ] = [ $companion->toArray() ] ;
+        }
+
         if ( $dimensions !== null )
         {
             [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $dimensions ;
@@ -396,8 +415,7 @@ final class MediaRecorder
      * Refuses a file there is no room for : in its catalogue, or on its storage.
      *
      * @param Catalogue $rules      The catalogue.
-     * @param Storage   $storage    The storage of the catalogue.
-     * @param string    $storageKey The key of the storage, whose `minFreeBytes` it keeps free.
+     * @param string    $storageKey The key of its storage ({@see mediaAssertStorageRoom()}).
      * @param string    $sha256     The hash of the file.
      * @param int       $size       The size of the file, in bytes.
      *
@@ -405,7 +423,7 @@ final class MediaRecorder
      *
      * @throws MediaRejectedException When the catalogue or the storage has no room for the file.
      */
-    private function assertRoom( Catalogue $rules , Storage $storage , string $storageKey , string $sha256 , int $size ) :void
+    private function assertRoom( Catalogue $rules , string $storageKey , string $sha256 , int $size ) :void
     {
         if ( $rules->maxTotalBytes !== null )
         {
@@ -431,34 +449,7 @@ final class MediaRecorder
             }
         }
 
-        $minFreeBytes = $this->storages->minFreeBytes( $storageKey ) ;
-
-        if ( $minFreeBytes === null || !$storage instanceof StorageInventory || $storage->has( $sha256 ) )
-        {
-            return ;
-        }
-
-        $free = $storage->freeBytes() ;
-
-        if ( $free !== null && $free - $size < $minFreeBytes )
-        {
-            $this->alerter?->refusedStorage( $storageKey , $free , $minFreeBytes ) ;
-
-            throw new MediaRejectedException
-            (
-                MediaRejection::STORAGE_FULL ,
-                $rules->key ,
-                sprintf
-                (
-                    'The storage "%s" of the catalogue "%s" has %s left, and keeps %s free : the file of %s does not fit.' ,
-                    $storageKey ,
-                    $rules->key ,
-                    formatFileSize( $free ) ,
-                    formatFileSize( $minFreeBytes ) ,
-                    formatFileSize( $size )
-                )
-            ) ;
-        }
+        mediaAssertStorageRoom( $this->storages , $storageKey , $rules->key , $sha256 , $size , $this->alerter ) ;
     }
 
     /**

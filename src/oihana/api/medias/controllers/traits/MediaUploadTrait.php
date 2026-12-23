@@ -3,6 +3,7 @@
 namespace oihana\api\medias\controllers\traits ;
 
 use Closure ;
+use ImagickException ;
 use InvalidArgumentException ;
 use LogicException ;
 
@@ -38,7 +39,7 @@ use function oihana\core\container\resolveDependency ;
  * sending through a property of a resource.
  *
  * {@see receive()} reads a `multipart/form-data` form — the catalogue, the properties of the record, the folder, the
- * choices on the data of the photo, the file —, checks the right to send into the catalogue, then gives the file to the
+ * choices on the data of the photo, the file, the picture that shows it —, checks the right to send into the catalogue, then gives the file to the
  * way in ({@see MediaRecorder}). The record is the answer of the way in ; the refusal, an answer of the controller.
  *
  * The record names who sent it ({@see MediaAccountTrait}) : `owner` and `author`, the user who calls ; `service`, the
@@ -153,11 +154,12 @@ trait MediaUploadTrait
      *    or the answer of a folder that is not there when he does not enter it. A choice on the data of the photo that
      *    names a data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
+     *    So does the picture that shows a file that is not an image, optional, under `thumbnail`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
      *    name the client gives it, which tells the type of a text and is not kept, the types `$mimeTypes` of the
      *    property, the rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who
      *    calls, `service` the service (M2M) that calls —, the path of its folder, `ancestors` ({@see pathOf()}), and
-     *    the closed folder it lies in, `closedIn` ; then removed, whatever happens.
+     *    the closed folder it lies in, `closedIn` ; then removed, whatever happens. The picture goes the same way.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
      * @param Request|null          $request    The request.
@@ -176,6 +178,7 @@ trait MediaUploadTrait
      * @return object|null The record ; null on a failure.
      *
      * @throws FileException    When the file sent cannot be read.
+     * @throws ImagickException When the picture that shows the file cannot be written again.
      * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
      *                          a folder and the controller has no tree of the folders.
      * @throws StorageException When the file cannot be stored.
@@ -310,27 +313,24 @@ trait MediaUploadTrait
             }
         }
 
-        $file = $request?->getUploadedFiles()[ MediaUploadField::FILE ] ?? null ;
+        $file      = self::uploadedFile( $request , MediaUploadField::FILE      ) ;
+        $thumbnail = self::uploadedFile( $request , MediaUploadField::THUMBNAIL ) ;
 
-        if ( !$file instanceof UploadedFileInterface || $file->getError() === UPLOAD_ERR_NO_FILE )
+        if ( $file === null )
         {
             $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must hold one file under "%s".' , MediaUploadField::FILE ) ) ;
             return null ;
         }
 
-        $error = $file->getError() ;
-
-        if ( $error !== UPLOAD_ERR_OK )
+        foreach ( [ $file , $thumbnail ] as $sent )
         {
-            $failure = match ( $error )
-            {
-                UPLOAD_ERR_INI_SIZE ,
-                UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ,
-                UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ,
-                default              => $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ,
-            } ;
+            $error = $sent?->getError() ?? UPLOAD_ERR_OK ;
 
-            return null ;
+            if ( $error !== UPLOAD_ERR_OK )
+            {
+                $failure = $this->refuseUpload( $request , $response , $error ) ;
+                return null ;
+            }
         }
 
         $account  = $this->account( $request ) ;
@@ -346,16 +346,19 @@ trait MediaUploadTrait
             ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
         ] ;
 
-        $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
-
-        if ( $temporary === false )
-        {
-            throw new LogicException( 'No temporary file can be made to receive a media.' ) ;
-        }
+        $temporary = self::temporaryFile() ;
+        $picture   = null ;
 
         try
         {
             $file->moveTo( $temporary ) ;
+
+            if ( $thumbnail !== null )
+            {
+                $picture = self::temporaryFile() ;
+
+                $thumbnail->moveTo( $picture ) ;
+            }
 
             $media = $recorder->record
             (
@@ -369,7 +372,8 @@ trait MediaUploadTrait
                 reusable   : $capable ? null : $readable ,
                 filename   : $file->getClientFilename() ,
                 mimeTypes  : $mimeTypes ,
-                facts      : $facts
+                facts      : $facts ,
+                thumbnail  : $picture
             ) ;
         }
         catch ( MediaRejectedException $rejection )
@@ -387,9 +391,12 @@ trait MediaUploadTrait
         }
         finally
         {
-            if ( is_file( $temporary ) )
+            foreach ( [ $temporary , $picture ] as $path )
             {
-                unlink( $temporary ) ;
+                if ( $path !== null && is_file( $path ) )
+                {
+                    unlink( $path ) ;
+                }
             }
         }
 
@@ -410,6 +417,41 @@ trait MediaUploadTrait
     }
 
     /**
+     * Answers a file PHP could not receive : `413` when it is larger than what PHP takes, `400` when only a part of it came,
+     * `500` else.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     * @param int           $error    The error, one of the `UPLOAD_ERR_*` constants.
+     *
+     * @return mixed The response ; null without one.
+     */
+    protected function refuseUpload( ?Request $request , ?Response $response , int $error ) :mixed
+    {
+        return match ( $error )
+        {
+            UPLOAD_ERR_INI_SIZE ,
+            UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ,
+            UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ,
+            default              => $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ,
+        } ;
+    }
+
+    /**
+     * Makes the temporary file a file sent is moved to. The caller removes it.
+     *
+     * @return string Its path.
+     *
+     * @throws LogicException When it cannot be made.
+     */
+    protected static function temporaryFile() :string
+    {
+        $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
+
+        return $temporary === false ? throw new LogicException( 'No temporary file can be made to receive a media.' ) : $temporary ;
+    }
+
+    /**
      * Returns the tree of the folders.
      *
      * @return MediaFolders
@@ -419,5 +461,20 @@ trait MediaUploadTrait
     protected function tree() :MediaFolders
     {
         return $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
+    }
+
+    /**
+     * Returns the file a form holds under a name.
+     *
+     * @param Request|null $request The request.
+     * @param string       $field   The name, one of {@see MediaUploadField}.
+     *
+     * @return UploadedFileInterface|null Null when the form holds none, or several.
+     */
+    protected static function uploadedFile( ?Request $request , string $field ) :?UploadedFileInterface
+    {
+        $file = $request?->getUploadedFiles()[ $field ] ?? null ;
+
+        return $file instanceof UploadedFileInterface && $file->getError() !== UPLOAD_ERR_NO_FILE ? $file : null ;
     }
 }

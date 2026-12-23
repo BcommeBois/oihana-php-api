@@ -65,9 +65,10 @@ use function oihana\files\matchesMimeType ;
  * ]) ;
  * ```
  *
- * A catalogue with sizes takes images ; it makes copies unless `copies` is `none` ({@see self::hasCopies()}). A
- * catalogue that takes images and names no size, without saying it makes none, lacks them ({@see self::lacksSizes()}) :
- * it is still read, but no longer made so.
+ * A catalogue with sizes makes copies unless `copies` is `none` ({@see self::hasCopies()}) : of its images, and of the
+ * picture kept with any other media ({@see MediaThumbnailer}) — one that takes no image may name sizes too. A catalogue
+ * that takes images and names no size, without saying it makes none, lacks them ({@see self::lacksSizes()}) : it is still
+ * read, but no longer made so.
  *
  * `name` is the handle of the catalogue — its key when it gives none —, `alternateName` the label a reader sees, a text
  * or a text by language ({@see self::labels()}), `description` a text of the same kind, `order` its rank among the
@@ -225,11 +226,6 @@ final readonly class Catalogue
             }
 
             $names[ $size->name ] = true ;
-        }
-
-        if ( $sizes !== [] && !$this->takesImages() )
-        {
-            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" declares sizes, but takes no image to make them from.' , $key ) ) ;
         }
 
         if ( !MediaCopies::includes( $copies , true ) )
@@ -548,7 +544,8 @@ final readonly class Catalogue
     }
 
     /**
-     * Tells whether the catalogue makes copies of its images : it declares sizes, and `copies` is not `none`.
+     * Tells whether the catalogue makes copies of its images, and of the pictures kept with its other media : it declares
+     * sizes, and `copies` is not `none`.
      *
      * @return bool
      */

@@ -35,6 +35,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaCopyName ;
 use function oihana\api\medias\helpers\mediaCopyVersion ;
+use function oihana\api\medias\helpers\mediaPicture ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -62,6 +63,7 @@ trait MediaFileTrait
         Schema::NAME            => Filter::DEFAULT ,
         Schema::SHA256          => Filter::DEFAULT ,
         MediaProp::CATALOGUE    => Filter::DEFAULT ,
+        MediaProp::COMPANIONS   => Filter::DEFAULT ,
         MediaProp::NATURE       => Filter::DEFAULT ,
         MediaProp::STORAGE      => Filter::DEFAULT ,
     ] ;
@@ -86,6 +88,7 @@ trait MediaFileTrait
         MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::SAME_CATALOGUE     => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
+        MediaRejection::THUMBNAIL          => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::TOO_LARGE          => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
         MediaRejection::TOO_LONG           => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::TOO_MANY_PIXELS    => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
@@ -106,7 +109,8 @@ trait MediaFileTrait
     protected ?Storages $storages = null ;
 
     /**
-     * Returns a copy of a media : the part of {@see content()} and {@see file()} that reads `?size=`.
+     * Returns a copy of a media : the part of {@see content()} and {@see file()} that reads `?size=`. It is made from the
+     * file of an image, from the picture kept with any other media ({@see mediaPicture()}) ; a media without one has no copy.
      *
      * @param Request|null   $request      The request.
      * @param Response       $response     The response.
@@ -140,8 +144,9 @@ trait MediaFileTrait
         $key        = self::text( $media , Schema::_KEY            ) ;
         $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
         $name       = self::text( $media , Schema::NAME            ) ;
-        $sha256     = self::text( $media , Schema::SHA256          ) ;
         $storageKey = self::text( $media , MediaProp::STORAGE      ) ;
+        $picture    = mediaPicture( $media ) ;
+        $sha256     = $picture->sha256 ?? self::text( $media , Schema::SHA256 ) ;
 
         if ( $rules === null || !is_string( $size ) )
         {
@@ -157,7 +162,7 @@ trait MediaFileTrait
 
         try
         {
-            $copy = $copier->copy( $rules , $storageKey , $sha256 , $mimeType , $size , $request?->getHeaderLine( HttpHeader::ACCEPT ) ?? '' ) ;
+            $copy = $copier->copy( $rules , $storageKey , $sha256 , $picture->encodingFormat ?? $mimeType , $size , $request?->getHeaderLine( HttpHeader::ACCEPT ) ?? '' ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

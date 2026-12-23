@@ -197,6 +197,48 @@ final class MediaRecorderTest extends TestCase
         $this->assertFileExists( $file , 'the file given is left where it was' ) ;
     }
 
+    public function testAPictureEntersWithAFileThatIsNotAnImage() :void
+    {
+        $file = $this->pdf() ;
+
+        $this->recorder()->record( 'datasheets' , $file , MediaProvenance::GENERATED , thumbnail : $this->png() ) ;
+
+        $record     = $this->model->records[ 0 ] ;
+        $companions = $record[ MediaProp::COMPANIONS ] ?? null ;
+
+        $this->assertIsArray( $companions ) ;
+        $this->assertCount( 1 , $companions ) ;
+        $this->assertIsArray( $companions[ 0 ] ) ;
+        $this->assertSame( [ 'thumbnail' , 'image/webp' , 20 , 10 ] , [ $companions[ 0 ][ 'role' ] , $companions[ 0 ][ 'encodingFormat' ] , $companions[ 0 ][ 'width' ] , $companions[ 0 ][ 'height' ] ] ) ;
+        $this->assertIsString( $companions[ 0 ][ 'sha256' ] ) ;
+        $this->assertFileExists( $this->root . '/' . hashPath( $companions[ 0 ][ 'sha256' ] ) ) ;
+        $this->assertSame( [ self::hash( $file ) , filesize( $file ) , 'application/pdf' ] , [ $record[ Schema::SHA256 ] , $record[ Schema::CONTENT_SIZE ] , $record[ Schema::ENCODING_FORMAT ] ] , 'the record is that of the file' ) ;
+        $this->assertArrayNotHasKey( Schema::WIDTH , $record ) ;
+    }
+
+    public function testThePictureSentWithAnImageIsNotRead() :void
+    {
+        $this->recorder()->record( 'posters' , $this->png() , MediaProvenance::UPLOADED , thumbnail : $this->pdf() ) ;
+
+        $this->assertArrayNotHasKey( MediaProp::COMPANIONS , $this->model->records[ 0 ] ) ;
+    }
+
+    public function testAPictureThatCannotBeUsedLeavesNothing() :void
+    {
+        try
+        {
+            $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , thumbnail : $this->file( 'a note' , 'note.txt' ) ) ;
+            $this->fail( 'The file was not refused.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( [ MediaRejection::THUMBNAIL , 'datasheets' ] , [ $exception->reason , $exception->catalogue ] ) ;
+        }
+
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertSame( [] , iterator_to_array( new DiskStorage( $this->root )->keys() , false ) ) ;
+    }
+
     public function testWithoutAClockTheUploadDateIsWrittenAsTheModelWritesItsDates() :void
     {
         $recorder = new MediaRecorder

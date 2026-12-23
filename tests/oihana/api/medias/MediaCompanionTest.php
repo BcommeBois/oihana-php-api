@@ -59,5 +59,22 @@ final class MediaCompanionTest extends TestCase
         $this->assertSame( [] , MediaCompanion::of( (object) [] ) ) ;
         $this->assertSame( [] , MediaCompanion::of( (object) [ MediaProp::COMPANIONS => null ] ) ) ;
         $this->assertSame( [] , MediaCompanion::of( (object) [ MediaProp::COMPANIONS => 'aa' ] ) ) ;
+        $this->assertSame( [] , MediaCompanion::without( (object) [ MediaProp::COMPANIONS => 'aa' ] , MediaCompanionRole::THUMBNAIL ) ) ;
+    }
+
+    public function testTheFilesOfOneRoleAreReadApart() :void
+    {
+        $subtitles = [ MediaCompanion::ROLE => 'subtitles' , Schema::SHA256 => 'bb' , 'inLanguage' => 'fr' ] ;
+        $media     = (object) [ MediaProp::COMPANIONS => [ self::ENTRY , $subtitles , (object) self::ENTRY , (object) $subtitles , [ Schema::SHA256 => 'cc' ] ] ] ;
+
+        $this->assertCount( 2 , MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) ) ;
+        $this->assertCount( 2 , MediaCompanion::of( $media , 'subtitles' ) ) ;
+        $this->assertEquals( [ $subtitles , (object) $subtitles , [ Schema::SHA256 => 'cc' ] ] , MediaCompanion::without( $media , MediaCompanionRole::THUMBNAIL ) , 'what is not read of an entry is not lost' ) ;
+    }
+
+    public function testACompanionIsWrittenAsItsRecordKeepsIt() :void
+    {
+        $this->assertSame( self::ENTRY , MediaCompanion::of( (object) [ MediaProp::COMPANIONS => [ self::ENTRY ] ] )[ 0 ]->toArray() ) ;
+        $this->assertSame( [ MediaCompanion::ROLE => 'subtitles' , Schema::SHA256 => 'bb' ] , new MediaCompanion( 'subtitles' , 'bb' )->toArray() , 'what is not known is left out' ) ;
     }
 }

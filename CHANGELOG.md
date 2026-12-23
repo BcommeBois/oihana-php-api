@@ -57,9 +57,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media that is not an image is shown by a picture sent with it** (2026-12-23) — a PDF, a video, a sound or an archive had
+  no thumbnail : the library showed the same icon for all of them. The application that sends a file may now join a picture
+  of it, the first page of a PDF for instance.
+  - The form of a sending takes a second file, `thumbnail`, optional. For an image made of pixels it is left aside : such a
+    media shows itself.
+  - `POST /medias/{id}/thumbnail` gives a media its picture, or another one, and `DELETE /medias/{id}/thumbnail` takes it
+    away : `MediasController::postThumbnail()` and `deleteThumbnail()`, for who may change the media. The former picture is
+    erased once no record holds it.
+  - `MediaThumbnailer` never keeps the picture as it was sent : it is turned upright, made to fit in 1,280 pixels and written
+    again as WebP, without the place, the date or the device it may tell. 10 MiB and 50 million pixels at most are taken.
+  - The record gives the copies of the picture under `thumbnail`, at the sizes of its catalogue, as for a photo ; the
+    address without a size stays that of the file. A share link shows them too : one that lets see only shows the picture of
+    a file it does not give, and one with a limited number of downloads keeps the largest copy back.
+  - A picture that cannot be used refuses the whole sending, `422` with the `reason` `thumbnail` : the file itself is not at
+    fault, and can be sent again without it.
+  - In the journal, seeing the picture of a document is not reading the document.
+  - `MediaPurger::release()` erases a file no record holds, and `mediaAssertStorageRoom()` is the guard of the free room of a
+    storage, taken out of `MediaRecorder`. The picture is not counted in the room of its catalogue.
+
+  ⚠️ A project declares a `MediaThumbnailer`, gives it to its controller as `MediasController::THUMBNAILER`, and adds the two
+  routes with their permissions. `companions` is now read with a media, to build its copies : `mediaThumbnails()` takes it
+  out of the answer, so a controller that serves medias without it would show that list.
 - **The files kept with a media go where it goes** (2026-12-23) — a PDF, a video or a sound has no picture of its own. The
-  record of a media may now name, in `companions`, the files kept with it : first of all a picture that shows it. Nothing
-  writes that list yet : this makes sure that such a file is neither lost nor left behind.
+  record of a media may now name, in `companions`, the files kept with it : first of all a picture that shows it. Such a
+  file is neither lost nor left behind.
   - `MediaPurger` erases them with the media, each once no other record holds it.
   - `MediaDoctor` checks them as the file of the media, and no longer takes them for files no record holds. A missing one has
     its own alert : the media loses its picture, not its content. `FileIssue::$companion` tells its role, and
@@ -1052,6 +1074,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A catalogue that takes no image may name sizes** (2026-12-23) — it was refused, for want of an image to make the copies
+  from. They are now those of the pictures kept with its media.
 - ⚠️ **A media without a size answers `null`** (2026-12-23) — the `width` and `height` of a sound, of a PDF or of a video were
   read as `0`. `mediaFields()` and `mediaRelationFields()` now read `null` : the size is not known.
 - **The media of a resource are read in the skin `default`** (2026-12-23) — `MediaAttachmentsController` gave its model no

@@ -60,13 +60,15 @@ final readonly class MediaCompanion
     public const string ROLE = 'role' ;
 
     /**
-     * Returns the files kept with a media, whatever their role. An entry without a hash names no file, and is left out.
+     * Returns the files kept with a media, whatever their role, or those of one role. An entry without a hash names no file,
+     * and is left out.
      *
-     * @param object $media The record of the media, with its `companions`.
+     * @param object      $media The record of the media, with its `companions`.
+     * @param string|null $role  The role, one of {@see MediaCompanionRole} ; null for any.
      *
      * @return list<MediaCompanion>
      */
-    public static function of( object $media ) :array
+    public static function of( object $media , ?string $role = null ) :array
     {
         $entries    = $media->{ MediaProp::COMPANIONS } ?? null ;
         $companions = [] ;
@@ -80,7 +82,7 @@ final readonly class MediaCompanion
 
             $sha256 = $text( Schema::SHA256 ) ;
 
-            if ( $sha256 === Char::EMPTY )
+            if ( $sha256 === Char::EMPTY || ( $role !== null && $text( self::ROLE ) !== $role ) )
             {
                 continue ;
             }
@@ -97,5 +99,46 @@ final readonly class MediaCompanion
         }
 
         return $companions ;
+    }
+
+    /**
+     * Returns the companion as the record of its media writes it. What is not known is left out.
+     *
+     * @return array<string, int|string>
+     */
+    public function toArray() :array
+    {
+        return array_filter
+        (
+            [
+                self::ROLE              => $this->role ,
+                Schema::SHA256          => $this->sha256 ,
+                Schema::ENCODING_FORMAT => $this->encodingFormat ,
+                Schema::CONTENT_SIZE    => $this->contentSize ,
+                Schema::WIDTH           => $this->width ,
+                Schema::HEIGHT          => $this->height ,
+            ] ,
+            static fn( int|string|null $value ) :bool => $value !== null && $value !== Char::EMPTY
+        ) ;
+    }
+
+    /**
+     * Returns the files kept with a media but those of a role, as its record writes them : what this class does not read of
+     * an entry is not lost when the list is written again.
+     *
+     * @param object $media The record of the media, with its `companions`.
+     * @param string $role  The role left out, one of {@see MediaCompanionRole}.
+     *
+     * @return list<mixed>
+     */
+    public static function without( object $media , string $role ) :array
+    {
+        $entries = $media->{ MediaProp::COMPANIONS } ?? null ;
+
+        return array_values( array_filter
+        (
+            is_array( $entries ) ? $entries : [] ,
+            static fn( mixed $entry ) :bool => ( ( is_object( $entry ) ? get_object_vars( $entry ) : (array) $entry )[ self::ROLE ] ?? null ) !== $role
+        ) ) ;
     }
 }

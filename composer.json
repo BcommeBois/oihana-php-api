@@ -49,6 +49,7 @@
             "src/oihana/api/medias/helpers/mediaAdmissionCondition.php" ,
             "src/oihana/api/medias/helpers/mediaArchiveName.php" ,
             "src/oihana/api/medias/helpers/mediaArchivePaths.php" ,
+            "src/oihana/api/medias/helpers/mediaAssertStorageRoom.php" ,
             "src/oihana/api/medias/helpers/mediaBrokenLinkCondition.php" ,
             "src/oihana/api/medias/helpers/mediaCatalogueCapability.php" ,
             "src/oihana/api/medias/helpers/mediaContentDisposition.php" ,

@@ -14,6 +14,7 @@ use org\schema\constants\Schema ;
  * catalogue   the key of the catalogue it enters
  * name, alternateName, description, caption, keywords, inLanguage   the properties of the record, all optional
  * duration, width, height, peaks, numberOfPages   what the sender tells of the file, all optional ({@see MediaFacts})
+ * thumbnail   the picture that shows the file, when it is not an image : the first page of a PDF, optional
  * photoData[<data>]   keep or drop one data the photo tells of itself (photoData[location]=keep), optional
  * ```
  *
@@ -69,4 +70,10 @@ final class MediaUploadField
         Schema::KEYWORDS       ,
         Schema::NAME           ,
     ] ;
+
+    /**
+     * The picture that shows a file that is not an image ({@see \oihana\api\medias\MediaThumbnailer}) ; left aside for an
+     * image, which shows itself.
+     */
+    public const string THUMBNAIL = 'thumbnail' ;
 }

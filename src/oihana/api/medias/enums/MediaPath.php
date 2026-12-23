@@ -19,4 +19,9 @@ class MediaPath
      * The file of a media, under the rule of reading : `GET /medias/{id}/content`.
      */
     public const string CONTENT = '/content' ;
+
+    /**
+     * The picture kept with a media that is not an image : `POST` and `DELETE /medias/{id}/thumbnail`.
+     */
+    public const string THUMBNAIL = '/thumbnail' ;
 }

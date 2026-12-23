@@ -95,8 +95,9 @@ trait MediaContentTrait
      *    hash it) and a `Content-Disposition` named after the record ({@see mediaContentDisposition()}).
      *
      * The original of a media that has copies — an image of pixels ({@see mediaHasPixels()}) of a catalogue that makes
-     * copies — asks in addition for `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`. A media
-     * without copies keeps its original open : it has nothing else to be read in.
+     * copies — asks in addition for `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL} : without it, `403`. Any other
+     * media keeps its original open : it has nothing else to be read in. The picture kept with a PDF or a video
+     * ({@see mediaPicture()}) only shows it.
      *
      * With `?size=<name>`, a copy is returned instead ({@see MediaCopier::copy()}) — in the first format of the
      * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
@@ -109,7 +110,7 @@ trait MediaContentTrait
      * opens in a closed folder, or reads through the shares alone ({@see CatalogueRuleTrait::readJournaled()}) : its
      * original, or the copy of an image that is a reading of it ({@see mediaReadSize()}), sent whole or from its first
      * byte : the largest one, the largest size declared when several are as large ; none in a catalogue of one size. The
-     * other copies — the thumbnails of a grid —, a `304` and a piece further in the file write nothing. The line holds the
+     * other copies — the thumbnails of a grid, those of the picture of a PDF —, a `304` and a piece further in the file write nothing. The line holds the
      * user, the media, its folder, the address the call came from and the bytes of the whole file ; a journal that cannot
      * be written stops nothing.
      *
@@ -215,7 +216,8 @@ trait MediaContentTrait
         $whole  = $status === HttpStatusCode::OK
                || ( $status === HttpStatusCode::PARTIAL_CONTENT && str_starts_with( $file->getHeaderLine( HttpHeader::CONTENT_RANGE ) , self::FIRST_BYTES ) ) ;
 
-        $read = $size === null || ( $rules !== null && $size === mediaReadSize( $rules , $media )?->name ) ;
+        $read = $size === null
+             || ( $rules !== null && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && $size === mediaReadSize( $rules , $media )?->name ) ;
 
         if ( $whole && $read && $this->readJournaled( $request , $media ) )
         {

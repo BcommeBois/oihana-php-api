@@ -77,7 +77,8 @@ trait MediaShareContentTrait
     /**
      * Reads a file : `GET /links/{token}/medias/{id}/content`.
      *
-     * - `size` names a copy of an image ; without it, the largest one, or the original of a catalogue that makes none ;
+     * - `size` names a copy of an image, or of the picture kept with another media ({@see mediaPicture()}) ; without it, the
+     *   largest copy of an image, the file itself of any other media and of a catalogue that makes no copies ;
      * - `download=1` has the browser save the file, and counts a download. A drawing (SVG) is always saved : opened, it
      *   could run what it holds. The file is sent again to who already holds it : a download is never answered `304`, and
      *   goes without its `ETag` when it is asked with `If-None-Match` or `If-Modified-Since`. A piece from the first byte
@@ -85,7 +86,7 @@ trait MediaShareContentTrait
      *
      * A link that lets see only answers `403` to `download=1`, and to a file its page does not show. A text is shown by
      * the page, which reads it ; a browser that opens its address saves it. A link that caps its downloads answers `403`
-     * without `download=1`, but for the copies of an image smaller than the largest ; the download is taken before the file
+     * without `download=1`, but for the copies smaller than the largest ; the download is taken before the file
      * is sent, whole : one cut on the way counts.
      *
      * @param Request|null        $request  The request.
@@ -125,8 +126,8 @@ trait MediaShareContentTrait
         $rules      = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
         $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
         $download   = ( $query[ self::DOWNLOAD ] ?? null ) === '1' ;
-        $attachment = $download || $mimeType === FileMimeType::SVG ;
         $size       = $query[ MediaQuery::SIZE ] ?? null ;
+        $attachment = $download || ( $size === null && $mimeType === FileMimeType::SVG ) ;
 
         $refusal = $this->refusalOf( $link , $media , $rules , $download , $size ) ;
 

@@ -2,8 +2,8 @@
 
 namespace oihana\api\medias\helpers ;
 
-
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaPicture ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\enums\Char ;
@@ -12,12 +12,15 @@ use org\schema\constants\Schema ;
 
 /**
  * Adds to media records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
- * makes copies, read with its address, its dimensions and the hash of its original (the version of each copy). Nothing
- * is read on the disk ; anything else is left as it is.
+ * makes copies, read with its address, its dimensions and the hash of its original (the version of each copy). A media
+ * that is not an image gets those of the picture kept with it, when it has one ({@see mediaPicture()}). Nothing is read on
+ * the disk ; anything else is left as it is.
+ *
+ * `companions`, the files kept with a media, is taken out of every record : it tells the copies, and is not served.
  *
  * With `$publicUrl` — the absolute address of the route that reads a file without a token —, a media read without a
  * token by its publication ({@see mediaIsPublic()}) gets the public addresses : its copies are read at
- * `<publicUrl>/<key>?size=…&v=…`, and so is its file, `contentUrl`, when it has no copies (a document, a drawing). The
+ * `<publicUrl>/<key>?size=…&v=…`, and so is its file, `contentUrl`, when no copy stands for it (a document, a drawing). The
  * original of an image that has copies keeps its address with a token : the public route serves its copies only.
  *
  * A record is an object, or an array with keys — as a relation of a model gives its media ; a list is an array without
@@ -60,6 +63,15 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
 
     $media = is_object( $result ) ? get_object_vars( $result ) : $result ;
 
+    if ( is_array( $result ) )
+    {
+        unset( $result[ MediaProp::COMPANIONS ] ) ;
+    }
+    else
+    {
+        unset( $result->{ MediaProp::COMPANIONS } ) ;
+    }
+
     if ( ( $media[ MediaProp::NATURE ] ?? null ) !== MediaNature::HOSTED )
     {
         return ;
@@ -69,44 +81,43 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
     $key        = $media[ Schema::_KEY            ] ?? null ;
     $mimeType   = $media[ Schema::ENCODING_FORMAT ] ?? null ;
     $contentUrl = $media[ Schema::CONTENT_URL     ] ?? null ;
-    $width      = $media[ Schema::WIDTH           ] ?? null ;
-    $height     = $media[ Schema::HEIGHT          ] ?? null ;
     $sha256     = $media[ Schema::SHA256          ] ?? null ;
     $rules      = is_string( $catalogue ) ? $catalogues->get( $catalogue ) : null ;
+    $copies     = $rules?->hasCopies() === true ;
 
-    $copies = $rules !== null && $rules->hasCopies() && is_string( $mimeType ) && mediaHasPixels( $mimeType ) ;
+    // An image shows itself, its hash known or not ; any other media, by the picture kept with it.
+    $image   = is_string( $mimeType ) && mediaHasPixels( $mimeType ) ;
+    $width   = $media[ Schema::WIDTH  ] ?? null ;
+    $height  = $media[ Schema::HEIGHT ] ?? null ;
+    $picture = $image
+             ? new MediaPicture( is_string( $sha256 ) ? $sha256 : Char::EMPTY , $mimeType , is_int( $width ) ? $width : null , is_int( $height ) ? $height : null )
+             : mediaPicture( (object) $media ) ;
 
     $public = $publicUrl !== null && is_string( $key ) && $key !== Char::EMPTY && mediaIsPublic( $rules , $media )
             ? $publicUrl . Char::SLASH . rawurlencode( $key )
             : null ;
 
-    if ( $public !== null && !$copies )
+    $fields = [] ;
+
+    if ( $public !== null && !( $copies && $image ) )
+    {
+        $fields[ Schema::CONTENT_URL ] = $public ;
+    }
+
+    if ( $rules !== null && $copies && is_string( $contentUrl ) && $picture?->width > 0 && $picture->height > 0 )
+    {
+        $fields[ Schema::THUMBNAIL ] = mediaThumbnail( $rules , $public ?? $contentUrl , $picture->width , $picture->height , $picture->sha256 ) ;
+    }
+
+    foreach ( $fields as $field => $value )
     {
         if ( is_array( $result ) )
         {
-            $result[ Schema::CONTENT_URL ] = $public ;
+            $result[ $field ] = $value ;
         }
         else
         {
-            $result->{ Schema::CONTENT_URL } = $public ;
+            $result->{ $field } = $value ;
         }
-
-        return ;
-    }
-
-    if ( $rules === null || !$copies || !is_string( $contentUrl ) || !is_int( $width ) || !is_int( $height ) || $width <= 0 || $height <= 0 )
-    {
-        return ;
-    }
-
-    $thumbnail = mediaThumbnail( $rules , $public ?? $contentUrl , $width , $height , is_string( $sha256 ) ? $sha256 : null ) ;
-
-    if ( is_array( $result ) )
-    {
-        $result[ Schema::THUMBNAIL ] = $thumbnail ;
-    }
-    else
-    {
-        $result->{ Schema::THUMBNAIL } = $thumbnail ;
     }
 }

@@ -228,24 +228,33 @@ final class MediaPurger
             return false ;
         }
 
-        $storage = $this->storages->get( $storageKey ) ;
-
-        if ( $storage === null )
-        {
-            return false ;
-        }
-
-        $erased = $this->holders( $storageKey , $sha256 ) === 0 && $storage->delete( $sha256 ) ;
+        $erased = $this->release( $storageKey , $sha256 ) ;
 
         foreach ( MediaCompanion::of( $media ) as $companion )
         {
-            if ( $this->holders( $storageKey , $companion->sha256 ) === 0 )
-            {
-                $storage->delete( $companion->sha256 ) ;
-            }
+            $this->release( $storageKey , $companion->sha256 ) ;
         }
 
         return $erased ;
+    }
+
+    /**
+     * Erases a file of a storage, unless a record still holds it — in the trash or not, as its own file or as one kept with
+     * it.
+     *
+     * @param string $storageKey The key of the storage.
+     * @param string $sha256     The hash of the file.
+     *
+     * @return bool True when the file was erased ; false when a record holds it, or the storage does not.
+     *
+     * @throws BindException
+     * @throws StorageException When the file cannot be erased.
+     */
+    public function release( string $storageKey , string $sha256 ) :bool
+    {
+        $storage = $this->storages->get( $storageKey ) ;
+
+        return $storage !== null && $this->holders( $storageKey , $sha256 ) === 0 && $storage->delete( $sha256 ) ;
     }
 
     /**

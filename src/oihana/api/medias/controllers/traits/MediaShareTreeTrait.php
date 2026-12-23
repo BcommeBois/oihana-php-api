@@ -102,6 +102,7 @@ trait MediaShareTreeTrait
         Schema::WIDTH           => Filter::DEFAULT  ,
         MediaProp::ANCESTORS    => Filter::DEFAULT  ,
         MediaProp::CATALOGUE    => Filter::DEFAULT  ,
+        MediaProp::COMPANIONS   => Filter::DEFAULT  ,
         MediaProp::CLOSED_IN    => Filter::DEFAULT  ,
         MediaProp::NATURE       => Filter::DEFAULT  ,
         MediaProp::STORAGE      => Filter::DEFAULT  ,

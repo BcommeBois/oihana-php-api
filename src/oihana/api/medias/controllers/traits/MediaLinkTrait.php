@@ -41,6 +41,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
+use function oihana\api\medias\helpers\mediaPicture ;
 use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\core\container\resolveDependency ;
@@ -158,7 +159,7 @@ trait MediaLinkTrait
      *    `private, max-age=<seconds left>`. The link of a media of a closed folder is bound to that folder : one made
      *    before the folder was closed, or once it is opened again, no longer opens.
      * 2. **The public key** : the media is read without a token by its publication ({@see mediaIsPublic()}). Its copies
-     *    are read, and its original only when its catalogue makes no copies of it — as for a caller without
+     *    are read, and its original only when it is not an image its catalogue makes copies of — as for a caller without
      *    `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
      *    `immutable`, so that a media unpublished stops being seen.
      *
@@ -248,7 +249,7 @@ trait MediaLinkTrait
      * 2. The record : one that does not exist, is in the trash, is of a catalogue the caller cannot read, or whose file
      *    the API does not keep answers `404` — as `GET /medias/{id}`.
      * 3. The size : one the catalogue does not declare, or a media that has no copies, answers `422`, `reason` =
-     *    `unknownSize`. A link to the original of a media that has copies asks for `FIELDS:`
+     *    `unknownSize`. A link to the original of an image that has copies asks for `FIELDS:`
      *    {@see MediaCapability::CONTENT_ORIGINAL} — without it, `403` : a link opens nothing its maker cannot read.
      * 4. The expiry : not a date, or not in the future, answers `422` ; later than {@see MediaLinks::$maxTtl} from now,
      *    `422`, `reason` = `tooLong`. A media the caller reads through a share only ({@see CatalogueRuleTrait}) bounds
@@ -318,9 +319,9 @@ trait MediaLinkTrait
         }
 
         $rules  = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $copies = $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) ;
+        $copies = $rules?->hasCopies() === true ;
 
-        if ( $size !== null && ( !$copies || $rules->size( $size ) === null ) )
+        if ( $size !== null && ( !$copies || mediaPicture( $media ) === null || $rules->size( $size ) === null ) )
         {
             return $this->fail
             (
@@ -332,7 +333,7 @@ trait MediaLinkTrait
             ) ;
         }
 
-        if ( $size === null && $copies && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
+        if ( $size === null && $copies && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'A link to the original of this media is not allowed.' ) ;
         }

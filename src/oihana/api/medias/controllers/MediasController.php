@@ -5,6 +5,7 @@ namespace oihana\api\medias\controllers ;
 use Closure ;
 use DateInvalidTimeZoneException ;
 use DateMalformedStringException ;
+use ImagickException ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
@@ -24,6 +25,7 @@ use oihana\api\medias\controllers\traits\MediaLinkTrait ;
 use oihana\api\medias\controllers\traits\MediaMoveTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaSearchTrait ;
+use oihana\api\medias\controllers\traits\MediaThumbnailTrait ;
 use oihana\api\medias\controllers\traits\MediaTrashTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\controllers\traits\MediaUsagesTrait ;
@@ -109,7 +111,8 @@ use function oihana\core\date\now ;
  * An image of a catalogue that makes copies ({@see Catalogue::hasCopies()}) is read in its named sizes : its record
  * lists them under `thumbnail` ({@see mediaThumbnail()}), and {@see content()} returns them (`?size=thumb`). Its
  * original is then read only by a caller who holds `FIELDS:` {@see MediaCapability::CONTENT_ORIGINAL}. A media of such
- * a catalogue that has no copies — an SVG, a file that is no image — keeps its original open to every reader.
+ * a catalogue that is no image made of pixels — an SVG, a PDF — keeps its original open to every reader. Its copies are
+ * those of the picture kept with it, when it has one ({@see \oihana\api\medias\helpers\mediaPicture()}).
  *
  * Its routes of its own :
  *
@@ -125,11 +128,14 @@ use function oihana\core\date\now ;
  *   of it, {@see purge()} removes it for good ({@see MediaPurger}) ;
  * - {@see file()} returns a file without a token — a published media of a public catalogue, or any media through a
  *   signed link — and {@see link()} makes a signed link ({@see MediaLinks}) ;
+ * - {@see postThumbnail()} gives a media that is not an image the picture that shows it, and {@see deleteThumbnail()}
+ *   takes it away ({@see \oihana\api\medias\MediaThumbnailer}) ;
  * - {@see move()} moves a media to another catalogue, and {@see usages()} tells where it is used.
  *
  * Each family of routes lives in its trait, with its options, its constants and its own helpers :
  * {@see MediaContentTrait} (the file read with a token, and the journal of the shares), {@see MediaLinkTrait} (the
- * files read without a token), {@see MediaTrashTrait}, {@see MediaMoveTrait} and {@see MediaUsagesTrait}. The class
+ * files read without a token), {@see MediaThumbnailTrait}, {@see MediaTrashTrait}, {@see MediaMoveTrait} and
+ * {@see MediaUsagesTrait}. The class
  * keeps the reading, the sending and the change of a record, and the rule they share.
  *
  * A media of a public catalogue is published by {@see patch()} (`published`, the capability
@@ -155,6 +161,7 @@ use function oihana\core\date\now ;
  *         MediasController::RECORDER    => MediaRecorder::class ,
  *         MediasController::RESOURCES   => MediaResources::class ,
  *         MediasController::STORAGES    => Storages::class ,
+ *         MediasController::THUMBNAILER => MediaThumbnailer::class ,
  *         ControllerParam::CAPABILITIES => [ Capability::OBJECT => '/medias' ] ,
  *     ]
  * ) ;
@@ -173,7 +180,8 @@ class MediasController extends DocumentsController
      *                                       {@see self::RECORDER}, {@see self::STORAGES}, {@see self::PURGER},
      *                                       {@see self::FOLDERS}, {@see self::COPIER}, {@see self::ATTACHER} and
      *                                       {@see self::MOVER} for the sending, the content, the purge, the folders,
-     *                                       the copies, the usages and the move ;
+     *                                       the copies, the usages and the move ; {@see self::THUMBNAILER} for the
+     *                                       picture of a media that is not an image ;
      *                                       {@see self::PUBLIC_URL}, {@see self::PUBLIC_MAX_AGE} and {@see self::LINKS}
      *                                       for the reading without a token ; {@see self::EVENTS} for the journal of
      *                                       the shares.
@@ -196,6 +204,7 @@ class MediasController extends DocumentsController
         $this->initializeLinks( $container , $init ) ;
         $this->initializeMove( $container , $init ) ;
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
+        $this->initializeThumbnail( $container , $init ) ;
         $this->initializeTrash( $container , $init ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
         $this->initializeUsages( $container , $init ) ;
@@ -214,6 +223,7 @@ class MediasController extends DocumentsController
         MediaMoveTrait ,
         MediaPresentationTrait ,
         MediaSearchTrait ,
+        MediaThumbnailTrait ,
         MediaTrashTrait ,
         MediaUploadTrait ,
         MediaUsagesTrait ;
@@ -621,7 +631,8 @@ class MediasController extends DocumentsController
      *    catalogue. A record the rule `reuse` returns keeps its folder ; sent through a share, a file already held by a
      *    record the caller does not read gets a new one. A choice on the data of the photo that names a
      *    data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
-     * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
+     * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`. With it, for
+     *    a file that is not an image, the picture that shows it, optional, under `thumbnail` ({@see MediaThumbnailTrait}).
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
      *    removed, whatever happens.
      * 6. A refusal of the way in answers with the status of {@see self::REJECTION_STATUS}, and its reason under
@@ -639,6 +650,7 @@ class MediasController extends DocumentsController
      * @throws BindException
      * @throws CasbinException
      * @throws FileException    When the file sent cannot be read.
+     * @throws ImagickException When the picture that shows the file cannot be written again.
      * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
      *                          a folder and the controller has no tree of the folders.
      * @throws StorageException When the file cannot be stored.

@@ -122,6 +122,26 @@ final class MediaPurgerTest extends TestCase
         ) ;
     }
 
+    public function testAFileIsReleasedOnceNoRecordHoldsIt() :void
+    {
+        $path    = $this->hosted( '1' , 'posters' , 'a' ) ;
+        $picture = $this->picture( 0 , 'p' ) ;
+        $purger  = $this->purger() ;
+
+        $this->assertFalse( $purger->release( 'disk' , hash( 'sha256' , 'a' ) ) , 'the file of a record' ) ;
+        $this->assertFalse( $purger->release( 'disk' , hash( 'sha256' , 'p' ) ) , 'the picture of a record' ) ;
+        $this->assertFileExists( $path ) ;
+        $this->assertFileExists( $picture ) ;
+
+        $this->model->records[ 0 ][ MediaProp::COMPANIONS ] = [] ;
+
+        $this->assertFalse( $purger->release( 'elsewhere' , hash( 'sha256' , 'p' ) ) , 'a storage that is not declared' ) ;
+        $this->assertTrue( $purger->release( 'disk' , hash( 'sha256' , 'p' ) ) ) ;
+        $this->assertFileDoesNotExist( $picture ) ;
+        $this->assertFalse( $purger->release( 'disk' , hash( 'sha256' , 'p' ) ) , 'already erased' ) ;
+        $this->assertFileExists( $path ) ;
+    }
+
     public function testTheExpiredRecordsAreThoseThrownAwayLongerThanTheirCatalogueKeepsThem() :void
     {
         $this->hosted( '1' , 'posters'  , 'a' , '2027-01-01T00:00:00.000Z' ) ; // 59 days : expired

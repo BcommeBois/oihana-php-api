@@ -96,6 +96,12 @@ class MediaRejection
     public const string TOO_LONG = 'tooLong' ;
 
     /**
+     * The picture sent to show a media cannot be used : it is not an image, cannot be read, or is too large — the file of
+     * the media is not at fault ; or the media takes none, an image showing itself.
+     */
+    public const string THUMBNAIL = 'thumbnail' ;
+
+    /**
      * The type read in the content of the file is not one the catalogue takes.
      */
     public const string TYPE_NOT_ALLOWED = 'typeNotAllowed' ;

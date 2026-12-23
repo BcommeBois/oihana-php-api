@@ -37,7 +37,27 @@ final class MediaThumbnailsTest extends TestCase
             new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1024 , maxPixels : 1000 ) ,
             new Catalogue( 'gallery' , 'Gallery' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000 , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
             new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 1024 , public : true ) ,
+            new Catalogue( 'files'   , 'Files'   , [ 'application/pdf' ] , 1024 , public : true , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
         ]) ;
+    }
+
+    /**
+     * A PDF with the picture of its first page.
+     *
+     * @return array<string, mixed>
+     */
+    private static function sheet( string $catalogue = 'files' ) :array
+    {
+        return
+        [
+            '_key'           => '7' ,
+            'contentUrl'     => 'https://api.example.org/medias/7/content' ,
+            'catalogue'      => $catalogue ,
+            'nature'         => 'hosted' ,
+            'encodingFormat' => 'application/pdf' ,
+            'sha256'         => str_repeat( 'a1' , 32 ) ,
+            'companions'     => [ [ 'role' => 'thumbnail' , 'sha256' => str_repeat( 'b2' , 32 ) , 'encodingFormat' => 'image/webp' , 'width' => 905 , 'height' => 1280 ] ] ,
+        ] ;
     }
 
     private static function image( string $catalogue = 'photos' , string $nature = 'hosted' , string $mimeType = 'image/jpeg' ) :stdClass
@@ -148,6 +168,65 @@ final class MediaThumbnailsTest extends TestCase
 
         $this->assertCount( 1 , (array) ( $list[ 0 ]->thumbnail ?? [] ) ) ;
         $this->assertCount( 1 , $list[ 1 ][ 'thumbnail' ] ?? [] ) ;
+    }
+
+    /**
+     * What is served of a record, whatever its shape.
+     *
+     * @param array<string, mixed>|object $media
+     *
+     * @return array<mixed>
+     */
+    private static function servedOf( array|object $media ) :array
+    {
+        mediaThumbnails( self::catalogues() , $media , self::PUBLIC_URL ) ;
+
+        $served = json_decode( (string) json_encode( $media ) , true ) ;
+
+        self::assertIsArray( $served ) ;
+
+        return $served ;
+    }
+
+    public function testADocumentGetsTheCopiesOfThePictureKeptWithIt() :void
+    {
+        $catalogue = self::catalogues()->get( 'files' ) ;
+
+        $this->assertNotNull( $catalogue ) ;
+
+        $version = mediaCopyVersion( str_repeat( 'b2' , 32 ) , $catalogue , new MediaSize( 'thumb' , 160 , 160 ) ) ;
+        $copies  = [ [ 'name' => 'thumb' , 'width' => 113 , 'height' => 160 , 'contentUrl' => 'https://api.example.org/medias/7/content?size=thumb&v=' . $version ] ] ;
+
+        foreach ( [ self::sheet() , (object) self::sheet() , new PdfObject( self::sheet() ) ] as $media )
+        {
+            $this->assertSame( $copies , self::servedOf( $media )[ 'thumbnail' ] ?? null ) ;
+        }
+    }
+
+    public function testAPublishedDocumentGetsPublicCopiesAndItsPublicAddress() :void
+    {
+        $served = self::servedOf( [ ...self::sheet() , 'datePublished' => '2026-01-02T10:00:00+00:00' ] ) ;
+        $copy   = array_column( (array) ( $served[ 'thumbnail' ] ?? [] ) , 'contentUrl' )[ 0 ] ?? null ;
+
+        $this->assertSame( self::PUBLIC_URL . '/7' , $served[ 'contentUrl' ] ?? null ) ;
+        $this->assertIsString( $copy ) ;
+        $this->assertStringStartsWith( self::PUBLIC_URL . '/7?size=thumb&v=' , $copy ) ;
+    }
+
+    public function testTheFilesKeptWithAMediaAreNeverServed() :void
+    {
+        $medias = [ self::sheet() , self::sheet( 'sheets' ) , self::sheet( 'unknown' ) , [ ...self::sheet() , 'nature' => 'remote' ] , (object) self::sheet( 'sheets' ) , new PdfObject( self::sheet() ) ] ;
+
+        foreach ( $medias as $media )
+        {
+            $this->assertArrayNotHasKey( 'companions' , self::servedOf( $media ) ) ;
+        }
+
+        $list = [ self::sheet() , (object) self::sheet( 'sheets' ) ] ;
+
+        mediaThumbnails( self::catalogues() , $list ) ;
+
+        $this->assertStringNotContainsString( 'companions' , (string) json_encode( $list ) , 'in a list too' ) ;
     }
 
     public function testAnEmptyListIsLeftEmpty() :void

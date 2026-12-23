@@ -53,6 +53,9 @@ use org\schema\constants\Schema ;
  * `url` of the media followed by {@see MediaPath::CONTENT} — `https://api.example.org/medias/42/content`. Any other
  * media keeps the address it stores (a remote one), or none.
  *
+ * `companions`, the files kept with the media ({@see \oihana\api\medias\MediaCompanion}), is read to give the media its
+ * copies and never served : {@see mediaThumbnails()} takes it out of the record.
+ *
  * @param string $path The path of the media route, from which the `url` of a media is built.
  *
  * @return array<string, mixed>
@@ -78,6 +81,7 @@ function mediaFields( string $path ) :array
         Schema::IS_PART_OF       => Filter::DEFAULT ,
         MediaProp::ANCESTORS     => [ Field::FILTER => Filter::JOINS , Field::ELSE => true ] ,
         MediaProp::CLOSED_IN     => [ Field::FILTER => Filter::JOIN , Field::ELSE => true ] ,
+        MediaProp::COMPANIONS    => Filter::DEFAULT ,
         MediaProp::NATURE        => Filter::DEFAULT ,
 
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,
