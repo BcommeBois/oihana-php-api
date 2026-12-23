@@ -1333,6 +1333,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An account can be named on a media again** (2026-12-23) — `PATCH /medias/{id}` answered `422` for every `owner`,
+  `author` and `contributor` : `existByKey()` of `oihana/php-arango` never found the user. The fix is in that library, at
+  `4217b73`. A test now asks a real users model, where the stand-in of the others answered in its place.
 - **`auth:rbac:purge:orphans` keeps the inheritance of the roles** (2026-12-23) — the row that makes a live role inherit
   from the base role was listed as an orphan, for want of a user of that name : `--force` removed it, and every role lost
   the rights of the base role until the next `auth:sync:policies`. The row of a deleted role, or of a deleted base role, is

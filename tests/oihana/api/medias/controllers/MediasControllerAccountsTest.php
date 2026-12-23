@@ -2,9 +2,16 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use DI\Container ;
+
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\arango\clients\cursor\enums\CursorField ;
+use oihana\arango\db\ArangoDB ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\models\Documents ;
 
 use org\schema\constants\Schema ;
 
@@ -12,6 +19,10 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
+use Psr\Log\LoggerInterface ;
+use Psr\Log\NullLogger ;
+
+use ReflectionProperty ;
 
 use Slim\Psr7\UploadedFile ;
 
@@ -184,6 +195,62 @@ final class MediasControllerAccountsTest extends MediasControllerTestCase
         $this->assertSame( 422 , $response->getStatusCode() ) ;
         $this->assertStringContainsString( '79999' , (string) $response->getBody() ) ;
         $this->assertArrayNotHasKey( Schema::CONTRIBUTOR , $this->stored( $key ) , 'nothing is written' ) ;
+    }
+
+    /**
+     * The same two answers from a real {@see Documents} : a stand-in that answers in its place hid that it looked for
+     * the key in another attribute than `_key`, and refused every account.
+     */
+    public function testTheModelOfTheUsersFindsAnAccountByItsKey() :void
+    {
+        $key = $this->record() ;
+
+        foreach ( [ self::OTHER_USER => 200 , '79999' => 422 ] as $owner => $status )
+        {
+            $request    = $this->request( 'PATCH' , '/medias/' . $key )->withParsedBody( [ 'owner' => (string) $owner ] ) ;
+            $controller = $this->controller( self::MANAGER ) ;
+
+            new ReflectionProperty( $controller , 'usersModel' )->setValue( $controller , $this->usersModel() ) ;
+
+            $response = $controller->patch( $request , $this->response() , [ 'id' => $key ] ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+            $this->assertSame( $status , $response->getStatusCode() , (string) $owner ) ;
+        }
+
+        $this->assertSame( self::OTHER_USER , $this->stored( $key )[ Schema::OWNER ] ?? null ) ;
+    }
+
+    /**
+     * The model of the users, on a database that holds {@see self::USER} and {@see self::OTHER_USER} : it counts the
+     * keys a query gives it, when that query reads them in `_key`.
+     */
+    private function usersModel() :Documents
+    {
+        $database = $this->createStub( ArangoDB::class ) ;
+        $asked    = [] ;
+
+        $database->method( 'execute' )->willReturnSelf() ;
+        $database->method( 'prepare' )->willReturnCallback( function( array $data ) use ( $database , &$asked ) :ArangoDB
+        {
+            $asked = $data ;
+            return $database ;
+        } ) ;
+
+        $database->method( 'getFirstResult' )->willReturnCallback( function() use ( &$asked ) :int
+        {
+            $query = $asked[ CursorField::QUERY     ] ?? null ;
+            $binds = $asked[ CursorField::BIND_VARS ] ?? null ;
+
+            return is_string( $query ) && is_array( $binds ) && str_contains( $query , 'FILTER doc._key IN' )
+                 ? count( array_intersect( [ self::USER , self::OTHER_USER ] , $binds ) )
+                 : 0 ;
+        } ) ;
+
+        $container = new Container() ;
+        $container->set( LoggerInterface::class , new NullLogger() ) ;
+
+        return new Documents( $container , [ Arango::DATABASE => $database , AQL::COLLECTION => 'users' , AQL::LAZY => false ] ) ;
     }
 
     /**
