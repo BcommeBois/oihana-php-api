@@ -18,6 +18,20 @@ class MediaSort
     use ConstantsTrait ;
 
     /**
+     * By type of file : the images, the videos, the sounds… The model gives the types their order, and what sorts the
+     * media of a same type :
+     * ```php
+     * MediaSort::ADDITIONAL_TYPE =>
+     * [
+     *     Field::PATH  => Schema::ADDITIONAL_TYPE ,
+     *     Field::ORDER => [ ImageObject::getSchemaType() , VideoObject::getSchemaType() ] ,
+     *     Field::THEN  => sortKeys( Schema::ENCODING_FORMAT , Schema::NAME ) ,
+     * ]
+     * ```
+     */
+    public const string ADDITIONAL_TYPE = 'additionalType' ;
+
+    /**
      * By the date the media entered the library.
      */
     public const string CREATED = 'created' ;
@@ -26,18 +40,4 @@ class MediaSort
      * By name.
      */
     public const string NAME = 'name' ;
-
-    /**
-     * By type of file : the images, the videos, the sounds… The model gives the types their order, and what sorts the
-     * media of a same type :
-     * ```php
-     * MediaSort::TYPE =>
-     * [
-     *     Field::PATH  => Schema::ADDITIONAL_TYPE ,
-     *     Field::ORDER => [ ImageObject::getSchemaType() , VideoObject::getSchemaType() ] ,
-     *     Field::THEN  => sortKeys( Schema::ENCODING_FORMAT , Schema::NAME ) ,
-     * ]
-     * ```
-     */
-    public const string TYPE = 'type' ;
 }

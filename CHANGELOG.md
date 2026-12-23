@@ -63,9 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Each file says then the `folder` it lies in, its key and its name. The other texts of a record are never searched : the
     controller tells the model that a visitor holds no right, so the fields of its view that ask for one
     (`Search::REQUIRES`) are left out. **A field without `REQUIRES` is searched** : every field but the name must have it.
-  - `sort` takes `name`, `created` or `type`, reversed after a `-` (`MediaSort`). Without it, a search comes by relevance,
-    and a folder by name, as before. The model must declare these sorts in its `AQL::SORTABLE` : one it does not declare is
-    ignored.
+  - `sort` takes `name`, `created` or `additionalType`, reversed after a `-` (`MediaSort`). Without it, a search comes by
+    relevance, and a folder by name, as before. The model must declare these sorts in its `AQL::SORTABLE` : one it does not
+    declare is ignored.
   - Every file served to a visitor says its `additionalType`, in a folder, in a search and for a link to a file.
   - A sort that is not one of those, or a search that cannot be read, answers `422`, with `sort` or `search` as `reason`.
 - **A search in the library holds 100 characters at most** (2026-12-23) — `GET /medias`, `/medias/count` and `/medias/trash`

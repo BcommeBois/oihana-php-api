@@ -506,12 +506,12 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $orders =
         [
-            [ []                                               , 'name,_key'     ] ,
-            [ [ 'sort' => '-name' ]                            , '-name,_key'    ] ,
-            [ [ 'sort' => 'created' ]                          , 'created,_key'  ] ,
-            [ [ 'sort' => '-type' ]                            , '-type,_key'    ] ,
-            [ [ 'search' => 'png' ]                            , null            ] , // by relevance
-            [ [ 'search' => 'png' , 'sort' => '-created' ]     , '-created,_key' ] ,
+            [ []                                           , 'name,_key'            ] ,
+            [ [ 'sort' => '-name' ]                        , '-name,_key'           ] ,
+            [ [ 'sort' => 'created' ]                      , 'created,_key'         ] ,
+            [ [ 'sort' => '-additionalType' ]              , '-additionalType,_key' ] ,
+            [ [ 'search' => 'png' ]                        , null                   ] , // by relevance
+            [ [ 'search' => 'png' , 'sort' => '-created' ] , '-created,_key'        ] ,
         ] ;
 
         foreach ( $orders as [ $query , $order ] )
@@ -533,6 +533,7 @@ final class MediaSharePublicControllerTest extends TestCase
             [ 'search' , "\xFF"                   ] ,
             [ 'search' , [ 'deck' ]               ] ,
             [ 'sort'   , 'contentSize'            ] ,
+            [ 'sort'   , 'type'                   ] ,
             [ 'sort'   , '--name'                 ] ,
             [ 'sort'   , 'name,created'           ] ,
             [ 'sort'   , [ 'name' ]               ] ,
