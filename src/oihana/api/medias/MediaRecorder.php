@@ -177,6 +177,7 @@ final class MediaRecorder
         Schema::UPLOAD_DATE     ,
         Schema::WIDTH           ,
         MediaProp::CATALOGUE    ,
+        MediaProp::COMPANIONS   ,
         MediaProp::NATURE       ,
         MediaProp::PEAKS        ,
         MediaProp::PROVENANCE   ,

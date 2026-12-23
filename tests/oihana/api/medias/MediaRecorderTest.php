@@ -577,15 +577,16 @@ final class MediaRecorderTest extends TestCase
     {
         return
         [
-            'the hash'      => [ [ Schema::SHA256 => 'abc' ] ] ,
-            'the catalogue' => [ [ MediaProp::CATALOGUE => 'datasheets' ] ] ,
-            'the storage'   => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
-            'the width'     => [ [ Schema::WIDTH => 1 ] ] ,
-            'the duration'  => [ [ Schema::DURATION => 12.5 ] ] ,
-            'the pages'     => [ [ Schema::NUMBER_OF_PAGES => 3 ] ] ,
-            'the waveform'  => [ [ MediaProp::PEAKS => [ 0.5 ] ] ] ,
-            'the key'       => [ [ Schema::_KEY => '42' ] ] ,
-            'the type'      => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' ] ] ,
+            'the hash'       => [ [ Schema::SHA256 => 'abc' ] ] ,
+            'the catalogue'  => [ [ MediaProp::CATALOGUE => 'datasheets' ] ] ,
+            'the companions' => [ [ MediaProp::COMPANIONS => [ [ Schema::SHA256 => 'abc' ] ] ] ] ,
+            'the storage'    => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
+            'the width'      => [ [ Schema::WIDTH => 1 ] ] ,
+            'the duration'   => [ [ Schema::DURATION => 12.5 ] ] ,
+            'the pages'      => [ [ Schema::NUMBER_OF_PAGES => 3 ] ] ,
+            'the waveform'   => [ [ MediaProp::PEAKS => [ 0.5 ] ] ] ,
+            'the key'        => [ [ Schema::_KEY => '42' ] ] ,
+            'the type'       => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' ] ] ,
         ] ;
     }
 

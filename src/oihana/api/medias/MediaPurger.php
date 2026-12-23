@@ -18,6 +18,7 @@ use oihana\models\interfaces\ListModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaHolderConditions ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
@@ -33,7 +34,7 @@ use function oihana\core\strings\key ;
  *
  * A file is stored under its hash ({@see MediaRecorder}) : two records may hold the same file — two catalogues on the
  * same storage, or a catalogue that allows duplicates. The file is erased only once the last record that holds it is
- * gone, whether that record is in the trash or not.
+ * gone, whether that record is in the trash or not. The files kept with the media ({@see MediaCompanion}) go the same way.
  *
  * The links of the media to the resources go first ({@see MediaAttacher::detachMedia()}), when the way out has them ;
  * the record second, the file last : a failure between them leaves a file without a record, which a diagnosis finds
@@ -105,13 +106,14 @@ final class MediaPurger
      */
     public const array FIELDS =
     [
-        Schema::_KEY         => Filter::DEFAULT  ,
-        Schema::NAME         => Filter::DEFAULT  ,
-        Schema::SHA256       => Filter::DEFAULT  ,
-        MediaProp::CATALOGUE => Filter::DEFAULT  ,
-        MediaProp::NATURE    => Filter::DEFAULT  ,
-        MediaProp::STORAGE   => Filter::DEFAULT  ,
-        MediaProp::TRASHED   => Filter::DATETIME ,
+        Schema::_KEY          => Filter::DEFAULT  ,
+        Schema::NAME          => Filter::DEFAULT  ,
+        Schema::SHA256        => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE  => Filter::DEFAULT  ,
+        MediaProp::COMPANIONS => Filter::DEFAULT  ,
+        MediaProp::NATURE     => Filter::DEFAULT  ,
+        MediaProp::STORAGE    => Filter::DEFAULT  ,
+        MediaProp::TRASHED    => Filter::DATETIME ,
     ] ;
 
     /**
@@ -193,15 +195,16 @@ final class MediaPurger
     }
 
     /**
-     * Removes the links of a record, the record for good, then its file when no other record holds it.
+     * Removes the links of a record, the record for good, then its file and those kept with it, each when no other record
+     * holds it.
      *
      * @param object $media The record, with the fields of {@see self::FIELDS}.
      *
-     * @return bool True when the file was erased too ; false when another record still holds it, or the API does not
-     *              keep the file of the media.
+     * @return bool True when the file of the media was erased too ; false when another record still holds it, or the API
+     *              does not keep it. The files kept with the media do not change the answer.
      *
      * @throws BindException
-     * @throws StorageException When the file cannot be erased.
+     * @throws StorageException When a file cannot be erased.
      */
     public function purge( object $media ) :bool
     {
@@ -227,12 +230,22 @@ final class MediaPurger
 
         $storage = $this->storages->get( $storageKey ) ;
 
-        if ( $storage === null || $this->holders( $storageKey , $sha256 ) > 0 )
+        if ( $storage === null )
         {
             return false ;
         }
 
-        return $storage->delete( $sha256 ) ;
+        $erased = $this->holders( $storageKey , $sha256 ) === 0 && $storage->delete( $sha256 ) ;
+
+        foreach ( MediaCompanion::of( $media ) as $companion )
+        {
+            if ( $this->holders( $storageKey , $companion->sha256 ) === 0 )
+            {
+                $storage->delete( $companion->sha256 ) ;
+            }
+        }
+
+        return $erased ;
     }
 
     /**
@@ -269,7 +282,7 @@ final class MediaPurger
     }
 
     /**
-     * Counts the records, in the trash or not, that hold a file of a storage.
+     * Counts the records, in the trash or not, that hold a file of a storage — their own, or one kept with it.
      *
      * @param string $storageKey
      * @param string $sha256
@@ -280,16 +293,9 @@ final class MediaPurger
      */
     private function holders( string $storageKey , string $sha256 ) :int
     {
-        $binds = [] ;
+        $binds      = [] ;
+        $conditions = mediaHolderConditions( $storageKey , $sha256 , $binds , self::BIND_STORAGE , self::BIND_SHA256 ) ;
 
-        return $this->model->count
-        ([
-            Arango::CONDITIONS =>
-            [
-                equal( key( MediaProp::STORAGE , AQL::DOC ) , aqlBind( $storageKey , $binds , self::BIND_STORAGE ) ) ,
-                equal( key( Schema::SHA256     , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256  ) ) ,
-            ] ,
-            Arango::BINDS => $binds ,
-        ]) ;
+        return $this->model->count( [ Arango::CONDITIONS => $conditions , Arango::BINDS => $binds ] ) ;
     }
 }

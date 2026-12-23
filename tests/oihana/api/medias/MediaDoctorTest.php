@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
@@ -19,6 +20,7 @@ use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -190,6 +192,43 @@ final class MediaDoctorTest extends TestCase
             'a storage no longer declared loses its files too'
         ) ;
         $this->assertSame( [ '2 record(s) without their file.' ] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    public function testTheFilesKeptWithAMediaAreCheckedAsItsOwn() :void
+    {
+        $lost  = hash( 'sha256' , 'lost page' ) ;
+        $heavy = $this->store( 'heavy page' ) ;
+        $bad   = $this->store( 'bad page' ) ;
+
+        chmod( $this->directory . '/storage/' . hashPath( $bad ) , 0640 ) ;
+        file_put_contents( $this->directory . '/storage/' . hashPath( $bad ) , 'dab page' ) ;
+
+        $this->record( '1' , 'posters' , $this->store( 'one'   ) , 3 ) ;
+        $this->record( '2' , 'posters' , $this->store( 'two'   ) , 3 ) ;
+        $this->record( '3' , 'posters' , $this->store( 'three' ) , 5 ) ;
+
+        foreach ( [ [ $lost , 9 ] , [ $heavy , 12 ] , [ $bad , 8 ] ] as $index => [ $sha256 , $size ] )
+        {
+            $this->model->records[ $index ][ MediaProp::COMPANIONS ] = [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $sha256 , Schema::CONTENT_SIZE => $size ] ] ;
+        }
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose( verify : true ) ;
+
+        $this->assertEquals( [ new FileIssue( '1' , 'posters' , 'disk' , $lost , companion : MediaCompanionRole::THUMBNAIL ) ] , $diagnosis->missing ) ;
+        $this->assertEquals( [ new FileIssue( '2' , 'posters' , 'disk' , $heavy , 12 , 10 , MediaCompanionRole::THUMBNAIL ) ] , $diagnosis->mismatched ) ;
+        $this->assertEquals( [ new FileIssue( '3' , 'posters' , 'disk' , $bad , companion : MediaCompanionRole::THUMBNAIL ) ] , $diagnosis->corrupt ) ;
+        $this->assertSame( [] , $diagnosis->orphans , 'a file kept with a media is no orphan' ) ;
+
+        $this->assertSame
+        (
+            [
+                '1 file(s) kept with a media are missing : its picture, not its content.' ,
+                '1 file(s) that do not weigh what their record says.' ,
+                '1 file(s) that no longer give their hash.' ,
+            ] ,
+            $doctor->alerts( $diagnosis )
+        ) ;
     }
 
     public function testAFileThatDoesNotWeighWhatItsRecordSaysIsReported() :void
@@ -445,6 +484,24 @@ final class MediaDoctorTest extends TestCase
         $this->assertFalse( $this->storage->has( $old ) ) ;
         $this->assertTrue( $this->storage->has( $young ) ) ;
         $this->assertTrue( $this->storage->has( $taken ) ) ;
+    }
+
+    public function testThePruneLeavesAFileAMediaHasTakenSinceTheDiagnosis() :void
+    {
+        $picture = $this->store( 'first page' ) ;
+
+        touch( $this->directory . '/storage/' . hashPath( $picture ) , self::NOW - 8 * 86400 ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertCount( 1 , $diagnosis->orphans ) ;
+
+        $this->record( '1' , 'notes' , $this->store( 'notes' ) , 5 ) ;
+        $this->model->records[ 0 ][ MediaProp::COMPANIONS ] = [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $picture ] ] ;
+
+        $this->assertSame( [] , $doctor->prune( $diagnosis , apply : true ) ) ;
+        $this->assertTrue( $this->storage->has( $picture ) ) ;
     }
 
     public function testAFileIsKeptAtLeastOneDay() :void

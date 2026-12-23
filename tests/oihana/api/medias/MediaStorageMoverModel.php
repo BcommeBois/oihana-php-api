@@ -17,6 +17,8 @@ use org\schema\constants\Schema ;
  */
 final class MediaStorageMoverModel implements CountModel , ListModel , UpdateModel
 {
+    use HoldsFiles ;
+
     /**
      * The records, by key.
      *
@@ -45,14 +47,13 @@ final class MediaStorageMoverModel implements CountModel , ListModel , UpdateMod
             array_filter
             (
                 $this->records ,
-                fn( array $record ) :bool => ( $record[ MediaProp::STORAGE ] ?? null ) === ( $binds[ MediaStorageMover::BIND_STORAGE ] ?? null )
-                                           && ( $record[ Schema::SHA256    ] ?? null ) === ( $binds[ MediaStorageMover::BIND_SHA256  ] ?? null )
+                static fn( array $record ) :bool => self::holds( $record , $binds[ MediaStorageMover::BIND_STORAGE ] ?? null , $binds[ MediaStorageMover::BIND_SHA256 ] ?? null )
             )
         ) ;
     }
 
     /**
-     * Returns the records of a storage, in the trash or not.
+     * Returns the records of a storage, in the trash or not, with the fields asked only.
      *
      * @param array<mixed> $init
      *
@@ -60,14 +61,15 @@ final class MediaStorageMoverModel implements CountModel , ListModel , UpdateMod
      */
     public function list( array $init = [] ) :array
     {
-        $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
-        $found = [] ;
+        $binds  = (array) ( $init[ Arango::BINDS        ] ?? [] ) ;
+        $fields = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+        $found  = [] ;
 
         foreach ( $this->records as $key => $record )
         {
             if ( ( $record[ MediaProp::STORAGE ] ?? null ) === ( $binds[ MediaStorageMover::BIND_STORAGE ] ?? null ) )
             {
-                $found[] = (object) [ Schema::_KEY => (string) $key , ...$record ] ;
+                $found[] = (object) array_intersect_key( [ Schema::_KEY => (string) $key , ...$record ] , $fields ) ;
             }
         }
 

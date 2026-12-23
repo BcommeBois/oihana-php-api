@@ -57,6 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The files kept with a media go where it goes** (2026-12-23) — a PDF, a video or a sound has no picture of its own. The
+  record of a media may now name, in `companions`, the files kept with it : first of all a picture that shows it. Nothing
+  writes that list yet : this makes sure that such a file is neither lost nor left behind.
+  - `MediaPurger` erases them with the media, each once no other record holds it.
+  - `MediaDoctor` checks them as the file of the media, and no longer takes them for files no record holds. A missing one has
+    its own alert : the media loses its picture, not its content. `FileIssue::$companion` tells its role, and
+    `medias:doctor` prints it.
+  - `MediaStorageMover` copies every file of a record before the record names the target. The records of a plan are counted
+    once, whatever their files.
+  - `MediaCopier` makes, keeps and prunes the copies of the picture of a media that is not an image.
+  - New : `MediaCompanion`, `MediaCompanionRole`, `MediaPicture`, and two functions, `mediaHolderConditions()` — the records
+    that hold a file, written three times before — and `mediaPicture()` — the image the copies of a media are made from.
+  - The way in (`MediaRecorder`) writes `companions` itself : no sender gives it.
+
+  ⚠️ An index on `companions[*].sha256`, beside the one on `sha256`, keeps the count of the holders of a file from reading
+  every record of its storage.
 - **A visitor is told how long a sound lasts, its waveform and the pages of a PDF** (2026-12-23) — the page of a share link
   showed a sound with a plain time bar, and a PDF without its number of pages, though the library now knows them.
   - Every file served to a visitor holds `duration`, `numberOfPages` and `peaks`, in a folder, in a search and for a link to a

@@ -25,6 +25,7 @@ use oihana\models\interfaces\StreamModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaHolderConditions ;
 use function oihana\api\medias\helpers\mediaPropertyIssues ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -49,6 +50,9 @@ use function oihana\files\formatFileSize ;
  * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte ;
  * 5. **a broken link** — a link to a resource, or to a media, that is gone — : counted, never an alert ; only when the
  *    diagnosis has the links ({@see MediaAttacher::broken()}).
+ *
+ * The files kept with a media ({@see MediaCompanion}) are checked as its own, and told apart : without one, the media
+ * loses its picture, not its content.
  *
  * A file several records hold is checked once. Only a storage that lists itself ({@see StorageInventory}) is searched
  * for the files no record holds, and measured.
@@ -161,11 +165,12 @@ final class MediaDoctor
      */
     public const array FIELDS =
     [
-        Schema::_KEY         => Filter::DEFAULT ,
-        Schema::CONTENT_SIZE => Filter::DEFAULT ,
-        Schema::SHA256       => Filter::DEFAULT ,
-        MediaProp::CATALOGUE => Filter::DEFAULT ,
-        MediaProp::STORAGE   => Filter::DEFAULT ,
+        Schema::_KEY          => Filter::DEFAULT ,
+        Schema::CONTENT_SIZE  => Filter::DEFAULT ,
+        Schema::SHA256        => Filter::DEFAULT ,
+        MediaProp::CATALOGUE  => Filter::DEFAULT ,
+        MediaProp::COMPANIONS => Filter::DEFAULT ,
+        MediaProp::STORAGE    => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -200,7 +205,8 @@ final class MediaDoctor
      * - an entry of `[medias] types` or `[[medias.extraTypes]]` left out ({@see MediaTypes::$issues}), and a catalogue
      *   that names a type of file the media library does not take — it admits no file of that type ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
-     * - a record without its file, a file that does not weigh what its record says, a file that no longer gives its hash ;
+     * - a record without its file, a file kept with a media that is missing, a file that does not weigh what its record
+     *   says, a file that no longer gives its hash ;
      * - a media or a folder whose mark of a closed folder is wrong, a closed folder nobody manages any longer ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
      *
@@ -261,9 +267,17 @@ final class MediaDoctor
             }
         }
 
-        if ( $diagnosis->missing !== [] )
+        $companions = count( array_filter( $diagnosis->missing , static fn( FileIssue $issue ) :bool => $issue->companion !== null ) ) ;
+        $lost       = count( $diagnosis->missing ) - $companions ;
+
+        if ( $lost > 0 )
         {
-            $alerts[] = sprintf( '%d record(s) without their file.' , count( $diagnosis->missing ) ) ;
+            $alerts[] = sprintf( '%d record(s) without their file.' , $lost ) ;
+        }
+
+        if ( $companions > 0 )
+        {
+            $alerts[] = sprintf( '%d file(s) kept with a media are missing : its picture, not its content.' , $companions ) ;
         }
 
         if ( $diagnosis->mismatched !== [] )
@@ -327,7 +341,7 @@ final class MediaDoctor
 
         foreach ( $this->records() as $record )
         {
-            [ $key , $catalogue , $storageKey , $sha256 , $size ] = $record ;
+            [ $key , $catalogue , $storageKey , $sha256 , $size , $companion ] = $record ;
 
             $held[ $storageKey ][ $sha256 ] = true ;
 
@@ -335,7 +349,7 @@ final class MediaDoctor
 
             if ( $storage === null || !( $checked[ $storageKey ][ $sha256 ] ??= $storage->has( $sha256 ) ) )
             {
-                $missing[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 ) ;
+                $missing[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , companion : $companion ) ;
                 continue ;
             }
 
@@ -343,13 +357,13 @@ final class MediaDoctor
 
             if ( $size !== null && $actual !== $size )
             {
-                $mismatched[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , $size , $actual ) ;
+                $mismatched[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , $size , $actual , $companion ) ;
                 continue ;
             }
 
             if ( $verify && !$this->givesItsHash( $storage , $sha256 ) )
             {
-                $corrupt[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 ) ;
+                $corrupt[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , companion : $companion ) ;
             }
         }
 
@@ -532,23 +546,16 @@ final class MediaDoctor
     }
 
     /**
-     * Counts the records, in the trash or not, that hold a file of a storage.
+     * Counts the records, in the trash or not, that hold a file of a storage — their own, or one kept with it.
      *
      * @throws BindException
      */
     private function holders( string $storageKey , string $sha256 ) :int
     {
-        $binds = [] ;
+        $binds      = [] ;
+        $conditions = mediaHolderConditions( $storageKey , $sha256 , $binds , self::BIND_STORAGE , self::BIND_SHA256 ) ;
 
-        return $this->model->count
-        ([
-            Arango::CONDITIONS =>
-            [
-                equal( key( MediaProp::STORAGE , AQL::DOC ) , aqlBind( $storageKey , $binds , self::BIND_STORAGE ) ) ,
-                equal( key( Schema::SHA256     , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256  ) ) ,
-            ] ,
-            Arango::BINDS => $binds ,
-        ]) ;
+        return $this->model->count( [ Arango::CONDITIONS => $conditions , Arango::BINDS => $binds ] ) ;
     }
 
     /**
@@ -632,9 +639,11 @@ final class MediaDoctor
     }
 
     /**
-     * Reads the hosted records, one at a time, with what the checks need.
+     * Reads the files of the hosted records, one at a time, with what the checks need : the file of a record, then those
+     * kept with it.
      *
-     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int}> key, catalogue, storage, hash, size.
+     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int, 5: ?string}> key, catalogue, storage,
+     *         hash, size, role — null for the file of the record itself.
      *
      * @throws BindException
      */
@@ -668,7 +677,15 @@ final class MediaDoctor
 
             $size = $record->{ Schema::CONTENT_SIZE } ?? null ;
 
-            yield [ $text( Schema::_KEY ) , $text( MediaProp::CATALOGUE ) , $storageKey , $sha256 , is_int( $size ) ? $size : null ] ;
+            $key       = $text( Schema::_KEY         ) ;
+            $catalogue = $text( MediaProp::CATALOGUE ) ;
+
+            yield [ $key , $catalogue , $storageKey , $sha256 , is_int( $size ) ? $size : null , null ] ;
+
+            foreach ( MediaCompanion::of( $record ) as $companion )
+            {
+                yield [ $key , $catalogue , $storageKey , $companion->sha256 , $companion->contentSize , $companion->role ] ;
+            }
         }
     }
 

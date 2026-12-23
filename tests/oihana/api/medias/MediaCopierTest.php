@@ -8,12 +8,14 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaCopiesRun ;
 use oihana\api\medias\MediaCopy ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\diagnosis\OrphanFile ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -412,7 +414,7 @@ final class MediaCopierTest extends TestCase
         $this->assertEquals( new MediaCopiesRun( made : 8 ) , $run , '2 records × 2 sizes × 2 formats ; not the catalogue demand, not the SVG' ) ;
         $this->assertCount( 8 , $this->copyKeys() ) ;
         $this->assertEquals( new MediaCopiesRun( present : 8 ) , $copier->makeAll() ) ;
-        $this->assertSame( [ Schema::_KEY , Schema::ENCODING_FORMAT , Schema::SHA256 , MediaProp::CATALOGUE , MediaProp::STORAGE ] , array_keys( (array) $this->model->streams[ 0 ][ Arango::QUERY_FIELDS ] ) ) ;
+        $this->assertSame( [ Schema::_KEY , Schema::ENCODING_FORMAT , Schema::SHA256 , MediaProp::CATALOGUE , MediaProp::COMPANIONS , MediaProp::STORAGE ] , array_keys( (array) $this->model->streams[ 0 ][ Arango::QUERY_FIELDS ] ) ) ;
     }
 
     public function testARunOfOneCatalogueMakesItsCopiesWhateverItsMoment() :void
@@ -469,6 +471,33 @@ final class MediaCopierTest extends TestCase
         $copier->prune( true ) ;
 
         $this->assertEqualsCanonicalizing( [ $expected->key , $fallback->key ] , $this->copyKeys() ) ;
+    }
+
+    public function testAMediaThatIsNotAnImageIsCopiedFromThePictureKeptWithIt() :void
+    {
+        $pdf     = $this->storeFile( '%PDF-1.7' ) ;
+        $picture = $this->storeImage( 905 , 1280 , format : 'webp' ) ;
+
+        $this->record( '1' , $pdf , mimeType : 'application/pdf' ) ;
+        $this->record( '2' , $pdf , mimeType : 'application/pdf' ) ;
+
+        $this->model->records[ 0 ][ MediaProp::COMPANIONS ] =
+        [
+            [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $picture , Schema::ENCODING_FORMAT => ImageMimeType::WEBP ] ,
+        ] ;
+
+        $copier = $this->copier( self::photos( MediaCopies::UPLOAD ) ) ;
+
+        $this->assertEquals( new MediaCopiesRun( made : 2 ) , $copier->makeAll() , 'the second PDF has no picture, and no copy' ) ;
+
+        $copy = $copier->copy( self::photos() , 'disk' , $picture , ImageMimeType::WEBP , 'thumb' ) ;
+
+        $this->assertContains( $copy->key , $this->copyKeys() ) ;
+        $this->assertSame( [] , $copier->prune() , 'the copies of the picture are expected' ) ;
+
+        $this->model->records[ 0 ][ MediaProp::COMPANIONS ] = null ;
+
+        $this->assertCount( 2 , $copier->prune() , 'the picture gone, its copies are not expected any more' ) ;
     }
 
     /**

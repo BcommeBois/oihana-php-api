@@ -31,6 +31,7 @@ use oihana\models\interfaces\StreamModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
+use function oihana\api\medias\helpers\mediaPicture ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
@@ -63,6 +64,9 @@ use function oihana\http\helpers\negotiation\negotiate ;
  * $copy->format ; // 'webp'
  * $copy->path ;   // '/srv/library/copies/3f/a2/3fa2…'
  * ```
+ *
+ * A media that is not an image has copies too when a picture is kept with it ({@see mediaPicture()}) : they are made from
+ * that picture, whose hash and type are given in place of those of the media.
  *
  * The room of the copies is guarded as the room of the originals, by the `minFreeBytes` of their storage
  * ({@see Storages::minFreeBytes()}) ; it does not count in the room of a catalogue (`maxTotalBytes`) : a copy is made
@@ -148,6 +152,7 @@ final class MediaCopier
         Schema::ENCODING_FORMAT => Filter::DEFAULT ,
         Schema::SHA256          => Filter::DEFAULT ,
         MediaProp::CATALOGUE    => Filter::DEFAULT ,
+        MediaProp::COMPANIONS   => Filter::DEFAULT ,
         MediaProp::STORAGE      => Filter::DEFAULT ,
     ] ;
 
@@ -285,11 +290,11 @@ final class MediaCopier
         $present  = 0 ;
         $failures = [] ;
 
-        foreach ( $this->records() as [ $key , $catalogueKey , $storage , $sha256 , $mimeType ] )
+        foreach ( $this->records() as [ $key , $catalogueKey , $storage , $sha256 ] )
         {
             $rules = $catalogues[ $catalogueKey ] ?? null ;
 
-            if ( $rules === null || !mediaHasPixels( $mimeType ) )
+            if ( $rules === null )
             {
                 continue ;
             }
@@ -342,11 +347,11 @@ final class MediaCopier
     {
         $expected = [] ;
 
-        foreach ( $this->records() as [ , $catalogueKey , $storage , $sha256 , $mimeType ] )
+        foreach ( $this->records() as [ , $catalogueKey , $storage , $sha256 ] )
         {
             $rules = $this->catalogues->get( $catalogueKey ) ;
 
-            if ( $rules === null || !$rules->hasCopies() || !mediaHasPixels( $mimeType ) )
+            if ( $rules === null || !$rules->hasCopies() )
             {
                 continue ;
             }
@@ -578,9 +583,10 @@ final class MediaCopier
     }
 
     /**
-     * Reads the hosted records, one at a time, with what the copies need — the trash included.
+     * Reads the hosted records that have an image to make copies from ({@see mediaPicture()}), one at a time, with what
+     * the copies need — the trash included.
      *
-     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: string}> key, catalogue, storage, hash, type.
+     * @return iterable<array{0: string, 1: string, 2: string, 3: string}> key, catalogue, storage, hash of the image.
      *
      * @throws BindException
      */
@@ -604,15 +610,15 @@ final class MediaCopier
 
             $text = static fn( string $property ) :string => is_string( $record->{ $property } ?? null ) ? $record->{ $property } : Char::EMPTY ;
 
-            $sha256  = $text( Schema::SHA256     ) ;
+            $picture = mediaPicture( $record ) ;
             $storage = $text( MediaProp::STORAGE ) ;
 
-            if ( $sha256 === Char::EMPTY || $storage === Char::EMPTY )
+            if ( $picture === null || $storage === Char::EMPTY )
             {
                 continue ;
             }
 
-            yield [ $text( Schema::_KEY ) , $text( MediaProp::CATALOGUE ) , $storage , $sha256 , $text( Schema::ENCODING_FORMAT ) ] ;
+            yield [ $text( Schema::_KEY ) , $text( MediaProp::CATALOGUE ) , $storage , $picture->sha256 ] ;
         }
     }
 

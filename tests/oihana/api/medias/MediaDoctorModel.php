@@ -19,6 +19,8 @@ use org\schema\constants\Schema ;
  */
 final class MediaDoctorModel implements CountModel , ListModel , StreamModel
 {
+    use HoldsFiles ;
+
     /**
      * The records.
      *
@@ -47,8 +49,7 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
             array_filter
             (
                 $this->records ,
-                fn( array $record ) :bool => ( $record[ MediaProp::STORAGE ] ?? null ) === ( $binds[ MediaDoctor::BIND_STORAGE ] ?? null )
-                                           && ( $record[ Schema::SHA256    ] ?? null ) === ( $binds[ MediaDoctor::BIND_SHA256  ] ?? null )
+                static fn( array $record ) :bool => self::holds( $record , $binds[ MediaDoctor::BIND_STORAGE ] ?? null , $binds[ MediaDoctor::BIND_SHA256 ] ?? null )
             )
         ) ;
     }

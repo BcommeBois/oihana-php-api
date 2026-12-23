@@ -4,8 +4,10 @@ namespace tests\oihana\api\medias ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
@@ -81,6 +83,26 @@ final class MediaPurgerTest extends TestCase
             MediaProp::TRASHED   => $trashed ,
             MediaProp::PURGE_DATE => $purgeDate ,
         ] ;
+
+        return $this->root . '/' . hashPath( $sha256 ) ;
+    }
+
+    /**
+     * Stores a picture and names it in the record at an index.
+     */
+    private function picture( int $index , string $content ) :string
+    {
+        $file = $this->root . '/picture.tmp' ;
+
+        file_put_contents( $file , $content ) ;
+
+        $sha256 = (string) hash_file( 'sha256' , $file ) ;
+
+        new DiskStorage( $this->root )->put( $sha256 , $file ) ;
+
+        unlink( $file ) ;
+
+        $this->model->records[ $index ][ MediaProp::COMPANIONS ] = [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $sha256 ] ] ;
 
         return $this->root . '/' . hashPath( $sha256 ) ;
     }
@@ -164,6 +186,56 @@ final class MediaPurgerTest extends TestCase
 
         $this->assertCount( 1 , $this->model->records ) ;
         $this->assertFileExists( $path ) ;
+    }
+
+    public function testAPurgeErasesTheFilesKeptWithTheMedia() :void
+    {
+        $path    = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+        $picture = $this->picture( 0 , 'its first page' ) ;
+
+        $expired = $this->purger()->expired() ;
+
+        $this->assertTrue( $this->purger()->purge( $expired[ 0 ] ) , 'the record is the one the purge reads, with its fields' ) ;
+
+        $this->assertFileDoesNotExist( $path    ) ;
+        $this->assertFileDoesNotExist( $picture ) ;
+    }
+
+    public function testAPictureAnotherRecordHoldsStays() :void
+    {
+        $first  = $this->hosted( '1' , 'posters' , 'a' , '2027-01-01T00:00:00.000Z' ) ;
+        $second = $this->hosted( '2' , 'posters' , 'b' ) ;
+
+        $picture = $this->picture( 0 , 'the same page' ) ;
+        $this->picture( 1 , 'the same page' ) ;
+
+        $this->assertTrue( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+
+        $this->assertFileDoesNotExist( $first ) ;
+        $this->assertFileExists( $second  ) ;
+        $this->assertFileExists( $picture ) ;
+    }
+
+    public function testAFileKeptWithAnotherMediaStays() :void
+    {
+        $photo = $this->hosted( '1' , 'posters' , 'a page' , '2027-01-01T00:00:00.000Z' ) ;
+        $this->hosted( '2' , 'posters' , 'b' ) ;
+        $this->picture( 1 , 'a page' ) ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) , 'the photo is the picture of the other media too' ) ;
+        $this->assertFileExists( $photo ) ;
+    }
+
+    public function testAPictureGoesEvenWhenTheFileOfTheMediaStays() :void
+    {
+        $path = $this->hosted( '1' , 'posters'  , 'same' , '2027-01-01T00:00:00.000Z' ) ;
+        $this->hosted( '2' , 'invoices' , 'same' ) ;
+        $picture = $this->picture( 0 , 'chosen for the first' ) ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+
+        $this->assertFileExists( $path ) ;
+        $this->assertFileDoesNotExist( $picture ) ;
     }
 
     public function testARecordWhoseFileTheApiDoesNotKeepLosesOnlyItsRecord() :void

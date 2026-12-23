@@ -29,7 +29,8 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
  */
 final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
-    use ReadsDocuments ;
+    use HoldsFiles     ,
+        ReadsDocuments ;
 
     /**
      * The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain objects.
@@ -120,8 +121,7 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
             array_filter
             (
                 $this->records ,
-                fn( array $record ) :bool => ( $record[ MediaProp::STORAGE ] ?? null ) === ( $binds[ MediaPurger::BIND_STORAGE ] ?? null )
-                                           && ( $record[ Schema::SHA256    ] ?? null ) === ( $binds[ MediaPurger::BIND_SHA256  ] ?? null )
+                static fn( array $record ) :bool => self::holds( $record , $binds[ MediaPurger::BIND_STORAGE ] ?? null , $binds[ MediaPurger::BIND_SHA256 ] ?? null )
             )
         ) ;
     }

@@ -9,6 +9,7 @@ use oihana\api\enums\Config ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaProperties ;
@@ -17,6 +18,7 @@ use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaRoomAlerter ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
@@ -224,6 +226,19 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 1 , $tester->execute( [] ) ) ;
         $this->assertStringContainsString( 'Records without their file : 1' , $tester->getDisplay() ) ;
+    }
+
+    public function testAFileKeptWithAMediaIsNamedByItsRole() :void
+    {
+        $lost = hash( 'sha256' , 'first page' ) ;
+
+        $this->record( '9' , $this->store( 'sheet' ) , 5 ) ;
+        $this->model->records[ array_key_last( $this->model->records ) ][ MediaProp::COMPANIONS ] = [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $lost ] ] ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( '9 · posters · disk · ' . $lost . ' · thumbnail' , $tester->getDisplay() ) ;
     }
 
     public function testAFileNoRecordHoldsIsReportedWithoutAFailure() :void

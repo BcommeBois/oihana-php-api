@@ -21,6 +21,7 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaHolderConditions ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
@@ -33,6 +34,9 @@ use function oihana\core\strings\key ;
  * reading, every copy, the purge, find its file there. Its key, its links, its publication, its address and its
  * `modified` do not change. The copies of an image stay in the cache of the source, where the prune of the copies
  * removes them ; they are made again in the cache of the target when they are asked for.
+ *
+ * A record goes with every file it names, its own and those kept with it ({@see MediaCompanion}) : it names the target
+ * only once the target holds them all.
  *
  * The move works file by file, so that one stopped anywhere is taken up again by running it again : a record already
  * moved no longer names the source, a file already copied is not copied again. Stopped between the change of the
@@ -85,16 +89,17 @@ final readonly class MediaStorageMover
      */
     public const array FIELDS =
     [
-        Schema::_KEY         => Filter::DEFAULT ,
-        Schema::SHA256       => Filter::DEFAULT ,
-        MediaProp::CATALOGUE => Filter::DEFAULT ,
-        MediaProp::NATURE    => Filter::DEFAULT ,
+        Schema::_KEY          => Filter::DEFAULT ,
+        Schema::SHA256        => Filter::DEFAULT ,
+        MediaProp::CATALOGUE  => Filter::DEFAULT ,
+        MediaProp::COMPANIONS => Filter::DEFAULT ,
+        MediaProp::NATURE     => Filter::DEFAULT ,
     ] ;
 
     /**
      * Moves the files of the records chosen, file by file : copied in the target unless it holds them already, their
-     * hash read again, then the records changed, then the file of the source erased when no record holds it there any
-     * more — unless `$keep`.
+     * hash read again, then the records whose files are all there changed, then the files of the source erased when no
+     * record holds them there any more — unless `$keep`.
      *
      * Refused before anything is copied when the files do not fit in the target, its guard kept. The room is checked
      * again before each copy, since it may shrink meanwhile : the move stops at the first file that no longer fits,
@@ -116,9 +121,9 @@ final readonly class MediaStorageMover
     {
         [ $from , $to ] = $this->assertStorages( $source , $target ) ;
 
-        [ $chosen , $holders ] = $this->records( $source , $catalogues ) ;
+        [ $chosen , $holders , $held ] = $this->records( $source , $catalogues ) ;
 
-        $plan = $this->report( $source , $target , $catalogues , $from , $to , $chosen , $holders ) ;
+        $plan = $this->report( $source , $target , $catalogues , $from , $to , $chosen , $holders , count( $held ) ) ;
 
         if ( !$plan->fits() )
         {
@@ -141,6 +146,7 @@ final readonly class MediaStorageMover
         $moved    = 0 ;
         $changed  = 0 ;
         $erased   = 0 ;
+        $copied   = [] ;
         $failures = [] ;
         $stopped  = false ;
 
@@ -182,8 +188,18 @@ final readonly class MediaStorageMover
                     continue ;
                 }
 
+                $moved++ ;
+
+                $copied[ $sha256 ] = true ;
+                $left              = [] ;
+
                 foreach ( $keys as $key )
                 {
+                    if ( !array_all( $held[ $key ] , static fn( string $file ) :bool => isset( $copied[ $file ] ) ) )
+                    {
+                        continue ;
+                    }
+
                     $this->model->update
                     ([
                         Arango::DOC   => [ MediaProp::STORAGE => $target ] ,
@@ -192,13 +208,16 @@ final readonly class MediaStorageMover
                     ]) ;
 
                     $changed++ ;
+
+                    $left = [ ...$left , ...$held[ $key ] ] ;
                 }
 
-                $moved++ ;
-
-                if ( !$keep && $this->holders( $source , $sha256 ) === 0 && $from->delete( $sha256 ) )
+                foreach ( $keep ? [] : array_unique( $left ) as $file )
                 {
-                    $erased++ ;
+                    if ( $this->holders( $source , $file ) === 0 && $from->delete( $file ) )
+                    {
+                        $erased++ ;
+                    }
                 }
             }
             catch ( StorageException $exception )
@@ -255,9 +274,9 @@ final readonly class MediaStorageMover
     {
         [ $from , $to ] = $this->assertStorages( $source , $target ) ;
 
-        [ $chosen , $holders ] = $this->records( $source , $catalogues ) ;
+        [ $chosen , $holders , $held ] = $this->records( $source , $catalogues ) ;
 
-        return $this->report( $source , $target , $catalogues , $from , $to , $chosen , $holders ) ;
+        return $this->report( $source , $target , $catalogues , $from , $to , $chosen , $holders , count( $held ) ) ;
     }
 
     /**
@@ -339,32 +358,25 @@ final readonly class MediaStorageMover
     }
 
     /**
-     * Counts the records, in the trash or not, that hold a file of a storage.
+     * Counts the records, in the trash or not, that hold a file of a storage — their own, or one kept with it.
      *
      * @throws BindException
      */
     private function holders( string $storageKey , string $sha256 ) :int
     {
-        $binds = [] ;
+        $binds      = [] ;
+        $conditions = mediaHolderConditions( $storageKey , $sha256 , $binds , self::BIND_STORAGE , self::BIND_SHA256 ) ;
 
-        return $this->model->count
-        ([
-            Arango::CONDITIONS =>
-            [
-                equal( key( MediaProp::STORAGE , AQL::DOC ) , aqlBind( $storageKey , $binds , self::BIND_STORAGE ) ) ,
-                equal( key( Schema::SHA256     , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256  ) ) ,
-            ] ,
-            Arango::BINDS => $binds ,
-        ]) ;
+        return $this->model->count( [ Arango::CONDITIONS => $conditions , Arango::BINDS => $binds ] ) ;
     }
 
     /**
-     * Reads the records of the source that keep a file, in the trash or not : the keys of those chosen, by hash, and
-     * the count of every record that holds each file.
+     * Reads the records of the source that keep a file, in the trash or not : the keys of those chosen, by hash, the
+     * count of every record that holds each file, and the files of each record chosen — its own, then those kept with it.
      *
      * @param list<string> $catalogues The catalogues chosen ; empty for every record.
      *
-     * @return array{ 0: array<string, list<string>> , 1: array<string, int> }
+     * @return array{ 0: array<string, list<string>> , 1: array<string, int> , 2: array<string, list<string>> }
      *
      * @throws BindException
      * @throws InvalidArgumentException When a catalogue chosen is not declared.
@@ -388,6 +400,7 @@ final readonly class MediaStorageMover
         ]) ;
 
         $chosen  = [] ;
+        $held    = [] ;
         $holders = [] ;
 
         foreach ( $records as $record )
@@ -406,15 +419,35 @@ final readonly class MediaStorageMover
                 continue ;
             }
 
-            $holders[ $sha256 ] = ( $holders[ $sha256 ] ?? 0 ) + 1 ;
+            $files = [ $sha256 ] ;
 
-            if ( $catalogues === [] || in_array( $catalogue , $catalogues , true ) )
+            foreach ( MediaCompanion::of( $record ) as $companion )
             {
-                $chosen[ $sha256 ][] = $key ;
+                if ( !in_array( $companion->sha256 , $files , true ) )
+                {
+                    $files[] = $companion->sha256 ;
+                }
+            }
+
+            $isChosen = $catalogues === [] || in_array( $catalogue , $catalogues , true ) ;
+
+            if ( $isChosen )
+            {
+                $held[ $key ] = $files ;
+            }
+
+            foreach ( $files as $file )
+            {
+                $holders[ $file ] = ( $holders[ $file ] ?? 0 ) + 1 ;
+
+                if ( $isChosen )
+                {
+                    $chosen[ $file ][] = $key ;
+                }
             }
         }
 
-        return [ $chosen , $holders ] ;
+        return [ $chosen , $holders , $held ] ;
     }
 
     /**
@@ -423,10 +456,10 @@ final readonly class MediaStorageMover
      * @param list<string>                $catalogues
      * @param array<string, list<string>> $chosen
      * @param array<string, int>          $holders
+     * @param int                         $records The records chosen : one may hold several files.
      */
-    private function report( string $source , string $target , array $catalogues , Storage $from , Storage $to , array $chosen , array $holders ) :MediaStorageMove
+    private function report( string $source , string $target , array $catalogues , Storage $from , Storage $to , array $chosen , array $holders , int $records ) :MediaStorageMove
     {
-        $records = 0 ;
         $bytes   = 0 ;
         $present = 0 ;
         $shared  = 0 ;
@@ -435,8 +468,7 @@ final readonly class MediaStorageMover
 
         foreach ( $chosen as $sha256 => $keys )
         {
-            $sha256   = (string) $sha256 ;
-            $records += count( $keys ) ;
+            $sha256 = (string) $sha256 ;
 
             if ( ( $holders[ $sha256 ] ?? 0 ) > count( $keys ) )
             {

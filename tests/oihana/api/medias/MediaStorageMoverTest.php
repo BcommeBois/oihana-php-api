@@ -6,9 +6,11 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaStorageMove ;
 use oihana\api\medias\MediaStorageMover ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaStorageRefusal ;
@@ -122,6 +124,18 @@ final class MediaStorageMoverTest extends TestCase
     }
 
     /**
+     * Stores a picture in the source, names it in a record, and returns its hash.
+     */
+    private function picture( string $key , string $content ) :string
+    {
+        $sha256 = $this->file( $this->source , $content ) ;
+
+        $this->model->records[ $key ][ MediaProp::COMPANIONS ] = [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $sha256 ] ] ;
+
+        return $sha256 ;
+    }
+
+    /**
      * Writes a record of the source.
      */
     private function record( string $key , string $catalogue , string $sha256 , ?string $trashed = null , string $nature = MediaNature::HOSTED ) :void
@@ -200,6 +214,100 @@ final class MediaStorageMoverTest extends TestCase
             $this->assertSame( [ MediaProp::STORAGE => 'archive' ] , $update[ Arango::DOC ] ) ;
             $this->assertFalse( $update[ Arango::TOUCH ] ) ;
         }
+    }
+
+    public function testARecordGoesWithTheFilesKeptWithIt() :void
+    {
+        $pdf     = $this->hosted( 'p1' , 'posters' , 'pdf' ) ;
+        $picture = $this->picture( 'p1' , 'first page' ) ;
+
+        $plan = $this->mover()->plan( 'disk' , 'archive' ) ;
+
+        $this->assertSame( 1  , $plan->records , 'one record, whatever its files' ) ;
+        $this->assertSame( 2  , $plan->files   ) ;
+        $this->assertSame( 13 , $plan->needed  ) ;
+        $this->assertSame( 0  , $plan->shared  ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ 2 , 1 , 2 ] , [ $done->moved , $done->changed , $done->erased ] ) ;
+        $this->assertCount( 1 , $this->model->updates ) ;
+        $this->assertSame( 'archive' , $this->model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+
+        foreach ( [ $pdf , $picture ] as $sha256 )
+        {
+            $this->assertTrue ( $this->target->has( $sha256 ) ) ;
+            $this->assertFalse( $this->source->has( $sha256 ) ) ;
+        }
+    }
+
+    public function testARecordStaysWhileAFileKeptWithItIsNotCopied() :void
+    {
+        $pdf     = $this->hosted( 'p1' , 'posters' , 'pdf' ) ;
+        $picture = $this->picture( 'p1' , 'first page' ) ;
+
+        $this->target->free = 1000 ;
+
+        $target = $this->target ;
+        $done   = $this->mover( minFree : 100 )->move( 'disk' , 'archive' , progress : function() use ( $target ) :void { $target->free = 101 ; } ) ;
+
+        $this->assertTrue( $done->stopped ) ;
+        $this->assertSame( [ 0 , 0 ] , [ $done->changed , $done->erased ] ) ;
+        $this->assertSame( 'disk' , $this->model->records[ 'p1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertTrue( $this->source->has( $pdf     ) , 'its record still reads it there' ) ;
+        $this->assertTrue( $this->source->has( $picture ) ) ;
+
+        $this->target->free = 1000 ;
+
+        $again = $this->mover( minFree : 100 )->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ 1 , 1 , 2 ] , [ $again->present , $again->changed , $again->erased ] , 'the move is taken up again' ) ;
+    }
+
+    public function testARecordWhosePictureIsLostStaysWhole() :void
+    {
+        $pdf     = $this->hosted( 'p1' , 'posters' , 'pdf' ) ;
+        $picture = $this->picture( 'p1' , 'first page' ) ;
+
+        $this->source->delete( $picture ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ $picture ] , $done->missing ) ;
+        $this->assertSame( [ $picture . ' : the source does not hold it.' ] , $done->failures ) ;
+        $this->assertSame( 0 , $done->changed ) ;
+        $this->assertTrue( $this->source->has( $pdf ) ) ;
+    }
+
+    public function testAFileARecordNamesTwiceCountsOnce() :void
+    {
+        $this->hosted( 'p1' , 'posters' , 'one' ) ;
+        $this->picture( 'p1' , 'one' ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ 1 , 0 , 1 , 1 , 1 ] , [ $done->files , $done->shared , $done->moved , $done->changed , $done->erased ] ) ;
+    }
+
+    public function testAPictureTwoRecordsHoldLeavesTheSourceWithTheLastOne() :void
+    {
+        $one = $this->hosted( 'p1' , 'posters' , 'one' ) ;
+        $two = $this->hosted( 's1' , 'sheets'  , 'two' ) ;
+
+        $picture = $this->picture( 'p1' , 'same page' ) ;
+        $this->picture( 's1' , 'same page' ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' , [ 'posters' ] ) ;
+
+        $this->assertSame( [ 1 , 1 , 1 ] , [ $done->shared , $done->changed , $done->erased ] ) ;
+        $this->assertFalse( $this->source->has( $one ) ) ;
+        $this->assertTrue( $this->source->has( $picture ) , 'the other record still holds it' ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' , [ 'sheets' ] ) ;
+
+        $this->assertSame( [ 1 , 2 ] , [ $done->changed , $done->erased ] ) ;
+        $this->assertFalse( $this->source->has( $two     ) ) ;
+        $this->assertFalse( $this->source->has( $picture ) ) ;
     }
 
     public function testWithoutCataloguesEveryRecordOfTheSourceMoves() :void

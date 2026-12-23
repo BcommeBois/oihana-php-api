@@ -375,6 +375,11 @@ class MediasDoctorCommand extends Kernel
         {
             $line = sprintf( '  %s · %s · %s · %s' , $issue->key , $issue->catalogue , $issue->storage , $issue->sha256 ) ;
 
+            if ( $issue->companion !== null )
+            {
+                $line .= sprintf( ' · %s' , $issue->companion ) ;
+            }
+
             if ( $issue->expected !== null && $issue->actual !== null )
             {
                 $line .= sprintf
