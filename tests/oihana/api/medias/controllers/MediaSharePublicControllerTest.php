@@ -7,6 +7,8 @@ use ImagickPixel ;
 use InvalidArgumentException ;
 use ZipArchive ;
 
+use DI\Container ;
+
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaSharePublicController ;
@@ -19,6 +21,12 @@ use oihana\api\medias\MediaShareLinkCodes ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ClientIp ;
+use oihana\arango\clients\cursor\enums\CursorField ;
+use oihana\arango\db\ArangoDB ;
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\models\Documents ;
+use oihana\arango\models\enums\Search ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\StreamModel ;
 
@@ -26,6 +34,8 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
+use Psr\Log\LoggerInterface ;
+use Psr\Log\NullLogger ;
 
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
@@ -114,6 +124,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $size    = filesize( $image ) ;
         $picture =
         [
+            'additionalType' => 'https://schema.oihana.xyz/ImageObject' ,
             'catalogue'      => 'posters' ,
             'contentSize'    => $size ,
             'encodingFormat' => 'image/png' ,
@@ -319,7 +330,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $media = self::served( $this->ask( 'get' , [ 'token' => $token ] , copies : true ) )[ 'media' ] ?? null ;
 
         $this->assertIsArray( $media ) ;
-        $this->assertSame( [ '_key' , 'name' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
+        $this->assertSame( [ '_key' , 'name' , 'additionalType' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
         $this->assertSame( 'https://api.example.org/links/' . $token . '/medias/100042/content' , $media[ 'contentUrl' ] ) ;
         $this->assertSame( [ 'thumb' , 'large' , 'medium' ] , array_column( (array) $media[ 'thumbnail' ] , 'name' ) ) ;
     }
@@ -386,6 +397,166 @@ final class MediaSharePublicControllerTest extends TestCase
         }
 
         $this->assertSame( 404 , $this->ask( 'list' , [ 'token' => $this->tokenOf( $this->link( 'media' , '100042' ) ) ] )->getStatusCode() , 'a link to a file' ) ;
+    }
+
+    /**
+     * A search looks under the folder too, and each file says the folder it lies in.
+     */
+    public function testASearchLooksInTheFoldersBelowAndSaysWhere() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+        $found = self::json( $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => 'k.png' ] ) ) ;
+
+        $this->assertSame( [ 2 , 2 ] , [ $found[ 'count' ] ?? null , $found[ 'total' ] ?? null ] ) ;
+        $this->assertSame
+        (
+            [ 'deck.png' => [ '_key' => '200' , 'name' => 'Decks' ] , 'oak.png' => [ '_key' => '210' , 'name' => 'Oak' ] ] ,
+            array_column( (array) ( $found[ 'result' ] ?? [] ) , 'folder' , 'name' )
+        ) ;
+        $this->assertSame( [ [ '_key' => '210' , 'name' => 'Oak' ] ] , $found[ 'folders' ] ?? null , 'those of the folder shown' ) ;
+        $this->assertSame( '200' , ( (array) ( $found[ 'folder' ] ?? [] ) )[ '_key' ] ?? null ) ;
+
+        foreach ( [ 'price' , 'other' , 'old' , 'nothing' ] as $name )
+        {
+            $none = self::json( $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => $name ] ) ) ;
+
+            $this->assertSame( [ 0 , [] ] , [ $none[ 'total' ] ?? null , $none[ 'result' ] ?? null ] , 'closed, elsewhere, thrown away, or not there : ' . $name ) ;
+        }
+
+        $below = self::json( $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => 'png' , 'folder' => '210' ] ) ) ;
+
+        $this->assertSame( [ 'oak.png' ] , array_column( (array) ( $below[ 'result' ] ?? [] ) , 'name' ) , 'never above the folder shown' ) ;
+    }
+
+    public function testAnEmptySearchIsNone() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+
+        foreach ( [ '' , '   ' ] as $search )
+        {
+            $read = self::json( $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => $search , 'sort' => '' ] ) ) ;
+
+            $this->assertSame( [ 'deck.png' , 'plan.svg' ] , array_column( (array) ( $read[ 'result' ] ?? [] ) , 'name' ) ) ;
+            $this->assertArrayNotHasKey( 'folder' , (array) ( (array) ( $read[ 'result' ] ?? [] ) )[ 0 ] , 'only a search says it' ) ;
+        }
+    }
+
+    /**
+     * 🚨 A visitor holds no right : a caption, or a keyword, that holds the word must not bring its file out. The real model
+     * is asked what the controller asks.
+     */
+    public function testASearchReadsTheNamesOnly() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+
+        $this->medias->forget() ;
+        $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => 'secret' ] ) ;
+
+        $init = $this->medias->firstAsked() ;
+
+        $this->assertSame( 'secret' , $init[ Arango::SEARCH ] ?? null ) ;
+
+        $query = $this->queryOf( $init ) ;
+
+        $this->assertStringContainsString( 'doc.name IN TOKENS(' , $query ) ;
+        $this->assertStringNotContainsString( 'doc.caption' , $query ) ;
+
+        unset( $init[ Arango::AUTHORIZER ] ) ;
+
+        $this->assertStringContainsString( 'doc.caption' , $this->queryOf( $init ) , 'what the model does when nobody tells the rights' ) ;
+    }
+
+    /**
+     * The query a real model of the media makes of what it is asked : its caption asks for a right.
+     *
+     * @param array<string, mixed> $init
+     */
+    private function queryOf( array $init ) :string
+    {
+        $database = $this->createStub( ArangoDB::class ) ;
+        $query    = '' ;
+
+        $database->method( 'execute' )->willReturnSelf() ;
+        $database->method( 'prepare' )->willReturnCallback( function( array $data ) use ( $database , &$query ) :ArangoDB
+        {
+            $asked = $data[ CursorField::QUERY ] ?? null ;
+            $query = is_string( $asked ) ? $asked : '' ;
+
+            return $database ;
+        } ) ;
+
+        $container = new Container() ;
+        $container->set( LoggerInterface::class , new NullLogger() ) ;
+
+        new Documents( $container ,
+        [
+            Arango::DATABASE => $database ,
+            AQL::COLLECTION  => 'medias' ,
+            AQL::LAZY        => false ,
+            AQL::SORTABLE    => [ 'name' , '_key' ] ,
+            AQL::VIEW        => [ Search::NAME => 'mediasView' , Search::FIELDS => [ 'name' => [] , 'caption' => [ Search::REQUIRES => 'medias:list' ] ] ] ,
+        ])->list( $init ) ;
+
+        return $query ;
+    }
+
+    public function testAVisitorSortsTheMedia() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+
+        $orders =
+        [
+            [ []                                               , 'name,_key'     ] ,
+            [ [ 'sort' => '-name' ]                            , '-name,_key'    ] ,
+            [ [ 'sort' => 'created' ]                          , 'created,_key'  ] ,
+            [ [ 'sort' => '-type' ]                            , '-type,_key'    ] ,
+            [ [ 'search' => 'png' ]                            , null            ] , // by relevance
+            [ [ 'search' => 'png' , 'sort' => '-created' ]     , '-created,_key' ] ,
+        ] ;
+
+        foreach ( $orders as [ $query , $order ] )
+        {
+            $this->medias->forget() ;
+
+            $this->assertSame( 200 , $this->ask( 'list' , [ 'token' => $token ] , $query )->getStatusCode() ) ;
+            $this->assertSame( $order , $this->medias->firstAsked()[ Arango::SORT ] ?? null ) ;
+        }
+    }
+
+    public function testASearchOrASortThatCannotBeReadIsRefused() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+
+        $refused =
+        [
+            [ 'search' , str_repeat( 'é' , 101 )  ] ,
+            [ 'search' , "\xFF"                   ] ,
+            [ 'search' , [ 'deck' ]               ] ,
+            [ 'sort'   , 'contentSize'            ] ,
+            [ 'sort'   , '--name'                 ] ,
+            [ 'sort'   , 'name,created'           ] ,
+            [ 'sort'   , [ 'name' ]               ] ,
+        ] ;
+
+        foreach ( $refused as [ $name , $value ] )
+        {
+            $response = $this->ask( 'list' , [ 'token' => $token ] , [ $name => $value ] ) ;
+
+            $this->assertSame( [ 422 , $name ] , [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertSame( 200 , $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => str_repeat( 'é' , 100 ) ] )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->ask( 'list' , [ 'token' => 'unknown' ] , [ 'sort' => 'contentSize' ] )->getStatusCode() , 'a dead link tells nothing more' ) ;
+    }
+
+    public function testASearchIsNotKeptInTheJournal() :void
+    {
+        $token = $this->tokenOf( $this->link() ) ;
+        $lines = count( $this->journal->lines ) ;
+
+        $this->ask( 'list' , [ 'token' => $token ] , [ 'search' => 'deck' ] ) ;
+
+        $this->assertCount( $lines , $this->journal->lines ) ;
     }
 
     public function testAFileOfTheFolderIsReadAndNoOther() :void

@@ -61,7 +61,7 @@ trait MediaShareTreeTrait
     public const string BIND_NATURE = 'mediaSharePublicNature' ;
 
     /**
-     * The bind variable of the folders of a path.
+     * The bind variable of the folders whose names are read : those of a path, those of the media a search finds.
      */
     public const string BIND_PATH = 'mediaSharePublicPath' ;
 
@@ -92,9 +92,11 @@ trait MediaShareTreeTrait
     public const array MEDIA_FIELDS =
     [
         Schema::_KEY            => Filter::DEFAULT  ,
+        Schema::ADDITIONAL_TYPE => Filter::DEFAULT  ,
         Schema::CONTENT_SIZE    => Filter::DEFAULT  ,
         Schema::ENCODING_FORMAT => Filter::DEFAULT  ,
         Schema::HEIGHT          => Filter::DEFAULT  ,
+        Schema::IS_PART_OF      => Filter::DEFAULT  ,
         Schema::NAME            => Filter::DEFAULT  ,
         Schema::SHA256          => Filter::DEFAULT  ,
         Schema::WIDTH           => Filter::DEFAULT  ,
@@ -193,6 +195,44 @@ trait MediaShareTreeTrait
         $root = self::text( $shared , Schema::_KEY ) ;
 
         return is_object( $folder ) && self::isBeside( $folder , $shared ) && ( $key === $root || self::isUnder( $folder , $root ) ) ? $folder : null ;
+    }
+
+    /**
+     * Returns what is served of folders whose keys are known, in no order.
+     *
+     * @param array<mixed> $keys The keys.
+     *
+     * @return array<array-key, array<string,mixed>> By key ; a folder that is not there is left out.
+     *
+     * @throws BindException
+     */
+    private function foldersNamed( array $keys ) :array
+    {
+        $keys = array_values( array_unique( array_filter( $keys , is_string( ... ) ) ) ) ;
+
+        if ( $keys === [] )
+        {
+            return [] ;
+        }
+
+        $binds = [] ;
+        $names = [] ;
+        $found = $this->folders->list
+        ([
+            Arango::CONDITIONS   => [ in( key( Schema::_KEY , AQL::DOC ) , aqlBind( $keys , $binds , self::BIND_PATH ) ) ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::FOLDER_FIELDS ,
+        ]) ;
+
+        foreach ( $found as $folder )
+        {
+            if ( is_object( $folder ) )
+            {
+                $names[ self::text( $folder , Schema::_KEY ) ] = self::folderOf( $folder ) ;
+            }
+        }
+
+        return $names ;
     }
 
     /**
@@ -355,24 +395,8 @@ trait MediaShareTreeTrait
         }
 
         $keys  = array_slice( $ancestors , $start ) ;
-        $binds = [] ;
-        $names = [] ;
-        $found = $this->folders->list
-        ([
-            Arango::CONDITIONS   => [ in( key( Schema::_KEY , AQL::DOC ) , aqlBind( $keys , $binds , self::BIND_PATH ) ) ] ,
-            Arango::BINDS        => $binds ,
-            Arango::QUERY_FIELDS => self::FOLDER_FIELDS ,
-        ]) ;
-
-        foreach ( $found as $ancestor )
-        {
-            if ( is_object( $ancestor ) )
-            {
-                $names[ self::text( $ancestor , Schema::_KEY ) ] = self::folderOf( $ancestor ) ;
-            }
-        }
-
-        $path = [] ;
+        $names = $this->foldersNamed( $keys ) ;
+        $path  = [] ;
 
         foreach ( $keys as $key )
         {

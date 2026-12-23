@@ -15,9 +15,19 @@ class MediaQuery
     use ConstantsTrait ;
 
     /**
+     * What is searched in the media : `GET /medias?search=deck`.
+     */
+    public const string SEARCH = 'search' ;
+
+    /**
      * The named size of the copy to read, on the file of a media : `GET /medias/{id}/content?size=thumb`.
      */
     public const string SIZE = 'size' ;
+
+    /**
+     * The order of the media : `GET /links/{token}/medias?sort=-created` ({@see MediaSort}).
+     */
+    public const string SORT = 'sort' ;
 
     /**
      * The version of a copy, on the file of a media : `GET /medias/{id}/content?size=thumb&v=3f9a1c2e5b7d4a60` — what

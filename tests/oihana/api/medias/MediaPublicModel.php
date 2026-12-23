@@ -35,11 +35,18 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
     private const string OPEN = 'doc.closedIn == null' ;
 
     /**
+     * What each list was asked, in order.
+     *
+     * @var list<array<string, mixed>>
+     */
+    private array $asked = [] ;
+
+    /**
      * @param array<string, mixed> $init
      */
     public function count( array $init = [] ) :int
     {
-        return count( $this->list( $init ) ) ;
+        return count( $this->found( $init ) ) ;
     }
 
     /**
@@ -48,6 +55,24 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
     public function exist( array $init = [] ) :bool
     {
         return $this->get( $init ) !== null ;
+    }
+
+    /**
+     * What the first list was asked, since the last {@see forget()}.
+     *
+     * @return array<string, mixed>
+     */
+    public function firstAsked() :array
+    {
+        return $this->asked[ 0 ] ?? [] ;
+    }
+
+    /**
+     * Forgets what the lists were asked.
+     */
+    public function forget() :void
+    {
+        $this->asked = [] ;
     }
 
     /**
@@ -67,8 +92,21 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
      */
     public function list( array $init = [] ) :array
     {
+        $this->asked[] = $init ;
+
+        return $this->found( $init ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $init
+     *
+     * @return list<object>
+     */
+    private function found( array $init ) :array
+    {
         $binds      = (array) ( $init[ Arango::BINDS      ] ?? [] ) ;
         $conditions = (array) ( $init[ Arango::CONDITIONS ] ?? [] ) ;
+        $search     = $init[ Arango::SEARCH ] ?? null ;
         $limit      = $init[ Arango::LIMIT  ] ?? null ;
         $offset     = $init[ Arango::OFFSET ] ?? 0 ;
         $found      = [] ;
@@ -84,6 +122,7 @@ final class MediaPublicModel implements CountModel , GetModel , ListModel
                 isset( $binds[ MediaSharePublicController::BIND_CLOSED_IN ] ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== $binds[ MediaSharePublicController::BIND_CLOSED_IN ]                      => false ,
                 in_array( self::OPEN , $conditions , true ) && ( $document[ MediaProp::CLOSED_IN ] ?? null ) !== null                                                                                    => false ,
                 in_array( mediaTrashCondition() , $conditions , true ) && ( $document[ MediaProp::TRASHED ] ?? null ) !== null                                                                           => false ,
+                is_string( $search ) && is_string( $document[ Schema::NAME ] ?? null ) && !str_contains( $document[ Schema::NAME ] , $search )                                                           => false ,
                 default                                                                                                                                                                                  => true ,
             } ;
 

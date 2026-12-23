@@ -8,10 +8,12 @@ use DI\Container ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaSort ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaShareLinks ;
@@ -38,10 +40,10 @@ use function oihana\masking\maskEmailPartially ;
 
 /**
  * What a share link shows : {@see get()}, `GET /links/{token}` — the link, and the folder or the media it opens — and
- * {@see list()}, `GET /links/{token}/medias?folder=` — what a folder holds, by pages. Only what the page of the visitor
- * shows is served.
+ * {@see list()}, `GET /links/{token}/medias?folder=` — what a folder holds, by pages, or what a search finds under it.
+ * Only what the page of the visitor shows is served.
  *
- * The class that uses it uses {@see MediaShareTreeTrait}, whose folders and media it reads, and
+ * The class that uses it uses {@see MediaSearchTrait}, {@see MediaShareTreeTrait}, whose folders and media it reads, and
  * {@see MediaShareContentTrait}, whose route the addresses of the files name ; it calls {@see initializeBrowse()} from
  * its constructor.
  *
@@ -142,9 +144,16 @@ trait MediaShareBrowseTrait
     /**
      * Reads what the folder of a link holds, or one of the folders under it : `GET /links/{token}/medias?folder=`.
      *
-     * The media come by pages, by name : `limit` ({@see self::LIMIT} by default, {@see self::MAX_LIMIT} at most) and
-     * `offset`. The answer gives the folders the folder holds too, `folders`, and `folder` : its key, its name and
-     * `path`, the folders from the one shared down to it. A link to a file has no such page : `404`.
+     * The media come by pages : `limit` ({@see self::LIMIT} by default, {@see self::MAX_LIMIT} at most) and `offset`. They
+     * come by name, or in the order `sort` asks, one of {@see MediaSort}, reversed after a `-`. The answer gives the folders
+     * the folder holds too, `folders`, and `folder` : its key, its name and `path`, the folders from the one shared down to
+     * it. A link to a file has no such page : `404`.
+     *
+     * `search` finds the media by their **name**, in the folder and in those under it, and ranks them by relevance ; each one
+     * says then the `folder` it lies in, its key and its name. `folders` and `archive` stay those of the folder. The other
+     * texts of a record are not searched : a visitor holds no right, and the model is told so.
+     *
+     * A `search` too long ({@see self::SEARCH_MAX_LENGTH}), or an unknown `sort`, answers `422`, with its name as `reason`.
      *
      * `archive` says what {@see archive()} would give of this folder ({@see MediaArchiver::measure()}) ; null for a link that
      * lets see only.
@@ -178,28 +187,56 @@ trait MediaShareBrowseTrait
         }
 
         $query  = $request?->getQueryParams() ?? [] ;
+        $search = self::asked( $query , MediaQuery::SEARCH ) ;
+        $sort   = self::asked( $query , MediaQuery::SORT   ) ;
+
+        if ( $search !== null && !self::isSearch( $search ) )
+        {
+            return $this->refuseSearch( $request , $response ) ;
+        }
+
+        if ( $sort !== null && !self::isSort( $sort ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The media are not sorted that way.' , [ Output::REASON => MediaQuery::SORT ] ) ;
+        }
+
         $limit  = min( self::MAX_LIMIT , self::whole( $query[ Output::LIMIT ] ?? null , self::LIMIT , 1 ) ) ;
         $offset = self::whole( $query[ Output::OFFSET ] ?? null , 0 , 0 ) ;
         $key    = self::text( $folder , Schema::_KEY ) ;
         $binds  = [] ;
         $init   =
         [
+            // 🚨 Without it the model searches the fields that ask for a right, as if the visitor held it.
+            Arango::AUTHORIZER => static fn() :bool => false ,
             Arango::CONDITIONS =>
             [
-                mediaFolderCondition( $key , $binds , self::BIND_FOLDER ) ,
+                $search === null ? mediaFolderCondition( $key , $binds , self::BIND_FOLDER ) : self::under( $key , $binds ) ,
                 ...self::readable( $folder , $binds ) ,
             ] ,
-            Arango::BINDS => $binds ,
+            Arango::BINDS  => $binds ,
+            Arango::SEARCH => $search ,
         ] ;
 
-        $medias = [] ;
+        $found = $this->medias->list
+        ([
+            ...$init ,
+            Arango::LIMIT        => $limit ,
+            Arango::OFFSET       => $offset ,
+            Arango::QUERY_FIELDS => self::MEDIA_FIELDS ,
+            Arango::SORT         => self::orderOf( $search , $sort ) ,
+        ]) ;
 
-        foreach ( $this->medias->list( [ ...$init , Arango::LIMIT => $limit , Arango::OFFSET => $offset , Arango::QUERY_FIELDS => self::MEDIA_FIELDS , Arango::SORT => self::SORT ] ) as $media )
+        $found   = array_filter( $found , is_object( ... ) ) ;
+        $folders = $search === null ? [] : $this->foldersNamed( array_map( static fn( object $media ) :string => self::text( $media , Schema::IS_PART_OF ) , $found ) ) ;
+        $medias  = [] ;
+
+        foreach ( $found as $media )
         {
-            if ( is_object( $media ) )
-            {
-                $medias[] = $this->mediaOf( $link , $media , $token ) ;
-            }
+            $medias[] =
+            [
+                ...$this->mediaOf( $link , $media , $token ) ,
+                ...( $search === null ? [] : [ MediaShareLinkField::FOLDER => $folders[ self::text( $media , Schema::IS_PART_OF ) ] ?? null ] ) ,
+            ] ;
         }
 
         return $this->success
@@ -249,6 +286,21 @@ trait MediaShareBrowseTrait
     }
 
     /**
+     * Returns what a query asks under a name.
+     *
+     * @param array<array-key,mixed> $query The query of the request.
+     * @param string                 $name  The name of the parameter.
+     *
+     * @return mixed Null when it is missing, or an empty text.
+     */
+    private static function asked( array $query , string $name ) :mixed
+    {
+        $value = $query[ $name ] ?? null ;
+
+        return is_string( $value ) && trim( $value ) === Char::EMPTY ? null : $value ;
+    }
+
+    /**
      * Returns the folder a request names, the one shared when it names none.
      *
      * @param Request|null $request The request.
@@ -275,6 +327,18 @@ trait MediaShareBrowseTrait
     private static function folderOf( object $folder ) :array
     {
         return [ Schema::_KEY => $folder->{ Schema::_KEY } ?? null , Schema::NAME => $folder->{ Schema::NAME } ?? null ] ;
+    }
+
+    /**
+     * Whether a visitor may sort the media that way : one of {@see MediaSort}, after a `-` or not.
+     *
+     * @param mixed $sort The sort.
+     *
+     * @return bool
+     */
+    private static function isSort( mixed $sort ) :bool
+    {
+        return is_string( $sort ) && MediaSort::includes( str_starts_with( $sort , Char::HYPHEN ) ? substr( $sort , 1 ) : $sort , true ) ;
     }
 
     /**
@@ -317,8 +381,9 @@ trait MediaShareBrowseTrait
 
         return
         [
-            Schema::_KEY                  => $media->{ Schema::_KEY         } ?? null ,
-            Schema::NAME                  => $media->{ Schema::NAME         } ?? null ,
+            Schema::_KEY                  => $media->{ Schema::_KEY            } ?? null ,
+            Schema::NAME                  => $media->{ Schema::NAME            } ?? null ,
+            Schema::ADDITIONAL_TYPE       => $media->{ Schema::ADDITIONAL_TYPE } ?? null ,
             Schema::ENCODING_FORMAT       => $mimeType ,
             Schema::CONTENT_SIZE          => $size ,
             Schema::WIDTH                 => $width ,
@@ -327,6 +392,25 @@ trait MediaShareBrowseTrait
             Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , fn( array $copy ) :bool => $this->refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
             MediaShareLinkField::VIEWABLE => self::isViewable( $mimeType ) && $this->refusalOf( $link , $media , $rules , false , null ) === null ,
         ] ;
+    }
+
+    /**
+     * Returns the order of the media : the one asked, the key next so that no page repeats a media ; the relevance for a
+     * search that asks none ; else the name.
+     *
+     * @param mixed $search What is searched ; null for nothing.
+     * @param mixed $sort   The sort asked ; null for none.
+     *
+     * @return string|null Null for the relevance, which the model gives a search without a sort.
+     */
+    private static function orderOf( mixed $search , mixed $sort ) :?string
+    {
+        return match ( true )
+        {
+            is_string( $sort ) => $sort . Char::COMMA . Schema::_KEY ,
+            $search !== null   => null ,
+            default            => self::SORT ,
+        } ;
     }
 
     /**

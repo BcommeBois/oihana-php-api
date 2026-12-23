@@ -11,6 +11,7 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\MediaFileTrait ;
+use oihana\api\medias\controllers\traits\MediaSearchTrait ;
 use oihana\api\medias\controllers\traits\MediaShareArchiveTrait ;
 use oihana\api\medias\controllers\traits\MediaShareBrowseTrait ;
 use oihana\api\medias\controllers\traits\MediaShareContentTrait ;
@@ -106,7 +107,10 @@ use function oihana\core\container\resolveDependency ;
  * ) ;
  * ```
  *
- * The models of the media and of the folders must let their `name` and their `_key` be sorted.
+ * The models of the media and of the folders must let their `name` and their `_key` be sorted ; the one of the media, the
+ * sorts of {@see \oihana\api\medias\enums\MediaSort} too. A search asks its view, `AQL::VIEW`, where every field but the
+ * name must ask for a right (`Search::REQUIRES`), else a visitor finds a file by a text they do not see. Its
+ * `AQL::SORT_TIEBREAK` closes the order of a search.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers
@@ -160,6 +164,7 @@ class MediaSharePublicController extends Controller
     }
 
     use MediaFileTrait ,
+        MediaSearchTrait ,
         MediaShareArchiveTrait ,
         MediaShareBrowseTrait ,
         MediaShareContentTrait ,

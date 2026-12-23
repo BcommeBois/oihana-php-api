@@ -23,11 +23,13 @@ use oihana\api\medias\controllers\traits\MediaFileTrait ;
 use oihana\api\medias\controllers\traits\MediaLinkTrait ;
 use oihana\api\medias\controllers\traits\MediaMoveTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
+use oihana\api\medias\controllers\traits\MediaSearchTrait ;
 use oihana\api\medias\controllers\traits\MediaTrashTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\controllers\traits\MediaUsagesTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
@@ -210,6 +212,7 @@ class MediasController extends DocumentsController
         MediaLinkTrait ,
         MediaMoveTrait ,
         MediaPresentationTrait ,
+        MediaSearchTrait ,
         MediaTrashTrait ,
         MediaUploadTrait ,
         MediaUsagesTrait ;
@@ -306,6 +309,39 @@ class MediasController extends DocumentsController
      * The option of the storages : a {@see Storages} instance, or its service in the container.
      */
     public const string STORAGES = 'storages' ;
+
+    /**
+     * Counts the media the caller reads : `GET /medias/count`. A `search` that cannot be read answers `422`, as
+     * {@see list()} does.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route.
+     * @param array<string,mixed> $init     The options of the call.
+     *
+     * @return mixed The response, or the number without a response.
+     */
+    public function count( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        return self::hasBadSearch( $request ) ? $this->refuseSearch( $request , $response ) : parent::count( $request , $response , $args , $init ) ;
+    }
+
+    /**
+     * Lists the media the caller reads : `GET /medias`, and `GET /medias/trash` through {@see trash()}.
+     *
+     * A `search` of more than {@see self::SEARCH_MAX_LENGTH} characters answers `422`, with the reason `search`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route.
+     * @param array<string,mixed> $init     The options of the call.
+     *
+     * @return mixed The response, or the media without a response.
+     */
+    public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        return self::hasBadSearch( $request ) ? $this->refuseSearch( $request , $response ) : parent::list( $request , $response , $args , $init ) ;
+    }
 
     /**
      * Changes the properties of a record : `PATCH /medias/{id}`, a JSON body.
@@ -782,6 +818,21 @@ class MediasController extends DocumentsController
         }
 
         return $accounts ;
+    }
+
+    /**
+     * Whether a request searches what cannot be read ({@see isSearch()}). A list in place of a text is left to the parent,
+     * which answers `400` as for any parameter.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool
+     */
+    private static function hasBadSearch( ?Request $request ) :bool
+    {
+        $search = $request?->getQueryParams()[ MediaQuery::SEARCH ] ?? null ;
+
+        return is_string( $search ) && !self::isSearch( $search ) ;
     }
 
     /**
