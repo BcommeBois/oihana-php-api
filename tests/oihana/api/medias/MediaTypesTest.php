@@ -67,6 +67,19 @@ final class MediaTypesTest extends TestCase
         $this->assertSame( 'image/avif' , new MediaTypes( formats : [] )->all()[ 0 ]->mimeType ) ;
     }
 
+    public function testTheTextsAreTypesOfTheListOfTheFamilyOfTheDocuments() :void
+    {
+        $types = new MediaTypes( formats : [] ) ;
+
+        foreach ( MediaTypes::TEXTS as $mimeType )
+        {
+            $this->assertTrue( $types->admits( $mimeType ) , $mimeType ) ;
+            $this->assertSame( MediaFamily::DOCUMENT , $types->familyOf( $mimeType ) , $mimeType ) ;
+        }
+
+        $this->assertTrue( $types->admits( 'text/rtf' ) , 'the name finfo gives an RTF' ) ;
+    }
+
     public function testEveryTypeIsKeptWithoutConfiguration() :void
     {
         $types = MediaTypes::fromConfig( [] , [] ) ;

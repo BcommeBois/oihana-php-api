@@ -772,7 +772,7 @@ class MediaAttachmentsController extends DocumentsController
         unset( $form[ MediaLinkField::POSITION ] ) ;
 
         $reused = false ;
-        $media  = $this->receive( $request?->withParsedBody( $form ) , $response , $failure , $reused , $rules->catalogues , $rules->photoData ) ;
+        $media  = $this->receive( $request?->withParsedBody( $form ) , $response , $failure , $reused , $rules->catalogues , $rules->photoData , mimeTypes : $rules->mimeTypes ) ;
 
         if ( $media === null )
         {

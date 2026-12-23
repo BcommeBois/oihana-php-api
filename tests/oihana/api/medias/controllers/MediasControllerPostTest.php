@@ -2,6 +2,8 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaAttachmentsController ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaRejection ;
@@ -163,6 +165,31 @@ final class MediasControllerPostTest extends MediasControllerTestCase
         $this->assertSame( 415 , $response->getStatusCode() ) ;
         $this->assertSame( 'typeNotAllowed' , self::json( $response )[ 'reason' ] ?? null ) ;
         $this->assertSame( $before , self::temporaries() ) ;
+    }
+
+    /**
+     * The name the client gives the file tells the type of a text ; the record keeps the name of the form, and the file is
+     * saved under it, with the extension of its type.
+     */
+    public function testTheNameOfTheFileSentTellsTheTypeOfAText() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'docs' , 'Docs' , [ 'text/csv' , 'text/markdown' ] , 1048576 ) ] ) ;
+
+        $readme = $this->work . '/README.md' ;
+        $script = $this->work . '/index.js' ;
+
+        foreach ( [ $readme , $script ] as $file )
+        {
+            file_put_contents( $file , "import { a } from 'b' ;\nexport default a ;\n" ) ;
+        }
+
+        $response = $this->send( [ 'upload.docs' ] , [ 'catalogue' => 'docs' , 'name' => 'README' ] , $readme ) ;
+        $result   = self::json( $response )[ 'result' ] ?? null ;
+
+        $this->assertSame( 201 , $response->getStatusCode() ) ;
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( [ 'README' , 'text/markdown' ] , [ $result[ 'name' ] ?? null , $result[ 'encodingFormat' ] ?? null ] ) ;
+        $this->assertSame( 415 , $this->send( [ 'upload.docs' ] , [ 'catalogue' => 'docs' , 'name' => 'README' ] , $script )->getStatusCode() , 'the same content, sent as a script' ) ;
     }
 
     public function testTheRuleRefuseAnswersAConflict() :void

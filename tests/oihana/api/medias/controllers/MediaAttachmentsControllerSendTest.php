@@ -4,6 +4,8 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
@@ -58,6 +60,8 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
     {
         parent::setUp() ;
 
+        $this->catalogues = new Catalogues( [ ...$this->catalogues->values() , new Catalogue( 'docs' , 'Docs' , [ 'text/markdown' , 'text/plain' ] , 1048576 ) ] ) ;
+
         $this->links = new MediaLinksModel() ;
         $this->shops = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
 
@@ -65,6 +69,8 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 6 , 'minWidth' => 10 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'banner' , 'catalogues' => [ 'posters' ] , 'minWidth' => 100 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'guides' , 'catalogues' => [ 'docs' ] ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'notes'  , 'catalogues' => [ 'docs' ] , 'mimeTypes' => [ 'text/plain' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'sheets' , 'catalogues' => [ 'datasheets' , 'invoices' ] , 'max' => 6 ] ) ;
 
         $medias = $this->createStub( GetModel::class ) ;
@@ -190,6 +196,24 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $this->assertSame( 422 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'posters' ] )->getStatusCode() , 'not a catalogue of the property' ) ;
         $this->assertSame( 403 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'invoices' ] )->getStatusCode() , 'no right to send into it' ) ;
         $this->assertSame( 201 , $this->send( 'sheets' , $this->pdf() , [ 'catalogue' => 'datasheets' ] )->getStatusCode() ) ;
+    }
+
+    /**
+     * The name of a Markdown tells its type, unless the property takes plain texts only : it is one then, and is not refused.
+     */
+    public function testTheNameOfATextTellsATypeThePropertyTakes() :void
+    {
+        $file = $this->work . '/README.md' ;
+
+        foreach ( [ 'guides' => 'text/markdown' , 'notes' => 'text/plain' ] as $property => $mimeType )
+        {
+            file_put_contents( $file , "# Opening hours\n" ) ;
+
+            $this->records->records = [] ;
+
+            $this->assertSame( 201 , $this->send( $property , $file , granted : [ 'catalogue.docs' , 'upload.docs' ] )->getStatusCode() , $property ) ;
+            $this->assertSame( $mimeType , $this->records->records[ 0 ][ Schema::ENCODING_FORMAT ] ?? null , $property ) ;
+        }
     }
 
     public function testAFileThePropertyRefusesLeavesTheMediaLibrary() :void

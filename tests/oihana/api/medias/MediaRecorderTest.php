@@ -30,6 +30,7 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\DocumentObject ;
 use xyz\oihana\schema\medias\ImageObject ;
 use xyz\oihana\schema\medias\PdfObject ;
 
@@ -234,6 +235,102 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
         $this->assertSame( ImageObject::getSchemaType() , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
+    }
+
+    /**
+     * The way in of a library that takes texts : docs takes the four of them, notes the plain texts, papers the PDF, the
+     * RTF and the Markdown.
+     */
+    private function texts( ?MediaTypes $types = null ) :MediaRecorder
+    {
+        return new MediaRecorder
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'docs'   , 'Docs'   , [ 'application/json' , 'text/csv' , 'text/markdown' , 'text/plain' ] , 4096 ) ,
+                new Catalogue( 'notes'  , 'Notes'  , [ 'text/plain' ]                                                     , 4096 ) ,
+                new Catalogue( 'papers' , 'Papers' , [ 'application/pdf' , 'application/rtf' , 'text/markdown' ]          , 4096 ) ,
+            ]) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() => self::NOW ,
+            types : $types ?? new MediaTypes()
+        ) ;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string|null, 3: string|null, 4: string|null}>
+     */
+    public static function textFiles() :array
+    {
+        $script = "# Notes\n\n```js\nimport { a } from 'b' ;\nconst x = () => 1 ;\nexport default x ;\n```\n" ;
+        $page   = "Example :\n<!DOCTYPE html>\n<html><body><script>alert(1)</script></body></html>\n" ;
+        $cities = "name;city\nPaul;Lyon\nAnne;Brest\n" ;
+
+        return
+        [
+            'a Markdown that holds a script'            => [ 'docs'   , $script                , 'README.md'  , null       , 'text/markdown'    ] ,
+            'a Markdown that holds a page'              => [ 'docs'   , $page                  , 'README.md'  , null       , 'text/markdown'    ] ,
+            'a note that holds a script'                => [ 'docs'   , $script                , 'notes.txt'  , null       , 'text/plain'       ] ,
+            'a note with commas'                        => [ 'docs'   , "a,b,c\nd,e,f\ng,h,i\n" , 'notes.txt'  , null       , 'text/plain'       ] ,
+            'a CSV with semicolons'                     => [ 'docs'   , $cities                , 'cities.csv' , null       , 'text/csv'         ] ,
+            'a CSV in UTF-16'                           => [ 'docs'   , "\xFF\xFE" . mb_convert_encoding( $cities , 'UTF-16LE' , 'UTF-8' ) , 'cities.csv' , null , 'text/csv' ] ,
+            'a JSON cut short'                          => [ 'docs'   , "{ \"a\" : 1 , \n"     , 'data.json'  , null       , 'application/json' ] ,
+            'the name of the record, without an extension' => [ 'docs' , $script               , 'README.md'  , 'README'   , 'text/markdown'    ] ,
+            'the name of the record, for a file without a name' => [ 'docs' , $script          , null         , 'notes.md' , 'text/markdown'    ] ,
+            'the name of the record, for a file without an extension' => [ 'docs' , $script    , 'blob'       , 'notes.md' , 'text/markdown'    ] ,
+            'a catalogue of plain texts'                => [ 'notes'  , "# Notes\n"            , 'notes.md'   , null       , 'text/plain'       ] ,
+            'a script in a catalogue of plain texts'    => [ 'notes'  , $script                , 'README.md'  , null       , null               ] ,
+            'a script without a name'                   => [ 'docs'   , $script                , null         , null       , null               ] ,
+            'a script under its own name'               => [ 'docs'   , $script                , 'index.js'   , null       , null               ] ,
+            'a page under its own name'                 => [ 'docs'   , $page                  , 'page.html'  , null       , null               ] ,
+            'a page named as a CSV'                     => [ 'docs'   , $page                  , 'cities.csv' , null       , null               ] ,
+            'bytes named as a Markdown'                 => [ 'docs'   , "# Notes\n\x00\x01\x02" , 'notes.md'  , null       , null               ] ,
+            'an RTF'                                    => [ 'papers' , "{\\rtf1\\ansi Hello}\n" , 'letter.rtf' , null      , 'application/rtf'  ] ,
+            'an RTF named as a Markdown'                => [ 'papers' , "{\\rtf1\\ansi Hello}\n" , 'letter.md'  , null      , 'application/rtf'  ] ,
+            'a PDF named as a Markdown'                 => [ 'papers' , "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer<<>>\n%%EOF\n" , 'sheet.md' , null , 'application/pdf' ] ,
+        ] ;
+    }
+
+    /**
+     * @param string|null $filename The name of the file where it comes from.
+     * @param string|null $name     The name of the record.
+     * @param string|null $expected The type of the record ; null for a file refused for its type.
+     */
+    #[DataProvider( 'textFiles' )]
+    public function testTheNameOfATextTellsItsTypeWhenItsCatalogueTakesIt( string $catalogue , string $content , ?string $filename , ?string $name , ?string $expected ) :void
+    {
+        $fields = $name === null ? [] : [ Schema::NAME => $name ] ;
+        $reason = null ;
+
+        try
+        {
+            $this->texts()->record( $catalogue , $this->file( $content , 'upload' ) , MediaProvenance::UPLOADED , $fields , filename : $filename ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $reason = $exception->reason ;
+        }
+
+        $this->assertSame( $expected === null ? MediaRejection::TYPE_NOT_ALLOWED : null , $reason ) ;
+        $this->assertSame( $expected , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ?? null ) ;
+        $this->assertSame( $expected === null ? null : $name , $this->model->records[ 0 ][ Schema::NAME ] ?? null , 'the name of the file is not kept' ) ;
+
+        if ( $expected !== null && $expected !== 'application/pdf' )
+        {
+            $this->assertSame( DocumentObject::getSchemaType() , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ?? null ) ;
+        }
+    }
+
+    public function testTheNameTellsATypeOnlyWhenTheMediaLibraryAndThePropertyTakeIt() :void
+    {
+        $file   = $this->file( "# Notes\n" , 'upload' ) ;
+        $typeOf = fn( MediaRecorder $recorder , array $mimeTypes ) :mixed => $recorder->record( 'docs' , $file , MediaProvenance::UPLOADED , filename : 'notes.md' , mimeTypes : $mimeTypes )->{ Schema::ENCODING_FORMAT } ;
+
+        $this->assertSame( 'text/markdown' , $typeOf( $this->texts() , [] ) ) ;
+        $this->assertSame( 'text/markdown' , $typeOf( $this->texts() , [ 'text/plain' , 'text/markdown' ] ) ) ;
+        $this->assertSame( 'text/plain'    , $typeOf( $this->texts() , [ 'text/plain' ] ) , 'the property takes no Markdown' ) ;
+        $this->assertSame( 'text/plain'    , $typeOf( $this->texts( MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'text/plain' ] ] , [] ) ) , [] ) , 'the instance neither' ) ;
     }
 
     public function testTheIdentityAtTheSourceIsKept() :void

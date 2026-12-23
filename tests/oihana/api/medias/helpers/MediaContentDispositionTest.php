@@ -28,6 +28,7 @@ final class MediaContentDispositionTest extends TestCase
             'a pdf'     => [ 'application/pdf' , 'inline'     ] ,
             'an archive'=> [ 'application/zip' , 'attachment' ] ,
             'a text'    => [ 'text/plain'      , 'attachment' ] ,
+            'a Markdown'=> [ 'text/markdown'   , 'attachment' ] ,
         ] ;
     }
 

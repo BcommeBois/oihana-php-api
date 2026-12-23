@@ -19,9 +19,10 @@ use function oihana\files\normalizeMimeType ;
 /**
  * Returns the type of a media, told by the type of its content : the class that describes it.
  *
- * The type given is the one read in the content of the file — never its name, never what a client declares —, so
- * a record cannot call a PDF an image. The family comes from the list of the media library ({@see MediaTypes}), the types
- * an instance adds included ; a PDF has its own class, and a type of no family is a `MediaObject`.
+ * The type given is the one kept on the record — read in the content of the file, or told by the name of a text
+ * ({@see mediaTextType()}) ; never what a client declares —, so a record cannot call a PDF an image. The family comes
+ * from the list of the media library ({@see MediaTypes}), the types an instance adds included ; a PDF has its own class,
+ * and a type of no family is a `MediaObject`.
  *
  * ```php
  * echo mediaAdditionalType( 'image/png'       , $types ) ; // https://schema.oihana.xyz/ImageObject

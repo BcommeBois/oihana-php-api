@@ -74,6 +74,9 @@ final readonly class MediaTypes
     /**
      * The types never taken, whatever an instance declares : what a browser shows as a page, a script, a program, an
      * installer, a document with macros. Written as `finfo` reads them in a content, as well as by their usual name.
+     *
+     * A Markdown or a note that holds an example of code may be read as one of them : its name then tells a text
+     * ({@see \oihana\api\medias\helpers\mediaTextType()}), and it is kept and served as a text only.
      */
     public const array DENIED =
     [
@@ -151,6 +154,8 @@ final readonly class MediaTypes
         FileMimeType::CSV  => MediaFamily::DOCUMENT ,
         FileMimeType::DOC  => MediaFamily::DOCUMENT ,
         FileMimeType::DOCX => MediaFamily::DOCUMENT ,
+        FileMimeType::JSON => MediaFamily::DOCUMENT ,
+        FileMimeType::MD   => MediaFamily::DOCUMENT ,
         FileMimeType::ODP  => MediaFamily::DOCUMENT ,
         FileMimeType::ODS  => MediaFamily::DOCUMENT ,
         FileMimeType::ODT  => MediaFamily::DOCUMENT ,
@@ -174,6 +179,17 @@ final readonly class MediaTypes
         FileMimeType::WEBM => MediaFamily::VIDEO ,
 
         FileMimeType::ZIP => MediaFamily::ARCHIVE ,
+    ] ;
+
+    /**
+     * The types that are nothing but text : a page reads them and shows them itself, a browser saves them.
+     */
+    public const array TEXTS =
+    [
+        FileMimeType::CSV  ,
+        FileMimeType::JSON ,
+        FileMimeType::MD   ,
+        FileMimeType::TXT  ,
     ] ;
 
     /**

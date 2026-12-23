@@ -57,6 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The texts of the media library** (2026-12-23) — `finfo` reads the content of a file, and is often wrong about a text : a
+  `README.md` or a `notes.txt` that holds an example of code was read as a script or a page, and refused ; a CSV written
+  with semicolons was read as a plain text.
+  - `mediaTextType()` : the name of the file tells the type of a text — `.md`, `.markdown`, `.txt`, `.log`, `.csv`, `.json`.
+    The content must be text (`isTextFile()` of `oihana/php-files`), and a PDF, an RTF or an SVG stays one whatever its
+    name. A page or a script under its own name is still refused.
+  - The type told is kept only when the catalogue, the media library and the property the file is sent through all take it ;
+    the type read stands otherwise. A catalogue of plain texts still takes a simple Markdown, as a plain text.
+  - `MediaRecorder::record()` takes `$filename`, the name of the file where it comes from, which is not kept, and
+    `$mimeTypes`, the types of the property ; the `name` of the record is read when the file has no extension. The
+    sending of a file gives both.
+  - `MediaTypes` knows two more types, `text/markdown` and `application/json`, of the family `document` ;
+    `MediaTypes::TEXTS` lists the four texts. An instance that added one of the two by `[[medias.extraTypes]]` removes this
+    entry : it is left out, and the diagnosis says it.
+  - The page of a share link shows the texts : `viewable` is true for them, and a link that lets see only gives them to
+    its page. They are still sent as `attachment` : a browser that opens their address saves them.
 - **A visitor searches and sorts the media of a share link** (2026-12-23) — `GET /links/{token}/medias` listed one folder at
   a time, by name only : in a large folder, a file was found by opening every folder below.
   - `search` finds the media by their **name**, in the folder and in those under it, the closed ones and the trash left out.
@@ -993,6 +1009,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A plain text keeps its extension when it is saved** (2026-12-23) — a record named `server.log` or `notes.md` was saved as
+  `server.log.txt` and `notes.md.txt`. `mediaFileName()` keeps the extensions of `MediaTextExtension::KEPT`. Any other gets
+  `.txt`, as before : `page.html` is saved as `page.html.txt`.
 - **The models of the media library may read their documents as objects of a class** (2026-12-23) — `oihana/php-schema` has a
   class for each resource of a media library, but the code took the plain objects only (`stdClass`). With `AQL::SCHEMA` on
   the models, a media kept the position of its photo for who may not read it, and lost `can`, `inCatalogue`, `purgeDate`
@@ -1346,6 +1365,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An RTF enters the media library** (2026-12-23) — it was in the list of the types, and refused every time : `finfo` calls it
+  `text/rtf`, which nothing linked with `application/rtf`. The fix is in `oihana/php-files`, at `c66e9dc`.
 - **An account can be named on a media again** (2026-12-23) — `PATCH /medias/{id}` answered `422` for every `owner`,
   `author` and `contributor` : `existByKey()` of `oihana/php-arango` never found the user. The fix is in that library, at
   `4217b73`. A test now asks a real users model, where the stand-in of the others answered in its place.

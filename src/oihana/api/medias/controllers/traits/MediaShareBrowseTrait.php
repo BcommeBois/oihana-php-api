@@ -17,6 +17,7 @@ use oihana\api\medias\enums\MediaSort ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaTypes ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
@@ -342,7 +343,8 @@ trait MediaShareBrowseTrait
     }
 
     /**
-     * Whether the page of a visitor shows a type of file. A drawing (SVG) is always saved.
+     * Whether the page of a visitor shows a type of file. A text is : the page reads it and shows it itself, though a
+     * browser saves it. A drawing (SVG) is always saved.
      *
      * @param string $mimeType The MIME type.
      *
@@ -350,7 +352,7 @@ trait MediaShareBrowseTrait
      */
     private static function isViewable( string $mimeType ) :bool
     {
-        return $mimeType !== FileMimeType::SVG && mediaIsShown( $mimeType ) ;
+        return in_array( $mimeType , MediaTypes::TEXTS , true ) || ( $mimeType !== FileMimeType::SVG && mediaIsShown( $mimeType ) ) ;
     }
 
     /**

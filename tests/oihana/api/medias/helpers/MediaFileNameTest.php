@@ -28,4 +28,23 @@ final class MediaFileNameTest extends TestCase
         $this->assertSame( 'a b.png'    , mediaFileName( 'image/png' , "a\n/\\\"b" , '100042' ) ) ;
         $this->assertSame( '100042.png' , mediaFileName( 'image/png' , ' / '      , '100042' ) ) ;
     }
+
+    public function testAMarkdownKeepsItsExtensionAndGetsTheShortOne() :void
+    {
+        $this->assertSame( 'README.md'       , mediaFileName( 'text/markdown' , 'README'          , '100042' ) ) ;
+        $this->assertSame( 'README.markdown' , mediaFileName( 'text/markdown' , 'README.markdown' , '100042' ) ) ;
+    }
+
+    public function testAPlainTextKeepsTheExtensionOfAnotherText() :void
+    {
+        foreach ( [ 'a.csv' , 'a.json' , 'a.LOG' , 'a.markdown' , 'a.md' , 'a.tsv' , 'a.txt' , 'a.yaml' , 'a.yml' ] as $name )
+        {
+            $this->assertSame( $name , mediaFileName( 'text/plain' , $name , '100042' ) ) ;
+        }
+
+        $this->assertSame( 'notes.txt'     , mediaFileName( 'text/plain' , 'notes'     , '100042' ) ) ;
+        $this->assertSame( 'page.html.txt' , mediaFileName( 'text/plain' , 'page.html' , '100042' ) , 'a page is not opened as one' ) ;
+        $this->assertSame( 'index.js.txt'  , mediaFileName( 'text/plain' , 'index.js'  , '100042' ) , 'nor is a script' ) ;
+        $this->assertSame( 'cities.md.csv' , mediaFileName( 'text/csv'   , 'cities.md' , '100042' ) , 'the plain texts only' ) ;
+    }
 }

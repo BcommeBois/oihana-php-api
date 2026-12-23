@@ -692,6 +692,45 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertFalse( self::served( $this->ask( 'get' , [ 'token' => $token ] ) )[ 'canDownload' ] ?? null ) ;
     }
 
+    /**
+     * The page reads a text by its address, and shows it itself ; a browser that opens this address saves it. A page and an
+     * archive are not read.
+     */
+    public function testALinkThatLetsSeeOnlyGivesATextToItsPage() :void
+    {
+        $token    = $this->tokenOf( $this->link( fields : [ 'canDownload' => false ] ) ) ;
+        $viewable = [] ;
+
+        foreach ( [ 'text/plain' , 'text/markdown' , 'text/csv' , 'application/json' , 'text/html' , 'application/zip' ] as $mimeType )
+        {
+            $this->medias->documents[ '100042' ][ 'encodingFormat' ] = $mimeType ;
+
+            $media    = [ 'token' => $token , 'id' => '100042' ] ;
+            $response = $this->ask( 'content' , $media ) ;
+
+            $viewable[ $mimeType ] = [ $response->getStatusCode() , strstr( $response->getHeaderLine( 'Content-Disposition' ) , ';' , true ) ] ;
+
+            $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'download' => '1' ] )->getStatusCode() , 'never as a download' ) ;
+
+            $page = array_column( (array) ( self::json( $this->ask( 'list' , [ 'token' => $token ] ) )[ 'result' ] ?? [] ) , 'viewable' , '_key' ) ;
+
+            $this->assertSame( $response->getStatusCode() === 200 , $page[ '100042' ] ?? null , $mimeType ) ;
+        }
+
+        $this->assertSame
+        (
+            [
+                'text/plain'       => [ 200 , 'attachment' ] ,
+                'text/markdown'    => [ 200 , 'attachment' ] ,
+                'text/csv'         => [ 200 , 'attachment' ] ,
+                'application/json' => [ 200 , 'attachment' ] ,
+                'text/html'        => [ 403 , false        ] ,
+                'application/zip'  => [ 403 , false        ] ,
+            ] ,
+            $viewable
+        ) ;
+    }
+
     public function testACatalogueThatLetsNoDownloadMakesEveryLinkLetSee() :void
     {
         $token = $this->tokenOf( $this->link( fields : [ 'maxDownloads' => 2 ] ) ) ;

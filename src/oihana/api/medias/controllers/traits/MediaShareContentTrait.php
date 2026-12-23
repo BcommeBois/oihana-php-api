@@ -83,9 +83,10 @@ trait MediaShareContentTrait
      *   goes without its `ETag` when it is asked with `If-None-Match` or `If-Modified-Since`. A piece from the first byte
      *   counts, and the journal tells the bytes of the whole file.
      *
-     * A link that lets see only answers `403` to `download=1`, and to a file a browser does not show. One that caps its
-     * downloads answers `403` without `download=1`, but for the copies of an image smaller than the largest ; the download is
-     * taken before the file is sent, whole : one cut on the way counts.
+     * A link that lets see only answers `403` to `download=1`, and to a file its page does not show. A text is shown by
+     * the page, which reads it ; a browser that opens its address saves it. A link that caps its downloads answers `403`
+     * without `download=1`, but for the copies of an image smaller than the largest ; the download is taken before the file
+     * is sent, whole : one cut on the way counts.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.

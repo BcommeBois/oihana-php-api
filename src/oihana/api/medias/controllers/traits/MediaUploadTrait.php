@@ -151,8 +151,9 @@ trait MediaUploadTrait
      *    names a data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
-     *    rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who calls,
-     *    `service` the service (M2M) that calls —, the path of its folder, `ancestors` ({@see pathOf()}), and
+     *    name the client gives it, which tells the type of a text and is not kept, the types `$mimeTypes` of the
+     *    property, the rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who
+     *    calls, `service` the service (M2M) that calls —, the path of its folder, `ancestors` ({@see pathOf()}), and
      *    the closed folder it lies in, `closedIn` ; then removed, whatever happens.
      * 6. A refusal of the way in answers with the status of `REJECTION_STATUS`, and its reason under `reason`.
      *
@@ -167,6 +168,7 @@ trait MediaUploadTrait
      * @param Closure(string):bool|null $readable Whether the caller reads the record of a key. Given, a share lets him
      *                                          send ; the rule `reuse` then returns only a record he reads — a file held
      *                                          by another gets a new record. Null, the capability only.
+     * @param list<string>          $mimeTypes  The types a property takes ; none, those of the catalogue.
      *
      * @return object|null The record ; null on a failure.
      *
@@ -183,7 +185,8 @@ trait MediaUploadTrait
         bool      &$reused    = false ,
         array     $catalogues = [] ,
         array     $photoRules = [] ,
-        ?Closure  $readable   = null
+        ?Closure  $readable   = null ,
+        array     $mimeTypes  = []
     )
     :?object
     {
@@ -346,7 +349,9 @@ trait MediaUploadTrait
                 reused     : $reused ,
                 photoData  : $choices ,
                 photoRules : $photoRules ,
-                reusable   : $capable ? null : $readable
+                reusable   : $capable ? null : $readable ,
+                filename   : $file->getClientFilename() ,
+                mimeTypes  : $mimeTypes
             ) ;
         }
         catch ( MediaRejectedException $rejection )

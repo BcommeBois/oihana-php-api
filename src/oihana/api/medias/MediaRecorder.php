@@ -29,6 +29,7 @@ use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaPhotoFields ;
+use function oihana\api\medias\helpers\mediaTextType ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -42,6 +43,7 @@ use function oihana\files\formatFileSize ;
 use function oihana\files\getMimeType ;
 use function oihana\files\images\getImageDimensions ;
 use function oihana\files\images\readImageData ;
+use function oihana\files\isTextFile ;
 use function oihana\files\matchesMimeType ;
 use function oihana\files\normalizeMimeType ;
 
@@ -53,8 +55,9 @@ use function oihana\files\normalizeMimeType ;
  *
  * 1. the catalogue exists ;
  * 2. the file holds something, and weighs no more than the catalogue takes — checked before the file is read ;
- * 3. the type read in its content (never its name, never what the client declares) is one the catalogue takes, and one
- *    the media library takes ({@see MediaTypes}) — a catalogue that still names a type no longer taken admits none ;
+ * 3. the type read in its content (never what the client declares) is one the catalogue takes, and one the media library
+ *    takes ({@see MediaTypes}) — a catalogue that still names a type no longer taken admits none. The name of the file
+ *    counts for a text only, whose type the content often tells badly : a Markdown, a CSV, a note ({@see mediaTextType()}) ;
  * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
@@ -211,6 +214,8 @@ final class MediaRecorder
      * @param array<mixed, mixed>       $photoData  The choices of the sending on the data of the photo : `keep` or `drop` by data of {@see \oihana\api\medias\enums\MediaPhotoData} ; never more than the catalogue allows.
      * @param array<string, string>     $photoRules The rules of the property the file is sent through, on the data of the photo : they only narrow those of the catalogue ({@see mediaKeptPhotoData()}).
      * @param Closure(string):bool|null $reusable   Whether the rule `reuse` may return the record of a key ; null for any. A file held only by records it may not return gets a new one.
+     * @param string|null               $filename   The name of the file where it comes from, with its extension : it tells the type of a text, and is not kept. Without an extension, the `name` of the fields is read instead.
+     * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name tells a type only when the property takes it ; the property itself judges the media afterwards.
      *
      * @return mixed The record written — or, with the rule `reuse`, the record that already held the file.
      *
@@ -229,7 +234,9 @@ final class MediaRecorder
         bool     &$reused    = false ,
         array    $photoData  = [] ,
         array    $photoRules = [] ,
-        ?Closure $reusable   = null
+        ?Closure $reusable   = null ,
+        ?string  $filename   = null ,
+        array    $mimeTypes  = []
     )
     :mixed
     {
@@ -292,7 +299,7 @@ final class MediaRecorder
             ) ;
         }
 
-        $mimeType = normalizeMimeType( getMimeType( $file ) ?? '' ) ;
+        $mimeType = $this->typeOf( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes ) ;
 
         if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
         {
@@ -618,5 +625,36 @@ final class MediaRecorder
         }
 
         return $source ;
+    }
+
+    /**
+     * Returns the type of a file : the one its content gives — or, for a text, the one its name tells
+     * ({@see mediaTextType()}), when the catalogue, the media library and the property all take it. A type told that one
+     * of them does not take changes nothing : a catalogue of plain texts still takes a Markdown, as a plain text.
+     *
+     * @param Catalogue    $rules     The catalogue.
+     * @param string       $file      The path of the file.
+     * @param list<mixed>  $names     The names the file may have, the surest first : the first that has an extension counts.
+     * @param list<string> $mimeTypes The types the property takes ; none, any.
+     *
+     * @return string
+     */
+    private function typeOf( Catalogue $rules , string $file , array $names , array $mimeTypes ) :string
+    {
+        $read = normalizeMimeType( getMimeType( $file ) ?? '' ) ;
+        $name = array_find( $names , static fn( mixed $name ) :bool => is_string( $name ) && pathinfo( trim( $name ) , PATHINFO_EXTENSION ) !== '' ) ;
+
+        if ( !is_string( $name ) || !isTextFile( $file ) )
+        {
+            return $read ;
+        }
+
+        $told  = mediaTextType( $read , $name , $this->types ) ;
+        $taken = $told !== null
+              && $rules->admits( $told )
+              && $this->types->admits( $told )
+              && ( $mimeTypes === [] || matchesMimeType( $told , $mimeTypes ) ) ;
+
+        return $taken ? $told : $read ;
     }
 }
