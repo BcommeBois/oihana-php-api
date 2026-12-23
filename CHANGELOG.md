@@ -1330,6 +1330,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A service made on `/me/services` belongs to the active API, and its `expiresAt` is checked** (2026-12-23) — unlike
+  `POST /services`, the self-service creation wrote no link to the API, so the `domain` of the service stayed empty, and
+  handed `expiresAt` over without reading it.
+  - `isPartOf` is the key of the active API, whatever the body names, once `MeServicesController` is given `APIS_MODEL` and
+    `DEFAULT_IDENTIFIER`. Without them, it is left out.
+  - `expiresAt` is read as on `POST /services` : a date or a duration, `400` with the reason `EXPIRATION_INVALID` when it is
+    neither. `DEFAULT_EXPIRATION` gives the default duration.
+  - `ExpirationResolverTrait` holds what both controllers share : `DEFAULT_EXPIRATION`, `initializeDefaultExpiration()` and
+    `failUnreadableExpiration()`. `ServicesController::DEFAULT_EXPIRATION` is still there.
+
+  ⚠️ Declare the fields of the creation in the `Arango::PAYLOAD` of the controller, `isPartOf` as an edge, as for
+  `ServicesController`. Without this list, a controller writes the body of the request as it is.
+
 - **A thumbnail no longer writes a reading in the journal of the shares** (2026-12-22) — a copy of an image counted as a
   reading when it was its largest copy. Two thumbnails were taken for one : the only copy of a catalogue of one size, and
   the first of several copies as large, since a copy never enlarges its image. A grid shown, nothing opened, wrote a line

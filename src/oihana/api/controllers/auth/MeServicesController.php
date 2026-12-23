@@ -9,7 +9,9 @@ use DI\NotFoundException;
 use Exception;
 
 use oihana\arango\clients\exceptions\ArangoException;
+use oihana\api\controllers\auth\traits\ApiResolverTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\controllers\auth\traits\ExpirationResolverTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
@@ -56,7 +58,9 @@ use function oihana\auth\helpers\casbinSafeSubject;
  */
 class MeServicesController extends DocumentsController
 {
+    use ApiResolverTrait ;
     use CurrentUserTrait ;
+    use ExpirationResolverTrait ;
     use InjectFilterTrait ;
     use JsonCreationTrait ;
     use PolicyAttachmentValidationTrait ;
@@ -83,7 +87,8 @@ class MeServicesController extends DocumentsController
      * @param Container $container The DI container reference.
      * @param array     $init      Supports USERS_MODEL, ZITADEL_CLIENT, POLICIES_MODEL,
      *                             SERVICE_HAS_POLICIES, ENFORCER, DOMAIN,
-     *                             SELF_SERVICE_QUOTA.
+     *                             SELF_SERVICE_QUOTA, APIS_MODEL, DEFAULT_IDENTIFIER,
+     *                             DEFAULT_EXPIRATION.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -95,6 +100,8 @@ class MeServicesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeApiResolver                ( $init , $container ) ;
+        $this->initializeDefaultExpiration          ( $init ) ;
         $this->initializeUsersModel                 ( $init , $container ) ;
         $this->initializeZitadelService             ( $init , $container ) ;
         $this->initializePolicyAttachmentValidation ( $init , $container ) ;
@@ -190,6 +197,11 @@ class MeServicesController extends DocumentsController
      * that the caller possesses every permission contained in the requested
      * policies before proceeding. Requires permission `me.services:create`.
      *
+     * An optional `expiresAt` is read as on `POST /services` : an ISO 8601
+     * date-time or duration, a 400 when it is neither, the default duration
+     * when it is missing. The service belongs to the active API, whatever
+     * `isPartOf` the body names.
+     *
      * Answers 406 before anything is written when the request asks for CBOR,
      * 503 when the Zitadel client is not configured, and 502 when Zitadel
      * refuses the creation — the row is then deleted again (see
@@ -249,6 +261,13 @@ class MeServicesController extends DocumentsController
                 return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'Permission denied for service creation' ) ;
             }
 
+            $expiresAt = $body[ Service::EXPIRES_AT ] ?? null ;
+
+            if( $expiresAt !== null && $expiresAt !== '' && !$this->isResolvableExpiration( $expiresAt ) )
+            {
+                return $this->failUnreadableExpiration( $request , $response ) ;
+            }
+
             // Self-service quota — caps the number of M2M services a
             // single user can own through this endpoint. Counts BOTH active
             // and inactive services, including protected ones, so an admin
@@ -284,6 +303,24 @@ class MeServicesController extends DocumentsController
             $body[ Schema::OWNER       ] = $userKey ;
             $body[ Schema::ACTIVE      ] = true ;
             $body[ Service::CREATED_BY ] = (string) $userId ;
+
+            // The deadline and the parent API are written by the server : an absolute UTC date, and the key of the active API.
+            // Without one, the field is left out : what the body says is never stored as is.
+            unset( $body[ Service::EXPIRES_AT ] , $body[ Schema::IS_PART_OF ] ) ;
+
+            $resolvedExpiresAt = $this->resolveExpiresAt( $expiresAt ) ;
+
+            if( $resolvedExpiresAt !== null )
+            {
+                $body[ Service::EXPIRES_AT ] = $resolvedExpiresAt ;
+            }
+
+            $apiKey = $this->resolveApiKey( null ) ;
+
+            if( $apiKey !== null )
+            {
+                $body[ Schema::IS_PART_OF ] = $apiKey ;
+            }
 
             // Remove policies from body (not stored as document fields — attached via edges)
             unset( $body[ Service::POLICIES ] ) ;

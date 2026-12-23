@@ -16,8 +16,6 @@ use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
-use oihana\api\enums\ApiReason;
-use oihana\enums\Output;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
@@ -71,14 +69,6 @@ class ServicesController extends DocumentsController
     use ZitadelServiceTrait ;
 
     /**
-     * Initialization key for the optional default expiration duration
-     * (ISO 8601, e.g. `P1Y`). Applied at POST when the body does not
-     * carry an explicit `expiresAt`. Wired from
-     * `[auth.services].defaultExpiration` in `config.toml`.
-     */
-    public const string DEFAULT_EXPIRATION = 'defaultExpiration' ;
-
-    /**
      * The reason written on a service an administrator disables without giving one.
      */
     public const string DISABLED_REASON_ADMIN_REVOKED = 'admin_revoked' ;
@@ -92,11 +82,6 @@ class ServicesController extends DocumentsController
      * Name of the body field that carries the optional expiration deadline.
      */
     protected const string FIELD_EXPIRES_AT = 'expiresAt' ;
-
-    /**
-     * What the caller reads when its `expiresAt` is neither of the two accepted shapes.
-     */
-    protected const string UNREADABLE_EXPIRATION = 'The expiresAt must be an ISO 8601 date-time (e.g. 2027-01-01T00:00:00Z) or an ISO 8601 duration (e.g. P30D)' ;
 
     /**
      * Creates a new ServicesController instance.
@@ -117,17 +102,11 @@ class ServicesController extends DocumentsController
         parent::__construct( $container , $init ) ;
 
         $this->initializeApiResolver                ( $init , $container ) ;
+        $this->initializeDefaultExpiration          ( $init ) ;
         $this->initializeZitadelService             ( $init , $container ) ;
         $this->initializeUsersModel                  ( $init , $container ) ;
         $this->initializeLevelHierarchy             ( $init ) ;
         $this->initializePolicyAttachmentValidation ( $init , $container ) ;
-
-        $defaultExpiration = $init[ self::DEFAULT_EXPIRATION ] ?? null ;
-
-        if( is_string( $defaultExpiration ) && $defaultExpiration !== '' )
-        {
-            $this->defaultExpiration = $defaultExpiration ;
-        }
     }
 
     /**
@@ -560,32 +539,6 @@ class ServicesController extends DocumentsController
                 details  : $e->getMessage()
             ) ;
         }
-    }
-
-    /**
-     * The 400 of an `expiresAt` that is neither an ISO 8601 date-time nor an
-     * ISO 8601 duration : a stable `reason`, and the message both as
-     * `details` and under the field in `errors`, where a form reads it.
-     *
-     * @param Request|null  $request  The PSR-7 request object.
-     * @param Response|null $response The PSR-7 response object.
-     *
-     * @return Response|null The failure, null when no response was given.
-     */
-    protected function failUnreadableExpiration( ?Request $request , ?Response $response ) :?Response
-    {
-        return $this->fail
-        (
-            request  : $request ,
-            response : $response ,
-            code     : HttpStatusCode::BAD_REQUEST ,
-            details  : self::UNREADABLE_EXPIRATION ,
-            options  :
-            [
-                Output::REASON => ApiReason::EXPIRATION_INVALID ,
-                Output::ERRORS => [ self::FIELD_EXPIRES_AT => self::UNREADABLE_EXPIRATION ] ,
-            ]
-        ) ;
     }
 
     /**

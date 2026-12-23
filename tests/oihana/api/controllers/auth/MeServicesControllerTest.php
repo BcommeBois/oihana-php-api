@@ -6,6 +6,7 @@ use Casbin\Enforcer;
 use RuntimeException;
 
 use oihana\api\controllers\auth\MeServicesController;
+use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -22,6 +23,7 @@ use org\schema\constants\Schema;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -56,6 +58,7 @@ use xyz\oihana\schema\constants\Oihana;
 #[AllowMockObjectsWithoutExpectations]
 final class MeServicesControllerTest extends TestCase
 {
+    private const string API_KEY     = '800001' ;
     private const string CALLER_ID   = '600001' ;
     private const string CALLER_KEY  = '500001' ;
     private const string DOMAIN      = 'fictional-domain' ;
@@ -381,6 +384,82 @@ final class MeServicesControllerTest extends TestCase
         $this->assertArrayNotHasKey( Service::POLICIES , $inserted ) ;
     }
 
+    /**
+     * The service belongs to the active API, whatever API the body names.
+     */
+    public function testACreationBelongsToTheActiveApiWhateverTheBodyNames() :void
+    {
+        $init = [ MeServicesController::APIS_MODEL => $this->apis() , MeServicesController::DEFAULT_IDENTIFIER => 'example-api' ] ;
+
+        $this->assertSame( self::API_KEY , $this->insertedBy( [] , $init )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( self::API_KEY , $this->insertedBy( [ Schema::IS_PART_OF => 'other-api' ] , $init )[ Schema::IS_PART_OF ] ?? null ) ;
+    }
+
+    /**
+     * Without a model of the APIs there is no link to write, and the value of the body is not stored in its place.
+     */
+    public function testACreationWithoutTheModelOfTheApisLeavesTheParentApiOut() :void
+    {
+        $this->assertArrayNotHasKey( Schema::IS_PART_OF , $this->insertedBy( [ Schema::IS_PART_OF => 'other-api' ] ) ) ;
+    }
+
+    public function testACreationWithADurationStoresADateToCome() :void
+    {
+        $expiresAt = $this->insertedBy( [ Service::EXPIRES_AT => 'P30D' ] , [ MeServicesController::DEFAULT_EXPIRATION => 'P1Y' ] )[ Service::EXPIRES_AT ] ?? null ;
+
+        $this->assertIsString( $expiresAt ) ;
+        $this->assertGreaterThan( strtotime( '+29 days' ) , strtotime( $expiresAt ) ) ;
+        $this->assertLessThan   ( strtotime( '+31 days' ) , strtotime( $expiresAt ) ) ;
+    }
+
+    public function testACreationWithADateStoresItInUtc() :void
+    {
+        $this->assertSame( '2031-01-01T10:00:00Z' , $this->insertedBy( [ Service::EXPIRES_AT => '2031-01-01T12:00:00+02:00' ] )[ Service::EXPIRES_AT ] ?? null ) ;
+    }
+
+    /**
+     * No expiration in the body : the default duration of the services applies, and nothing is stored without one.
+     */
+    public function testACreationWithoutExpirationTakesTheDefaultDuration() :void
+    {
+        $expiresAt = $this->insertedBy( [] , [ MeServicesController::DEFAULT_EXPIRATION => 'P1Y' ] )[ Service::EXPIRES_AT ] ?? null ;
+
+        $this->assertIsString( $expiresAt ) ;
+        $this->assertGreaterThan( strtotime( '+364 days' ) , strtotime( $expiresAt ) ) ;
+
+        $this->assertArrayNotHasKey( Service::EXPIRES_AT , $this->insertedBy( [ Service::EXPIRES_AT => '' ] ) ) ;
+    }
+
+    #[DataProvider( 'unreadableExpirations' )]
+    public function testACreationWithAnUnreadableExpirationAnswers400AndWritesNothing( mixed $expiresAt ) :void
+    {
+        $model = $this->model() ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $response = $this->built( $model )->post( $this->creation( fields : [ Service::EXPIRES_AT => $expiresAt ] ) , new Response() ) ;
+        $body     = $this->decoded( $response ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
+        $this->assertSame( ApiReason::EXPIRATION_INVALID , $body[ Output::REASON ] ?? null ) ;
+        $this->assertSame( $body[ Output::DETAILS ] ?? '' , $body[ Output::ERRORS ][ Service::EXPIRES_AT ] ?? null ) ;
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public static function unreadableExpirations() :array
+    {
+        return
+        [
+            'a truncated duration'  => [ 'P30'        ] ,
+            'a date without a time' => [ '2031-01-01' ] ,
+            'a relative date'       => [ 'tomorrow'   ] ,
+            'a number'              => [ 30           ] ,
+            'a boolean'             => [ false        ] ,
+        ] ;
+    }
+
     public function testACreationWhoseQuotaCountThrowsAnswers500() :void
     {
         $model = $this->model() ;
@@ -514,6 +593,23 @@ final class MeServicesControllerTest extends TestCase
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * The `apis` model, knowing the active API by its identifier.
+     */
+    private function apis() :Documents&Stub
+    {
+        $apis = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'get' ] )->getStub() ;
+
+        $apis->method( 'get' )->willReturnCallback
+        (
+            fn( array $init ) :?object => ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER && ( $init[ Arango::VALUE ] ?? null ) === 'example-api'
+                ? (object) [ Schema::_KEY => self::API_KEY ]
+                : null
+        ) ;
+
+        return $apis ;
+    }
 
     /**
      * A Zitadel client accepting the three calls of a creation.
@@ -685,6 +781,46 @@ final class MeServicesControllerTest extends TestCase
         $model->method( 'get' )->willThrowException( new RuntimeException( 'fictional read failure' ) ) ;
 
         return $model ;
+    }
+
+    /**
+     * The row a creation with these fields writes.
+     *
+     * @param array<string, mixed> $fields The fields of the body, on top of its name and its policies.
+     * @param array<string, mixed> $init   The init entries of the controller.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function insertedBy( array $fields , array $init = [] ) :array
+    {
+        $inserted = null ;
+
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'list'   )->willReturn( [] ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+        $model->method( 'insert' )->willReturnCallback( function( array $init ) use ( &$inserted ) :object
+        {
+            $inserted = $init[ Arango::DOC ] ?? null ;
+            return $this->service() ;
+        }) ;
+
+        $this->built
+        (
+            $model ,
+            $init +
+            [
+                MeServicesController::ENFORCER             => Enforcer::class ,
+                MeServicesController::POLICIES_MODEL       => $this->policies() ,
+                MeServicesController::SERVICE_HAS_POLICIES => static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' ] )->getStub() ,
+            ] ,
+            [ Enforcer::class => $this->enforcer( [ [ 'n_' . self::CALLER_ID , self::DOMAIN , '/things' , 'GET' , 'allow' ] ] ) ]
+        )
+        ->post( $this->creation( fields : $fields ) , new Response() ) ;
+
+        $this->assertIsArray( $inserted , 'the creation must reach the database' ) ;
+
+        return $inserted ;
     }
 
     /**

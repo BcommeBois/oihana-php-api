@@ -6,8 +6,17 @@ use DateTime;
 use DateTimeZone;
 use Throwable;
 
+use oihana\api\enums\ApiReason;
+use oihana\enums\Output;
+use oihana\enums\http\HttpStatusCode;
+
 use org\iso\Iso8601Duration;
 use org\iso\Iso8601Format;
+
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+use xyz\oihana\schema\auth\Service;
 
 use function org\iso\helpers\isIso8601DateTime;
 use function org\iso\helpers\isIso8601DateTimeOrDuration;
@@ -29,9 +38,9 @@ use function org\iso\helpers\isIso8601Duration;
  * unaffected.
  *
  * The trait is consumed by `ServicesController` POST / PATCH (the
- * admin path). The self-service `MeServicesController` does not
- * accept `expiresAt` at all — expiration is an admin-only control on
- * the duration of M2M tokens.
+ * admin path) and by `MeServicesController` POST (the self-service
+ * path) : both creations read `expiresAt` the same way. Only an
+ * administrator changes it afterwards.
  *
  * Both shapes are read strictly, the way
  * `CustomRules::ISO_DATETIME_OR_DURATION` validates them : nothing is
@@ -46,11 +55,65 @@ use function org\iso\helpers\isIso8601Duration;
 trait ExpirationResolverTrait
 {
     /**
+     * Initialization key for the optional default expiration duration
+     * (ISO 8601, e.g. `P1Y`). Applied at POST when the body does not
+     * carry an explicit `expiresAt`. Wired from
+     * `[auth.services].defaultExpiration` in `config.toml`.
+     */
+    public const string DEFAULT_EXPIRATION = 'defaultExpiration' ;
+
+    /**
+     * What the caller reads when its `expiresAt` is neither of the two accepted shapes.
+     */
+    protected const string UNREADABLE_EXPIRATION = 'The expiresAt must be an ISO 8601 date-time (e.g. 2027-01-01T00:00:00Z) or an ISO 8601 duration (e.g. P30D)' ;
+
+    /**
      * The default expiration resolved from `[auth.applications].defaultExpiration`.
      * Should be either a valid ISO 8601 duration string, an empty string, or null.
      * Applied to POST when the body does not carry an explicit `expiresAt`.
      */
     protected ?string $defaultExpiration = null ;
+
+    /**
+     * The 400 of an `expiresAt` that is neither an ISO 8601 date-time nor an
+     * ISO 8601 duration : a stable `reason`, and the message both as
+     * `details` and under the field in `errors`, where a form reads it.
+     *
+     * @param Request|null  $request  The PSR-7 request object.
+     * @param Response|null $response The PSR-7 response object.
+     *
+     * @return Response|null The failure, null when no response was given.
+     */
+    protected function failUnreadableExpiration( ?Request $request , ?Response $response ) :?Response
+    {
+        return $this->fail
+        (
+            request  : $request ,
+            response : $response ,
+            code     : HttpStatusCode::BAD_REQUEST ,
+            details  : self::UNREADABLE_EXPIRATION ,
+            options  :
+            [
+                Output::REASON => ApiReason::EXPIRATION_INVALID ,
+                Output::ERRORS => [ Service::EXPIRES_AT => self::UNREADABLE_EXPIRATION ] ,
+            ]
+        ) ;
+    }
+
+    /**
+     * Wire the default expiration duration from the controller's $init. An empty or missing value changes nothing.
+     *
+     * @param array<string, mixed> $init Supports {@see self::DEFAULT_EXPIRATION}.
+     */
+    protected function initializeDefaultExpiration( array $init ) :void
+    {
+        $defaultExpiration = $init[ self::DEFAULT_EXPIRATION ] ?? null ;
+
+        if( is_string( $defaultExpiration ) && $defaultExpiration !== '' )
+        {
+            $this->defaultExpiration = $defaultExpiration ;
+        }
+    }
 
     /**
      * Tells whether a body-supplied `expiresAt` value is read as written and resolves to a date.
