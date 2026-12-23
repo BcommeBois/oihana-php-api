@@ -233,7 +233,7 @@ final readonly class MediaProperty
      */
     public static function fromArray( array|object $document ) :MediaProperty
     {
-        $document   = (array) $document ;
+        $document   = is_object( $document ) ? get_object_vars( $document ) : $document ;
         $resource   = $document[ MediaPropertyField::RESOURCE   ] ?? null ;
         $name       = $document[ MediaPropertyField::NAME       ] ?? null ;
         $max        = $document[ MediaPropertyField::MAX        ] ?? 1 ;

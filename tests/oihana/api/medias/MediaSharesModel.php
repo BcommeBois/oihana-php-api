@@ -14,6 +14,8 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\medias\MediaShare ;
+
 /**
  * The model of the shares, in memory : it reads the edges the binds of {@see MediaShares} name — the start, the ends,
  * the shares that still hold, those ended before a date —, the way the shares ask for them. Each edge is written a
@@ -21,6 +23,15 @@ use org\schema\constants\Schema ;
  */
 final class MediaSharesModel implements CountModel , DeleteModel , GetModel , InsertModel , ListModel , UpdateModel
 {
+    use ReadsDocuments ;
+
+    /**
+     * The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain objects.
+     *
+     * @var class-string|null
+     */
+    public ?string $schema = MediaShare::class ;
+
     /**
      * The edges, by key.
      *
@@ -59,7 +70,7 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
         {
             if ( is_string( $key ) && isset( $this->edges[ $key ] ) )
             {
-                $removed[] = (object) $this->edges[ $key ] ;
+                $removed[] = $this->document( $this->edges[ $key ] ) ;
                 unset( $this->edges[ $key ] ) ;
             }
         }
@@ -88,7 +99,7 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
     {
         $key = $init[ Arango::VALUE ] ?? null ;
 
-        return is_string( $key ) && isset( $this->edges[ $key ] ) ? (object) $this->edges[ $key ] : null ;
+        return is_string( $key ) && isset( $this->edges[ $key ] ) ? $this->document( $this->edges[ $key ] ) : null ;
     }
 
     /**
@@ -109,7 +120,7 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
 
         $this->edges[ $key ] = $edge ;
 
-        return (object) $edge ;
+        return $this->document( $edge ) ;
     }
 
     /**
@@ -141,7 +152,7 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
 
             if ( $kept )
             {
-                $found[] = (object) $edge ;
+                $found[] = $this->document( $edge ) ;
             }
         }
 
@@ -167,6 +178,6 @@ final class MediaSharesModel implements CountModel , DeleteModel , GetModel , In
             $this->edges[ $key ][ (string) $name ] = $value ;
         }
 
-        return (object) $this->edges[ $key ] ;
+        return $this->document( $this->edges[ $key ] ) ;
     }
 }

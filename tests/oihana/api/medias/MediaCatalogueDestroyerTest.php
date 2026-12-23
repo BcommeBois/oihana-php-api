@@ -75,7 +75,7 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
         mkdir( $this->directory , 0777 , true ) ;
 
-        $this->model       = new MediaPropertiesModel() ;
+        $this->model       = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->properties  = new MediaPropertiesModel() ;
         $this->permissions = new MediaRightsModel() ;
         $this->records     = new MediaRecordsModel() ;
@@ -268,6 +268,7 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
         $this->assertIsArray( $export ) ;
         $this->assertSame( 'notes' , $export[ MediaCatalogueDestroyer::CATALOGUE ][ Schema::_KEY ] ?? null ) ;
+        $this->assertArrayNotHasKey( Schema::AT_TYPE , $export[ MediaCatalogueDestroyer::CATALOGUE ] , 'nothing of its class' ) ;
         $this->assertSame( [ 'm1' , 'm2' ] , array_column( $export[ MediaCatalogueDestroyer::MEDIA ] ?? [] , Schema::_KEY ) ) ;
     }
 

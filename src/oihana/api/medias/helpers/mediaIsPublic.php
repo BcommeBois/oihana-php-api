@@ -35,7 +35,7 @@ function mediaIsPublic( ?Catalogue $catalogue , array|object|null $media ) :bool
         return false ;
     }
 
-    $media     = (array) $media ;
+    $media     = is_object( $media ) ? get_object_vars( $media ) : $media ;
     $published = $media[ Schema::DATE_PUBLISHED ] ?? null ;
 
     return ( $media[ MediaProp::NATURE ] ?? null ) === MediaNature::HOSTED

@@ -8,6 +8,8 @@ use oihana\api\medias\Catalogues ;
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 use function oihana\api\medias\helpers\mediaInCatalogue ;
 
 /**
@@ -47,6 +49,15 @@ final class MediaInCatalogueTest extends TestCase
 
         $this->assertSame( 'posters'     , $media->catalogue ) ;
         $this->assertSame( self::POSTERS , $media->inCatalogue ?? null ) ;
+    }
+
+    public function testAMediaOfItsClassIsNamedToo() :void
+    {
+        $media = new ImageObject( [ 'catalogue' => 'posters' ] ) ;
+
+        mediaInCatalogue( self::catalogues() , $media ) ;
+
+        $this->assertSame( self::POSTERS , $media->jsonSerialize()[ 'inCatalogue' ] ?? null ) ;
     }
 
     public function testEachRecordOfAListIsNamed() :void

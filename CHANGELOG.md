@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mediaDocumentFields()`** (2026-12-23) — the fields of a document as an array, whether its model reads it as a plain
+  object or as an object of its class : neither its `@type` and its `@context`, nor the properties it does not hold.
+  `MediaCatalogues`, `MediaStorages` and `MediaProperties` each had a method for it ; the export of
+  `MediaCatalogueDestroyer` uses it too.
+- **`MediaTypes::familyOf()`** (2026-12-23) — the family of a type of file, those an instance adds included ; else the one
+  its wildcard tells ; null for a type of no family.
 - **A share tells whether the caller reads its journal** (2026-12-22) — the shares of a folder or of a media did not say it,
   and the rule is not the one of their change : who manages a folder through a share reads the journal of all its shares,
   but changes only the ones they made. An application could not tell on which share to offer the journal.
@@ -974,6 +980,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The models of the media library may read their documents as objects of a class** (2026-12-23) — `oihana/php-schema` has a
+  class for each resource of a media library, but the code took the plain objects only (`stdClass`). With `AQL::SCHEMA` on
+  the models, a media kept the position of its photo for who may not read it, and lost `can`, `inCatalogue`, `purgeDate`
+  and its copies ; an import refused the export of a catalogue. Everything now reads both. A model that declares no class
+  answers as before.
+  - `MediaRelationTrait` gives their copies to the media of a resource that has a class, which it left out.
+  - `MediaProp` takes its names from the constants of `MediaObject` and `MediaFolder`. It gains `CAPTION`, `CLOSING`,
+    `EXIF_DATA` and `THUMBNAIL`.
+  - Requires `oihana/php-schema` with `MediaFolder::$closing`.
+- ⚠️ **The type of a media names its class** (2026-12-23) — `additionalType`, written when a file is sent, was
+  `https://schema.org/ImageObject`, `VideoObject`, `AudioObject`, or `MediaObject` for everything else. It is now
+  `https://schema.oihana.xyz/` and `ImageObject`, `VideoObject`, `AudioObject`, `PdfObject`, `DocumentObject`,
+  `ArchiveObject`, or `MediaObject` for a type of no family : a PDF, a sheet and an archive are told apart.
+  - `mediaAdditionalType()` takes the types of file of the media library as its second argument, `MediaTypes`, required.
+  - The media already recorded keep their type : an application that chooses a class by it writes them again, from
+    `encodingFormat`.
+- **The holders of a catalogue are read without their model** (2026-12-23) — `MediaCatalogueRights::holders()` and
+  `publish()` read the key, the identifier and the fields shown, and nothing else. Read by its model, an account may ask
+  for one query more, for data that were not shown.
 - **The dates of the shares are read and written by `oihana/php-core`** (2026-12-22) — `MediaMomentTrait` read a date
   (`momentOf()`) and wrote it in UTC (`zulu()`) on its own ; `MediaShares` and `MediaShareLinks` now call
   `parseDateTime()` and `formatDate( $date , DateFormat::ZULU )`, which never throw. The trait keeps `moment()`, the

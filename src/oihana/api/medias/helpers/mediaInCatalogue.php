@@ -2,7 +2,6 @@
 
 namespace oihana\api\medias\helpers ;
 
-use stdClass ;
 
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaProp ;
@@ -36,9 +35,9 @@ function mediaInCatalogue( Catalogues $catalogues , mixed $result ) :void
 {
     foreach ( is_array( $result ) ? $result : [ $result ] as $media )
     {
-        $key = $media instanceof stdClass ? ( $media->{ MediaProp::CATALOGUE } ?? null ) : null ;
+        $key = is_object( $media ) ? ( $media->{ MediaProp::CATALOGUE } ?? null ) : null ;
 
-        if ( !$media instanceof stdClass || !is_string( $key ) )
+        if ( !is_object( $media ) || !is_string( $key ) )
         {
             continue ;
         }

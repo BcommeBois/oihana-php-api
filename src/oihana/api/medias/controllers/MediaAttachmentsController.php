@@ -6,7 +6,6 @@ use DateInvalidTimeZoneException;
 use DateMalformedStringException;
 use InvalidArgumentException ;
 use ReflectionException ;
-use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -804,15 +803,15 @@ class MediaAttachmentsController extends DocumentsController
      *
      * @param Request|null $request
      * @param object|null $media
-     * @return stdClass|null
+     * @return object|null
      *
      * @throws CasbinException
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      */
-    private function trashedOf( ?Request $request , ?object $media ) :?stdClass
+    private function trashedOf( ?Request $request , ?object $media ) :?object
     {
-        if ( !$media instanceof stdClass )
+        if ( $media === null )
         {
             return null ;
         }

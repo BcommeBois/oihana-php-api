@@ -66,7 +66,7 @@ final class MediasStoragesCommandTest extends TestCase
 
         mkdir( $this->directory . '/files' , 0700 , true ) ;
 
-        $this->model   = new MediaPropertiesModel() ;
+        $this->model   = new MediaPropertiesModel( MediaStorage::class ) ;
         $this->records = new MediaStorageRecordsModel() ;
         $this->traces  = [] ;
     }

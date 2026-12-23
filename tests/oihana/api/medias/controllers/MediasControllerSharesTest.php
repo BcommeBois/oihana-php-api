@@ -33,6 +33,8 @@ use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaShareEventsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 /**
  * Tests of what the shares open in {@see MediasController} : the rule of reading, the path cut, `can`, the links a
  * share bounds, and the journal of what is read through a share.
@@ -293,6 +295,22 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
         $this->assertSame( [ '40' , '50' ] , $readable->ancestors , 'read by its catalogue : the whole path' ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $readable ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $root , 'nothing hidden' ) ;
+    }
+
+    public function testAMediaOfItsClassIsPreparedAsAPlainOneIs() :void
+    {
+        $fields = [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::NATURE => 'hosted' , MediaProp::ANCESTORS => [ '10' , '20' , '30' ] ] ;
+        $plain  = (object) $fields ;
+        $media  = new ImageObject( $fields ) ;
+
+        $this->present( $this->sharing() , [ $plain , $media ] ) ;
+
+        $added = array_diff_key( get_object_vars( $plain ) , $fields ) ;
+
+        $this->assertArrayHasKey( MediaProp::ANCESTORS_TRUNCATED , $added ) ;
+        $this->assertArrayHasKey( MediaProp::CAN                 , $added ) ;
+        $this->assertArrayHasKey( MediaProp::IN_CATALOGUE        , $added ) ;
+        $this->assertEquals( get_object_vars( $plain ) , array_intersect_key( $media->jsonSerialize() , get_object_vars( $plain ) ) , 'all that is added is served' ) ;
     }
 
     public function testEveryRecordSaysWhatTheCallerMayDoWithIt() :void

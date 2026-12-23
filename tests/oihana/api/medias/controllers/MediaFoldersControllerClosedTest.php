@@ -42,6 +42,8 @@ use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
+use xyz\oihana\schema\medias\MediaFolder ;
+
 /**
  * Tests of the closed folders in {@see MediaFoldersController} and {@see MediaSharesController} : close a folder, open
  * it again, and what its closing keeps from those it is not shared with.
@@ -447,10 +449,11 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->give( '101' , 'roles/sellers' , [ 'role' => 'view' ] ) ;
         $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
 
-        $read = function( array $granted , array $query = [ 'closing' => 'true' ] ) :object
+        $read = function( array $granted , array $query = [ 'closing' => 'true' ] , bool $typed = false ) :object
         {
             $init    = [] ;
-            $folder  = (object) [ Schema::_KEY => '101' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::CLOSED_IN => null ] ;
+            $fields  = [ Schema::_KEY => '101' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' ] , MediaProp::CLOSED_IN => null ] ;
+            $folder  = $typed ? new MediaFolder( $fields ) : (object) $fields ;
             $request = $this->request( 'GET' , '/medias/folders/101' )->withQueryParams( $query ) ;
 
             new ReflectionClass( MediaFoldersController::class )->getMethod( 'afterModelCall' )->invokeArgs( $this->folders( $granted ) , [ $request , &$init , &$folder ] ) ;
@@ -459,6 +462,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         } ;
 
         $this->assertSame( [ 'links' => 0 , 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 ] , $read( self::MANAGER )->closing ?? null ) ;
+        $this->assertEquals( $read( self::MANAGER )->closing ?? null , json_decode( (string) json_encode( $read( self::MANAGER , typed : true ) ) , true )[ 'closing' ] ?? null , 'a folder of its class' ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( self::MANAGER , [] ) , 'on request only' ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( [ 'catalogue.posters' ] ) , 'to who may close it only' ) ;
     }

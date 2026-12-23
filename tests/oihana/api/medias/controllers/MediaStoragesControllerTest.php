@@ -59,7 +59,7 @@ final class MediaStoragesControllerTest extends TestCase
         mkdir( $this->directory . '/files'  , 0700 , true ) ;
         mkdir( $this->directory . '/copies' , 0700 , true ) ;
 
-        $this->model    = new MediaPropertiesModel() ;
+        $this->model    = new MediaPropertiesModel( MediaStorage::class ) ;
         $this->records  = new MediaStorageRecordsModel() ;
         $this->storages = new MediaStorages
         (

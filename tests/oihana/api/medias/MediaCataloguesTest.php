@@ -46,7 +46,7 @@ final class MediaCataloguesTest extends TestCase
 
         mkdir( $this->directory , 0777 , true ) ;
 
-        $this->model   = new MediaPropertiesModel() ;
+        $this->model   = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->records = new MediaCatalogueRecordsModel() ;
     }
 
@@ -634,6 +634,7 @@ final class MediaCataloguesTest extends TestCase
 
         $this->assertSame( [ 'notes' , 'posters' ] , array_column( $all , Schema::_KEY ) ) ;
         $this->assertArrayNotHasKey( Schema::AUTHOR , $all[ 1 ] ) ;
+        $this->assertSame( [] , array_diff( array_keys( $all[ 1 ] ) , array_keys( $this->model->documents[ 'posters' ] ?? [] ) ) , 'nothing of its class' ) ;
         $this->assertSame( [ 'image/*' ] , $all[ 1 ][ MediaCatalogue::MIME_TYPES ] ) ;
     }
 

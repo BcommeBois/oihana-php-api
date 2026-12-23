@@ -104,7 +104,7 @@ final class MediasCataloguesCommandTest extends TestCase
 
         mkdir( $this->directory , 0700 , true ) ;
 
-        $this->model       = new MediaPropertiesModel() ;
+        $this->model       = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->permissions = new MediaRightsModel() ;
         $this->properties  = new MediaPropertiesModel() ;
         $this->records     = new MediaCatalogueRecordsModel() ;

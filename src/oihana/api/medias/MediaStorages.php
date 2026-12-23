@@ -24,6 +24,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaStorage ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\api\medias\helpers\mediaIsLabel ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -332,7 +333,7 @@ final readonly class MediaStorages
             return null ;
         }
 
-        self::check( $key , [ ...self::fields( $current ) , ...$fields ] ) ;
+        self::check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
 
         return $this->write( $key , $fields ) ;
     }
@@ -458,7 +459,7 @@ final readonly class MediaStorages
                 throw new InvalidArgumentException( sprintf( 'The storage n° %d must be a table.' , $index + 1 ) ) ;
             }
 
-            $document = self::fields( $document ) ;
+            $document = mediaDocumentFields( $document ) ;
             $key      = $document[ Schema::_KEY ] ?? null ;
 
             if ( !is_string( $key ) )
@@ -515,7 +516,7 @@ final readonly class MediaStorages
                 continue ;
             }
 
-            $stored = self::fields( $current ) ;
+            $stored = mediaDocumentFields( $current ) ;
             $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
 
             if ( self::same( $stored , $values ) )
@@ -621,13 +622,13 @@ final readonly class MediaStorages
                 throw new MediaStorageRefusedException( MediaStorageRefusal::RULES , $key , sprintf( 'The room of the storage "%s" changes with the right of the rules only.' , $key ) ) ;
             }
 
-            if ( ( self::fields( $current )[ MediaStorage::PROTECTED ] ?? false ) === true )
+            if ( ( mediaDocumentFields( $current )[ MediaStorage::PROTECTED ] ?? false ) === true )
             {
                 throw new MediaStorageRefusedException( MediaStorageRefusal::PROTECTED , $key , sprintf( 'The storage "%s" is protected : its room does not change through a route.' , $key ) ) ;
             }
         }
 
-        self::check( $key , [ ...self::fields( $current ) , ...$fields ] ) ;
+        self::check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
 
         return $this->write( $key , $fields ) ;
     }
@@ -667,7 +668,7 @@ final readonly class MediaStorages
 
         foreach ( $rows as $row )
         {
-            $row = is_object( $row ) || is_array( $row ) ? self::fields( $row ) : [] ;
+            $row = is_object( $row ) || is_array( $row ) ? mediaDocumentFields( $row ) : [] ;
             $key = $row[ MediaProp::STORAGE ] ?? null ;
 
             if ( !is_string( $key ) )
@@ -694,7 +695,7 @@ final readonly class MediaStorages
      */
     private function assertNotSystem( string $key , object $current ) :void
     {
-        if ( ( self::fields( $current )[ MediaStorage::SYSTEM ] ?? false ) === true )
+        if ( ( mediaDocumentFields( $current )[ MediaStorage::SYSTEM ] ?? false ) === true )
         {
             throw new MediaStorageRefusedException
             (
@@ -850,32 +851,13 @@ final readonly class MediaStorages
         {
             if ( is_object( $document ) || is_array( $document ) )
             {
-                $documents[] = self::fields( $document ) ;
+                $documents[] = mediaDocumentFields( $document ) ;
             }
         }
 
         usort( $documents , static fn( array $a , array $b ) :int => strcmp( self::text( $a[ Schema::_KEY ] ?? null ) , self::text( $b[ Schema::_KEY ] ?? null ) ) ) ;
 
         return $documents ;
-    }
-
-    /**
-     * Returns the fields of a document as an array, its objects as arrays.
-     *
-     * @param array<mixed>|object $document The document.
-     *
-     * @return array<string, mixed>
-     */
-    private static function fields( array|object $document ) :array
-    {
-        $fields = [] ;
-
-        foreach ( (array) $document as $name => $value )
-        {
-            $fields[ (string) $name ] = is_object( $value ) ? (array) $value : $value ;
-        }
-
-        return $fields ;
     }
 
     /**
@@ -898,7 +880,7 @@ final readonly class MediaStorages
      */
     private function read( array $fields , array $allowed ) :array
     {
-        $fields = self::fields( $fields ) ;
+        $fields = mediaDocumentFields( $fields ) ;
 
         if ( $fields === [] )
         {

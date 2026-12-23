@@ -13,6 +13,8 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\medias\MediaShareLink ;
+
 /**
  * An in-memory model of the share links, for the tests of {@see MediaShareLinks} : a query keeps what its bind variables
  * name.
@@ -22,6 +24,15 @@ use org\schema\constants\Schema ;
  */
 final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateModel
 {
+    use ReadsDocuments ;
+
+    /**
+     * The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain objects.
+     *
+     * @var class-string|null
+     */
+    public ?string $schema = MediaShareLink::class ;
+
     /**
      * The links, by key.
      *
@@ -54,7 +65,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
         {
             if ( is_string( $key ) && isset( $this->links[ $key ] ) )
             {
-                $removed[] = (object) $this->links[ $key ] ;
+                $removed[] = $this->document( $this->links[ $key ] ) ;
                 unset( $this->links[ $key ] ) ;
             }
         }
@@ -77,7 +88,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
     {
         $key = $init[ Arango::VALUE ] ?? null ;
 
-        return is_string( $key ) && isset( $this->links[ $key ] ) ? (object) $this->links[ $key ] : null ;
+        return is_string( $key ) && isset( $this->links[ $key ] ) ? $this->document( $this->links[ $key ] ) : null ;
     }
 
     /**
@@ -95,7 +106,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
 
         $this->links[ $key ] = $link ;
 
-        return (object) $link ;
+        return $this->document( $link ) ;
     }
 
     /**
@@ -123,7 +134,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
 
             if ( $kept )
             {
-                $found[] = (object) $link ;
+                $found[] = $this->document( $link ) ;
             }
         }
 
@@ -156,7 +167,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
             $this->links[ $key ][ (string) $name ] = $value ;
         }
 
-        return (object) $this->links[ $key ] ;
+        return $this->document( $this->links[ $key ] ) ;
     }
 
     /**
@@ -185,6 +196,6 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
 
         $this->links[ $key ][ MediaShareLinkField::DOWNLOADS ] = $downloads + $step ;
 
-        return (object) $this->links[ $key ] ;
+        return $this->document( $this->links[ $key ] ) ;
     }
 }

@@ -42,7 +42,7 @@ final class MediaStoragesTest extends TestCase
         mkdir( $this->directory . '/copies' , 0777 , true ) ;
         mkdir( $this->directory . '/other'  , 0777 , true ) ;
 
-        $this->model  = new MediaPropertiesModel() ;
+        $this->model  = new MediaPropertiesModel( MediaStorage::class ) ;
         $this->records = new MediaStorageRecordsModel() ;
     }
 
@@ -437,6 +437,7 @@ final class MediaStoragesTest extends TestCase
         $this->assertSame( MediaStorages::PROJECT_PATH . '/files'  , $export[ 0 ][ MediaStorage::ROOT  ] ) ;
         $this->assertSame( MediaStorages::PROJECT_PATH . '/copies' , $export[ 0 ][ MediaStorage::CACHE ] ) ;
         $this->assertArrayNotHasKey( Schema::AUTHOR , $export[ 0 ] ) ;
+        $this->assertSame( [] , array_diff( array_keys( $export[ 0 ] ) , array_keys( $this->model->documents[ 'disk' ] ?? [] ) ) , 'nothing of its class' ) ;
 
         $this->assertSame( $this->directory . '/files' , $storages->all()[ 0 ][ MediaStorage::ROOT ] , 'without a project, as written' ) ;
         $this->assertSame( $this->directory . '/files' , $storages->all( '/elsewhere' )[ 0 ][ MediaStorage::ROOT ] , 'out of the project, as written' ) ;

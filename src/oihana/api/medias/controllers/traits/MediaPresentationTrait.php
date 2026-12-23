@@ -2,7 +2,6 @@
 
 namespace oihana\api\medias\controllers\traits ;
 
-use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -49,7 +48,7 @@ trait MediaPresentationTrait
         $located = array_filter
         (
             is_array( $result ) ? $result : [ $result ] ,
-            static fn( mixed $media ) :bool => $media instanceof stdClass && property_exists( $media , Schema::CONTENT_LOCATION )
+            static fn( mixed $media ) :bool => is_object( $media ) && array_key_exists( Schema::CONTENT_LOCATION , get_object_vars( $media ) )
         ) ;
 
         if ( $located === [] || $this->granted( $request , MediaCapability::LOCATION_READ , CapabilityAction::FIELDS ) )

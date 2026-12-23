@@ -7,6 +7,8 @@ use oihana\api\medias\Catalogue ;
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 use function oihana\api\medias\helpers\mediaIsPublic ;
 
 /**
@@ -43,6 +45,7 @@ final class MediaIsPublicTest extends TestCase
     {
         $this->assertTrue( mediaIsPublic( self::posters() , self::media() ) ) ;
         $this->assertTrue( mediaIsPublic( self::posters() , (object) self::media() ) ) ;
+        $this->assertTrue( mediaIsPublic( self::posters() , new ImageObject( self::media() ) ) , 'an object of its class' ) ;
         $this->assertTrue( mediaIsPublic( self::posters() , self::media( [ 'trashed' => null ] ) ) ) ;
     }
 
@@ -57,6 +60,7 @@ final class MediaIsPublicTest extends TestCase
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'closedIn' => '101' ] ) ) , 'in a closed folder' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'closedIn' => (object) [ '_key' => '101' , 'name' => 'Contracts' ] ] ) ) , 'in a closed folder, as served' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'catalogue' => 'drafts' ] ) ) , 'of another catalogue' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , new ImageObject( self::media( [ 'closedIn' => '101' ] ) ) ) , 'an object of its class, in a closed folder' ) ;
         $this->assertFalse( mediaIsPublic( self::posters() , null ) ) ;
     }
 }

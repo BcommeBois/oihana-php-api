@@ -8,7 +8,6 @@ use DateMalformedStringException ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
-use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -652,7 +651,7 @@ class MediasController extends DocumentsController
 
         foreach ( $result as $media )
         {
-            if ( !$media instanceof stdClass )
+            if ( !is_object( $media ) )
             {
                 continue ;
             }

@@ -26,11 +26,11 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\ternary ;
-use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 
 /**
@@ -293,7 +293,7 @@ final readonly class MediaCatalogues
             return null ;
         }
 
-        if ( ( self::fields( $current )[ MediaCatalogue::SYSTEM ] ?? false ) === true )
+        if ( ( mediaDocumentFields( $current )[ MediaCatalogue::SYSTEM ] ?? false ) === true )
         {
             throw new MediaCatalogueRefusedException
             (
@@ -335,7 +335,7 @@ final readonly class MediaCatalogues
         $catalogue = $this->check
         (
             $key ,
-            [ ...self::fields( $current ) , ...$fields ] ,
+            [ ...mediaDocumentFields( $current ) , ...$fields ] ,
             array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
             self::changesCopies( $fields ) ,
             $fields[ MediaCatalogue::MIME_TYPES ] ?? []
@@ -435,7 +435,7 @@ final readonly class MediaCatalogues
                 throw new InvalidArgumentException( sprintf( 'The catalogue n° %d must be a table.' , $index + 1 ) ) ;
             }
 
-            $document = self::fields( $document ) ;
+            $document = mediaDocumentFields( $document ) ;
             $key      = $document[ Schema::_KEY ] ?? null ;
 
             if ( !is_string( $key ) )
@@ -478,7 +478,7 @@ final readonly class MediaCatalogues
                 continue ;
             }
 
-            $stored = self::fields( $current ) ;
+            $stored = mediaDocumentFields( $current ) ;
             $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
 
             if ( self::same( $stored , $values ) )
@@ -611,7 +611,7 @@ final readonly class MediaCatalogues
             return null ;
         }
 
-        if ( ( self::fields( $current )[ Schema::ACTIVE ] ?? true ) !== false )
+        if ( ( mediaDocumentFields( $current )[ Schema::ACTIVE ] ?? true ) !== false )
         {
             return $this->write( $key , [ Schema::ACTIVE => true ] ) ;
         }
@@ -647,8 +647,8 @@ final readonly class MediaCatalogues
             return null ;
         }
 
-        $before   = self::fields( $current )[ MediaConfig::SECURITY ] ?? [] ;
-        $before   = is_array( $before ) || is_object( $before ) ? self::fields( $before ) : [] ;
+        $before   = mediaDocumentFields( $current )[ MediaConfig::SECURITY ] ?? [] ;
+        $before   = is_array( $before ) || is_object( $before ) ? mediaDocumentFields( $before ) : [] ;
         $security = MediaSecurity::fromArray( [ ...$before , ...$fields ] ) ;
 
         return $this->write( $key , [ MediaConfig::SECURITY => self::secured( $security ) ] ) ;
@@ -722,12 +722,12 @@ final readonly class MediaCatalogues
             throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::STORAGE , $key , sprintf( 'The storage of the catalogue "%s" changes with the right of the storage only.' , $key ) ) ;
         }
 
-        if ( ( $changesRules || $changesStorage ) && ( self::fields( $current )[ MediaCatalogue::PROTECTED ] ?? false ) === true )
+        if ( ( $changesRules || $changesStorage ) && ( mediaDocumentFields( $current )[ MediaCatalogue::PROTECTED ] ?? false ) === true )
         {
             throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
         }
 
-        $catalogue = $this->check( $key , [ ...self::fields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
+        $catalogue = $this->check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
 
         if ( $changesRules )
         {
@@ -772,7 +772,7 @@ final readonly class MediaCatalogues
 
         foreach ( $rows as $row )
         {
-            $row = is_object( $row ) || is_array( $row ) ? self::fields( $row ) : [] ;
+            $row = is_object( $row ) || is_array( $row ) ? mediaDocumentFields( $row ) : [] ;
             $key = $row[ MediaProp::CATALOGUE ] ?? null ;
 
             if ( !is_string( $key ) )
@@ -933,32 +933,13 @@ final readonly class MediaCatalogues
         {
             if ( is_object( $document ) || is_array( $document ) )
             {
-                $documents[] = self::fields( $document ) ;
+                $documents[] = mediaDocumentFields( $document ) ;
             }
         }
 
         usort( $documents , static fn( array $a , array $b ) :int => strcmp( self::text( $a[ Schema::_KEY ] ?? null ) , self::text( $b[ Schema::_KEY ] ?? null ) ) ) ;
 
         return $documents ;
-    }
-
-    /**
-     * Returns the fields of a document as an array, its objects — a size, a label by language — as arrays too.
-     *
-     * @param array<mixed>|object $document The document.
-     *
-     * @return array<string, mixed>
-     */
-    private static function fields( array|object $document ) :array
-    {
-        $fields = [] ;
-
-        foreach ( toAssociativeArray( $document ) as $name => $value )
-        {
-            $fields[ (string) $name ] = $value ;
-        }
-
-        return $fields ;
     }
 
     /**
@@ -1051,7 +1032,7 @@ final readonly class MediaCatalogues
      */
     private function read( array $fields , array $allowed ) :array
     {
-        $fields = self::fields( $fields ) ;
+        $fields = mediaDocumentFields( $fields ) ;
 
         if ( $fields === [] )
         {

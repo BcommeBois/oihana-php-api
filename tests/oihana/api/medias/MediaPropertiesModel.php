@@ -12,14 +12,28 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\medias\MediaProperty ;
+
 use RuntimeException ;
 
 /**
- * The model of the properties, in memory : its documents by key, and the count of its writings. Its `updateMany()`
- * writes all the documents or none, as the base does.
+ * The model of the properties — or of the catalogues, or of the storages —, in memory : its documents by key, and the
+ * count of its writings. Its `updateMany()` writes all the documents or none, as the base does.
  */
 final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
+    /**
+     * Creates the model.
+     *
+     * @param class-string|null $schema The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain
+     *                                  objects.
+     */
+    public function __construct( public ?string $schema = MediaProperty::class )
+    {
+    }
+
+    use ReadsDocuments ;
+
     /**
      * The documents, by key.
      *
@@ -49,7 +63,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
 
         unset( $this->documents[ $key ] ) ;
 
-        return (object) $document ;
+        return $this->document( $document ) ;
     }
 
     /**
@@ -71,7 +85,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
     {
         $key = $init[ Arango::VALUE ] ?? null ;
 
-        return is_string( $key ) && isset( $this->documents[ $key ] ) ? (object) $this->documents[ $key ] : null ;
+        return is_string( $key ) && isset( $this->documents[ $key ] ) ? $this->document( $this->documents[ $key ] ) : null ;
     }
 
     /**
@@ -98,7 +112,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
         $this->documents[ $key ] = $document ;
         $this->writes++ ;
 
-        return (object) $document ;
+        return $this->document( $document ) ;
     }
 
     /**
@@ -110,7 +124,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
      */
     public function list( array $init = [] ) :array
     {
-        return array_values( array_map( static fn( array $document ) :object => (object) $document , $this->documents ) ) ;
+        return array_values( array_map( fn( array $document ) :object => $this->document( $document ) , $this->documents ) ) ;
     }
 
     /**
@@ -134,7 +148,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
 
         $this->writes++ ;
 
-        return (object) $this->documents[ $key ] ;
+        return $this->document( $this->documents[ $key ] ) ;
     }
 
     /**
@@ -167,7 +181,7 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
                 $this->documents[ (string) $key ][ (string) $name ] = $value ;
             }
 
-            $written[] = (object) $this->documents[ (string) $key ] ;
+            $written[] = $this->document( $this->documents[ (string) $key ] ) ;
         }
 
         $this->writes++ ;

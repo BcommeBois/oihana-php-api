@@ -404,7 +404,7 @@ final class MediaSharesTest extends TestCase
 
     public function testAShareIsServedWithItsCatalogueAndTheLabelsOfItsRoleNamed() :void
     {
-        $catalogues = new MediaCatalogues( new MediaPropertiesModel() , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
+        $catalogues = new MediaCatalogues( new MediaPropertiesModel( MediaCatalogue::class ) , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
 
         $catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::COLOR => '#2E7D32' , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
 

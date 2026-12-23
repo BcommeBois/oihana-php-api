@@ -16,6 +16,7 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\api\medias\helpers\mediaIsLabel ;
 use function oihana\api\medias\helpers\mediaPropertyIssues ;
 
@@ -147,7 +148,7 @@ final readonly class MediaProperties
         {
             if ( is_object( $document ) || is_array( $document ) )
             {
-                $documents[] = array_intersect_key( self::fields( $document ) , self::FIELDS ) ;
+                $documents[] = array_intersect_key( mediaDocumentFields( $document ) , self::FIELDS ) ;
             }
         }
 
@@ -180,7 +181,7 @@ final readonly class MediaProperties
             return null ;
         }
 
-        $property = $this->checked( [ ...self::fields( $current ) , ...$fields ] ) ;
+        $property = $this->checked( [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
 
         self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
 
@@ -304,7 +305,7 @@ final readonly class MediaProperties
                 throw new InvalidArgumentException( sprintf( 'The property n° %d must be a table.' , $index + 1 ) ) ;
             }
 
-            $document = (array) $document ;
+            $document = mediaDocumentFields( $document ) ;
             $key      = $document[ Schema::_KEY ] ?? null ;
 
             unset( $document[ Schema::_KEY ] ) ;
@@ -352,7 +353,7 @@ final readonly class MediaProperties
                 continue ;
             }
 
-            $stored = self::fields( $current ) ;
+            $stored = mediaDocumentFields( $current ) ;
             $stored = array_map( static fn( string $name ) :mixed => $stored[ $name ] ?? null , array_combine( array_keys( $values ) , array_keys( $values ) ) ) ;
 
             if ( self::same( $stored , $values ) )
@@ -388,25 +389,6 @@ final readonly class MediaProperties
         $property->check( $this->resources , $this->catalogues ) ;
 
         return $property ;
-    }
-
-    /**
-     * Returns the fields of a document, as a table with string keys.
-     *
-     * @param array<mixed>|object $document The document.
-     *
-     * @return array<string, mixed>
-     */
-    private static function fields( array|object $document ) :array
-    {
-        $fields = [] ;
-
-        foreach ( (array) $document as $name => $value )
-        {
-            $fields[ (string) $name ] = is_object( $value ) ? (array) $value : $value ;
-        }
-
-        return $fields ;
     }
 
     /**
@@ -449,7 +431,7 @@ final readonly class MediaProperties
      */
     private function read( array $fields , array $allowed ) :array
     {
-        $fields = self::fields( $fields ) ;
+        $fields = mediaDocumentFields( $fields ) ;
 
         if ( $fields === [] )
         {

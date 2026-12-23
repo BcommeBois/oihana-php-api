@@ -6,7 +6,6 @@ use Closure ;
 use InvalidArgumentException ;
 use LogicException ;
 use ReflectionException ;
-use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -500,11 +499,11 @@ class MediaFoldersController extends DocumentsController
         $this->cutAncestors( $request , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::FOLDER ) ;
 
-        $can = $result instanceof stdClass ? ( $result->{ MediaProp::CAN } ?? null ) : null ;
+        $can = is_object( $result ) ? ( $result->{ MediaProp::CAN } ?? null ) : null ;
 
-        if ( $result instanceof stdClass && is_array( $can ) && ( $can[ MediaFolderCan::CLOSE ] ?? false ) === true && ( $request?->getQueryParams()[ self::CLOSING ] ?? null ) === 'true' )
+        if ( is_object( $result ) && is_array( $can ) && ( $can[ MediaFolderCan::CLOSE ] ?? false ) === true && ( $request?->getQueryParams()[ self::CLOSING ] ?? null ) === 'true' )
         {
-            $result->{ self::CLOSING } = $this->closing( $request , $result ) ;
+            $result->{ MediaProp::CLOSING } = $this->closing( $request , $result ) ;
         }
     }
 
@@ -585,13 +584,13 @@ class MediaFoldersController extends DocumentsController
      * does not own, those that are published, the shares and the share links it would pause.
      *
      * @param Request|null $request The request.
-     * @param stdClass     $folder  The folder, as served.
+     * @param object       $folder  The folder, as served.
      *
      * @return array<string,int>
      *
      * @throws BindException
      */
-    private function closing( ?Request $request , stdClass $folder ) :array
+    private function closing( ?Request $request , object $folder ) :array
     {
         $key     = MediaShareRights::keyOf( $folder ) ;
         $from    = MediaShareRights::keyOf( $folder->{ MediaProp::CLOSED_IN } ?? null ) ;

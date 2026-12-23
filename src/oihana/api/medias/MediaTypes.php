@@ -270,6 +270,28 @@ final readonly class MediaTypes
     }
 
     /**
+     * Returns the family of a type : the one of the list, before `types` narrows it, else the one its wildcard tells —
+     * a type an instance added once, then removed, keeps the family of its prefix.
+     *
+     * ```php
+     * $types->familyOf( 'application/pdf' ) ; // 'document'
+     * $types->familyOf( 'image/x-example' ) ; // 'image'
+     * $types->familyOf( 'model/gltf'      ) ; // null
+     * ```
+     *
+     * @param string $mimeType The type.
+     *
+     * @return string|null One of {@see MediaFamily} ; null for a type it cannot tell.
+     */
+    public function familyOf( string $mimeType ) :?string
+    {
+        $mimeType = normalizeMimeType( $mimeType ) ;
+        $wildcard = strstr( $mimeType , Char::SLASH , true ) . Char::SLASH . Char::ASTERISK ;
+
+        return ( $this->known[ $mimeType ] ?? null )?->family ?? self::WILDCARDS[ $wildcard ] ?? null ;
+    }
+
+    /**
      * Returns the types the media library knows and those the instance adds, before `types` narrows them : what the
      * console shows, each kept or not ({@see self::admits()}).
      *

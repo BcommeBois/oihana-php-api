@@ -21,6 +21,8 @@ use Slim\Psr7\UploadedFile ;
 
 use tests\oihana\api\medias\PhotoFixtureTrait ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 /**
  * Tests of what {@see MediasController} does with the data a photo tells of itself : the choices of the form
  * (`photoData`), and the position, read only with `FIELDS:location.read`.
@@ -104,6 +106,27 @@ final class MediasControllerPhotoDataTest extends MediasControllerTestCase
         $after->invokeArgs( $this->controller( [ self::LOCATION_READ ] ) , [ $this->request( 'GET' , '/medias/1' ) , &$init , &$kept ] ) ;
 
         $this->assertObjectHasProperty( Schema::CONTENT_LOCATION , $kept ) ;
+    }
+
+    public function testAMediaOfItsClassIsReadWithoutItsPositionToo() :void
+    {
+        $position = [ Schema::GEO => [ Schema::LATITUDE => 1.0 , Schema::LONGITUDE => 2.0 ] ] ;
+
+        $after = new ReflectionMethod( MediasController::class , 'afterModelCall' ) ;
+        $init  = [] ;
+
+        $list = [ new ImageObject( [ Schema::NAME => 'Facade' , Schema::CONTENT_LOCATION => $position ] ) , new ImageObject( [ Schema::NAME => 'Inside' , Schema::CONTENT_LOCATION => null ] ) , new ImageObject( [ Schema::NAME => 'Plain' ] ) ] ;
+        $after->invokeArgs( $this->controller() , [ $this->request( 'GET' , '/medias' ) , &$init , &$list ] ) ;
+
+        foreach ( $list as $media )
+        {
+            $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $media->jsonSerialize() ) ;
+        }
+
+        $kept = new ImageObject( [ Schema::CONTENT_LOCATION => $position ] ) ;
+        $after->invokeArgs( $this->controller( [ self::LOCATION_READ ] ) , [ $this->request( 'GET' , '/medias/1' ) , &$init , &$kept ] ) ;
+
+        $this->assertSame( $position , $kept->jsonSerialize()[ Schema::CONTENT_LOCATION ] ?? null ) ;
     }
 
     /**

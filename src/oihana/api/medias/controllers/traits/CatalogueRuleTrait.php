@@ -5,7 +5,6 @@ namespace oihana\api\medias\controllers\traits ;
 use Closure ;
 use InvalidArgumentException ;
 use ReflectionException ;
-use stdClass ;
 use WeakMap ;
 
 use Casbin\Exceptions\CasbinException ;
@@ -226,9 +225,9 @@ trait CatalogueRuleTrait
 
         foreach ( is_array( $result ) ? $result : [ $result ] as $record )
         {
-            $catalogue = $record instanceof stdClass ? ( $record->{ MediaProp::CATALOGUE } ?? null ) : null ;
+            $catalogue = is_object( $record ) ? ( $record->{ MediaProp::CATALOGUE } ?? null ) : null ;
 
-            if ( !$record instanceof stdClass || !is_string( $catalogue ) )
+            if ( !is_object( $record ) || !is_string( $catalogue ) )
             {
                 continue ;
             }
@@ -477,7 +476,7 @@ trait CatalogueRuleTrait
         $records = array_filter
         (
             is_array( $result ) ? $result : [ $result ] ,
-            static fn( mixed $record ) :bool => $record instanceof stdClass && is_array( $record->{ MediaProp::ANCESTORS } ?? null )
+            static fn( mixed $record ) :bool => is_object( $record ) && is_array( $record->{ MediaProp::ANCESTORS } ?? null )
         ) ;
 
         if ( $records === [] )

@@ -30,6 +30,9 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+use xyz\oihana\schema\medias\PdfObject ;
+
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\storage\hashPath ;
@@ -177,7 +180,7 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( MediaNature::HOSTED      , $record[ MediaProp::NATURE       ] ) ;
         $this->assertSame( MediaProvenance::UPLOADED , $record[ MediaProp::PROVENANCE  ] ) ;
         $this->assertSame( 'disk'                   , $record[ MediaProp::STORAGE      ] ) ;
-        $this->assertSame( 'https://schema.org/ImageObject' , $record[ Schema::ADDITIONAL_TYPE ] ) ;
+        $this->assertSame( ImageObject::getSchemaType() , $record[ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertSame( 'image/png'              , $record[ Schema::ENCODING_FORMAT ] ) ;
         $this->assertSame( filesize( $file )        , $record[ Schema::CONTENT_SIZE    ] ) ;
         $this->assertSame( $hash                    , $record[ Schema::SHA256          ] ) ;
@@ -216,7 +219,7 @@ final class MediaRecorderTest extends TestCase
         $record = $this->model->records[ 0 ] ;
 
         $this->assertSame( 'application/pdf' , $record[ Schema::ENCODING_FORMAT ] ) ;
-        $this->assertSame( 'https://schema.org/MediaObject' , $record[ Schema::ADDITIONAL_TYPE ] , 'a pdf is never called an image' ) ;
+        $this->assertSame( PdfObject::getSchemaType() , $record[ Schema::ADDITIONAL_TYPE ] , 'a pdf is never called an image' ) ;
         $this->assertSame( MediaProvenance::GENERATED , $record[ MediaProp::PROVENANCE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH  , $record ) ;
         $this->assertArrayNotHasKey( Schema::HEIGHT , $record ) ;
@@ -229,7 +232,7 @@ final class MediaRecorderTest extends TestCase
         $this->recorder()->record( 'datasheets' , $svg , MediaProvenance::UPLOADED ) ;
 
         $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
-        $this->assertSame( 'https://schema.org/ImageObject' , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
+        $this->assertSame( ImageObject::getSchemaType() , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
     }
 
@@ -481,7 +484,7 @@ final class MediaRecorderTest extends TestCase
             'the storage'   => [ [ MediaProp::STORAGE => 'elsewhere' ] ] ,
             'the width'     => [ [ Schema::WIDTH => 1 ] ] ,
             'the key'       => [ [ Schema::_KEY => '42' ] ] ,
-            'the type'      => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.org/ImageObject' ] ] ,
+            'the type'      => [ [ Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/ImageObject' ] ] ,
         ] ;
     }
 

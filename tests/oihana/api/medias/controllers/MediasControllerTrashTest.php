@@ -16,6 +16,8 @@ use ReflectionMethod ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\files\storage\hashPath ;
 
@@ -272,6 +274,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         [
             (object) [ MediaProp::CATALOGUE => 'posters'  , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
             (object) [ MediaProp::CATALOGUE => 'archives' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ,
+            new ImageObject( [ MediaProp::CATALOGUE => 'posters' , MediaProp::TRASHED => '2027-01-12T09:30:00Z' ] ) ,
         ] ;
 
         $init = [ Arango::CONDITIONS => [ 'doc.trashed != null' ] ] ;
@@ -280,6 +283,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
 
         $this->assertSame( '2027-02-11T09:30:00Z' , $result[ 0 ]->{ MediaProp::PURGE_DATE } , 'the form of trashed, to the second' ) ;
         $this->assertNull( $result[ 1 ]->{ MediaProp::PURGE_DATE } , 'a catalogue no longer declared' ) ;
+        $this->assertSame( '2027-02-11T09:30:00Z' , $result[ 2 ]->{ MediaProp::PURGE_DATE } , 'a media of its class' ) ;
     }
 
     public function testTheDayWrittenIsTheDayOfThePurgeWhateverTheCatalogueKeepsToday() :void

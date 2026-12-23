@@ -11,6 +11,9 @@ use oihana\api\medias\MediaSize ;
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+use xyz\oihana\schema\medias\PdfObject ;
+
 use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 
@@ -101,6 +104,20 @@ final class MediaThumbnailsTest extends TestCase
 
         $this->assertNull( $nothing ) ;
         $this->assertSame( 'photos' , $word ) ;
+    }
+
+    public function testAMediaOfItsClassGetsItsCopiesOrItsPublicAddress() :void
+    {
+        $image = new ImageObject( (array) self::image() ) ;
+        $plain = new ImageObject( (array) self::image( 'posters' ) ) ;
+        $sheet = new PdfObject( [ '_key' => '7' , 'catalogue' => 'sheets' , 'nature' => 'hosted' , 'encodingFormat' => 'application/pdf' , 'contentUrl' => 'https://api.example.org/medias/7/content' , 'datePublished' => '2026-01-02T10:00:00+00:00' ] ) ;
+        $list  = [ $image , $plain , $sheet ] ;
+
+        mediaThumbnails( self::catalogues() , $list , self::PUBLIC_URL ) ;
+
+        $this->assertSame( [ [ 'name' => 'thumb' , 'width' => 160 , 'height' => 120 , 'contentUrl' => 'https://api.example.org/medias/42/content?size=thumb' ] ] , $image->jsonSerialize()[ 'thumbnail' ] ?? null ) ;
+        $this->assertArrayNotHasKey( 'thumbnail' , $plain->jsonSerialize() , 'a catalogue that makes no copy' ) ;
+        $this->assertSame( self::PUBLIC_URL . '/7' , $sheet->contentUrl ) ;
     }
 
     public function testARecordGivenAsAnArrayGetsItsCopies() :void

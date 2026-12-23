@@ -9,6 +9,7 @@ use oihana\api\enums\RoleName ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueAccess ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Edges ;
 use oihana\auth\enums\CapabilityAction ;
@@ -28,6 +29,7 @@ use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
+use function oihana\arango\db\functions\documents\keep ;
 
 /**
  * The rights a catalogue is born with : its capabilities — read its media, send files to it, manage its media,
@@ -381,13 +383,12 @@ final readonly class MediaCatalogueRights
 
         $roles    = array_combine( $this->givenTo , $this->check() ) ;
         $reads    = $this->permission( $this->subjects( $catalogue->key )[ MediaProp::CATALOGUE ] ) ;
-        $vertices = $reads === null ? null : $this->roleHasPermissions->getInboundVertices( $reads ) ;
+        $vertices = $reads === null ? [] : self::holding( $this->roleHasPermissions , $reads ) ;
         $readers  = [] ;
 
-        foreach ( is_array( $vertices ) ? $vertices : [] as $vertex )
+        foreach ( $vertices as $vertex )
         {
-            $vertex = is_object( $vertex ) ? $vertex : (object) ( is_array( $vertex ) ? $vertex : [] ) ;
-            $role   = $vertex->{ Schema::_KEY } ?? null ;
+            $role = $vertex->{ Schema::_KEY } ?? null ;
 
             if ( is_string( $role ) || is_int( $role ) )
             {
@@ -497,12 +498,9 @@ final readonly class MediaCatalogueRights
      */
     private static function collect( array &$holders , ?Edges $edges , string $to , ?string $kind , array $fields ) :void
     {
-        $vertices = $edges?->getInboundVertices( $to ) ;
-
-        foreach ( is_array( $vertices ) ? $vertices : [] as $vertex )
+        foreach ( $edges === null ? [] : self::holding( $edges , $to , $fields ) as $vertex )
         {
-            $vertex = is_object( $vertex ) ? $vertex : (object) ( is_array( $vertex ) ? $vertex : [] ) ;
-            $key    = $vertex->{ Schema::_KEY } ?? null ;
+            $key = $vertex->{ Schema::_KEY } ?? null ;
 
             if ( !is_string( $key ) && !is_int( $key ) )
             {
@@ -557,6 +555,28 @@ final readonly class MediaCatalogueRights
         }
 
         return $descriptions ;
+    }
+
+    /**
+     * Returns the vertices an edge collection leads from to a vertex, with their key, their identifier and the fields
+     * named, as the base holds them. They are read outside of their model : an account read by its own also gives who it
+     * is in the business, one query more for each, and none of it is shown here.
+     *
+     * @param Edges        $edges  The edges.
+     * @param string       $to     The key of the vertex the edges lead to.
+     * @param list<string> $fields The other fields to read.
+     *
+     * @return list<object>
+     */
+    private static function holding( Edges $edges , string $to , array $fields = [] ) :array
+    {
+        $vertices = $edges->getInboundVertices( $to ,
+        [
+            AQL::RAW    => true ,
+            AQL::RETURN => keep( AQL::VERTEX , Schema::_KEY , Schema::IDENTIFIER , ...$fields ) ,
+        ]) ;
+
+        return is_array( $vertices ) ? array_values( array_filter( $vertices , is_object( ... ) ) ) : [] ;
     }
 
     /**

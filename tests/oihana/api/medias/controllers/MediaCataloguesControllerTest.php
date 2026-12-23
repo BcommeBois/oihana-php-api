@@ -84,7 +84,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
         mkdir( $this->directory , 0700 , true ) ;
 
-        $this->model      = new MediaPropertiesModel() ;
+        $this->model      = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->records    = new MediaCatalogueRecordsModel() ;
         $this->catalogues = new MediaCatalogues( $this->model , $this->records , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ) ;
 

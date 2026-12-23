@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\enums\RoleName ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\MediaCatalogueRights ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\models\Edges ;
 use oihana\auth\enums\PermissionEffect ;
 use oihana\exceptions\http\Error409 ;
@@ -83,12 +84,18 @@ final class MediaCatalogueRightsTest extends TestCase
      * Edges that lead to a vertex from the vertices given for it.
      *
      * @param array<string, list<object>> $vertices The vertices, by the key they lead to.
+     * @param list<array<mixed>>|null      $asked    Set to the options of each reading.
      */
-    private function inbound( array $vertices ) :Edges&Stub
+    private function inbound( array $vertices , ?array &$asked = null ) :Edges&Stub
     {
         $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'getInboundVertices' ] )->getStub() ;
 
-        $edges->method( 'getInboundVertices' )->willReturnCallback( fn( string $to ) :array => $vertices[ $to ] ?? [] ) ;
+        $edges->method( 'getInboundVertices' )->willReturnCallback( function( string $to , array $init = [] ) use ( $vertices , &$asked ) :array
+        {
+            $asked[] = $init ;
+
+            return $vertices[ $to ] ?? [] ;
+        }) ;
 
         return $edges ;
     }
@@ -304,6 +311,27 @@ final class MediaCatalogueRightsTest extends TestCase
             ] ,
             $holders
         ) ;
+    }
+
+    public function testTheHoldersAreReadOutsideOfTheirModelWithWhatIsShownOnly() :void
+    {
+        $this->permissions = new MediaRightsModel( [ [ Schema::_KEY => 'p1' , Oihana::SUBJECT => 'medias:catalogue.posters' ] ] ) ;
+
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->inbound( [] ) ,
+            $this->inbound( [] ) ,
+            '/medias' ,
+            'medias' ,
+            userHasPermissions : $this->inbound( [] , $asked ) ,
+        ) ;
+
+        $rights->holders( self::posters() ) ;
+
+        $this->assertSame( [ [ AQL::RAW => true , AQL::RETURN => 'KEEP(vertex,"_key","identifier","givenName","familyName","email")' ] ] , $asked ) ;
     }
 
     public function testHoldersWithoutTheEdgesOfUsersAndServicesNorTheQuestionOfTheLibrary() :void

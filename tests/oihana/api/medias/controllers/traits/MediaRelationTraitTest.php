@@ -121,6 +121,22 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertArrayNotHasKey( 'thumbnail' , $shop->photos[ 1 ] ) ;
     }
 
+    public function testTheMediaOfAResourceOfItsClassGetTheirCopies() :void
+    {
+        $shop = new Shop( [ '_key' => '12' , 'cover' => (array) self::image() , 'photos' => [ (array) self::image() , (array) self::image( 'posters' ) ] ] ) ;
+        $bare = new Shop( [ '_key' => '13' , 'cover' => null ] ) ;
+        $list = [ $shop , $bare ] ;
+        $init = [] ;
+
+        $after = new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' ) ;
+        $after->invokeArgs( $this->controller() , [ $this->request() , &$init , &$list ] ) ;
+
+        $this->assertCount( 1 , $shop->cover[ 'thumbnail' ] ?? [] ) ;
+        $this->assertCount( 1 , $shop->photos[ 0 ][ 'thumbnail' ] ?? [] ) ;
+        $this->assertArrayNotHasKey( 'thumbnail' , $shop->photos[ 1 ] ?? [] ) ;
+        $this->assertSame( [ '_key' => '13' , 'cover' => null ] , array_intersect_key( get_object_vars( $bare ) , [ '_key' => 0 , 'cover' => 0 , 'photos' => 0 ] ) , 'a field that is not read stays out' ) ;
+    }
+
     public function testARecordWithoutTheFieldIsLeftAsItIs() :void
     {
         $shop = (object) [ '_key' => '12' ] ;

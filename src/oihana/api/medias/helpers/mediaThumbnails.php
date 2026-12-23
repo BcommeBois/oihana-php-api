@@ -2,7 +2,6 @@
 
 namespace oihana\api\medias\helpers ;
 
-use stdClass ;
 
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaNature ;
@@ -54,12 +53,12 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
         return ;
     }
 
-    if ( !is_array( $result ) && !$result instanceof stdClass )
+    if ( !is_array( $result ) && !is_object( $result ) )
     {
         return ;
     }
 
-    $media = (array) $result ;
+    $media = is_object( $result ) ? get_object_vars( $result ) : $result ;
 
     if ( ( $media[ MediaProp::NATURE ] ?? null ) !== MediaNature::HOSTED )
     {

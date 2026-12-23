@@ -3,7 +3,6 @@
 namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
-use stdClass ;
 
 use oihana\api\medias\enums\MediaLinkField ;
 use oihana\api\medias\enums\MediaOrigin ;
@@ -821,10 +820,7 @@ final readonly class MediaAttacher
 
             $this->links->update( [ Arango::DOC => [ MediaLinkField::POSITION => $position ] , Arango::VALUE => $key ] ) ;
 
-            if ( $link instanceof stdClass )
-            {
-                $link->{ MediaLinkField::POSITION } = $position ;
-            }
+            $link->{ MediaLinkField::POSITION } = $position ;
         }
     }
 

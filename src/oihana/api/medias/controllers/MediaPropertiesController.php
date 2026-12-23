@@ -4,7 +4,6 @@ namespace oihana\api\medias\controllers ;
 
 use InvalidArgumentException ;
 use ReflectionException ;
-use stdClass ;
 
 use DI\Container ;
 use DI\DependencyException ;
@@ -316,7 +315,7 @@ class MediaPropertiesController extends DocumentsController
 
     /**
      * Returns a property with its `issues` ; anything else — a count, a property without its catalogues — as it is.
-     * The model returns a property as a plain object, or a table.
+     * The model returns a property as an object, or a table.
      *
      * @param mixed $property The property, as the model returns it.
      *
@@ -324,7 +323,7 @@ class MediaPropertiesController extends DocumentsController
      */
     private function withIssues( mixed $property ) :mixed
     {
-        if ( $property instanceof stdClass && is_array( $property->{ MediaPropertyField::CATALOGUES } ?? null ) )
+        if ( is_object( $property ) && is_array( $property->{ MediaPropertyField::CATALOGUES } ?? null ) )
         {
             $property->{ MediaPropertyField::ISSUES } = $this->properties->issues( $property->{ MediaPropertyField::CATALOGUES } ) ;
         }

@@ -12,6 +12,8 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\medias\MediaAttachment ;
+
 use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
 
 /**
@@ -20,6 +22,15 @@ use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
  */
 final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
 {
+    use ReadsDocuments ;
+
+    /**
+     * The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain objects.
+     *
+     * @var class-string|null
+     */
+    public ?string $schema = MediaAttachment::class ;
+
     /**
      * The edges, by key.
      *
@@ -66,7 +77,7 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
 
         unset( $this->edges[ $key ] ) ;
 
-        return (object) $edge ;
+        return $this->document( $edge ) ;
     }
 
     /**
@@ -86,7 +97,7 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
 
         $this->edges[ $key ] = $edge ;
 
-        return (object) $edge ;
+        return $this->document( $edge ) ;
     }
 
     /**
@@ -131,7 +142,7 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
             }
         ) ;
 
-        return array_values( array_map( static fn( array $edge ) :object => (object) $edge , $edges ) ) ;
+        return array_values( array_map( fn( array $edge ) :object => $this->document( $edge ) , $edges ) ) ;
     }
 
     /**
@@ -167,6 +178,6 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
             $this->edges[ $key ][ (string) $name ] = $value ;
         }
 
-        return (object) $this->edges[ $key ] ;
+        return $this->document( $this->edges[ $key ] ) ;
     }
 }

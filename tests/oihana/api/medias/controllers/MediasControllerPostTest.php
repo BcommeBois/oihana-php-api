@@ -13,6 +13,8 @@ use Psr\Http\Message\ResponseInterface as Response ;
 
 use Slim\Psr7\UploadedFile ;
 
+use xyz\oihana\schema\medias\ImageObject ;
+
 /**
  * Tests of {@see MediasController::post()} : the sending of a file into a catalogue.
  *
@@ -72,7 +74,7 @@ final class MediasControllerPostTest extends MediasControllerTestCase
         $this->assertSame( 'posters'                        , $result[ 'catalogue'      ] ) ;
         $this->assertSame( 'uploaded'                       , $result[ 'provenance'     ] ) ;
         $this->assertSame( 'image/png'                      , $result[ 'encodingFormat' ] ) ;
-        $this->assertSame( 'https://schema.org/ImageObject' , $result[ 'additionalType' ] ) ;
+        $this->assertSame( ImageObject::getSchemaType() , $result[ 'additionalType' ] ) ;
         $this->assertArrayNotHasKey( 'caption' , $result , 'an empty field is not written' ) ;
         $this->assertSame( $before , self::temporaries() , 'the temporary file is removed' ) ;
     }

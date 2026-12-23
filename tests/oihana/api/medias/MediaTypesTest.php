@@ -129,6 +129,25 @@ final class MediaTypesTest extends TestCase
         $this->assertSame( [ 'dwg' ] , $dwg->extensions ) ;
     }
 
+    public function testTheFamilyOfATypeIsTheOneOfTheListElseTheOneOfItsWildcard() :void
+    {
+        $types = MediaTypes::fromConfig
+        ([
+            MediaConfig::TYPES       => [ 'image/*' ] ,
+            MediaConfig::EXTRA_TYPES =>
+            [
+                [ MediaTypeField::MIME_TYPE => 'image/vnd.dwg' , MediaTypeField::FAMILY => MediaFamily::DOCUMENT , MediaTypeField::EXTENSIONS => [ 'dwg' ] ] ,
+            ] ,
+        ] , [] ) ;
+
+        $this->assertSame( MediaFamily::IMAGE    , $types->familyOf( 'image/svg+xml'   ) ) ;
+        $this->assertSame( MediaFamily::DOCUMENT , $types->familyOf( 'image/vnd.dwg'   ) , 'the family it is declared with' ) ;
+        $this->assertSame( MediaFamily::DOCUMENT , $types->familyOf( 'Application/PDF' ) , 'known, though this instance takes images only' ) ;
+        $this->assertSame( MediaFamily::AUDIO    , $types->familyOf( 'audio/x-example' ) , 'a type of a media sent before the list lost it' ) ;
+        $this->assertNull( $types->familyOf( 'model/gltf+json' ) ) ;
+        $this->assertNull( $types->familyOf( '' ) ) ;
+    }
+
     public function testAnInstanceNarrowsItsExtraTypesToo() :void
     {
         $extra = [ [ MediaTypeField::MIME_TYPE => 'application/vnd.dxf' , MediaTypeField::FAMILY => MediaFamily::DOCUMENT , MediaTypeField::EXTENSIONS => [ 'dxf' ] ] ] ;

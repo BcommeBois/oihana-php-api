@@ -19,6 +19,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -30,6 +31,8 @@ use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
+
+use xyz\oihana\schema\medias\MediaShareLink ;
 
 /**
  * Tests of {@see MediaShareLinksController} : who makes, reads, changes and removes the share links of an object.
@@ -175,6 +178,46 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->assertTrue( $link[ 'hasPassword' ] ?? null ) ;
         $this->assertSame( self::USER , $this->records->links[ '9001' ][ 'author' ] ?? null ) ;
         $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , 'folder' , '200' )[ 0 ] , 'an empty body' ) ;
+    }
+
+    /**
+     * @return array<string, array{0: class-string|null}>
+     */
+    public static function schemas() :array
+    {
+        return [ 'plain objects' => [ null ] , 'objects of their class' => [ MediaShareLink::class ] ] ;
+    }
+
+    /**
+     * @param class-string|null $schema
+     */
+    #[DataProvider( 'schemas' )]
+    public function testNoAnswerHoldsTheHashOfThePasswordNorTheSalt( ?string $schema ) :void
+    {
+        $this->records->schema = $schema ;
+
+        $answers =
+        [
+            $this->ask( 'post'  , self::MANAGER , 'folder' , '200' , [ 'password' => 'oak-and-pine' ] ) ,
+            $this->ask( 'list'  , self::MANAGER , 'folder' , '200' ) ,
+            $this->ask( 'patch' , self::MANAGER , null , '9001' , [ 'name' => 'Oak Street' ] ) ,
+            $this->ask( 'mine' , self::MANAGER ) ,
+        ] ;
+
+        $stored = $this->records->links[ '9001' ] ?? [] ;
+
+        $this->assertIsString( $stored[ 'password' ] ?? null ) ;
+        $this->assertIsString( $stored[ 'salt'     ] ?? null ) ;
+
+        foreach ( $answers as [ $status , $json ] )
+        {
+            $body = (string) json_encode( $json , JSON_UNESCAPED_SLASHES ) ;
+
+            $this->assertLessThan( 300 , $status ) ;
+            $this->assertStringContainsString( '"hasPassword":true' , $body ) ;
+            $this->assertStringNotContainsString( $stored[ 'password' ] , $body ) ;
+            $this->assertStringNotContainsString( $stored[ 'salt'     ] , $body ) ;
+        }
     }
 
     public function testOnlyWhoMayShareAnObjectMakesALinkToIt() :void

@@ -54,6 +54,7 @@
             "src/oihana/api/medias/helpers/mediaContentDisposition.php" ,
             "src/oihana/api/medias/helpers/mediaCopyName.php" ,
             "src/oihana/api/medias/helpers/mediaCopyVersion.php" ,
+            "src/oihana/api/medias/helpers/mediaDocumentFields.php" ,
             "src/oihana/api/medias/helpers/mediaFields.php" ,
             "src/oihana/api/medias/helpers/mediaFileName.php" ,
             "src/oihana/api/medias/helpers/mediaFolderCondition.php" ,

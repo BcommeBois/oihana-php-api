@@ -3,7 +3,6 @@
 namespace oihana\api\medias\controllers\traits ;
 
 use InvalidArgumentException ;
-use stdClass ;
 
 use Casbin\Exceptions\CasbinException ;
 
@@ -202,14 +201,14 @@ trait MediaRelationTrait
     {
         foreach ( is_array( $result ) ? $result : [ $result ] as $record )
         {
-            if ( !$record instanceof stdClass )
+            if ( !is_object( $record ) )
             {
                 continue ;
             }
 
             foreach ( $this->mediaRelationFields as $field )
             {
-                if ( property_exists( $record , $field ) )
+                if ( isset( $record->{ $field } ) )
                 {
                     mediaThumbnails( $this->mediaCatalogues , $record->{ $field } , $this->mediaRelationPublicUrl ) ;
                 }

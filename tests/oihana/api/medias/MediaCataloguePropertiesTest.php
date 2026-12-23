@@ -52,7 +52,7 @@ final class MediaCataloguePropertiesTest extends TestCase
 
         mkdir( $this->directory , 0777 , true ) ;
 
-        $this->model      = new MediaPropertiesModel() ;
+        $this->model      = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->properties = new MediaPropertiesModel() ;
         $this->catalogues = new MediaCatalogues
         (

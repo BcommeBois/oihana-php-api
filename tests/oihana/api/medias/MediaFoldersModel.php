@@ -16,12 +16,23 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\medias\MediaFolder ;
+
 /**
  * The model of the folders, in memory : it reads a folder under the rule of the catalogues it is given, and counts the
  * folders of a parent — by name too — the way the tree of the folders asks for them.
  */
 final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
+    use ReadsDocuments ;
+
+    /**
+     * The class of the documents, as `AQL::SCHEMA` gives it to a model ; null : plain objects.
+     *
+     * @var class-string|null
+     */
+    public ?string $schema = MediaFolder::class ;
+
     /**
      * The folders.
      *
@@ -88,7 +99,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
             if ( $folder[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
             {
                 array_splice( $this->folders , $index , 1 ) ;
-                return (object) $folder ;
+                return $this->document( $folder ) ;
             }
         }
 
@@ -136,7 +147,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
                     $folder[ MediaProp::ANCESTORS ] = array_map( $this->joined( ... ) , (array) ( $folder[ MediaProp::ANCESTORS ] ?? [] ) ) ;
                 }
 
-                return (object) ( $fields === [] ? $folder : array_intersect_key( $folder , $fields ) ) ;
+                return $this->document( $fields === [] ? $folder : array_intersect_key( $folder , $fields ) ) ;
             }
         }
 
@@ -161,7 +172,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
 
         $this->folders[] = $folder ;
 
-        return (object) $folder ;
+        return $this->document( $folder ) ;
     }
 
     /**
@@ -182,7 +193,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
 
                 $this->folders[ $index ] = $folder ;
 
-                return (object) $folder ;
+                return $this->document( $folder ) ;
             }
         }
 
@@ -196,7 +207,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
      */
     public function list( array $init = [] ) :array
     {
-        return MediaRecordsModel::heldBy( $this->folders , $init ) ;
+        return array_map( $this->document( ... ) , MediaRecordsModel::heldBy( $this->folders , $init ) ) ;
     }
 
     /**
@@ -220,7 +231,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
 
         return $folder === null
              ? $key
-             : (object) [ Schema::_KEY => $key , Schema::NAME => $folder[ Schema::NAME ] ?? null , MediaProp::CLOSED => ( $folder[ MediaProp::CLOSED ] ?? false ) === true ] ;
+             : $this->document( [ Schema::_KEY => $key , Schema::NAME => $folder[ Schema::NAME ] ?? null , MediaProp::CLOSED => ( $folder[ MediaProp::CLOSED ] ?? false ) === true ] ) ;
     }
 
     /**

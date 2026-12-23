@@ -356,7 +356,7 @@ final class MediaRecorder
             MediaProp::NATURE       => MediaNature::HOSTED ,
             MediaProp::PROVENANCE   => $provenance ,
             MediaProp::STORAGE      => $storageKey ,
-            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $mimeType ) ,
+            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $mimeType , $this->types ) ,
             Schema::ENCODING_FORMAT => $mimeType ,
             Schema::CONTENT_SIZE    => $size ,
             Schema::SHA256          => $sha256 ,

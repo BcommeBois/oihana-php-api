@@ -25,12 +25,12 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
-use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\files\writeFileAtomic ;
 
@@ -208,14 +208,14 @@ final readonly class MediaCatalogueDestroyer
         {
             if ( is_array( $record ) || is_object( $record ) )
             {
-                $records[] = toAssociativeArray( $record ) ;
+                $records[] = mediaDocumentFields( $record ) ;
             }
         }
 
         writeFileAtomic
         (
             $file ,
-            json_encode( [ self::CATALOGUE => toAssociativeArray( $this->catalogues->find( $key ) ?? [] ) , self::MEDIA => $records ] , self::JSON ) . PHP_EOL
+            json_encode( [ self::CATALOGUE => mediaDocumentFields( $this->catalogues->find( $key ) ?? [] ) , self::MEDIA => $records ] , self::JSON ) . PHP_EOL
         ) ;
 
         $purged = 0 ;
@@ -306,7 +306,7 @@ final readonly class MediaCatalogueDestroyer
             return false ;
         }
 
-        $fields = toAssociativeArray( $document ) ;
+        $fields = mediaDocumentFields( $document ) ;
 
         if ( ( $fields[ MediaCatalogue::SYSTEM ] ?? false ) === true )
         {
@@ -340,7 +340,7 @@ final readonly class MediaCatalogueDestroyer
      */
     private static function keyOf( mixed $document ) :?string
     {
-        $key = is_array( $document ) || is_object( $document ) ? ( toAssociativeArray( $document )[ Schema::_KEY ] ?? null ) : null ;
+        $key = is_array( $document ) || is_object( $document ) ? ( mediaDocumentFields( $document )[ Schema::_KEY ] ?? null ) : null ;
 
         return is_string( $key ) ? $key : null ;
     }
