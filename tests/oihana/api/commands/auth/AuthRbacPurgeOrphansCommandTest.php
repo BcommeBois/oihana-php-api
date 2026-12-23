@@ -34,9 +34,9 @@ final class AuthRbacPurgeOrphansJournal
  * Tests that `auth:rbac:purge:orphans` never takes a live rule for an orphan.
  *
  * One fixture carries every subject shape, live and gone : a system role keyed on its name, a role
- * keyed on `role_<key>`, a user, a service, groupings, and a subject of no known shape. The command is
- * built without its DI-heavy constructor ; its models are `Documents` / `Edges` subclasses that list the
- * fixture, and the `rbac` model records the keys it is asked to delete — the pattern of `AuditLogTest`.
+ * keyed on `role_<key>`, a user, a service, groupings, the inheritance of a role, and a subject of no
+ * known shape. The command is built without its DI-heavy constructor ; its models are `Documents` /
+ * `Edges` subclasses that list the fixture, and the `rbac` model records the keys it is asked to delete — the pattern of `AuditLogTest`.
  */
 #[CoversClass( AuthRbacPurgeOrphansCommand::class )]
 class AuthRbacPurgeOrphansCommandTest extends TestCase
@@ -52,13 +52,15 @@ class AuthRbacPurgeOrphansCommandTest extends TestCase
         'grouping-dead-role' ,
         'grouping-dead-user' ,
         'grouping-no-edge' ,
+        'inheritance-dead-base' ,
+        'inheritance-dead-role' ,
     ] ;
 
     public function testForceDeletesOnlyTheOrphans() :void
     {
         $journal = new AuthRbacPurgeOrphansJournal() ;
 
-        [ $status ] = $this->purge( $this->command( $journal , filler : 120 ) , force : true ) ;
+        [ $status ] = $this->purge( $this->command( $journal , filler : 160 ) , force : true ) ;
 
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertIsArray( $journal->deleted ) ;
@@ -77,7 +79,7 @@ class AuthRbacPurgeOrphansCommandTest extends TestCase
 
         $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertNull( $journal->deleted ) ;
-        $this->assertStringContainsString( '6 of 12 rows look orphan' , $output ) ;
+        $this->assertStringContainsString( '8 of 16 rows look orphan' , $output ) ;
         $this->assertStringContainsString( 'Nothing deleted.' , $output ) ;
     }
 
@@ -85,7 +87,7 @@ class AuthRbacPurgeOrphansCommandTest extends TestCase
     {
         $journal = new AuthRbacPurgeOrphansJournal() ;
 
-        [ $status , $output ] = $this->purge( $this->command( $journal , filler : 120 ) ) ;
+        [ $status , $output ] = $this->purge( $this->command( $journal , filler : 160 ) ) ;
 
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertNull( $journal->deleted ) ;
@@ -95,17 +97,19 @@ class AuthRbacPurgeOrphansCommandTest extends TestCase
             $this->assertStringContainsString( "_key=$key " , $output ) ;
         }
 
-        foreach( [ 'live-admin' , 'live-role' , 'live-user' , 'live-service' , 'grouping-live' ] as $key )
+        foreach( [ 'live-admin' , 'live-role' , 'live-user' , 'live-service' , 'grouping-live' , 'inheritance-key' , 'inheritance-name' ] as $key )
         {
             $this->assertStringNotContainsString( "_key=$key " , $output ) ;
         }
 
+        $this->assertStringContainsString( 'Groupings (g) — holder missing, a user or a role — 2' , $output ) ;
+        $this->assertStringContainsString( 'Groupings (g) — role vertex missing — 2' , $output ) ;
         $this->assertStringContainsString( 'Policies (p) — role vertex missing — 1' , $output ) ;
         $this->assertStringContainsString( 'Policies (p) — service vertex missing — 1' , $output ) ;
         $this->assertStringContainsString( 'Policies (p) — user vertex missing — 1' , $output ) ;
         $this->assertStringContainsString( 'Unrecognised rows (kept as-is, never deleted) — 1' , $output ) ;
         $this->assertStringContainsString( '_key=unknown-subject ' , $output ) ;
-        $this->assertStringContainsString( 'Dry-run. Re-run with --force to delete the 6 orphan row(s).' , $output ) ;
+        $this->assertStringContainsString( 'Dry-run. Re-run with --force to delete the 8 orphan row(s).' , $output ) ;
     }
 
     /**
@@ -118,18 +122,22 @@ class AuthRbacPurgeOrphansCommandTest extends TestCase
     {
         $rules =
         [
-            $this->rule( 'live-admin'         , 'p' , 'admin'       ) ,
-            $this->rule( 'live-role'          , 'p' , 'role_7'      ) ,
-            $this->rule( 'dead-role'          , 'p' , 'role_9'      ) ,
-            $this->rule( 'live-user'          , 'p' , 'n_111'       ) ,
-            $this->rule( 'dead-user'          , 'p' , 'n_999'       ) ,
-            $this->rule( 'live-service'       , 'p' , 'service:42'  ) ,
-            $this->rule( 'dead-service'       , 'p' , 'service:99'  ) ,
-            $this->rule( 'unknown-subject'    , 'p' , 'unknown'     ) ,
-            $this->rule( 'grouping-live'      , 'g' , 'n_111' , 'admin'  ) ,
-            $this->rule( 'grouping-dead-user' , 'g' , 'n_999' , 'admin'  ) ,
-            $this->rule( 'grouping-dead-role' , 'g' , 'n_111' , 'role_9' ) ,
-            $this->rule( 'grouping-no-edge'   , 'g' , 'n_111' , 'role_7' ) ,
+            $this->rule( 'live-admin'            , 'p' , 'admin'      ) ,
+            $this->rule( 'live-role'             , 'p' , 'role_7'     ) ,
+            $this->rule( 'dead-role'             , 'p' , 'role_9'     ) ,
+            $this->rule( 'live-user'             , 'p' , 'n_111'      ) ,
+            $this->rule( 'dead-user'             , 'p' , 'n_999'      ) ,
+            $this->rule( 'live-service'          , 'p' , 'service:42' ) ,
+            $this->rule( 'dead-service'          , 'p' , 'service:99' ) ,
+            $this->rule( 'unknown-subject'       , 'p' , 'unknown'    ) ,
+            $this->rule( 'grouping-live'         , 'g' , 'n_111'  , 'admin'  ) ,
+            $this->rule( 'grouping-dead-user'    , 'g' , 'n_999'  , 'admin'  ) ,
+            $this->rule( 'grouping-dead-role'    , 'g' , 'n_111'  , 'role_9' ) ,
+            $this->rule( 'grouping-no-edge'      , 'g' , 'n_111'  , 'role_7' ) ,
+            $this->rule( 'inheritance-key'       , 'g' , 'role_7' , 'admin'  ) ,
+            $this->rule( 'inheritance-name'      , 'g' , 'admin'  , 'role_7' ) ,
+            $this->rule( 'inheritance-dead-role' , 'g' , 'role_9' , 'admin'  ) ,
+            $this->rule( 'inheritance-dead-base' , 'g' , 'role_7' , 'role_9' ) ,
         ] ;
 
         for( $i = 0 ; $i < $filler ; $i++ )

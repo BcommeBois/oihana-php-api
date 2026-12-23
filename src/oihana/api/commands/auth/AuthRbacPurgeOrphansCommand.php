@@ -39,12 +39,16 @@ use function oihana\auth\helpers\casbinSafeSubject;
  *
  * Two row shapes are inspected:
  *
- * 1. **Groupings** (`ptype = "g"`, format `g, userId, roleSubject, domain`):
+ * 1. **Groupings** (`ptype = "g"`, format `g, holder, roleSubject, domain`).
+ *    The holder is a user, or a role that inherits from the base role.
  *    - the role pinned in `v1` no longer maps to a vertex in `roles`;
- *    - the user identifier in `v0` no longer maps to a vertex in `users`;
- *    - both endpoints exist but the matching `user_has_roles` edge is gone
- *      (the exact silent-survival pattern fixed by the Casbin removePolicy
- *      patch landed alongside this command).
+ *    - the holder in `v0` no longer maps to a vertex in `users` nor in `roles`;
+ *    - the user and the role exist but the matching `user_has_roles` edge is
+ *      gone (the exact silent-survival pattern fixed by the Casbin
+ *      removePolicy patch landed alongside this command).
+ *
+ *    The row that makes a live role inherit from another live role is kept :
+ *    no edge backs it, `auth:sync:policies` writes it for every role.
  *
  * 2. **Policies** (`ptype = "p"`, format `p, subject, domain, object, action, effect`).
  *    A subject that maps to a live role (by `role_<key>` or by name), a live
@@ -113,8 +117,8 @@ class AuthRbacPurgeOrphansCommand extends Kernel
     public const string RBAC_MODEL = 'rbacModel' ;
 
     private const string BUCKET_G_EDGE_MISSING    = 'g_edge_missing'    ;
+    private const string BUCKET_G_HOLDER_MISSING  = 'g_holder_missing'  ;
     private const string BUCKET_G_ROLE_MISSING    = 'g_role_missing'    ;
-    private const string BUCKET_G_USER_MISSING    = 'g_user_missing'    ;
     private const string BUCKET_P_ROLE_MISSING    = 'p_role_missing'    ;
     private const string BUCKET_P_SERVICE_MISSING = 'p_service_missing' ;
     private const string BUCKET_P_USER_MISSING    = 'p_user_missing'    ;
@@ -228,7 +232,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
             $buckets =
             [
                 self::BUCKET_G_ROLE_MISSING    => [] ,
-                self::BUCKET_G_USER_MISSING    => [] ,
+                self::BUCKET_G_HOLDER_MISSING  => [] ,
                 self::BUCKET_G_EDGE_MISSING    => [] ,
                 self::BUCKET_P_ROLE_MISSING    => [] ,
                 self::BUCKET_P_SERVICE_MISSING => [] ,
@@ -254,11 +258,11 @@ class AuthRbacPurgeOrphansCommand extends Kernel
 
                 if( $ptype === CasbinPolicyType::GROUPING )
                 {
-                    $userId      = (string) ( $row->v0 ?? '' ) ;
+                    $holder      = (string) ( $row->v0 ?? '' ) ;
                     $roleSubject = (string) ( $row->v1 ?? '' ) ;
 
                     $roleKey = $roleSubjectToKey[ $roleSubject ] ?? null ;
-                    $userKey = $userIdToKey[ $userId ] ?? null ;
+                    $userKey = $userIdToKey[ $holder ] ?? null ;
 
                     if( $roleKey === null )
                     {
@@ -266,9 +270,14 @@ class AuthRbacPurgeOrphansCommand extends Kernel
                         continue ;
                     }
 
+                    if( isset( $roleSubjectToKey[ $holder ] ) )
+                    {
+                        continue ; // a live role that inherits from a live role
+                    }
+
                     if( $userKey === null )
                     {
-                        $buckets[ self::BUCKET_G_USER_MISSING ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
+                        $buckets[ self::BUCKET_G_HOLDER_MISSING ][] = [ self::ROW_KEY => (string) $rowKey , self::ROW_CONTEXT => $context ] ;
                         continue ;
                     }
 
@@ -301,7 +310,7 @@ class AuthRbacPurgeOrphansCommand extends Kernel
             $labels =
             [
                 self::BUCKET_G_ROLE_MISSING    => 'Groupings (g) — role vertex missing'     ,
-                self::BUCKET_G_USER_MISSING    => 'Groupings (g) — user vertex missing'     ,
+                self::BUCKET_G_HOLDER_MISSING  => 'Groupings (g) — holder missing, a user or a role' ,
                 self::BUCKET_G_EDGE_MISSING    => 'Groupings (g) — user_has_roles edge missing (the canonical orphan)' ,
                 self::BUCKET_P_ROLE_MISSING    => 'Policies   (p) — role vertex missing'    ,
                 self::BUCKET_P_SERVICE_MISSING => 'Policies   (p) — service vertex missing' ,

@@ -1333,6 +1333,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`auth:rbac:purge:orphans` keeps the inheritance of the roles** (2026-12-23) — the row that makes a live role inherit
+  from the base role was listed as an orphan, for want of a user of that name : `--force` removed it, and every role lost
+  the rights of the base role until the next `auth:sync:policies`. The row of a deleted role, or of a deleted base role, is
+  still an orphan. The category reads « holder missing, a user or a role ».
 - **A service made on `/me/services` belongs to the active API, and its `expiresAt` is checked** (2026-12-23) — unlike
   `POST /services`, the self-service creation wrote no link to the API, so the `domain` of the service stayed empty, and
   handed `expiresAt` over without reading it.
