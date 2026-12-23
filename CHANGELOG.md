@@ -996,6 +996,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `mediaAdditionalType()` takes the types of file of the media library as its second argument, `MediaTypes`, required.
   - The media already recorded keep their type : an application that chooses a class by it writes them again, from
     `encodingFormat`.
+- **A media shown in the record of a resource gives its type** (2026-12-23) — `mediaRelationFields()` reads
+  `additionalType` too : a reader tells an image from a video or a PDF without reading its format. Nothing else changes in
+  the relation, and `mediaPropertyRelation()` follows, unless it is given its own fields.
 - **The holders of a catalogue are read without their model** (2026-12-23) — `MediaCatalogueRights::holders()` and
   `publish()` read the key, the identifier and the fields shown, and nothing else. Read by its model, an account may ask
   for one query more, for data that were not shown.
