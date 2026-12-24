@@ -1496,6 +1496,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A voice recorded in a browser is a sound, and the files of Apple enter the media library** (2026-12-24) — an MP4 and a
+  WebM may hold a film, or a sound alone, and `finfo` says a video for both : a voice was filed with the videos, and a
+  catalogue of sounds refused it. An M4A and an M4V of Apple were refused everywhere, for the name `finfo` gives them.
+  - `MediaRecorder` reads the tracks of the file (`getSoundMimeType()`) : a sound without pictures is `audio/mp4` or
+    `audio/webm`, an `AudioObject`. As for a text, this type counts when the catalogue, the media library and the property
+    all take it : a catalogue of videos alone still takes a voice, as a video. The name of the file does not count, and a
+    file that is cut keeps the type `finfo` gives.
+  - `audio/webm` enters `MediaTypes::REPERTOIRE`, and so what `audio/*` covers. Its extension is `webm`, as for `video/webm`.
+  - `mediaFileName()` keeps `.mp4` for a sound in an MP4, and `.m4v` for a film : `note.mp4` is not saved as `note.mp4.m4a`.
+
+  ⚠️ It needs `oihana/php-files` at `52da17b`. The media already stored keep their type : a voice filed with the videos
+  stays there until it is sent again.
 - **The test suite passes again on GitHub Actions** (2026-12-24) — the test of a picture with too many pixels gave one of
   50,000 pixels wide. On Ubuntu, ImageMagick refuses to read an image with a side above 16,000 pixels : the picture was
   refused as unreadable, before its pixels were counted. The test now gives 10,000 × 5,001 pixels. The code does not change.

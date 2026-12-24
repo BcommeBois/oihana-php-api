@@ -40,6 +40,7 @@ use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getMimeType ;
+use function oihana\files\getSoundMimeType ;
 use function oihana\files\images\getImageDimensions ;
 use function oihana\files\images\readImageData ;
 use function oihana\files\isTextFile ;
@@ -56,7 +57,8 @@ use function oihana\files\normalizeMimeType ;
  * 2. the file holds something, and weighs no more than the catalogue takes — checked before the file is read ;
  * 3. the type read in its content (never what the client declares) is one the catalogue takes, and one the media library
  *    takes ({@see MediaTypes}) — a catalogue that still names a type no longer taken admits none. The name of the file
- *    counts for a text only, whose type the content often tells badly : a Markdown, a CSV, a note ({@see mediaTextType()}) ;
+ *    counts for a text only, whose type the content often tells badly : a Markdown, a CSV, a note ({@see mediaTextType()}).
+ *    An MP4 or a WebM that holds a sound and no picture is a sound, told by its tracks ({@see getSoundMimeType()}) ;
  * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes ;
  * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
@@ -230,7 +232,7 @@ final class MediaRecorder
      * @param array<string, string>     $photoRules The rules of the property the file is sent through, on the data of the photo : they only narrow those of the catalogue ({@see mediaKeptPhotoData()}).
      * @param Closure(string):bool|null $reusable   Whether the rule `reuse` may return the record of a key ; null for any. A file held only by records it may not return gets a new one.
      * @param string|null               $filename   The name of the file where it comes from, with its extension : it tells the type of a text, and is not kept. Without an extension, the `name` of the fields is read instead.
-     * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name tells a type only when the property takes it ; the property itself judges the media afterwards.
+     * @param list<string>              $mimeTypes  The types the property the file is sent through takes ; none, any. The name or the tracks tell a type only when the property takes it ; the property itself judges the media afterwards.
      * @param MediaFacts|null           $facts      What the sender tells of the file, that the library does not measure ; what tells nothing of its type is left aside. A record the rule `reuse` returns stays as it is.
      * @param string|null               $thumbnail  The path of the picture that shows a file that is not an image ({@see MediaThumbnailer}) ; left aside for an image, and for a record the rule `reuse` returns.
      *
@@ -628,9 +630,11 @@ final class MediaRecorder
     }
 
     /**
-     * Returns the type of a file : the one its content gives — or, for a text, the one its name tells
-     * ({@see mediaTextType()}), when the catalogue, the media library and the property all take it. A type told that one
-     * of them does not take changes nothing : a catalogue of plain texts still takes a Markdown, as a plain text.
+     * Returns the type of a file : the one its content gives — or the one its tracks tell, for a sound in the container of
+     * a video ({@see getSoundMimeType()}), and the one its name tells, for a text ({@see mediaTextType()}). A type told
+     * counts when the catalogue, the media library and the property all take it. One that any of them does not take
+     * changes nothing : a catalogue of plain texts still takes a Markdown, as a plain text, and a catalogue of videos
+     * still takes a voice, as a video.
      *
      * @param Catalogue    $rules     The catalogue.
      * @param string       $file      The path of the file.
@@ -644,12 +648,13 @@ final class MediaRecorder
         $read = normalizeMimeType( getMimeType( $file ) ?? '' ) ;
         $name = array_find( $names , static fn( mixed $name ) :bool => is_string( $name ) && pathinfo( trim( $name ) , PATHINFO_EXTENSION ) !== '' ) ;
 
-        if ( !is_string( $name ) || !isTextFile( $file ) )
+        $told = getSoundMimeType( $file ) ;
+
+        if ( $told === null && is_string( $name ) && isTextFile( $file ) )
         {
-            return $read ;
+            $told = mediaTextType( $read , $name , $this->types ) ;
         }
 
-        $told  = mediaTextType( $read , $name , $this->types ) ;
         $taken = $told !== null
               && $rules->admits( $told )
               && $this->types->admits( $told )

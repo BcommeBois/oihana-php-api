@@ -91,6 +91,24 @@ final class MediaTypesTest extends TestCase
         $this->assertFalse( $types->admits( 'text/html' ) ) ;
     }
 
+    public function testTheFilesOfAppleAreTakenUnderTheNameOfTheirFormat() :void
+    {
+        $types = new MediaTypes( formats : [] ) ;
+
+        $this->assertTrue( $types->admits( 'audio/x-m4a' ) , 'the name finfo gives an M4A' ) ;
+        $this->assertTrue( $types->admits( 'video/x-m4v' ) , 'the name finfo gives an M4V' ) ;
+        $this->assertSame( MediaFamily::AUDIO , $types->familyOf( 'audio/x-m4a' ) ) ;
+        $this->assertSame( MediaFamily::VIDEO , $types->familyOf( 'video/x-m4v' ) ) ;
+    }
+
+    public function testASoundAndAFilmInAWebmAreTwoTypesWithOneExtension() :void
+    {
+        $known = array_column( new MediaTypes( formats : [] )->all() , null , 'mimeType' ) ;
+
+        $this->assertSame( [ MediaFamily::AUDIO , [ 'webm' ] ] , [ $known[ 'audio/webm' ]->family , $known[ 'audio/webm' ]->extensions ] ) ;
+        $this->assertSame( [ MediaFamily::VIDEO , [ 'webm' ] ] , [ $known[ 'video/webm' ]->family , $known[ 'video/webm' ]->extensions ] ) ;
+    }
+
     public function testTheInstanceNarrowsByTypeAndByWildcard() :void
     {
         $types = MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'image/*' , 'Application/PDF' ] ] , [] ) ;
@@ -224,6 +242,7 @@ final class MediaTypesTest extends TestCase
         $this->assertNotContains( 'image/svg+xml' , $types->covers( 'image/*' ) ) ;
         $this->assertContains( 'image/webp' , $types->covers( 'image/*' ) ) ;
         $this->assertSame( [ 'video/mp4' , 'video/quicktime' , 'video/webm' ] , $types->covers( 'video/*' ) ) ;
+        $this->assertContains( 'audio/webm' , $types->covers( 'audio/*' ) , 'a sound in a WebM' ) ;
         $this->assertSame( [] , $types->covers( 'application/*' ) ) ;
         $this->assertSame( [ 'image/*' , 'audio/*' , 'video/*' ] , array_keys( $types->wildcards() ) ) ;
     }

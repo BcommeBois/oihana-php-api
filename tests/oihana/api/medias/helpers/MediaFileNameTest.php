@@ -47,4 +47,16 @@ final class MediaFileNameTest extends TestCase
         $this->assertSame( 'index.js.txt'  , mediaFileName( 'text/plain' , 'index.js'  , '100042' ) , 'nor is a script' ) ;
         $this->assertSame( 'cities.md.csv' , mediaFileName( 'text/csv'   , 'cities.md' , '100042' ) , 'the plain texts only' ) ;
     }
+
+    public function testASoundAndAFilmInAnMp4KeepTheNameTheyCameUnder() :void
+    {
+        $this->assertSame( 'note.m4a'      , mediaFileName( 'audio/mp4'  , 'note'      , '100042' ) ) ;
+        $this->assertSame( 'note.M4A'      , mediaFileName( 'audio/mp4'  , 'note.M4A'  , '100042' ) ) ;
+        $this->assertSame( 'note.mp4'      , mediaFileName( 'audio/mp4'  , 'note.mp4'  , '100042' ) , 'as a browser records it' ) ;
+        $this->assertSame( 'film.mp4'      , mediaFileName( 'video/mp4'  , 'film'      , '100042' ) ) ;
+        $this->assertSame( 'film.m4v'      , mediaFileName( 'video/mp4'  , 'film.m4v'  , '100042' ) ) ;
+        $this->assertSame( 'film.m4a.mp4'  , mediaFileName( 'video/mp4'  , 'film.m4a'  , '100042' ) , 'a film is not named as a sound' ) ;
+        $this->assertSame( 'note.webm'     , mediaFileName( 'audio/webm' , 'note'      , '100042' ) ) ;
+        $this->assertSame( 'note.webm'     , mediaFileName( 'audio/webm' , 'note.webm' , '100042' ) ) ;
+    }
 }

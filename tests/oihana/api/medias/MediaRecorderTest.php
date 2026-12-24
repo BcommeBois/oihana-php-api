@@ -31,9 +31,11 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\AudioObject ;
 use xyz\oihana\schema\medias\DocumentObject ;
 use xyz\oihana\schema\medias\ImageObject ;
 use xyz\oihana\schema\medias\PdfObject ;
+use xyz\oihana\schema\medias\VideoObject ;
 
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
@@ -45,6 +47,8 @@ use function oihana\files\storage\hashPath ;
 #[CoversClass( MediaRecorder::class )]
 final class MediaRecorderTest extends TestCase
 {
+    use MediaTracksTrait ;
+
     /**
      * The time of the tests, as `now()` writes it.
      */
@@ -374,6 +378,112 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( 'text/markdown' , $typeOf( $this->texts() , [ 'text/plain' , 'text/markdown' ] ) ) ;
         $this->assertSame( 'text/plain'    , $typeOf( $this->texts() , [ 'text/plain' ] ) , 'the property takes no Markdown' ) ;
         $this->assertSame( 'text/plain'    , $typeOf( $this->texts( MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'text/plain' ] ] , [] ) ) , [] ) , 'the instance neither' ) ;
+    }
+
+    /**
+     * The way in of a library that takes sounds and videos : both, each alone, and pictures.
+     */
+    private function films( ?MediaTypes $types = null ) :MediaRecorder
+    {
+        return new MediaRecorder
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'films'  , 'Films'  , [ 'audio/*' , 'video/*' ] , 4096 ) ,
+                new Catalogue( 'sounds' , 'Sounds' , [ 'audio/*' ]             , 4096 ) ,
+                new Catalogue( 'videos' , 'Videos' , [ 'video/*' ]             , 4096 ) ,
+                new Catalogue( 'photos' , 'Photos' , [ 'image/*' ]             , 4096 , maxPixels : 1000 ) ,
+            ]) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() => self::NOW ,
+            types : $types ?? new MediaTypes()
+        ) ;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string|null}>
+     */
+    public static function trackFiles() :array
+    {
+        return
+        [
+            'a voice in an MP4'                           => [ 'films'  , self::mp4File( 'isom' , 'soun' )                    , 'audio/mp4'  ] ,
+            'a voice in an MP4 in pieces'                 => [ 'films'  , self::mp4File( 'iso5' , 'soun' )                    , 'audio/mp4'  ] ,
+            'a voice in a WebM'                           => [ 'films'  , self::webmFile( 2 )                                 , 'audio/webm' ] ,
+            'an M4A of Apple'                             => [ 'films'  , self::mp4File( 'M4A ' , 'soun' )                    , 'audio/mp4'  ] ,
+            'an M4V of Apple'                             => [ 'films'  , self::mp4File( 'M4V ' , 'vide' , 'soun' )           , 'video/mp4'  ] ,
+            'a film in an MP4'                            => [ 'films'  , self::mp4File( 'isom' , 'vide' , 'soun' )           , 'video/mp4'  ] ,
+            'a film in a WebM'                            => [ 'films'  , self::webmFile( 1 , 2 )                             , 'video/webm' ] ,
+            'an MP4 that is cut'                          => [ 'films'  , substr( self::mp4File( 'isom' , 'soun' ) , 0 , -4 ) , 'video/mp4'  ] ,
+            'a voice in an MP4, in a catalogue of sounds' => [ 'sounds' , self::mp4File( 'isom' , 'soun' )                    , 'audio/mp4'  ] ,
+            'a voice in a WebM, in a catalogue of sounds' => [ 'sounds' , self::webmFile( 2 )                                 , 'audio/webm' ] ,
+            'a film in an MP4, in a catalogue of sounds'  => [ 'sounds' , self::mp4File( 'isom' , 'vide' , 'soun' )           , null         ] ,
+            'a film in a WebM, in a catalogue of sounds'  => [ 'sounds' , self::webmFile( 1 , 2 )                             , null         ] ,
+            'a voice in an MP4, in a catalogue of videos' => [ 'videos' , self::mp4File( 'isom' , 'soun' )                    , 'video/mp4'  ] ,
+            'a voice in a WebM, in a catalogue of videos' => [ 'videos' , self::webmFile( 2 )                                 , 'video/webm' ] ,
+            'an M4A, in a catalogue of videos'            => [ 'videos' , self::mp4File( 'M4A ' , 'soun' )                    , null         ] ,
+            'a voice, in a catalogue of pictures'         => [ 'photos' , self::webmFile( 2 )                                 , null         ] ,
+        ] ;
+    }
+
+    /**
+     * @param string|null $expected The type of the record ; null for a file refused for its type.
+     */
+    #[DataProvider( 'trackFiles' )]
+    public function testTheTracksOfAFileTellASoundWhenItsCatalogueTakesIt( string $catalogue , string $content , ?string $expected ) :void
+    {
+        $reason = null ;
+
+        try
+        {
+            $this->films()->record( $catalogue , $this->file( $content , 'upload' ) , MediaProvenance::UPLOADED , filename : 'film.mp4' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $reason = $exception->reason ;
+        }
+
+        $class = match ( true )
+        {
+            $expected === null                        => null ,
+            str_starts_with( $expected , 'audio/' )   => AudioObject::getSchemaType() ,
+            default                                   => VideoObject::getSchemaType() ,
+        } ;
+
+        $this->assertSame( $expected === null ? MediaRejection::TYPE_NOT_ALLOWED : null , $reason ) ;
+        $this->assertSame( $expected , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ?? null ) ;
+        $this->assertSame( $class , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ?? null ) ;
+    }
+
+    public function testTheTracksTellATypeOnlyWhenTheMediaLibraryAndThePropertyTakeIt() :void
+    {
+        $file = $this->file( self::webmFile( 2 ) , 'upload' ) ;
+
+        $typeOf = function( MediaRecorder $recorder , string ...$mimeTypes ) use ( $file ) :mixed
+        {
+            $recorder->record( 'films' , $file , MediaProvenance::UPLOADED , mimeTypes : array_values( $mimeTypes ) ) ;
+
+            return $this->model->records[ array_key_last( $this->model->records ) ][ Schema::ENCODING_FORMAT ] ?? null ;
+        } ;
+
+        $this->assertSame( 'audio/webm' , $typeOf( $this->films() ) ) ;
+        $this->assertSame( 'audio/webm' , $typeOf( $this->films() , 'audio/*' ) ) ;
+        $this->assertSame( 'video/webm' , $typeOf( $this->films() , 'video/*' ) , 'the property takes no sound' ) ;
+        $this->assertSame( 'video/webm' , $typeOf( $this->films( MediaTypes::fromConfig( [ MediaConfig::TYPES => [ 'video/*' ] ] , [] ) ) ) , 'the instance neither' ) ;
+    }
+
+    /**
+     * A sound has no size : what the sender tells of one is left aside, as for any sound.
+     */
+    public function testAVoiceKeepsWhatIsToldOfASound() :void
+    {
+        $facts = new MediaFacts( [ Schema::DURATION => 14.2 , Schema::WIDTH => 640 , Schema::HEIGHT => 480 ] ) ;
+
+        $this->films()->record( 'films' , $this->file( self::mp4File( 'isom' , 'soun' ) , 'upload' ) , MediaProvenance::UPLOADED , facts : $facts ) ;
+
+        $this->assertSame( 14.2 , $this->model->records[ 0 ][ Schema::DURATION ] ?? null ) ;
+        $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
     }
 
     public function testTheIdentityAtTheSourceIsKept() :void
