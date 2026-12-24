@@ -242,8 +242,8 @@ final class MediaSharesControllerTest extends TestCase
 
         $this->assertSame( 201 , $response->getStatusCode() ) ;
         $this->assertIsArray( $result ) ;
-        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $result[ 'object' ] ) ;
-        $this->assertSame( [ 'type' => 'user' , '_key' => '4711' , 'givenName' => 'Paul' , 'familyName' => 'Martin' ] , $result[ 'recipient' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $result[ 'object' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'user' , '_key' => '4711' , 'givenName' => 'Paul' , 'familyName' => 'Martin' ] , $result[ 'recipient' ] ) ;
         $this->assertSame( 'contribute' , $result[ 'role' ] ) ;
         $this->assertTrue( $result[ 'canShare' ] ) ;
         $this->assertSame( 'active' , $result[ 'status' ] ) ;

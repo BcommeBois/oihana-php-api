@@ -171,11 +171,6 @@ class MediaShareLinkField
     public const string TTL = 'ttl' ;
 
     /**
-     * The type of the object, one of {@see MediaShareObject}.
-     */
-    public const string TYPE = MediaShareField::TYPE ;
-
-    /**
      * Whether the file of a media is shown in the page, by its address without `download=1`.
      */
     public const string VIEWABLE = 'viewable' ;

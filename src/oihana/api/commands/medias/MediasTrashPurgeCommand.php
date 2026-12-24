@@ -175,7 +175,7 @@ class MediasTrashPurgeCommand extends Kernel
 
         $media  = $this->purgeMedia( $io , $yes , $limit ) ;
         $shares = $this->purgeEnded( $io , $yes , $limit , $this->shares , 'share' , [ Schema::_KEY , Schema::_FROM , Schema::_TO , MediaShareField::EXPIRES ] ) ;
-        $links  = $this->purgeEnded( $io , $yes , $limit , $this->links , 'share link' , [ Schema::_KEY , MediaShareLinkField::TYPE , MediaShareLinkField::OBJECT , MediaShareLinkField::EXPIRES ] ) ;
+        $links  = $this->purgeEnded( $io , $yes , $limit , $this->links , 'share link' , [ Schema::_KEY , Schema::ADDITIONAL_TYPE , MediaShareLinkField::OBJECT , MediaShareLinkField::EXPIRES ] ) ;
 
         return $this->endCommand( $input , $output , $media && $shares && $links ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
     }

@@ -168,8 +168,8 @@ function mediaShareLinkStateExpression
     $shares  = $collections[ MediaShareCollection::SHARE  ] ;
     $users   = $collections[ MediaShareCollection::USER   ] ;
 
-    $isFolder = equal( key( MediaShareLinkField::TYPE , $docRef ) , aqlString( MediaShareObject::FOLDER ) ) ;
-    $isMedia  = equal( key( MediaShareLinkField::TYPE , $docRef ) , aqlString( MediaShareObject::MEDIA  ) ) ;
+    $isFolder = equal( key( Schema::ADDITIONAL_TYPE , $docRef ) , aqlString( MediaShareObject::FOLDER ) ) ;
+    $isMedia  = equal( key( Schema::ADDITIONAL_TYPE , $docRef ) , aqlString( MediaShareObject::MEDIA  ) ) ;
     $key      = key( MediaShareLinkField::OBJECT , $docRef ) ;
 
     $opened = ternary

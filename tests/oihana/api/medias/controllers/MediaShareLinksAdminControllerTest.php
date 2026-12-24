@@ -195,7 +195,7 @@ final class MediaShareLinksAdminControllerTest extends TestCase
 
         $links = self::linksIn( $this->ask( [ 'links.admin' ] ) ) ;
 
-        $this->assertSame( [ [ 'type' => 'folder' , '_key' => '200' , 'name' => null ] , 'paused' , null ] , [ $links[ 0 ][ 'object' ] ?? null , $links[ 0 ][ 'status' ] ?? null , $links[ 0 ][ 'pauseReason' ] ?? null ] ) ;
+        $this->assertSame( [ [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => null ] , 'paused' , null ] , [ $links[ 0 ][ 'object' ] ?? null , $links[ 0 ][ 'status' ] ?? null , $links[ 0 ][ 'pauseReason' ] ?? null ] ) ;
     }
 
     public function testWhatLiesInAClosedFolderIsNotNamed() :void

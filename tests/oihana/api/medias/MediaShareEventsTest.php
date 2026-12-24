@@ -44,7 +44,7 @@ final class MediaShareEventsTest extends TestCase
 
     private static function link( string $key , string $type = 'folder' ) :object
     {
-        return (object) [ '_key' => $key , 'type' => $type , 'password' => 'hash' , 'email' => 'notary@example.org' ] ;
+        return (object) [ '_key' => $key , 'additionalType' => $type , 'password' => 'hash' , 'email' => 'notary@example.org' ] ;
     }
 
     /**

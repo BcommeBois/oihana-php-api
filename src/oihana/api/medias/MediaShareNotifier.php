@@ -172,7 +172,7 @@ final readonly class MediaShareNotifier
         $recipient = self::map( $served[ MediaShareField::RECIPIENT ] ?? null ) ;
         $sharer    = self::nameOf( $share->{ Schema::AUTHOR } ?? null ) ;
         $what      = self::string( $object[ Schema::NAME ] ?? null ) ;
-        $type      = self::string( $object[ MediaShareField::TYPE ] ?? null ) ;
+        $type      = self::string( $object[ Schema::ADDITIONAL_TYPE ] ?? null ) ;
         $role      = self::string( $served[ MediaShareField::ROLE ] ?? null ) ;
         $access    = $this->phrases->own
         (

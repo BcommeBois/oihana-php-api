@@ -127,7 +127,7 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
             {
                 isset( $binds[ MediaShareLinks::BIND_AUTHOR ] ) && ( $link[ Schema::AUTHOR ] ?? null ) !== $binds[ MediaShareLinks::BIND_AUTHOR ]                                    => false ,
                 isset( $binds[ MediaShareLinks::BIND_OBJECT ] ) && !in_array( $link[ MediaShareLinkField::OBJECT ] ?? null , (array) $binds[ MediaShareLinks::BIND_OBJECT ] , true ) => false ,
-                isset( $binds[ MediaShareLinks::BIND_TYPE   ] ) && ( $link[ MediaShareLinkField::TYPE ] ?? null ) !== $binds[ MediaShareLinks::BIND_TYPE ]                           => false ,
+                isset( $binds[ MediaShareLinks::BIND_TYPE   ] ) && ( $link[ Schema::ADDITIONAL_TYPE ] ?? null ) !== $binds[ MediaShareLinks::BIND_TYPE ]                            => false ,
                 $before !== null && ( $link[ MediaShareLinkField::EXPIRES ] ?? null ) >= $before                                                                                     => false ,
                 default                                                                                                                                                              => true ,
             } ;

@@ -23,8 +23,8 @@ use oihana\reflect\traits\ConstantsTrait ;
  * }
  * ```
  *
- * Served, the ends are named — `object` and `recipient`, each with its `type` —, and the share says whether it still
- * holds (`status`). A body names its recipient by `recipientType` and `recipient`.
+ * Served, the ends are named — `object` and `recipient`, each with its `additionalType` —, and the share says whether it
+ * still holds (`status`). A body names its recipient by `recipientType` and `recipient`.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\enums
@@ -97,9 +97,4 @@ class MediaShareField
      * Whether a share still holds, one of {@see MediaShareStatus}. Served, never stored.
      */
     public const string STATUS = 'status' ;
-
-    /**
-     * The type of an end of a share, as it is served.
-     */
-    public const string TYPE = 'type' ;
 }

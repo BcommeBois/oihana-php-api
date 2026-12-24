@@ -50,20 +50,20 @@ use function oihana\core\date\parseDateTime ;
  * - {@see folder()} — the lines of a folder, and of the folders and the media it holds : `GET /medias/folders/{id}/events` ;
  * - {@see share()} — the lines of the recipient of a share under what it shares : `GET /medias/shares/{id}/events`.
  *
- * All take `type` — kinds of {@see MediaShareEventType}, separated by commas —, `since` and `until` — a date or a moment,
- * `until` excluded —, `limit` ({@see self::LIMIT} by default, {@see self::MAX_LIMIT} at most) and `offset`. A filter
- * that cannot be read answers `422`, its name under `reason`.
+ * All take `additionalType` — kinds of {@see MediaShareEventType}, separated by commas —, `since` and `until` — a date or
+ * a moment, `until` excluded —, `limit` ({@see self::LIMIT} by default, {@see self::MAX_LIMIT} at most) and `offset`. A
+ * filter that cannot be read answers `422`, its name under `reason`.
  *
  * ```json
  * {
- *   "_key"  : "7300" ,
- *   "type"  : "fileDownloaded" ,
- *   "time"  : "2027-01-04T09:13:10Z" ,
- *   "user"  : null ,
- *   "link"  : { "_key" : "4100" , "name" : "Notary" } ,
- *   "folder": { "_key" : "200"  , "name" : "Leases 2027" } ,
- *   "media" : { "_key" : "100042" , "name" : "lease.pdf" } ,
- *   "bytes" : 482113
+ *   "_key"           : "7300" ,
+ *   "additionalType" : "fileDownloaded" ,
+ *   "time"           : "2027-01-04T09:13:10Z" ,
+ *   "user"           : null ,
+ *   "link"           : { "_key" : "4100" , "name" : "Notary" } ,
+ *   "folder"         : { "_key" : "200"  , "name" : "Leases 2027" } ,
+ *   "media"          : { "_key" : "100042" , "name" : "lease.pdf" } ,
+ *   "bytes"          : 482113
  * }
  * ```
  *
@@ -254,7 +254,7 @@ class MediaShareEventsController extends DocumentsController
         $key    = $this->keyOf( $args ) ;
         $link   = $key === Char::EMPTY ? null : $this->links->get( $key ) ;
         $object = $link === null ? null : $this->links->objectOf( $link ) ;
-        $type   = $link === null ? null : ( $link->{ MediaShareLinkField::TYPE } ?? null ) ;
+        $type   = $link === null ? null : ( $link->{ Schema::ADDITIONAL_TYPE } ?? null ) ;
         $reader = $object === null || !is_string( $type ) ? null : $this->readerOf( $request , $object , $type , MediaShareLinks::authorOf( $link ) === $this->account( $request ) ) ;
 
         if ( !is_array( $reader ) )
@@ -341,7 +341,7 @@ class MediaShareEventsController extends DocumentsController
         {
             $link = $this->links->get( $key ) ;
 
-            $objects[ $key ] = $link !== null && ( $link->{ MediaShareLinkField::TYPE } ?? null ) === MediaShareObject::FOLDER
+            $objects[ $key ] = $link !== null && ( $link->{ Schema::ADDITIONAL_TYPE } ?? null ) === MediaShareObject::FOLDER
                              ? MediaShareRights::keyOf( $link->{ MediaShareLinkField::OBJECT } ?? null )
                              : null ;
         }
@@ -431,14 +431,14 @@ class MediaShareEventsController extends DocumentsController
     private function serve( ?Request $request , ?Response $response , array $reader , callable $read ) :mixed
     {
         $query = $request?->getQueryParams() ?? [] ;
-        $types = $query[ MediaShareEventField::TYPE ] ?? null ;
+        $types = $query[ Schema::ADDITIONAL_TYPE ] ?? null ;
         $types = is_string( $types ) && $types !== Char::EMPTY ? array_values( array_unique( array_map( trim( ... ) , explode( Char::COMMA , $types ) ) ) ) : [] ;
         $since = self::momentOf( $query[ MediaShareEventField::SINCE ] ?? null ) ;
         $until = self::momentOf( $query[ MediaShareEventField::UNTIL ] ?? null ) ;
 
         $known = MediaShareEventType::enums() ;
 
-        foreach ( [ MediaShareEventField::TYPE => array_all( $types , static fn( string $type ) :bool => in_array( $type , $known , true ) ) , MediaShareEventField::SINCE => $since !== false , MediaShareEventField::UNTIL => $until !== false ] as $filter => $valid )
+        foreach ( [ Schema::ADDITIONAL_TYPE => array_all( $types , static fn( string $type ) :bool => in_array( $type , $known , true ) ) , MediaShareEventField::SINCE => $since !== false , MediaShareEventField::UNTIL => $until !== false ] as $filter => $valid )
         {
             if ( !$valid )
             {
@@ -505,7 +505,7 @@ class MediaShareEventsController extends DocumentsController
         $served =
         [
             Schema::_KEY                 => $fields[ Schema::_KEY ] ?? null ,
-            MediaShareEventField::TYPE   => $fields[ Schema::ADDITIONAL_TYPE ] ?? null ,
+            Schema::ADDITIONAL_TYPE      => $fields[ Schema::ADDITIONAL_TYPE ] ?? null ,
             MediaShareEventField::TIME   => $fields[ Schema::START_TIME ] ?? null ,
             MediaShareEventField::USER   => is_string( $user ) && $user !== Char::EMPTY ? $this->personOf( $user , $people ) : null ,
             MediaShareEventField::LINK   => $named( MediaShareEventField::LINK   , MediaShareEventField::LINK , $showsNames || $this->folderOfLink( $fields[ MediaShareEventField::LINK ] ?? null , $objects ) === $closed ) ,

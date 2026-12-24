@@ -162,7 +162,7 @@ final readonly class MediaShareLinks
     public const array FIELDS =
     [
         Schema::_KEY                       => Filter::DEFAULT  ,
-        MediaShareLinkField::TYPE          => Filter::DEFAULT  ,
+        Schema::ADDITIONAL_TYPE            => Filter::DEFAULT  ,
         MediaShareLinkField::OBJECT        => Filter::DEFAULT  ,
         MediaProp::CATALOGUE               => Filter::DEFAULT  ,
         Schema::NAME                       => Filter::DEFAULT  ,
@@ -350,7 +350,7 @@ final readonly class MediaShareLinks
         ([
             Arango::DOC =>
             [
-                MediaShareLinkField::TYPE          => $type ,
+                Schema::ADDITIONAL_TYPE            => $type ,
                 MediaShareLinkField::OBJECT        => self::text( $object , Schema::_KEY ) ,
                 MediaProp::CATALOGUE               => $catalogue ,
                 Schema::NAME                       => self::name( $fields[ Schema::NAME ] ?? null ) ,
@@ -508,7 +508,7 @@ final readonly class MediaShareLinks
      */
     public function objectOf( object $link ) :?object
     {
-        $type = self::text( $link , MediaShareLinkField::TYPE ) ;
+        $type = self::text( $link , Schema::ADDITIONAL_TYPE ) ;
 
         return MediaShareObject::includes( $type , true ) ? $this->shares->object( $type , self::text( $link , MediaShareLinkField::OBJECT ) ) : null ;
     }
@@ -614,7 +614,7 @@ final readonly class MediaShareLinks
      * ```json
      * {
      *     "_key"         : "9001" ,
-     *     "object"       : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "object"       : { "additionalType" : "folder" , "_key" : "200" , "name" : "Decks" } ,
      *     "catalogue"    : "posters" ,
      *     "name"         : "Oak Street" ,
      *     "url"          : "https://app.example.org/l/9001-8PqU0c5mV…" ,
@@ -655,7 +655,7 @@ final readonly class MediaShareLinks
         {
             $object             = $this->objectOf( $link ) ;
             $closed             = $object !== null && self::isClosed( $object ) ;
-            $named              = $reads || !$closed || ( $names && self::isClosedItself( self::text( $link , MediaShareLinkField::TYPE ) , $object ) ) ;
+            $named              = $reads || !$closed || ( $names && self::isClosedItself( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object ) ) ;
             $hidden             = $object === null || ( !$named && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
             [ $status , $pause ] = $this->stateOf( $link , $object ) ;
 
@@ -664,9 +664,9 @@ final readonly class MediaShareLinks
                 Schema::_KEY                       => self::text( $link , Schema::_KEY ) ,
                 MediaShareLinkField::OBJECT        =>
                 [
-                    MediaShareLinkField::TYPE => self::text( $link , MediaShareLinkField::TYPE ) ,
-                    Schema::_KEY              => self::text( $link , MediaShareLinkField::OBJECT ) ,
-                    Schema::NAME              => $hidden ? null : ( $object->{ Schema::NAME } ?? null ) ,
+                    Schema::ADDITIONAL_TYPE => self::text( $link , Schema::ADDITIONAL_TYPE ) ,
+                    Schema::_KEY            => self::text( $link , MediaShareLinkField::OBJECT ) ,
+                    Schema::NAME            => $hidden ? null : ( $object->{ Schema::NAME } ?? null ) ,
                 ] ,
                 MediaProp::CATALOGUE               => $link->{ MediaProp::CATALOGUE } ?? null ,
                 Schema::NAME                       => $link->{ Schema::NAME } ?? null ,
@@ -1340,7 +1340,7 @@ final readonly class MediaShareLinks
         (
             [
                 in   ( key( MediaShareLinkField::OBJECT , AQL::DOC ) , aqlBind( $keys , $binds , self::BIND_OBJECT ) ) ,
-                equal( key( MediaShareLinkField::TYPE   , AQL::DOC ) , aqlBind( $type , $binds , self::BIND_TYPE   ) ) ,
+                equal( key( Schema::ADDITIONAL_TYPE     , AQL::DOC ) , aqlBind( $type , $binds , self::BIND_TYPE   ) ) ,
             ] ,
             $binds
         ) ;
@@ -1419,7 +1419,7 @@ final readonly class MediaShareLinks
      */
     private function refusalOfLink( object $link , object $object ) :?string
     {
-        return $this->refusalOf( self::text( $link , MediaShareLinkField::TYPE ) , $object , self::recipientOf( $link ) !== null ) ;
+        return $this->refusalOf( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object , self::recipientOf( $link ) !== null ) ;
     }
 
     /**

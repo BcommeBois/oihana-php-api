@@ -318,7 +318,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 200 , $read->getStatusCode() ) ;
         $this->assertSame
         (
-            [ 'passwordRequired' => false , 'codeRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'type' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
+            [ 'passwordRequired' => false , 'codeRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'additionalType' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
             self::served( $read ) ,
             'neither the name of the link, nor its author, nor the catalogue'
         ) ;
@@ -1247,7 +1247,7 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $this->assertSame( 200 , $opened->getStatusCode() ) ;
         $this->assertIsString( $pass ) ;
-        $this->assertSame( [ false , false , 'folder' ] , [ $served[ 'passwordRequired' ] ?? null , $served[ 'codeRequired' ] ?? null , $served[ 'type' ] ?? null ] ) ;
+        $this->assertSame( [ false , false , 'folder' ] , [ $served[ 'passwordRequired' ] ?? null , $served[ 'codeRequired' ] ?? null , $served[ 'additionalType' ] ?? null ] ) ;
         $this->assertStringNotContainsString( 'jane.doe' , (string) $opened->getBody() ) ;
         $this->assertSame( 401 , $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $code ] )->getStatusCode() , 'used already' ) ;
 

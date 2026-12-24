@@ -193,8 +193,8 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $this->assertSame
         (
             [
-                [ 'type' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ,
-                [ 'type' => 'shops' , 'id' => '13' , 'name' => null ] ,
+                [ 'additionalType' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ,
+                [ 'additionalType' => 'shops' , 'id' => '13' , 'name' => null ] ,
             ] ,
             $named ,
             'a resource gone has no name'

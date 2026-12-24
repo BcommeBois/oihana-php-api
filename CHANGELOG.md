@@ -1141,6 +1141,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **`additionalType` everywhere in the media library, `type` nowhere** (2026-12-24) — a media named its kind with
+  `additionalType`, a share, a link and a line of the journal with `type`. They all say `additionalType` now. The values do
+  not change.
+  - **Served** : `object` and `recipient` of a share, `object` of a link, each recipient found, each line of the journal,
+    `resource` of a usage, and the record a visitor reads (`GET /links/{token}`).
+    `"object" : { "type" : "folder" }` becomes `"object" : { "additionalType" : "folder" }`.
+  - **Asked** : `?additionalType=` in place of `?type=` on `GET /me/shares`, `GET /medias/shares/recipients` and the
+    journals. ⚠️ `?type=` is no longer read, and no error says it : the whole list comes back. A kind of line that does not
+    exist answers `422` with the `reason` `additionalType`.
+  - **Stored** : a link keeps `additionalType`. ⚠️ An application renames the field `type` of its links, and the index that
+    holds it, when it installs this version : a link stored with a `type` opens nothing. The filter and the facet of its
+    list of links take the new name too. The shares and the journal are stored as before.
+  - `MediaShareField::TYPE`, `MediaShareLinkField::TYPE`, `MediaShareEventField::TYPE` and `MediaUsageField::TYPE` are
+    removed : use `Schema::ADDITIONAL_TYPE`. It needs the `MediaShareLink` of `oihana/php-schema` without `type`.
+  - Unchanged : `recipientType` in the body that makes a share, and the option `TYPE` of the controllers.
 - **The connected account is no longer read whole to find its key** (2026-12-24) — a request carries the identifier of the
   provider of identity, and the API needs the `_key` of the account, or its status. The users model was asked without any
   field : it answered the roles, the permissions and the identities too, which were then dropped. The reads now name their

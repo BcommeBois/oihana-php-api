@@ -164,10 +164,11 @@ final class MeMediaSharesControllerTest extends TestCase
 
     public function testTheSharesAreFilteredByTypeAndCatalogue() :void
     {
-        $this->assertSame( [ '200' ]    , self::objects( $this->ask( [ 'type' => 'folder' ] ) ) ) ;
-        $this->assertSame( [ '100042' ] , self::objects( $this->ask( [ 'type' => 'media' ] ) ) ) ;
+        $this->assertSame( [ '200' ]    , self::objects( $this->ask( [ 'additionalType' => 'folder' ] ) ) ) ;
+        $this->assertSame( [ '100042' ] , self::objects( $this->ask( [ 'additionalType' => 'media' ] ) ) ) ;
         $this->assertSame( []           , self::objects( $this->ask( [ 'catalogue' => 'invoices' ] ) ) ) ;
-        $this->assertSame( 422 , $this->ask( [ 'type' => 'shop' ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( [ 'additionalType' => 'shop' ] )->getStatusCode() ) ;
+        $this->assertSame( [ '100042' , '200' ] , self::objects( $this->ask( [ 'type' => 'folder' ] ) ) , 'no filter has that name' ) ;
     }
 
     public function testAServiceReceivesNoShare() :void
@@ -181,10 +182,10 @@ final class MeMediaSharesControllerTest extends TestCase
         $role = $this->askOne( '9001' ) ;
 
         $this->assertSame( 200 , $mine->getStatusCode() ) ;
-        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
         $this->assertSame( 'active' , self::json( $mine )[ 'result' ][ 'status' ] ?? null ) ;
         $this->assertSame( 200 , $role->getStatusCode() ) ;
-        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;
+        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;
     }
 
     public function testAnEndedShareStillKeptIsReadAsEnded() :void

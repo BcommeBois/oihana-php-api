@@ -212,7 +212,7 @@ final class MediaShareEventsControllerTest extends TestCase
      */
     private static function kinds( array $json ) :array
     {
-        return array_column( (array) ( $json[ 'result' ] ?? [] ) , 'type' ) ;
+        return array_column( (array) ( $json[ 'result' ] ?? [] ) , 'additionalType' ) ;
     }
 
     public function testTheControllerNeedsItsServices() :void
@@ -230,14 +230,14 @@ final class MediaShareEventsControllerTest extends TestCase
         $this->assertSame
         (
             [
-                '_key'   => '7301' ,
-                'type'   => 'fileDownloaded' ,
-                'time'   => '2027-01-12T08:01:00Z' ,
-                'user'   => null ,
-                'link'   => [ '_key' => '9001'   , 'name' => 'Notary'   ] ,
-                'folder' => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
-                'media'  => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
-                'bytes'  => 482113 ,
+                '_key'           => '7301' ,
+                'additionalType' => 'fileDownloaded' ,
+                'time'           => '2027-01-12T08:01:00Z' ,
+                'user'           => null ,
+                'link'           => [ '_key' => '9001'   , 'name' => 'Notary'   ] ,
+                'folder'         => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
+                'media'          => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
+                'bytes'          => 482113 ,
             ] ,
             self::first( $json )
         ) ;
@@ -274,7 +274,7 @@ final class MediaShareEventsControllerTest extends TestCase
     public function testTheFiltersAndThePagesOfTheJournal() :void
     {
 
-        $this->assertSame( [ 'passwordRefused' , 'linkOpened' ] , $this->kindsOf( [ 'type' => 'linkOpened, passwordRefused' ] ) ) ;
+        $this->assertSame( [ 'passwordRefused' , 'linkOpened' ] , $this->kindsOf( [ 'additionalType' => 'linkOpened, passwordRefused' ] ) ) ;
         $this->assertSame( [ 'passwordRefused' , 'fileDownloaded' ] , $this->kindsOf( [ 'since' => '2027-01-12T08:01:00Z' ] ) ) ;
         $this->assertSame( [ 'linkOpened' ] , $this->kindsOf( [ 'since' => '2027-01-12' , 'until' => '2027-01-12T09:01:00+01:00' ] ) , 'a date, and a moment with its offset' ) ;
         $this->assertSame( [] , $this->kindsOf( [ 'until' => '2027-01-12' ] ) ) ;
@@ -284,7 +284,7 @@ final class MediaShareEventsControllerTest extends TestCase
         $this->assertSame( [ [ 'fileDownloaded' ] , 1 , 1 , 1 , 3 ] , [ self::kinds( $page ) , $page[ 'count' ] ?? null , $page[ 'limit' ] ?? null , $page[ 'offset' ] ?? null , $page[ 'total' ] ?? null ] ) ;
         $this->assertSame( 200 , $this->ask( 'folder' , self::MANAGER , '200' , [ 'limit' => '5000' ] )[ 1 ][ 'limit' ] ?? null , 'no more than a page' ) ;
 
-        foreach ( [ 'type' => 'linkOpened,songPlayed' , 'since' => 'yesterday-ish' , 'until' => '2027-13-45' ] as $filter => $value )
+        foreach ( [ 'additionalType' => 'linkOpened,songPlayed' , 'since' => 'yesterday-ish' , 'until' => '2027-13-45' ] as $filter => $value )
         {
             [ $status , $json ] = $this->ask( 'folder' , self::MANAGER , '200' , [ $filter => $value ] ) ;
 
@@ -368,15 +368,15 @@ final class MediaShareEventsControllerTest extends TestCase
         $this->assertSame
         (
             [
-                '_key'   => '7303' ,
-                'type'   => 'fileRead' ,
-                'time'   => '2027-01-12T08:03:00Z' ,
-                'user'   => [ '_key' => self::OTHER_USER , 'givenName' => 'Paul' , 'familyName' => 'Martin' ] ,
-                'link'   => null ,
-                'folder' => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
-                'media'  => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
-                'bytes'  => 482113 ,
-                'ip'     => '192.0.2.8' ,
+                '_key'           => '7303' ,
+                'additionalType' => 'fileRead' ,
+                'time'           => '2027-01-12T08:03:00Z' ,
+                'user'           => [ '_key' => self::OTHER_USER , 'givenName' => 'Paul' , 'familyName' => 'Martin' ] ,
+                'link'           => null ,
+                'folder'         => [ '_key' => '200'    , 'name' => 'Decks'    ] ,
+                'media'          => [ '_key' => '100042' , 'name' => 'deck.jpg' ] ,
+                'bytes'          => 482113 ,
+                'ip'             => '192.0.2.8' ,
             ] ,
             $line
         ) ;

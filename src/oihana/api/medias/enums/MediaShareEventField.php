@@ -71,11 +71,6 @@ class MediaShareEventField
     public const string TIME = 'time' ;
 
     /**
-     * The kind of a line, served ; the filter of the kinds, separated by commas.
-     */
-    public const string TYPE = 'type' ;
-
-    /**
      * The filter of the lines written before a moment, excluded.
      */
     public const string UNTIL = 'until' ;

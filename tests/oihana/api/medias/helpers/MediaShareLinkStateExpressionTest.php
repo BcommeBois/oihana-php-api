@@ -34,15 +34,15 @@ final class MediaShareLinkStateExpressionTest extends TestCase
     /**
      * What the two properties read.
      */
-    private const string RULE = "FIRST(FOR linkObject IN [doc.type == 'folder' ? DOCUMENT('folders',doc.object)"
-        . " : (doc.type == 'media' ? DOCUMENT('medias',doc.object) : null)]"
+    private const string RULE = "FIRST(FOR linkObject IN [doc.additionalType == 'folder' ? DOCUMENT('folders',doc.object)"
+        . " : (doc.additionalType == 'media' ? DOCUMENT('medias',doc.object) : null)]"
         . " LET linkClosed = (linkObject.closedIn != null && linkObject.closedIn != '')"
         . " LET linkPersonal = (doc.email != null && doc.email != '')"
         . " LET linkManaged = LENGTH(FOR linkShare IN shares"
         . " FILTER linkShare._from == CONCAT('folders/',linkObject.closedIn) && linkShare._to == CONCAT('users/',doc.vouchedBy)"
         . " && linkShare.role == 'manage' && (!IS_DATESTRING(linkShare.expires) || DATE_TIMESTAMP(linkShare.expires) > DATE_NOW())"
         . " LET linkUser = DOCUMENT(linkShare._to) FILTER (linkUser != null && linkUser.status != 'disabled') LIMIT 1 RETURN 1) > 0"
-        . " LET linkPause = ((linkClosed && !(doc.type == 'folder' && linkObject.closedIn == linkObject._key && linkPersonal)) ? 'closed'"
+        . " LET linkPause = ((linkClosed && !(doc.additionalType == 'folder' && linkObject.closedIn == linkObject._key && linkPersonal)) ? 'closed'"
         . " : (linkObject.trashed != null ? 'trashed'"
         . " : ((linkObject.catalogue NOT IN (linkClosed ? @mediaExternalCataloguesClosed"
         . " : (linkPersonal ? @mediaExternalCataloguesCode : @mediaExternalCataloguesLink))"

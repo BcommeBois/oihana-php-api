@@ -74,7 +74,7 @@ trait MediaUsagesTrait
      *
      * ```json
      * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" ,
-     *     "resource" : { "type" : "shops" , "id" : "12" , "name" : "Harbour shop" } } ]
+     *     "resource" : { "additionalType" : "shops" , "id" : "12" , "name" : "Harbour shop" } } ]
      * ```
      *
      * Each link names its resource ({@see MediaUsageField}) ; its name is read only for a caller who may read the
@@ -196,9 +196,9 @@ trait MediaUsagesTrait
 
             $usage->{ MediaUsageField::RESOURCE } =
             [
-                MediaUsageField::TYPE => $type ,
-                MediaUsageField::ID   => $id ,
-                MediaUsageField::NAME => $name ,
+                Schema::ADDITIONAL_TYPE => $type ,
+                MediaUsageField::ID     => $id ,
+                MediaUsageField::NAME   => $name ,
             ] ;
 
             $named[] = $usage ;

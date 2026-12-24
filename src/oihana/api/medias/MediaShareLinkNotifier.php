@@ -165,7 +165,7 @@ final readonly class MediaShareLinkNotifier
         if ( $object !== null && $url !== null )
         {
             $sharer = self::nameOf( $link->{ Schema::AUTHOR } ?? null ) ;
-            $type   = self::string( $link->{ MediaShareLinkField::TYPE } ?? null ) ;
+            $type   = self::string( $link->{ Schema::ADDITIONAL_TYPE } ?? null ) ;
             $what   = self::string( $object->{ Schema::NAME } ?? null ) ;
 
             $sent = $this->send

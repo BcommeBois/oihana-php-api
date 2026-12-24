@@ -391,14 +391,14 @@ final class MediaSharesTest extends TestCase
 
         [ $paul , $sellers ] = $shares->present( [ $toPaul , $toSellers ] ) ;
 
-        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $paul[ 'object' ] ) ;
-        $this->assertSame( [ 'type' => 'user' , '_key' => '4711' , 'givenName' => null , 'familyName' => null ] , $paul[ 'recipient' ] , 'a user gone : his key only' ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $paul[ 'object' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'user' , '_key' => '4711' , 'givenName' => null , 'familyName' => null ] , $paul[ 'recipient' ] , 'a user gone : his key only' ) ;
         $this->assertSame( 'active' , $paul[ 'status' ] ) ;
         $this->assertArrayNotHasKey( '_from' , $paul ) ;
         $this->assertArrayNotHasKey( '_to' , $paul ) ;
 
-        $this->assertSame( [ 'type' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
-        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'posters' ] , $sellers[ 'catalogue' ] , 'without the register of the catalogues : its key only' ) ;
     }
 
@@ -426,7 +426,7 @@ final class MediaSharesTest extends TestCase
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
         $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
-        $this->assertSame( [ 'type' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
 
         $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'location' => 'drop' , 'camera' => 'drop' ] , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' ] ] ] , rules : true ) ;

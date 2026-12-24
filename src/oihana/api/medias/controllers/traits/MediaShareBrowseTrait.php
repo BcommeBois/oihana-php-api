@@ -91,7 +91,7 @@ trait MediaShareBrowseTrait
      *     "expires"          : "2027-01-20T09:12:00Z" ,
      *     "canDownload"      : true ,
      *     "downloadsLeft"    : null ,
-     *     "type"             : "folder" ,
+     *     "additionalType"   : "folder" ,
      *     "folder"           : { "_key" : "200" , "name" : "Decks" }
      * }
      * ```
@@ -317,7 +317,7 @@ trait MediaShareBrowseTrait
         $shared = self::text( $object , Schema::_KEY ) ;
         $asked  = $request?->getQueryParams()[ MediaShareLinkField::FOLDER ] ?? $shared ;
 
-        return is_string( $asked ) && self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $object , $asked ) : null ;
+        return is_string( $asked ) && self::text( $link , Schema::ADDITIONAL_TYPE ) === MediaShareObject::FOLDER ? $this->folderIn( $object , $asked ) : null ;
     }
 
     /**
@@ -433,7 +433,7 @@ trait MediaShareBrowseTrait
      */
     private function record( object $link , object $object , string $token ) :array
     {
-        $type  = self::text( $link , MediaShareLinkField::TYPE ) ;
+        $type  = self::text( $link , Schema::ADDITIONAL_TYPE ) ;
         $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , $object , self::text( $link , MediaShareLinkField::OBJECT ) , self::SHOWN_FIELDS ) : null ;
 
         return
@@ -443,7 +443,7 @@ trait MediaShareBrowseTrait
             MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
             MediaShareLinkField::CAN_DOWNLOAD      => $this->links->canDownload( $link ) ,
             MediaShareLinkField::DOWNLOADS_LEFT    => $this->links->canDownload( $link ) ? MediaShareLinks::downloadsLeft( $link ) : null ,
-            MediaShareLinkField::TYPE              => $type ,
+            Schema::ADDITIONAL_TYPE                => $type ,
             $type                                  => $type === MediaShareObject::FOLDER ? self::folderOf( $object ) : ( $media === null ? null : $this->mediaOf( $link , $media , $token ) ) ,
         ] ;
     }

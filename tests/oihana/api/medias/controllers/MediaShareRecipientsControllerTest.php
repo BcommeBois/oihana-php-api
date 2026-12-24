@@ -138,7 +138,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertSame
         (
-            [ [ 'type' => 'user' , '_key' => '4710' , 'givenName' => 'Léa' , 'familyName' => 'Martin' ] ] ,
+            [ [ 'additionalType' => 'user' , '_key' => '4710' , 'givenName' => 'Léa' , 'familyName' => 'Martin' ] ] ,
             self::found( $response ) ,
             'not the caller, not Hugo Léandre who is disabled'
         ) ;
@@ -152,7 +152,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
 
         $result = self::found( $this->ask( self::SENDER , [ 'search' => 'in' ] ) ) ;
 
-        $this->assertSame( [ 'user' , 'user' , 'role' ] , array_column( $result , 'type' ) ) ;
+        $this->assertSame( [ 'user' , 'user' , 'role' ] , array_column( $result , 'additionalType' ) ) ;
         $this->assertSame( [ '4710' , '4711' , 'r3' ] , array_column( $result , '_key' ) , 'admin, never superadmin' ) ;
     }
 
@@ -160,7 +160,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
     {
         $this->assertSame
         (
-            [ [ 'type' => 'role' , '_key' => 'r2' , 'name' => 'sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] ] ,
+            [ [ 'additionalType' => 'role' , '_key' => 'r2' , 'name' => 'sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] ] ,
             self::found( $this->ask( self::SENDER , [ 'search' => 'vendeur' ] ) )
         ) ;
 
@@ -174,8 +174,8 @@ final class MediaShareRecipientsControllerTest extends TestCase
 
     public function testTheTypeAndTheLimitNarrowTheRecipients() :void
     {
-        $this->assertSame( [ 'r3' ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'in' , 'type' => 'role' ] ) ) , '_key' ) ) ;
-        $this->assertSame( [ '4710' , '4711' ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'in' , 'type' => 'user' ] ) ) , '_key' ) ) ;
+        $this->assertSame( [ 'r3' ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'in' , 'additionalType' => 'role' ] ) ) , '_key' ) ) ;
+        $this->assertSame( [ '4710' , '4711' ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'in' , 'additionalType' => 'user' ] ) ) , '_key' ) ) ;
         $this->assertSame( [ '4710' ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'in' , 'limit' => '1' ] ) ) , '_key' ) ) ;
     }
 
@@ -183,7 +183,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
     {
         $this->assertSame( 422 , $this->ask( self::SENDER , [] )->getStatusCode() , 'no search' ) ;
         $this->assertSame( 422 , $this->ask( self::SENDER , [ 'search' => ' l ' ] )->getStatusCode() , 'one character' ) ;
-        $this->assertSame( 422 , $this->ask( self::SENDER , [ 'search' => 'lea' , 'type' => 'team' ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( self::SENDER , [ 'search' => 'lea' , 'additionalType' => 'team' ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( self::SENDER , [ 'search' => 'lea' , 'limit' => '0' ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( self::SENDER , [ 'search' => 'lea' , 'limit' => '51' ] )->getStatusCode() ) ;
     }

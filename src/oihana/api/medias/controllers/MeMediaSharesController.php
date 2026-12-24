@@ -22,6 +22,8 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 
+use org\schema\constants\Schema ;
+
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -34,7 +36,8 @@ use function oihana\core\container\resolveDependency ;
  * `GET /me/shares/{id}` — the page a mail of a share opens.
  *
  * The shares made to the caller, and to each of his roles, which still hold — the most recent first, served as
- * {@see MediaShares::present()} serves them. Two filters of the query : `type` (`folder` or `media`) and `catalogue`.
+ * {@see MediaShares::present()} serves them. Two filters of the query : `additionalType` (`folder` or `media`) and
+ * `catalogue`.
  *
  * ```php
  * new MeMediaSharesController
@@ -158,8 +161,8 @@ class MeMediaSharesController extends Controller
     }
 
     /**
-     * Reads the shares the caller receives : `GET /me/shares[?type=folder|media][&catalogue=<key>]` — without those a
-     * closed folder pauses.
+     * Reads the shares the caller receives : `GET /me/shares[?additionalType=folder|media][&catalogue=<key>]` — without
+     * those a closed folder pauses.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -180,12 +183,12 @@ class MeMediaSharesController extends Controller
         }
 
         $query     = $request?->getQueryParams() ?? [] ;
-        $type      = $query[ MediaShareField::TYPE ] ?? null ;
+        $type      = $query[ Schema::ADDITIONAL_TYPE ] ?? null ;
         $catalogue = $query[ MediaProp::CATALOGUE ] ?? null ;
 
         if ( ( $type !== null && !MediaShareObject::includes( $type , true ) ) || ( $catalogue !== null && !is_string( $catalogue ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The type is folder or media ; the catalogue, a key.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'The additionalType is folder or media ; the catalogue, a key.' ) ;
         }
 
         $shares = $this->shares->received

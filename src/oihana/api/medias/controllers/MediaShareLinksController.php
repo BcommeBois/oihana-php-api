@@ -1113,7 +1113,7 @@ class MediaShareLinksController extends DocumentsController
      */
     private static function typeOf( object $link ) :string
     {
-        $type = $link->{ MediaShareLinkField::TYPE } ?? null ;
+        $type = $link->{ Schema::ADDITIONAL_TYPE } ?? null ;
 
         return is_string( $type ) ? $type : MediaShareObject::FOLDER ;
     }

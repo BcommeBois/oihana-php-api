@@ -35,7 +35,7 @@ final class MediasShareEventsForgetCommandTest extends TestCase
         $this->journal = new MediaShareEventsModel() ;
 
         $events = $this->events() ;
-        $link   = (object) [ '_key' => '4100' , 'type' => 'folder' ] ;
+        $link   = (object) [ '_key' => '4100' , 'additionalType' => 'folder' ] ;
         $folder = (object) [ '_key' => '200' , 'catalogue' => 'contracts' , 'ancestors' => [] ] ;
 
         foreach ( [ 200 , 190 , 10 ] as $age )

@@ -81,7 +81,7 @@ final class MediaShareLinksTest extends TestCase
         $link   = $this->link( fields : [ 'name' => ' Oak Street ' , 'password' => 'oak-and-pine' ] ) ;
         $served = $this->links->present( [ $link ] , '73005' )[ 0 ] ?? [] ;
 
-        $this->assertSame( [ 'type' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $served[ 'object' ] ?? null ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $served[ 'object' ] ?? null ) ;
         $this->assertSame( 'Oak Street' , $served[ 'name' ] ?? null ) ;
         $this->assertSame( '2027-02-11T08:00:00Z' , $served[ 'expires' ] ?? null , 'thirty days by default' ) ;
         $this->assertTrue( $served[ 'hasPassword' ] ?? null ) ;

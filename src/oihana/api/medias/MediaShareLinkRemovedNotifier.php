@@ -7,7 +7,6 @@ use Throwable ;
 use oihana\api\init\AfterResponse ;
 use oihana\api\mail\enums\MailVariable ;
 use oihana\api\mail\MailerService ;
-use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\traits\MediaMailTrait ;
@@ -201,7 +200,7 @@ final readonly class MediaShareLinkRemovedNotifier
 
             $object = self::map( $this->links->present( [ $link ] , $author , false )[ 0 ][ MediaShareLinkField::OBJECT ] ?? null ) ;
             $opened = self::string( $object[ Schema::NAME ] ?? null ) ;
-            $type   = self::string( $object[ MediaShareField::TYPE ] ?? null ) ;
+            $type   = self::string( $object[ Schema::ADDITIONAL_TYPE ] ?? null ) ;
             $where  = $opened === Char::EMPTY ? Char::EMPTY : sprintf( $this->objects[ $type ] ?? Char::EMPTY , $opened ) ;
 
             [ $by , $told ] = self::toldBy( $link , $opened ) ;

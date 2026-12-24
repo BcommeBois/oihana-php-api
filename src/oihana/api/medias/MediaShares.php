@@ -855,8 +855,8 @@ final readonly class MediaShares
      * ```json
      * {
      *     "_key"      : "9001" ,
-     *     "object"    : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
-     *     "recipient" : { "type" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
+     *     "object"    : { "additionalType" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "recipient" : { "additionalType" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
      *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" ,
      *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } ,
      *                     "captures" : [ { "additionalType" : "voice" , "maxDuration" : 300 } ] } ,
@@ -1351,7 +1351,7 @@ final readonly class MediaShares
             [ $type , $key ] = $end ;
 
             $read   = $this->end( $type , $key ) ;
-            $served = [ MediaShareField::TYPE => $type , Schema::_KEY => $key ] ;
+            $served = [ Schema::ADDITIONAL_TYPE => $type , Schema::_KEY => $key ] ;
 
             $ends[ $id ] = $read ;
 

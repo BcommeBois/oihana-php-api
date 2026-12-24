@@ -7,7 +7,6 @@ use Throwable ;
 
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareEventField ;
-use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
@@ -341,7 +340,7 @@ final class MediaShareEvents
     public function write( string $type , object $link , ?object $object , ?object $media = null , ?string $ip = null , array $fields = [] ) :bool
     {
         $now    = $this->now() ;
-        $folder = ( $link->{ MediaShareLinkField::TYPE } ?? null ) === MediaShareObject::FOLDER ? $object : null ;
+        $folder = ( $link->{ Schema::ADDITIONAL_TYPE } ?? null ) === MediaShareObject::FOLDER ? $object : null ;
         $media  = $media ?? ( $folder === null ? $object : null ) ;
 
         $record    = $media ?? $folder ;

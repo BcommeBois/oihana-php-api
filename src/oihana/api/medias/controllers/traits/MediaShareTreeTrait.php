@@ -356,7 +356,7 @@ trait MediaShareTreeTrait
         }
 
         $object = self::text( $link , MediaShareLinkField::OBJECT ) ;
-        $covers = self::text( $link , MediaShareLinkField::TYPE ) === MediaShareObject::MEDIA ? $key === $object : self::isUnder( $media , $object ) ;
+        $covers = self::text( $link , Schema::ADDITIONAL_TYPE ) === MediaShareObject::MEDIA ? $key === $object : self::isUnder( $media , $object ) ;
 
         return $covers ? $media : null ;
     }

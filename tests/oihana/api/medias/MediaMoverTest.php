@@ -347,9 +347,9 @@ final class MediaMoverTest extends TestCase
 
         $records->links =
         [
-            '9001' => [ Schema::_KEY => '9001' , 'type' => 'media'  , 'object' => '100042' ] ,
-            '9002' => [ Schema::_KEY => '9002' , 'type' => 'folder' , 'object' => '100042' ] ,
-            '9003' => [ Schema::_KEY => '9003' , 'type' => 'media'  , 'object' => '100043' ] ,
+            '9001' => [ Schema::_KEY => '9001' , 'additionalType' => 'media'  , 'object' => '100042' ] ,
+            '9002' => [ Schema::_KEY => '9002' , 'additionalType' => 'folder' , 'object' => '100042' ] ,
+            '9003' => [ Schema::_KEY => '9003' , 'additionalType' => 'media'  , 'object' => '100043' ] ,
         ] ;
 
         $shares = new MediaShares

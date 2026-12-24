@@ -14,7 +14,6 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
-use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareRecipient ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
@@ -42,11 +41,11 @@ use function oihana\core\strings\lower ;
 
 /**
  * The directory of the recipients of a share : the users and the roles a caller may share with, found by their names —
- * `GET /medias/shares/recipients?search=<text>[&type=user|role][&limit=<n>]`.
+ * `GET /medias/shares/recipients?search=<text>[&additionalType=user|role][&limit=<n>]`.
  *
- * It serves the names and nothing else : a user, `{ "type" : "user" , "_key" , "givenName" , "familyName" }` ; a role,
- * `{ "type" : "role" , "_key" , "name" , "alternateName" }` — no address, no right, no state. Left out : the caller, the
- * disabled users, and the roles named in {@see self::HIDDEN_ROLES}.
+ * It serves the names and nothing else : a user, `{ "additionalType" : "user" , "_key" , "givenName" , "familyName" }` ;
+ * a role, `{ "additionalType" : "role" , "_key" , "name" , "alternateName" }` — no address, no right, no state. Left out :
+ * the caller, the disabled users, and the roles named in {@see self::HIDDEN_ROLES}.
  *
  * Only whoever may share something reads it : a capability to send into a catalogue or to manage one
  * ({@see mediaUploadCapability()}, {@see mediaManageCapability()}), a share that lets him share in turn, or a media he
@@ -199,7 +198,7 @@ class MediaShareRecipientsController extends DocumentsController
     protected ListModel $roles ;
 
     /**
-     * Finds the recipients of a share : `GET /medias/shares/recipients?search=<text>[&type=user|role][&limit=<n>]`.
+     * Finds the recipients of a share : `GET /medias/shares/recipients?search=<text>[&additionalType=user|role][&limit=<n>]`.
      *
      * The users first, then the roles, each by name. A search shorter than {@see self::SEARCH_MIN_LENGTH} characters, an
      * unknown type or a limit out of `1…`{@see self::LIMIT_MAX} answer `422`.
@@ -230,7 +229,7 @@ class MediaShareRecipientsController extends DocumentsController
 
         $query  = $request?->getQueryParams() ?? [] ;
         $search = $query[ self::SEARCH ] ?? null ;
-        $type   = $query[ MediaShareField::TYPE ] ?? null ;
+        $type   = $query[ Schema::ADDITIONAL_TYPE ] ?? null ;
         $limit  = $query[ self::LIMIT ] ?? self::LIMIT_DEFAULT ;
         $limit  = is_numeric( $limit ) ? (int) $limit : 0 ;
 
@@ -332,10 +331,10 @@ class MediaShareRecipientsController extends DocumentsController
             {
                 $found[] =
                 [
-                    MediaShareField::TYPE  => MediaShareRecipient::ROLE ,
-                    Schema::_KEY           => $key ,
-                    Schema::NAME           => $name ,
-                    Schema::ALTERNATE_NAME => $alternate === [] ? null : $alternate ,
+                    Schema::ADDITIONAL_TYPE => MediaShareRecipient::ROLE ,
+                    Schema::_KEY            => $key ,
+                    Schema::NAME            => $name ,
+                    Schema::ALTERNATE_NAME  => $alternate === [] ? null : $alternate ,
                 ] ;
             }
         }
@@ -413,10 +412,10 @@ class MediaShareRecipientsController extends DocumentsController
             {
                 $found[] =
                 [
-                    MediaShareField::TYPE => MediaShareRecipient::USER ,
-                    Schema::_KEY          => $key ,
-                    Schema::GIVEN_NAME    => $given ,
-                    Schema::FAMILY_NAME   => $family ,
+                    Schema::ADDITIONAL_TYPE => MediaShareRecipient::USER ,
+                    Schema::_KEY            => $key ,
+                    Schema::GIVEN_NAME      => $given ,
+                    Schema::FAMILY_NAME     => $family ,
                 ] ;
             }
         }
