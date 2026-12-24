@@ -16,7 +16,8 @@ use InvalidArgumentException ;
  * new MediaDepositLimits( maxFiles : 50 )->maxFiles ;        // 50
  * ```
  *
- * {@see MediaShareLinks} takes them only where something examines the files sent : without them, no link takes any.
+ * {@see MediaShareLinks} takes them only where a {@see MediaScanner} examines the files sent : without them, no link takes
+ * any.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias

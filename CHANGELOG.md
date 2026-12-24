@@ -57,6 +57,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A file is examined by an antivirus** (2026-12-24) — the second part of the deposits : what will examine a file before
+  anyone opens it. Nothing calls it yet.
+  - `MediaScanner`, an interface : `scan()` says of a file that it is `clean`, `infected` or `unexamined`, with the name of
+    what was found (`MediaScan`, `MediaScanVerdict`) ; `version()` tells that the examiner works, and what it knows. When it
+    does not answer, breaks off or fails, `MediaScannerUnavailableException` : it is not a verdict, the file waits.
+  - `ClamavScanner` asks ClamAV through the socket of `clamd`, `unix:///var/run/clamav/clamd.ctl` by default. The bytes are
+    sent : the daemon needs no right on the file. A file is clean only when it was sent whole and the answer is exactly
+    `stream: OK`.
+  - An archive or a PDF with a password, and a file past a limit of ClamAV, are `unexamined`, never `infected`. A file above
+    `maxBytes`, 25 MiB by default, is not sent, and is `unexamined` too.
+
+  ⚠️ ClamAV answers `OK` for a file it did not examine whole, unless `clamd.conf` has `AlertExceedsMax yes` and
+  `AlertEncrypted yes`. The library cannot tell that they are missing. ClamAV 1.4 has no such alert for an Office document
+  with a password.
 - **A share link may take files into a folder, and show nothing of it** (2026-12-24) — the first part of the deposits : the
   link and the page of who opens it. Sending the files comes next : no route takes any yet.
   - `POST /medias/folders/{id}/shares/links` takes `role`, `view` by default. With `"role" : "deposit"`, the link names its
