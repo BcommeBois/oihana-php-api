@@ -12,12 +12,13 @@ use org\schema\constants\Schema ;
 
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaPublications ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 
 /**
  * How the controllers of the media library present the records a caller reads : the position of a photo out of them
  * without the capability to read it ({@see hideLocation()}), the copies of an image and the public addresses of a
- * published media in them ({@see thumbnails()}).
+ * published media in them ({@see thumbnails()}), and what the publication of each gives now ({@see mediaPublications()}).
  *
  * The class that uses it uses {@see CatalogueRuleTrait} too : the register of the catalogues, and `granted()`.
  *
@@ -64,7 +65,7 @@ trait MediaPresentationTrait
 
     /**
      * Prepares the records a caller reads : the position out of them ({@see hideLocation()}), the copies in
-     * ({@see thumbnails()}).
+     * ({@see thumbnails()}), what their publication gives now ({@see mediaPublications()}).
      *
      * @param Request|null $request The request.
      * @param mixed        $result  A record, a list of records, or anything else, left as it is.
@@ -77,6 +78,8 @@ trait MediaPresentationTrait
     {
         $this->hideLocation( $request , $result ) ;
         $this->thumbnails( $result ) ;
+
+        mediaPublications( $this->catalogues , $result ) ;
     }
 
     /**

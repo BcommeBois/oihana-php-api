@@ -57,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media tells what its publication gives now** (2026-12-24) — a published media may be paused : its catalogue is not
+  public, it lies in a closed folder or in the trash, its rights of use have ended. An application had to work it out from
+  several fields, and could not filter on it. The records read by `MediasController` and `MediaAttachmentsController` now hold
+  `publication`, one of `MediaPublication` :
+  - `public`, read without a token ; `paused`, published and not read that way ; `none`, not published.
+  - It is worked out when the record is served, never stored. The visitor of a share link does not receive it.
+  - `mediaPublicationCondition()` is the filter of a model : `eq`, `ne`, `in`, `nin`, and a `400` for anything else.
+    `mediaPublicationExpression()` writes the value in AQL, for that filter and for a facet (`Facet::EXPRESSION`).
+  - The rule is written in PHP (`mediaPublication()`, over `mediaIsPublic()`) and in AQL : the two change together.
+
+  ⚠️ It needs the property `publication` of `oihana/php-schema`, and `Facet::EXPRESSION` of `oihana/php-arango` for the
+  facet.
 - **A list of media names the people it counts** (2026-12-24) — `?facetCounts=author,owner` gave the `_key` of each account and
   its number of media : an application that offers to filter by person had to read the accounts itself, which its user may
   not be allowed to do. Each value now holds `givenName` and `familyName` too.

@@ -60,6 +60,12 @@ final readonly class Catalogues
     }
 
     /**
+     * The name of the bind variable of the public catalogues, in a query
+     * ({@see \oihana\api\medias\helpers\mediaPublicationExpression()}).
+     */
+    public const string BIND_PUBLIC = 'mediaPublicCatalogues' ;
+
+    /**
      * The catalogues, by key.
      *
      * @var array<string, Catalogue>
