@@ -263,6 +263,43 @@ final class MediaShareLinksTest extends TestCase
         $this->assertSame( 1 , MediaShareLinks::downloadsLeft( $this->links->visit( $token )[ 0 ] ?? (object) [] ) , 'a cap raised opens it again, what was given counted' ) ;
     }
 
+    public function testALinkTakesItsFilesAndNoMore() :void
+    {
+        $this->takeDeposits() ;
+
+        $link = $this->depositLink( [ 'maxFiles' => 2 , 'maxTotalBytes' => 1000 ] ) ;
+
+        $this->assertTrue ( $this->links->takeFile( $link , 600 ) ) ;
+        $this->assertFalse( $this->links->takeFile( $link , 401 ) , 'one byte too many' ) ;
+        $this->assertTrue ( $this->links->takeFile( $link , 400 ) , 'the last byte is given' ) ;
+
+        $read = $this->links->get( '9001' ) ?? (object) [] ;
+
+        $this->assertSame( [ 0 , 0 ] , [ MediaShareLinks::filesLeft( $read ) , MediaShareLinks::bytesLeft( $read ) ] ) ;
+        $this->assertNotNull( $this->links->visit( $this->tokenOf( $link ) ) , 'a full link still says that it is full' ) ;
+
+        $this->links->giveBackFile( $link , 400 ) ;
+
+        $this->assertSame( [ 1 , 600 ] , [ $this->records->links[ '9001' ][ 'files' ] ?? null , $this->records->links[ '9001' ][ 'bytes' ] ?? null ] ) ;
+
+        $this->links->takeFile( $link , 1 ) ;
+
+        $this->assertFalse( $this->links->takeFile( $link , 1 ) , 'one file too many' ) ;
+        $this->assertFalse( $this->links->takeFile( (object) [ '_key' => '9999' ] , 1 ) , 'a link that is gone' ) ;
+        $this->assertNotContains( true , $this->records->touches , 'the date of change stays' ) ;
+    }
+
+    public function testALinkThatLetsSeeTakesNoFile() :void
+    {
+        $link = $this->link() ;
+
+        $this->assertFalse( $this->links->takeFile( $link , 1 ) ) ;
+
+        $this->links->giveBackFile( $link , 1 ) ;
+
+        $this->assertSame( [ null , null ] , [ $this->records->links[ '9001' ][ 'files' ] ?? null , $this->records->links[ '9001' ][ 'bytes' ] ?? null ] ) ;
+    }
+
     public function testNothingIsGivenBackThatWasNotTaken() :void
     {
         $link = $this->link() ;

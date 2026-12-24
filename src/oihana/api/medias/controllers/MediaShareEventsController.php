@@ -513,7 +513,7 @@ class MediaShareEventsController extends DocumentsController
             MediaShareEventField::MEDIA  => $named( MediaShareEventField::MEDIA  , MediaShareObject::MEDIA    , $showsNames ) ,
         ] ;
 
-        foreach ( [ MediaShareEventField::BYTES , MediaShareEventField::FILES , MediaShareEventField::ATTEMPTS ] as $field )
+        foreach ( [ MediaShareEventField::BYTES , MediaShareEventField::FILES , MediaShareEventField::ATTEMPTS , MediaShareEventField::REASON , MediaShareEventField::DEPOSIT ] as $field )
         {
             if ( array_key_exists( $field , $fields ) )
             {

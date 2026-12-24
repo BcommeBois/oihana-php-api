@@ -57,8 +57,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A visitor sends files by a share link, and each is examined before anyone reads it** (2026-12-24) — the third part of the
+  deposits.
+  - `POST /links/{token}/files` (`MediaSharePublicController::deposit()`) receives one file, under `file`, with the pass of the
+    link. It answers `202` with the name, the type and the size of the file, `filesLeft` and `bytesLeft` ; never what is found
+    in it. Refusals : `409` `linkFull`, `413`, `415`, `422`, `507`, and `503` without a waiting room.
+  - `MediaDeposits` keeps the file apart, in its own collection and its own directory : no media, no list and no search
+    holds it. The same file sent again by the same link is the same deposit, counted once. A deposit leaves after 30 days,
+    whatever became of it.
+  - `MediaDepositExaminer` asks the `MediaScanner`. A clean file becomes a media of the folder : `provenance` = `deposited`,
+    `depositedBy` = the address of who sent it, `owner` = who made the link, no `author`. An infected one is refused. One the
+    examiner could not look into is held, and so is an Office or OpenDocument file with a password, which an antivirus may
+    call clean (`mediaIsLocked()`).
+  - A clean file waits when its catalogue or the disk is full, or its folder is gone : it is tried again each hour. A file the
+    examiner fails on is examined twice, then held : it never stops the others.
+  - `command:medias:deposits:examine` (`MediasDepositsExamineCommand`), for a scheduled task, examines what waits. It fails when
+    the examiner has not answered and a file has waited more than 30 minutes. Under PHP-FPM a file is examined right after the
+    answer, with the option `MediaSharePublicController::AFTER_RESPONSE`.
+  - `MediasTrashPurgeCommand` takes the option `DEPOSITS` : it removes the deposits past their day, and the files no record
+    holds.
+  - The journal gets `fileDeposited`, `depositAdmitted` and `depositRefused`, with `deposit` and `reason`.
+  - `MediaShareLinks::takeFile()` and `giveBackFile()` count the files of a link in one exclusive writing.
+  - `mediaMimeType()` reads the type of a file for the way in and for the deposits alike.
+
+  Nobody can read, accept or remove a file held yet, and nobody is told of it : this comes next. A project gives the options
+  `DEPOSITS` and `EXAMINER` to its controller ; the directory of the deposits must not be a storage of the media library. It
+  needs the `reason` of `MediaShareEvent` of `oihana/php-schema` : without it, the reason of a refusal is kept and not served.
 - **A file is examined by an antivirus** (2026-12-24) — the second part of the deposits : what will examine a file before
-  anyone opens it. Nothing calls it yet.
+  anyone opens it.
   - `MediaScanner`, an interface : `scan()` says of a file that it is `clean`, `infected` or `unexamined`, with the name of
     what was found (`MediaScan`, `MediaScanVerdict`) ; `version()` tells that the examiner works, and what it knows. When it
     does not answer, breaks off or fails, `MediaScannerUnavailableException` : it is not a verdict, the file waits.

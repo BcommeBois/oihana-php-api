@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasTrashPurgeCommand ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
@@ -23,9 +24,9 @@ use PHPUnit\Framework\TestCase ;
 use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\medias\MediaDepositsFixtureTrait ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
-use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
 use function oihana\files\deleteDirectory ;
@@ -39,7 +40,7 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasTrashPurgeCommand::class )]
 final class MediasTrashPurgeCommandTest extends TestCase
 {
-    use MediaShareLinksFixtureTrait ;
+    use MediaDepositsFixtureTrait ;
 
     /**
      * The records, in memory.
@@ -94,7 +95,7 @@ final class MediasTrashPurgeCommandTest extends TestCase
         ) ;
     }
 
-    private function tester( ?MediaShares $shares = null , ?MediaShareLinks $links = null ) :CommandTester
+    private function tester( ?MediaShares $shares = null , ?MediaShareLinks $links = null , ?MediaDeposits $deposits = null ) :CommandTester
     {
         $purger = new MediaPurger
         (
@@ -111,9 +112,10 @@ final class MediasTrashPurgeCommandTest extends TestCase
                 'command:medias:trash:purge' ,
                 ControllerContainer::create( [ MediaPurger::class => $purger ] ) ,
                 [
-                    MediasTrashPurgeCommand::LINKS  => $links ,
-                    MediasTrashPurgeCommand::PURGER => MediaPurger::class ,
-                    MediasTrashPurgeCommand::SHARES => $shares ,
+                    MediasTrashPurgeCommand::DEPOSITS => $deposits ,
+                    MediasTrashPurgeCommand::LINKS    => $links ,
+                    MediasTrashPurgeCommand::PURGER   => MediaPurger::class ,
+                    MediasTrashPurgeCommand::SHARES   => $shares ,
                 ]
             )
         ) ;
@@ -204,5 +206,46 @@ final class MediasTrashPurgeCommandTest extends TestCase
         $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
         $this->assertStringContainsString( '1 share links purged' , $tester->getDisplay() ) ;
         $this->assertSame( [ '9002' ] , array_map( strval( ... ) , array_keys( $this->records->links ) ) , 'kept thirty days after its end' ) ;
+    }
+
+    public function testTheFilesReceivedLeaveAfterTheirDaysWithThoseNoRecordHolds() :void
+    {
+        $this->openRoom() ;
+
+        try
+        {
+            $deposit = $this->send() ;
+            $stray   = str_repeat( 'a' , 64 ) ;
+
+            $this->yard->put( $stray , $this->picture( 'red' ) ) ;
+
+            foreach ( [ (string) $deposit->_key , $stray ] as $key )
+            {
+                touch( (string) $this->yard->path( $key ) , (int) strtotime( $this->now ) ) ;
+            }
+
+            clearstatcache() ;
+
+            $this->now = '2027-02-11T08:00:00Z' ;
+
+            $tester = $this->tester( deposits : $this->room() ) ;
+
+            $this->assertSame( 0 , $tester->execute( [] ) ) ;
+            $this->assertStringContainsString( 'received file ' . (string) $deposit->_key , $tester->getDisplay() ) ;
+            $this->assertStringContainsString( '1 received files would be purged' , $tester->getDisplay() ) ;
+            $this->assertStringContainsString( '1 files without a record would be erased' , $tester->getDisplay() ) ;
+            $this->assertCount( 2 , [ ...$this->yard->keys() ] ) ;
+
+            $tester = $this->tester( deposits : $this->room() ) ;
+
+            $this->assertSame( 0 , $tester->execute( [ '--yes' => true ] ) ) ;
+            $this->assertStringContainsString( '1 received files purged' , $tester->getDisplay() ) ;
+            $this->assertStringContainsString( '1 files without a record erased' , $tester->getDisplay() ) ;
+            $this->assertSame( [ [] , [] ] , [ $this->waiting->deposits , [ ...$this->yard->keys() ] ] ) ;
+        }
+        finally
+        {
+            deleteDirectory( $this->files ) ;
+        }
     }
 }

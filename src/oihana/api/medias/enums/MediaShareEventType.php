@@ -32,6 +32,21 @@ class MediaShareEventType
     public const string CODE_SENT = 'codeSent' ;
 
     /**
+     * A file sent by a link let into its folder : its media, and the user who decided when the examiner could not.
+     */
+    public const string DEPOSIT_ADMITTED = 'depositAdmitted' ;
+
+    /**
+     * A file sent by a link that never enters its folder, and why.
+     */
+    public const string DEPOSIT_REFUSED = 'depositRefused' ;
+
+    /**
+     * A file received by a link, before it is examined, and its size.
+     */
+    public const string FILE_DEPOSITED = 'fileDeposited' ;
+
+    /**
      * A file downloaded through a link : its media and its size.
      */
     public const string FILE_DOWNLOADED = 'fileDownloaded' ;

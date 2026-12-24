@@ -9,9 +9,11 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\enums\MediaDepositField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
@@ -34,7 +36,7 @@ use function oihana\core\container\resolveDependency ;
  * Purges the trash of the media library : removes for good the media thrown away for longer than their catalogue
  * keeps them (`trashDays`), then their file when no record holds it any more ({@see MediaPurger}). Then, with the
  * shares ({@see self::SHARES}), removes those ended for longer than they are kept ({@see MediaShares::expired()}) ; the
- * same with the share links ({@see self::LINKS}).
+ * same with the share links ({@see self::LINKS}), and with the files these links received ({@see self::DEPOSITS}).
  *
  * - dry-run by default : it lists what it would remove, and removes nothing ;
  * - `--yes` (or `-y`) removes ;
@@ -57,8 +59,8 @@ class MediasTrashPurgeCommand extends Kernel
      *
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a command, {@see self::PURGER}, and maybe {@see self::SHARES}
-     *                                       and {@see self::LINKS}.
+     * @param array<string,mixed> $init      The options of a command, {@see self::PURGER}, and maybe {@see self::SHARES},
+     *                                       {@see self::LINKS} and {@see self::DEPOSITS}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -77,13 +79,21 @@ class MediasTrashPurgeCommand extends Kernel
             throw new InvalidArgumentException( 'The purge of the trash needs the way out of the media library, as an instance or a service of the container.' ) ;
         }
 
-        $links  = resolveDependency( $init[ self::LINKS  ] ?? null , $container ) ;
-        $shares = resolveDependency( $init[ self::SHARES ] ?? null , $container ) ;
+        $deposits = resolveDependency( $init[ self::DEPOSITS ] ?? null , $container ) ;
+        $links    = resolveDependency( $init[ self::LINKS    ] ?? null , $container ) ;
+        $shares   = resolveDependency( $init[ self::SHARES   ] ?? null , $container ) ;
 
-        $this->links  = $links instanceof MediaShareLinks ? $links : null ;
-        $this->purger = $purger ;
-        $this->shares = $shares instanceof MediaShares ? $shares : null ;
+        $this->deposits = $deposits instanceof MediaDeposits ? $deposits : null ;
+        $this->links    = $links instanceof MediaShareLinks ? $links : null ;
+        $this->purger   = $purger ;
+        $this->shares   = $shares instanceof MediaShares ? $shares : null ;
     }
+
+    /**
+     * The option of the files received by the share links : a {@see MediaDeposits} instance, or its service in the container ;
+     * none purges none of them.
+     */
+    public const string DEPOSITS = 'deposits' ;
 
     /**
      * The option of the share links : a {@see MediaShareLinks} instance, or its service in the container ; none purges no
@@ -110,6 +120,11 @@ class MediasTrashPurgeCommand extends Kernel
      * The option of the shares : a {@see MediaShares} instance, or its service in the container ; none purges no share.
      */
     public const string SHARES = 'shares' ;
+
+    /**
+     * The files received by the share links ; null purges none.
+     */
+    protected ?MediaDeposits $deposits = null ;
 
     /**
      * The share links ; null purges none.
@@ -150,7 +165,7 @@ class MediasTrashPurgeCommand extends Kernel
     }
 
     /**
-     * Lists, or removes, the expired media of the trash, then the expired shares and share links.
+     * Lists, or removes, the expired media of the trash, then the expired shares, share links and files they received.
      *
      * @param InputInterface  $input  The input.
      * @param OutputInterface $output The output.
@@ -173,26 +188,29 @@ class MediasTrashPurgeCommand extends Kernel
             $io->newLine() ;
         }
 
-        $media  = $this->purgeMedia( $io , $yes , $limit ) ;
-        $shares = $this->purgeEnded( $io , $yes , $limit , $this->shares , 'share' , [ Schema::_KEY , Schema::_FROM , Schema::_TO , MediaShareField::EXPIRES ] ) ;
-        $links  = $this->purgeEnded( $io , $yes , $limit , $this->links , 'share link' , [ Schema::_KEY , Schema::ADDITIONAL_TYPE , MediaShareLinkField::OBJECT , MediaShareLinkField::EXPIRES ] ) ;
+        $media    = $this->purgeMedia( $io , $yes , $limit ) ;
+        $shares   = $this->purgeEnded( $io , $yes , $limit , $this->shares , 'share' , [ Schema::_KEY , Schema::_FROM , Schema::_TO , MediaShareField::EXPIRES ] ) ;
+        $links    = $this->purgeEnded( $io , $yes , $limit , $this->links , 'share link' , [ Schema::_KEY , Schema::ADDITIONAL_TYPE , MediaShareLinkField::OBJECT , MediaShareLinkField::EXPIRES ] ) ;
+        $deposits = $this->purgeEnded( $io , $yes , $limit , $this->deposits , 'received file' , [ Schema::_KEY , Schema::IS_PART_OF , MediaDepositField::STATUS , MediaDepositField::PURGE_DATE ] ) ;
+        $strays   = $this->purgeStrays( $io , $yes ) ;
 
-        return $this->endCommand( $input , $output , $media && $shares && $links ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
+        return $this->endCommand( $input , $output , $media && $shares && $links && $deposits && $strays ? ExitCode::SUCCESS : ExitCode::FAILURE , $timestamp ) ;
     }
 
     /**
-     * Lists, or removes, the shares or the share links ended for longer than they are kept.
+     * Lists, or removes, the shares, the share links or the files received ended for longer than they are kept.
      *
-     * @param SymfonyStyle                     $io     The output.
-     * @param bool                             $yes    Whether to remove.
-     * @param int|null                         $limit  The most of them read.
-     * @param MediaShares|MediaShareLinks|null $ended  What gives them ; null purges none.
-     * @param string                           $name   What one of them is called.
-     * @param array<int, string>               $fields The four properties told of each : its key, the two ends, its end.
+     * @param SymfonyStyle                                   $io     The output.
+     * @param bool                                           $yes    Whether to remove.
+     * @param int|null                                       $limit  The most of them read.
+     * @param MediaDeposits|MediaShares|MediaShareLinks|null $ended  What gives them ; null purges none.
+     * @param string                                         $name   What one of them is called.
+     * @param array<int, string>                             $fields The four properties told of each : its key, the two ends, its
+     *                                                               end.
      *
      * @return bool False when they could not be removed.
      */
-    private function purgeEnded( SymfonyStyle $io , bool $yes , ?int $limit , MediaShares|MediaShareLinks|null $ended , string $name , array $fields ) :bool
+    private function purgeEnded( SymfonyStyle $io , bool $yes , ?int $limit , MediaDeposits|MediaShares|MediaShareLinks|null $ended , string $name , array $fields ) :bool
     {
         if ( $ended === null )
         {
@@ -335,5 +353,38 @@ class MediasTrashPurgeCommand extends Kernel
         $io->success( sprintf( '%d media purged ; %d files erased.' , $count , $files ) ) ;
 
         return true ;
+    }
+
+    /**
+     * Counts, or erases, the files of the waiting room no record holds : what is left of one that could not be received.
+     *
+     * @param SymfonyStyle $io  The output.
+     * @param bool         $yes Whether to erase.
+     *
+     * @return bool False when they could not be erased.
+     */
+    private function purgeStrays( SymfonyStyle $io , bool $yes ) :bool
+    {
+        if ( $this->deposits === null )
+        {
+            return true ;
+        }
+
+        try
+        {
+            $strays = $this->deposits->strays() ;
+
+            if ( $strays !== [] )
+            {
+                $io->success( $yes ? sprintf( '%d files without a record erased.' , $this->deposits->remove( $strays ) ) : sprintf( '%d files without a record would be erased.' , count( $strays ) ) ) ;
+            }
+
+            return true ;
+        }
+        catch ( Throwable $exception )
+        {
+            $io->error( sprintf( 'The files without a record cannot be erased : %s' , $exception->getMessage() ) ) ;
+            return false ;
+        }
     }
 }

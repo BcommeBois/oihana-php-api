@@ -243,6 +243,19 @@ final class MediaShareEventsControllerTest extends TestCase
         ) ;
     }
 
+    public function testAFileRefusedIsToldWithItsReason() :void
+    {
+        $link  = $this->links->get( '9001' ) ?? (object) [] ;
+        $decks = $this->shares->object( 'folder' , '200' ) ?? (object) [] ;
+
+        $this->clock += 60 ;
+        $this->events->write( 'depositRefused' , $link , $decks , fields : [ 'deposit' => 'abc' , 'reason' => 'infected' ] ) ;
+
+        $line = self::first( $this->ask( 'link' , self::READER , '9001' )[ 1 ] ) ;
+
+        $this->assertSame( [ 'depositRefused' , 'abc' , 'infected' ] , [ $line[ 'additionalType' ] ?? null , $line[ 'deposit' ] ?? null , $line[ 'reason' ] ?? null ] ) ;
+    }
+
     public function testTheLinkOfAnotherIsReadByWhoManagesTheCatalogueWithTheAddresses() :void
     {
         $this->assertSame( 403 , $this->ask( 'link' , self::READER , '9002' )[ 0 ] , 'he reads the folder' ) ;

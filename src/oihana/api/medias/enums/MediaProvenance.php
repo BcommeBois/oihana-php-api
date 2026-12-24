@@ -15,6 +15,11 @@ class MediaProvenance
     use ConstantsTrait ;
 
     /**
+     * Sent by someone without an account, through a share link, and examined ({@see \oihana\api\medias\MediaDepositExaminer}).
+     */
+    public const string DEPOSITED = 'deposited' ;
+
+    /**
      * Made by the API itself, from a template.
      */
     public const string GENERATED = 'generated' ;

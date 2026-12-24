@@ -33,7 +33,7 @@ use org\schema\constants\Schema ;
  * | File         | `encodingFormat`, `contentSize`, `sha256`, `width`, `height`, `uploadDate`                      |
  * | Told of it   | `duration`, `numberOfPages`, `peaks`, and the `width` and `height` of a video                   |
  * | Addresses    | `contentUrl` (the file), `embedUrl` (an embedded media)                                         |
- * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`              |
+ * | Origin       | `owner`, `author`, `contributor`, `service`, `dateCreated`, `source`, `provenance`, `depositedBy` (who sent it by a share link) |
  * | Photo        | `contentLocation` (its position), `exifData` (its camera, its author, its copyright)            |
  * | Rights       | `license`, `copyrightHolder`, `creditText`, `expires`                                           |
  * | Dates        | `created`, `modified`                                                                           |
@@ -111,6 +111,7 @@ function mediaFields( string $path ) :array
         Schema::DATE_CREATED     => Filter::DATETIME ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
         MediaProp::PROVENANCE    => Filter::DEFAULT ,
+        MediaProp::DEPOSITED_BY  => Filter::DEFAULT ,
 
         Schema::CONTENT_LOCATION => Filter::DEFAULT ,
         Schema::EXIF_DATA        => Filter::DEFAULT ,

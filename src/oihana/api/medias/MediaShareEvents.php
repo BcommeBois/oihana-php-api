@@ -333,7 +333,8 @@ final class MediaShareEvents
      * @param object|null          $media  The media the line is about, in the folder of a link.
      * @param string|null          $ip     The address of the visitor.
      * @param array<string, mixed> $fields What the line tells more : {@see MediaShareEventField::BYTES},
-     *                                     {@see MediaShareEventField::FILES}, {@see MediaShareEventField::ATTEMPTS}.
+     *                                     {@see MediaShareEventField::FILES}, {@see MediaShareEventField::ATTEMPTS},
+     *                                     {@see MediaShareEventField::DEPOSIT}, {@see MediaShareEventField::REASON}.
      *
      * @return bool Whether the line is written.
      */

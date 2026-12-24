@@ -28,7 +28,6 @@ use org\schema\constants\Schema ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
-use Psr\Http\Message\UploadedFileInterface ;
 
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
@@ -54,7 +53,8 @@ use function oihana\core\container\resolveDependency ;
  */
 trait MediaUploadTrait
 {
-    use MediaAccountTrait ;
+    use MediaAccountTrait ,
+        MediaReceiveTrait ;
 
     /**
      * The tree of the folders, needed to put a media in a folder.
@@ -417,41 +417,6 @@ trait MediaUploadTrait
     }
 
     /**
-     * Answers a file PHP could not receive : `413` when it is larger than what PHP takes, `400` when only a part of it came,
-     * `500` else.
-     *
-     * @param Request|null  $request  The request.
-     * @param Response|null $response The response.
-     * @param int           $error    The error, one of the `UPLOAD_ERR_*` constants.
-     *
-     * @return mixed The response ; null without one.
-     */
-    protected function refuseUpload( ?Request $request , ?Response $response , int $error ) :mixed
-    {
-        return match ( $error )
-        {
-            UPLOAD_ERR_INI_SIZE ,
-            UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ,
-            UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ,
-            default              => $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ,
-        } ;
-    }
-
-    /**
-     * Makes the temporary file a file sent is moved to. The caller removes it.
-     *
-     * @return string Its path.
-     *
-     * @throws LogicException When it cannot be made.
-     */
-    protected static function temporaryFile() :string
-    {
-        $temporary = tempnam( sys_get_temp_dir() , MediaProvenance::UPLOADED ) ;
-
-        return $temporary === false ? throw new LogicException( 'No temporary file can be made to receive a media.' ) : $temporary ;
-    }
-
-    /**
      * Returns the tree of the folders.
      *
      * @return MediaFolders
@@ -461,20 +426,5 @@ trait MediaUploadTrait
     protected function tree() :MediaFolders
     {
         return $this->folders ?? throw new LogicException( 'The controller needs the tree of the folders to put a media in a folder.' ) ;
-    }
-
-    /**
-     * Returns the file a form holds under a name.
-     *
-     * @param Request|null $request The request.
-     * @param string       $field   The name, one of {@see MediaUploadField}.
-     *
-     * @return UploadedFileInterface|null Null when the form holds none, or several.
-     */
-    protected static function uploadedFile( ?Request $request , string $field ) :?UploadedFileInterface
-    {
-        $file = $request?->getUploadedFiles()[ $field ] ?? null ;
-
-        return $file instanceof UploadedFileInterface && $file->getError() !== UPLOAD_ERR_NO_FILE ? $file : null ;
     }
 }

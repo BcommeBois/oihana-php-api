@@ -9,11 +9,16 @@ use ZipArchive ;
 
 use DI\Container ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaSharePublicController ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
+use oihana\api\medias\MediaDepositExaminer ;
+use oihana\api\medias\MediaDeposits ;
+use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareEvents ;
 use oihana\api\medias\MediaShareLinkAttempts ;
@@ -41,13 +46,19 @@ use Psr\Log\NullLogger ;
 
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
+use Slim\Psr7\UploadedFile ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\medias\FakeMediaScanner ;
 use tests\oihana\api\medias\MediaCountersTrait ;
+use tests\oihana\api\medias\MediaDepositsModel ;
+use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaPublicModel ;
+use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaShareEventsModel ;
 use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
+use tests\oihana\api\medias\RoomStorage ;
 
 use function oihana\files\deleteDirectory ;
 
@@ -67,6 +78,13 @@ final class MediaSharePublicControllerTest extends TestCase
     use MediaCountersTrait ,
         MediaShareLinkMailsTrait ,
         MediaShareLinksFixtureTrait ;
+
+    /**
+     * The options of the controller that receive the files of the visitors.
+     *
+     * @var array<string, mixed>
+     */
+    private array $reception = [] ;
 
     /**
      * Whether the controller sends and checks codes.
@@ -235,6 +253,7 @@ final class MediaSharePublicControllerTest extends TestCase
                 MediaSharePublicController::NOTIFIER   => $this->linkNotifier( $this->links ) ,
                 MediaSharePublicController::STORAGES   => $this->storages ,
                 MediaSharePublicController::URL        => 'https://api.example.org/links/' ,
+                ...$this->reception ,
             ]
         ) ;
     }
@@ -1514,5 +1533,183 @@ final class MediaSharePublicControllerTest extends TestCase
 
             $this->assertSame( [ 503 , 'unavailable' ] , [ $answered->getStatusCode() , self::json( $answered )[ 'reason' ] ?? null ] , $method ) ;
         }
+    }
+
+    /**
+     * Opens the waiting room of the files ; their examination waits for the response with `$later`.
+     */
+    private function receiveFiles( ?AfterResponse $later = null , int $free = 10 * 1024 ** 3 ) :MediaDepositsModel
+    {
+        mkdir( $this->directory . '/room' , 0700 ) ;
+
+        $deposits = new MediaDepositsModel() ;
+        $tree     = new MediaFoldersModel() ;
+        $now      = fn() :string => $this->now ;
+        $room     = new MediaDeposits( $deposits , new RoomStorage( new DiskStorage( $this->directory . '/room' ) , $free ) , $this->links , $this->catalogues , clock : $now ) ;
+
+        $tree->folders[] = [ '_key' => '200' , 'name' => 'Decks' , 'catalogue' => 'posters' , 'isPartOf' => null , 'ancestors' => [] ] ;
+
+        $this->reception =
+        [
+            MediaSharePublicController::AFTER_RESPONSE => $later ,
+            MediaSharePublicController::DEPOSITS       => $room ,
+            MediaSharePublicController::EXAMINER       => new MediaDepositExaminer
+            (
+                $room ,
+                new FakeMediaScanner() ,
+                new MediaRecorder( $this->catalogues , $this->storages , new MediaRecordsModel() , $now ) ,
+                new MediaFolders( $tree )
+            ) ,
+        ] ;
+
+        return $deposits ;
+    }
+
+    /**
+     * Sends a file by a link, or what a form holds under `file`.
+     *
+     * @param array<string, string> $headers
+     * @param string|null           $path    The file ; null sends none.
+     */
+    private function sendFile( string $token , array $headers , ?string $path , int $error = UPLOAD_ERR_OK ) :Response
+    {
+        $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/links/x/files' )->withAttribute( ClientIp::ATTRIBUTE , '203.0.113.7' ) ;
+
+        foreach ( $headers as $name => $value )
+        {
+            $request = $request->withHeader( $name , $value ) ;
+        }
+
+        if ( $path !== null )
+        {
+            $sent = $this->directory . '/sent-' . bin2hex( random_bytes( 6 ) ) ;
+
+            copy( $path , $sent ) ;
+
+            $request = $request->withUploadedFiles( [ 'file' => new UploadedFile( $sent , 'My plan.png' , 'image/png' , (int) filesize( $sent ) , $error ) ] ) ;
+        }
+
+        $response = $this->controller( false )->deposit( $request , new SlimResponse() , [ 'token' => $token ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 'noindex, nofollow' , $response->getHeaderLine( 'X-Robots-Tag' ) ) ;
+
+        return $response ;
+    }
+
+    public function testAVisitorSendsAFileThatWaits() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $file     = $this->directory . '/deck.png' ;
+        $size     = (int) filesize( $file ) ;
+        $deposits = $this->receiveFiles() ;
+        $before   = count( $this->journal->lines ) ;
+        $answered = $this->sendFile( $token , $headers , $file ) ;
+
+        $this->assertSame( 202 , $answered->getStatusCode() ) ;
+        $this->assertSame
+        (
+            [ 'name' => 'My plan.png' , 'encodingFormat' => 'image/png' , 'contentSize' => $size , 'filesLeft' => 19 , 'bytesLeft' => 5242880 - $size ] ,
+            self::served( $answered ) ,
+            'nothing of the examination, nor of the library'
+        ) ;
+        $this->assertSame( [ 'pending' ] , array_column( $deposits->deposits , 'status' ) , 'without PHP-FPM the scheduled task examines it' ) ;
+
+        $line = array_last( $this->journal->lines ) ?? [] ;
+
+        $this->assertSame
+        (
+            [ 'fileDeposited' , '9001' , '200' , null , '203.0.113.7' , $size , (string) array_key_first( $deposits->deposits ) ] ,
+            array_map( static fn( string $field ) :mixed => $line[ $field ] ?? null , [ 'additionalType' , 'link' , 'folder' , 'media' , 'ip' , 'bytes' , 'deposit' ] )
+        ) ;
+
+        $this->assertSame( self::served( $answered ) , self::served( $this->sendFile( $token , $headers , $file ) ) , 'the same file is the same deposit' ) ;
+        $this->assertCount( $before + 1 , $this->journal->lines ) ;
+    }
+
+    public function testAFileIsExaminedOnceTheAnswerIsSent() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $later    = new AfterResponse( null , static fn() :bool => true ) ;
+        $deposits = $this->receiveFiles( $later ) ;
+
+        $this->sendFile( $token , $headers , $this->directory . '/deck.png' ) ;
+
+        $this->assertSame( [ 'pending' ] , array_column( $deposits->deposits , 'status' ) ) ;
+
+        $later->run() ;
+
+        $this->assertSame( [ 'admitted' ] , array_column( $deposits->deposits , 'status' ) ) ;
+    }
+
+    public function testAFileIsRefusedWithItsReason() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $deposits = $this->receiveFiles() ;
+        $file     = $this->directory . '/deck.png' ;
+        $empty    = $this->directory . '/empty.png' ;
+        $heavy    = $this->directory . '/heavy.png' ;
+        $told     = fn( Response $response ) :array => [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ;
+
+        touch( $empty ) ;
+        file_put_contents( $heavy , file_get_contents( $file ) . str_repeat( 'x' , 524288 ) ) ;
+
+        $this->assertSame( [ 422 , null             ] , $told( $this->sendFile( $token , $headers , null                         ) ) ) ;
+        $this->assertSame( [ 422 , 'empty'          ] , $told( $this->sendFile( $token , $headers , $empty                       ) ) ) ;
+        $this->assertSame( [ 413 , 'tooLarge'       ] , $told( $this->sendFile( $token , $headers , $heavy                       ) ) ) ;
+        $this->assertSame( [ 413 , null             ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_INI_SIZE  ) ) ) ;
+        $this->assertSame( [ 400 , null             ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_PARTIAL   ) ) ) ;
+        $this->assertSame( [ 415 , 'typeNotAllowed' ] , $told( $this->sendFile( $token , $headers , __FILE__                     ) ) ) ;
+
+        $this->records->links[ '9001' ] = [ ...$this->records->links[ '9001' ] ?? [] , 'files' => 20 ] ;
+
+        $this->assertSame( [ 409 , 'linkFull' ] , $told( $this->sendFile( $token , $headers , $file ) ) ) ;
+        $this->assertSame( [] , $deposits->deposits ) ;
+    }
+
+    public function testAFullDiskIsSaidWithoutItsFigures() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $this->receiveFiles( free : 1000 ) ;
+
+        $answered = $this->sendFile( $token , $headers , $this->directory . '/deck.png' ) ;
+
+        $this->assertSame( [ 507 , 'storageFull' ] , [ $answered->getStatusCode() , self::json( $answered )[ 'reason' ] ?? null ] ) ;
+        $this->assertStringContainsString( 'There is no room left for the file.' , (string) $answered->getBody() ) ;
+    }
+
+    public function testNoFileIsReceivedWithoutTheCodeNorByAnotherLink() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $this->secure( new MediaSecurity( [ 'link' ] , deposit : true ) ) ;
+
+        $deposits = $this->receiveFiles() ;
+        $file     = $this->directory . '/deck.png' ;
+        $seeing   = $this->tokenOf( $this->link() ) ;
+
+        $this->assertSame( 200 , $this->ask( 'get' , [ 'token' => $seeing ] )->getStatusCode() , 'this one opens' ) ;
+
+        $this->assertSame( 401 , $this->sendFile( $token , [] , $file )->getStatusCode() ) ;
+        $this->assertSame( 404 , $this->sendFile( $seeing , $headers , $file )->getStatusCode() , 'a link that lets see' ) ;
+        $this->assertSame( 404 , $this->sendFile( 'unknown' , $headers , $file )->getStatusCode() ) ;
+
+        $this->links->remove( [ '9001' ] ) ;
+
+        $this->assertSame( 404 , $this->sendFile( $token , $headers , $file )->getStatusCode() , 'a link removed' ) ;
+        $this->assertSame( [] , $deposits->deposits ) ;
+    }
+
+    public function testNoFileIsReceivedWithoutAWaitingRoom() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $answered = $this->sendFile( $token , $headers , $this->directory . '/deck.png' ) ;
+
+        $this->assertSame( [ 503 , 'unavailable' ] , [ $answered->getStatusCode() , self::json( $answered )[ 'reason' ] ?? null ] ) ;
     }
 }

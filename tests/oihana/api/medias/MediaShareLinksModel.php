@@ -171,12 +171,17 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
     }
 
     /**
-     * Counts a download, or gives one back, as the base does with these expressions and no other.
+     * Counts a download or a file taken, or gives one back, as the base does with these expressions and no other.
      *
      * @param array<mixed> $conditions
      */
     private function count( string $key , string $doc , array $conditions ) :?object
     {
+        if ( preg_match( '/^\{files:doc\.files ([+-]) 1,bytes:doc\.bytes \1 (\d+)\}$/' , str_replace( ', ' , ',' , $doc ) , $file ) === 1 )
+        {
+            return $this->countFile( $key , $file[ 1 ] , (int) $file[ 2 ] , array_values( $conditions ) ) ;
+        }
+
         $downloads = $this->links[ $key ][ MediaShareLinkField::DOWNLOADS     ] ?? null ;
         $downloads = is_int( $downloads ) ? $downloads : 0 ;
         $most      = $this->links[ $key ][ MediaShareLinkField::MAX_DOWNLOADS ] ?? null ;
@@ -195,6 +200,40 @@ final class MediaShareLinksModel implements DeleteModel , GetModel , InsertModel
         $this->touches[] = false ;
 
         $this->links[ $key ][ MediaShareLinkField::DOWNLOADS ] = $downloads + $step ;
+
+        return $this->document( $this->links[ $key ] ) ;
+    }
+
+    /**
+     * Counts a file taken, or gives one back.
+     *
+     * @param list<mixed> $conditions
+     */
+    private function countFile( string $key , string $sign , int $size , array $conditions ) :?object
+    {
+        [ $files , $bytes , $maxFiles , $maxBytes ] = array_map
+        (
+            fn( string $field ) :int => is_int( $this->links[ $key ][ $field ] ?? null ) ? $this->links[ $key ][ $field ] : 0 ,
+            [ MediaShareLinkField::FILES , MediaShareLinkField::BYTES , MediaShareLinkField::MAX_FILES , MediaShareLinkField::MAX_TOTAL_BYTES ]
+        ) ;
+
+        $holds = match ( [ $sign , ...$conditions ] )
+        {
+            [ '+' , 'doc.files < doc.maxFiles' , "doc.bytes + $size <= doc.maxTotalBytes" ] => $files < $maxFiles && $bytes + $size <= $maxBytes ,
+            [ '-' , 'doc.files > 0'            , "doc.bytes >= $size"                     ] => $files > 0 && $bytes >= $size ,
+        } ;
+
+        if ( !$holds )
+        {
+            return null ;
+        }
+
+        $step = $sign === '+' ? 1 : -1 ;
+
+        $this->touches[] = false ;
+
+        $this->links[ $key ][ MediaShareLinkField::FILES ] = $files + $step ;
+        $this->links[ $key ][ MediaShareLinkField::BYTES ] = $bytes + $step * $size ;
 
         return $this->document( $this->links[ $key ] ) ;
     }

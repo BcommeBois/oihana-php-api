@@ -36,6 +36,11 @@ class MediaShareEventField
     public const string CATALOGUE = 'catalogue' ;
 
     /**
+     * The key of the file sent by the link, while it is kept ({@see \oihana\api\medias\MediaDeposits}).
+     */
+    public const string DEPOSIT = 'deposit' ;
+
+    /**
      * The files an archive holds.
      */
     public const string FILES = 'files' ;
@@ -59,6 +64,11 @@ class MediaShareEventField
      * The key of the media.
      */
     public const string MEDIA = 'media' ;
+
+    /**
+     * Why a file sent never enters its folder : one of {@see MediaDepositReason} or {@see MediaRejection}.
+     */
+    public const string REASON = 'reason' ;
 
     /**
      * The filter of the lines written since a moment, included.

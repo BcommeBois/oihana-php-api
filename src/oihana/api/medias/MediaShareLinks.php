@@ -42,8 +42,10 @@ use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\helpers\aqlDocument ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\greaterThan ;
+use function oihana\arango\db\operators\greaterThanOrEqual ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\lessThan ;
+use function oihana\arango\db\operators\lessThanOrEqual ;
 use function oihana\arango\db\operators\logicalOr ;
 use function oihana\core\date\formatDate ;
 use function oihana\core\date\parseDateTime ;
@@ -66,7 +68,8 @@ use function oihana\core\strings\key ;
  *   {@see pauseOf()} for why it does not) —,
  *   {@see unlocks()} checks its password, {@see sealOf()} seals the code of a personal one ;
  * - {@see opened()} counts an opening ; {@see takeDownload()} counts a download, unless the link has none left, and
- *   {@see giveBackDownload()} gives it back when nothing was sent ;
+ *   {@see giveBackDownload()} gives it back when nothing was sent ; {@see takeFile()} and {@see giveBackFile()} do so for a
+ *   file sent to a link that takes some ;
  * - {@see expired()} reads those ended long enough to be purged, {@see removeOf()} and {@see forget()} those of an
  *   object that goes, {@see orphans()} those whose object or author is gone.
  *
@@ -517,6 +520,28 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Gives back the room of a file taken ({@see takeFile()}) that was not kept.
+     *
+     * @param object $link  The link.
+     * @param int    $bytes Its size, in bytes.
+     *
+     * @return void
+     */
+    public function giveBackFile( object $link , int $bytes ) :void
+    {
+        $files = key( MediaShareLinkField::FILES , AQL::DOC ) ;
+        $total = key( MediaShareLinkField::BYTES , AQL::DOC ) ;
+
+        $this->countIn
+        (
+            $link ,
+            [ MediaShareLinkField::FILES => $files . ' - 1' , MediaShareLinkField::BYTES => $total . ' - ' . $bytes ] ,
+            greaterThan( $files , 0 ) ,
+            greaterThanOrEqual( $total , $bytes )
+        ) ;
+    }
+
+    /**
      * Gives back a download taken ({@see takeDownload()}) whose file was not sent.
      *
      * @param object $link The link.
@@ -527,7 +552,7 @@ final readonly class MediaShareLinks
     {
         $downloads = key( MediaShareLinkField::DOWNLOADS , AQL::DOC ) ;
 
-        $this->countDownload( $link , $downloads . ' - 1' , greaterThan( $downloads , 0 ) ) ;
+        $this->countIn( $link , [ MediaShareLinkField::DOWNLOADS => $downloads . ' - 1' ] , greaterThan( $downloads , 0 ) ) ;
     }
 
     /**
@@ -919,7 +944,30 @@ final readonly class MediaShareLinks
         $downloads = key( MediaShareLinkField::DOWNLOADS     , AQL::DOC ) ;
         $most      = key( MediaShareLinkField::MAX_DOWNLOADS , AQL::DOC ) ;
 
-        return $this->countDownload( $link , $downloads . ' + 1' , betweenParentheses( logicalOr( equal( $most , AQL::NULL ) , lessThan( $downloads , $most ) ) ) ) ;
+        return $this->countIn( $link , [ MediaShareLinkField::DOWNLOADS => $downloads . ' + 1' ] , betweenParentheses( logicalOr( equal( $most , AQL::NULL ) , lessThan( $downloads , $most ) ) ) ) ;
+    }
+
+    /**
+     * Counts a file a link takes, unless it has no room for it. Checked and written at once : of several files sent at the
+     * same instant, the link takes no more than its caps.
+     *
+     * @param object $link  The link.
+     * @param int    $bytes The size of the file, in bytes.
+     *
+     * @return bool False when the link has no room for it, or is gone : the file is not kept.
+     */
+    public function takeFile( object $link , int $bytes ) :bool
+    {
+        $files = key( MediaShareLinkField::FILES , AQL::DOC ) ;
+        $total = key( MediaShareLinkField::BYTES , AQL::DOC ) . ' + ' . $bytes ;
+
+        return $this->countIn
+        (
+            $link ,
+            [ MediaShareLinkField::FILES => $files . ' + 1' , MediaShareLinkField::BYTES => $total ] ,
+            lessThan( $files , key( MediaShareLinkField::MAX_FILES , AQL::DOC ) ) ,
+            lessThanOrEqual( $total , key( MediaShareLinkField::MAX_TOTAL_BYTES , AQL::DOC ) )
+        ) ;
     }
 
     /**
@@ -1321,21 +1369,21 @@ final readonly class MediaShareLinks
     }
 
     /**
-     * Changes the count of the downloads of a link in one writing, without touching its date of change. The collection is
-     * held for that instant (`exclusive`) : two writings follow each other, rather than one failing on the other.
+     * Changes counts of a link in one writing, without touching its date of change. The collection is held for that instant
+     * (`exclusive`) : two writings follow each other, rather than one failing on the other.
      *
-     * @param object $link      The link.
-     * @param string $count     The count, an AQL expression.
-     * @param string $condition What must hold for it to be written, an AQL condition.
+     * @param object                $link          The link.
+     * @param array<string, string> $counts        The counts, AQL expressions by field.
+     * @param string                ...$conditions What must hold for them to be written, AQL conditions.
      *
-     * @return bool Whether it was written.
+     * @return bool Whether they were written.
      */
-    private function countDownload( object $link , string $count , string $condition ) :bool
+    private function countIn( object $link , array $counts , string ...$conditions ) :bool
     {
         return $this->links->update
         ([
-            Arango::CONDITIONS => [ $condition ] ,
-            Arango::DOC        => aqlDocument( [ MediaShareLinkField::DOWNLOADS => $count ] , [ AQL::RAW_KEYS => [ MediaShareLinkField::DOWNLOADS ] ] ) ,
+            Arango::CONDITIONS => array_values( $conditions ) ,
+            Arango::DOC        => aqlDocument( $counts , [ AQL::RAW_KEYS => array_keys( $counts ) ] ) ,
             Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
             Arango::TOUCH      => false ,
             Arango::VALUE      => self::text( $link , Schema::_KEY ) ,

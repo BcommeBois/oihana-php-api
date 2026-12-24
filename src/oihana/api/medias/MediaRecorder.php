@@ -27,8 +27,8 @@ use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\api\medias\helpers\mediaAssertStorageRoom ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
+use function oihana\api\medias\helpers\mediaMimeType ;
 use function oihana\api\medias\helpers\mediaPhotoFields ;
-use function oihana\api\medias\helpers\mediaTextType ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -39,13 +39,9 @@ use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
 use function oihana\files\formatFileSize ;
-use function oihana\files\getMimeType ;
-use function oihana\files\getSoundMimeType ;
 use function oihana\files\images\getImageDimensions ;
 use function oihana\files\images\readImageData ;
-use function oihana\files\isTextFile ;
 use function oihana\files\matchesMimeType ;
-use function oihana\files\normalizeMimeType ;
 
 /**
  * The only way in of a hosted media : every file, wherever it comes from, enters the media library here.
@@ -321,7 +317,7 @@ final class MediaRecorder
             ) ;
         }
 
-        $mimeType = $this->typeOf( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes ) ;
+        $mimeType = mediaMimeType( $rules , $this->types , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes ) ;
 
         if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
         {
@@ -627,39 +623,5 @@ final class MediaRecorder
         }
 
         return $source ;
-    }
-
-    /**
-     * Returns the type of a file : the one its content gives — or the one its tracks tell, for a sound in the container of
-     * a video ({@see getSoundMimeType()}), and the one its name tells, for a text ({@see mediaTextType()}). A type told
-     * counts when the catalogue, the media library and the property all take it. One that any of them does not take
-     * changes nothing : a catalogue of plain texts still takes a Markdown, as a plain text, and a catalogue of videos
-     * still takes a voice, as a video.
-     *
-     * @param Catalogue    $rules     The catalogue.
-     * @param string       $file      The path of the file.
-     * @param list<mixed>  $names     The names the file may have, the surest first : the first that has an extension counts.
-     * @param list<string> $mimeTypes The types the property takes ; none, any.
-     *
-     * @return string
-     */
-    private function typeOf( Catalogue $rules , string $file , array $names , array $mimeTypes ) :string
-    {
-        $read = normalizeMimeType( getMimeType( $file ) ?? '' ) ;
-        $name = array_find( $names , static fn( mixed $name ) :bool => is_string( $name ) && pathinfo( trim( $name ) , PATHINFO_EXTENSION ) !== '' ) ;
-
-        $told = getSoundMimeType( $file ) ;
-
-        if ( $told === null && is_string( $name ) && isTextFile( $file ) )
-        {
-            $told = mediaTextType( $read , $name , $this->types ) ;
-        }
-
-        $taken = $told !== null
-              && $rules->admits( $told )
-              && $this->types->admits( $told )
-              && ( $mimeTypes === [] || matchesMimeType( $told , $mimeTypes ) ) ;
-
-        return $taken ? $told : $read ;
     }
 }

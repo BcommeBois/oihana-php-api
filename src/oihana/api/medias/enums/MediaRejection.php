@@ -51,6 +51,11 @@ class MediaRejection
     public const string INACTIVE_PROPERTY = 'inactiveProperty' ;
 
     /**
+     * The share link has taken all the files, or all the bytes, it takes.
+     */
+    public const string LINK_FULL = 'linkFull' ;
+
+    /**
      * The link was set by a source — a connector —, not by hand : it is changed at the source.
      */
     public const string MANAGED_BY_SOURCE = 'managedBySource' ;

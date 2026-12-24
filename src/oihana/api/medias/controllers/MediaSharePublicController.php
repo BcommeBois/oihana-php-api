@@ -15,6 +15,7 @@ use oihana\api\medias\controllers\traits\MediaSearchTrait ;
 use oihana\api\medias\controllers\traits\MediaShareArchiveTrait ;
 use oihana\api\medias\controllers\traits\MediaShareBrowseTrait ;
 use oihana\api\medias\controllers\traits\MediaShareContentTrait ;
+use oihana\api\medias\controllers\traits\MediaShareDepositTrait ;
 use oihana\api\medias\controllers\traits\MediaShareOpenTrait ;
 use oihana\api\medias\controllers\traits\MediaShareTreeTrait ;
 use oihana\api\medias\enums\MediaShareEventType ;
@@ -54,7 +55,8 @@ use function oihana\core\container\resolveDependency ;
  * - {@see open()} takes the password, or the code — `POST /links/{token}/open` — and gives a pass ;
  * - {@see list()} reads what the folder holds, by pages — `GET /links/{token}/medias?folder=` ;
  * - {@see content()} reads a file — `GET /links/{token}/medias/{id}/content?size=&download=1` ;
- * - {@see archive()} downloads the folder, or one under it, in a zip archive — `GET /links/{token}/archive?folder=`.
+ * - {@see archive()} downloads the folder, or one under it, in a zip archive — `GET /links/{token}/archive?folder=` ;
+ * - {@see deposit()} receives a file — `POST /links/{token}/files` —, for a link that takes some.
  *
  * The pass goes in the header {@see self::PASS_HEADER} of the calls that follow. Without it, a link with a password,
  * and a personal one, answer `401` on {@see list()}, {@see content()} and {@see archive()}.
@@ -79,7 +81,8 @@ use function oihana\core\container\resolveDependency ;
  *
  * **A link that takes files** ({@see MediaShareLinks::isDeposit()}) shows nothing of its folder but its name : {@see list()},
  * {@see content()} and {@see archive()} answer `404`, with or without its pass. {@see get()} and {@see open()} say what may
- * be sent. Where the library takes no file by a link, every call answers `503`, `unavailable`.
+ * be sent, {@see deposit()} receives it, with the options {@see self::DEPOSITS}, {@see self::EXAMINER} and
+ * {@see self::AFTER_RESPONSE}. Where the library takes no file by a link, every call answers `503`, `unavailable`.
  *
  * **A personal link** ({@see MediaShareLinks::recipientOf()}) asks for the options {@see self::CODES} and
  * {@see self::NOTIFIER} : without them, or when the cache does not answer, no code is sent nor checked, `503`.
@@ -87,7 +90,7 @@ use function oihana\core\container\resolveDependency ;
  * What lies in another closed folder than the one shared, in the trash, or outside the folder shared is not there : `404`.
  *
  * **The journal of the shares**, with the option {@see self::EVENTS} ({@see MediaShareEvents}), keeps a line for each
- * opening, download, archive, wrong password or code, code sent, and entry closed after too many tries — with the
+ * opening, download, archive, file received, wrong password or code, code sent, and entry closed after too many tries — with the
  * address of the visitor ({@see ClientIp}). A journal that cannot be written stops nothing.
  *
  * ```php
@@ -95,18 +98,21 @@ use function oihana\core\container\resolveDependency ;
  * (
  *     $container ,
  *     [
- *         MediaSharePublicController::ARCHIVER   => MediaArchiver::class ,
- *         MediaSharePublicController::ATTEMPTS   => MediaShareLinkAttempts::class ,
- *         MediaSharePublicController::CATALOGUES => Catalogues::class ,
- *         MediaSharePublicController::CODES      => MediaShareLinkCodes::class ,
- *         MediaSharePublicController::COPIER     => MediaCopier::class ,
- *         MediaSharePublicController::EVENTS     => MediaShareEvents::class ,
- *         MediaSharePublicController::FOLDERS    => 'medias:folders' ,
- *         MediaSharePublicController::LINKS      => MediaShareLinks::class ,
- *         MediaSharePublicController::MEDIAS     => 'medias' ,
- *         MediaSharePublicController::NOTIFIER   => MediaShareLinkNotifier::class ,
- *         MediaSharePublicController::STORAGES   => Storages::class ,
- *         MediaSharePublicController::URL        => 'https://api.example.org/links' ,
+ *         MediaSharePublicController::AFTER_RESPONSE => AfterResponse::class ,
+ *         MediaSharePublicController::ARCHIVER       => MediaArchiver::class ,
+ *         MediaSharePublicController::ATTEMPTS       => MediaShareLinkAttempts::class ,
+ *         MediaSharePublicController::CATALOGUES     => Catalogues::class ,
+ *         MediaSharePublicController::CODES          => MediaShareLinkCodes::class ,
+ *         MediaSharePublicController::COPIER         => MediaCopier::class ,
+ *         MediaSharePublicController::DEPOSITS       => MediaDeposits::class ,
+ *         MediaSharePublicController::EVENTS         => MediaShareEvents::class ,
+ *         MediaSharePublicController::EXAMINER       => MediaDepositExaminer::class ,
+ *         MediaSharePublicController::FOLDERS        => 'medias:folders' ,
+ *         MediaSharePublicController::LINKS          => MediaShareLinks::class ,
+ *         MediaSharePublicController::MEDIAS         => 'medias' ,
+ *         MediaSharePublicController::NOTIFIER       => MediaShareLinkNotifier::class ,
+ *         MediaSharePublicController::STORAGES       => Storages::class ,
+ *         MediaSharePublicController::URL            => 'https://api.example.org/links' ,
  *     ]
  * ) ;
  * ```
@@ -163,6 +169,7 @@ class MediaSharePublicController extends Controller
 
         $this->initializeArchive( $container , $init ) ;
         $this->initializeBrowse( $container , $init ) ;
+        $this->initializeDeposit( $container , $init ) ;
         $this->initializeOpen( $container , $init ) ;
         $this->initializeTree( $container , $init ) ;
     }
@@ -172,6 +179,7 @@ class MediaSharePublicController extends Controller
         MediaShareArchiveTrait ,
         MediaShareBrowseTrait ,
         MediaShareContentTrait ,
+        MediaShareDepositTrait ,
         MediaShareOpenTrait ,
         MediaShareTreeTrait ;
 
