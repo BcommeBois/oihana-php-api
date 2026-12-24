@@ -77,6 +77,10 @@ use function oihana\core\container\resolveDependency ;
  * **A link that caps its downloads** gives a file as a download only, whole and counted before it is sent : `403` without
  * `download=1`, but for the smaller copies of an image.
  *
+ * **A link that takes files** ({@see MediaShareLinks::isDeposit()}) shows nothing of its folder but its name : {@see list()},
+ * {@see content()} and {@see archive()} answer `404`, with or without its pass. {@see get()} and {@see open()} say what may
+ * be sent. Where the library takes no file by a link, every call answers `503`, `unavailable`.
+ *
  * **A personal link** ({@see MediaShareLinks::recipientOf()}) asks for the options {@see self::CODES} and
  * {@see self::NOTIFIER} : without them, or when the cache does not answer, no code is sent nor checked, `503`.
  *
@@ -257,8 +261,8 @@ class MediaSharePublicController extends Controller
     }
 
     /**
-     * Reads the link of a route that asks for its pass, as {@see visited()} does : without the pass, the answer of
-     * {@see locked()}, `401`, goes in `$refusal`.
+     * Reads the link of a route that shows what it opens, as {@see visited()} does : without the pass, the answer of
+     * {@see locked()}, `401`, goes in `$refusal`. A link that takes files shows nothing : `404`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -270,6 +274,13 @@ class MediaSharePublicController extends Controller
     private function entered( ?Request $request , ?Response $response , array $args , mixed &$refusal = null ) :?array
     {
         $visit = $this->visited( $request , $response , $args , $refusal ) ;
+
+        if ( $visit !== null && MediaShareLinks::isDeposit( $visit[ 0 ] ) )
+        {
+            $refusal = $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+
+            return null ;
+        }
 
         if ( $visit !== null && !$this->passes( $request , $visit[ 0 ] ) )
         {
@@ -370,7 +381,7 @@ class MediaSharePublicController extends Controller
 
     /**
      * Reads the link a route names by its token : the link and its object ; else the answer `404` goes in `$refusal`, for
-     * a link unknown, removed, ended, exhausted or paused.
+     * a link unknown, removed, ended, exhausted or paused — or `503`, for one that takes files where the library takes none.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -386,6 +397,12 @@ class MediaSharePublicController extends Controller
         if ( $visit === null )
         {
             $refusal = $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+        else if ( MediaShareLinks::isDeposit( $visit[ 0 ] ) && !$this->links->takesDeposits() )
+        {
+            $refusal = $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'No file is taken for now.' , [ Output::REASON => MediaShareRefusal::UNAVAILABLE ] ) ;
+
+            return null ;
         }
 
         return $visit ;

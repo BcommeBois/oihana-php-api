@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaDepositLimits ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareLinkSigner ;
@@ -26,6 +27,11 @@ trait MediaShareLinksFixtureTrait
      * The register of the catalogues.
      */
     protected Catalogues $catalogues ;
+
+    /**
+     * The most a link takes ; null when no link takes files.
+     */
+    protected ?MediaDepositLimits $deposits = null ;
 
     /**
      * The documents a link opens, and the users : by type, then by key.
@@ -106,22 +112,32 @@ trait MediaShareLinksFixtureTrait
     }
 
     /**
-     * Gives `posters` another security, as a superadmin changes it : the links already made stay as they are.
+     * Gives `posters` another security, or archives it, as a superadmin does : the links already made stay as they are.
      */
-    protected function secure( MediaSecurity $security ) :void
+    protected function secure( MediaSecurity $security , bool $active = true ) :void
     {
-        $this->catalogues = self::cataloguesWith( $security ) ;
+        $this->catalogues = self::cataloguesWith( $security , $active ) ;
         $this->links      = $this->linksOf( $this->catalogues ) ;
+    }
+
+    /**
+     * Lets `posters` take files by a link, and lets its closed folders out : 20 files of 512 KiB at most, 5 MiB in all.
+     */
+    protected function takeDeposits() :void
+    {
+        $this->deposits = new MediaDepositLimits( 524288 , 20 , 5242880 ) ;
+
+        $this->secure( new MediaSecurity( [ 'closed' ] , deposit : true ) ) ;
     }
 
     /**
      * The catalogues of the tests, `posters` with a security.
      */
-    private static function cataloguesWith( MediaSecurity $posters ) :Catalogues
+    private static function cataloguesWith( MediaSecurity $posters , bool $active = true ) :Catalogues
     {
         return new Catalogues
         ([
-            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : $posters ) ,
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , active : $active , security : $posters ) ,
             new Catalogue( 'flyers'   , 'Flyers'   , [ 'application/pdf' ] , 1048576 , security : new MediaSecurity( [ 'link' ] , 10 ) ) ,
             new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
         ]) ;
@@ -138,8 +154,19 @@ trait MediaShareLinksFixtureTrait
             $this->shares ,
             $catalogues ,
             new MediaShareLinkSigner( $secret , 'https://app.example.org/l/{token}' ) ,
-            fn() :string => $this->now
+            fn() :string => $this->now ,
+            deposits : $this->deposits
         ) ;
+    }
+
+    /**
+     * Makes a link that takes files into « Decks » for Jane Doe, as Lea by default.
+     *
+     * @param array<string, mixed> $fields
+     */
+    protected function depositLink( array $fields = [] , string $key = '200' , string $type = 'folder' ) :object
+    {
+        return $this->link( $type , $key , [ 'email' => 'jane.doe@example.org' , 'role' => 'deposit' , ...$fields ] ) ;
     }
 
     /**

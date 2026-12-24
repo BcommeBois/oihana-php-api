@@ -145,4 +145,13 @@ final class MediaShareLinkNotifierTest extends TestCase
         $this->assertFalse( $this->linkNotifier( $this->links )->invite( $link ) ) ;
         $this->assertSame( 'failed' , $this->records->links[ '9001' ][ 'mailStatus' ] ?? null ) ;
     }
+
+    public function testTheInvitationToSendFilesSaysSo() :void
+    {
+        $this->takeDeposits() ;
+
+        $this->assertTrue( $this->linkNotifier( $this->links )->invite( $this->personal( fields : [ 'role' => 'deposit' ] ) ) ) ;
+        $this->assertSame( 'Lea Dubois vous invite à déposer des fichiers dans « Decks »' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertStringContainsString( "access=Vous pouvez y déposer des fichiers. Vous ne verrez pas ceux qu’il contient.\n" , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+    }
 }

@@ -21,6 +21,16 @@ class MediaShareLinkField
     public const string ARCHIVE = 'archive' ;
 
     /**
+     * How many bytes were deposited through the link ; null for a link that takes no file.
+     */
+    public const string BYTES = 'bytes' ;
+
+    /**
+     * How many bytes the link still takes, for who opens it.
+     */
+    public const string BYTES_LEFT = 'bytesLeft' ;
+
+    /**
      * Whether what the link opens may be downloaded ; else it is only seen.
      */
     public const string CAN_DOWNLOAD = 'canDownload' ;
@@ -69,6 +79,16 @@ class MediaShareLinkField
     public const string EXPIRES = MediaShareField::EXPIRES ;
 
     /**
+     * How many files were deposited through the link ; null for a link that takes none.
+     */
+    public const string FILES = 'files' ;
+
+    /**
+     * How many files the link still takes, for who opens it.
+     */
+    public const string FILES_LEFT = 'filesLeft' ;
+
+    /**
      * The folder read through the link, with its path from the folder of the link.
      */
     public const string FOLDER = 'folder' ;
@@ -99,9 +119,29 @@ class MediaShareLinkField
     public const string LAST_OPENED = 'lastOpened' ;
 
     /**
+     * The largest file the link takes, in bytes, for who opens it.
+     */
+    public const string MAX_BYTES = MediaConfig::MAX_BYTES ;
+
+    /**
      * The most downloads the link gives ; null without a cap.
      */
     public const string MAX_DOWNLOADS = 'maxDownloads' ;
+
+    /**
+     * The most files the link takes ; null for a link that takes none.
+     */
+    public const string MAX_FILES = 'maxFiles' ;
+
+    /**
+     * The most bytes the link takes, all its files together ; null for a link that takes none.
+     */
+    public const string MAX_TOTAL_BYTES = 'maxTotalBytes' ;
+
+    /**
+     * The types of file the link takes, for who opens it : those of the catalogue.
+     */
+    public const string MIME_TYPES = MediaConfig::MIME_TYPES ;
 
     /**
      * The date the last mail of the link left.
@@ -148,6 +188,12 @@ class MediaShareLinkField
      * The seconds before another code may be asked for.
      */
     public const string RETRY_AFTER = 'retryAfter' ;
+
+    /**
+     * What the link gives : {@see MediaShareRole::VIEW}, to see what it opens, or {@see MediaShareRole::DEPOSIT}, to send
+     * files into the folder without seeing any. A link that says nothing lets see. It never changes.
+     */
+    public const string ROLE = MediaShareField::ROLE ;
 
     /**
      * What makes the address of the link its own : drawn at random, and drawn again to give it a new address. Without

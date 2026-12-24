@@ -60,6 +60,12 @@ final readonly class Catalogues
     }
 
     /**
+     * The name of the bind variable of the catalogues that take files by a share link, in a query
+     * ({@see \oihana\api\medias\helpers\mediaShareLinkStateExpression()}).
+     */
+    public const string BIND_DEPOSIT = 'mediaDepositCatalogues' ;
+
+    /**
      * The start of the name of the bind variable of the catalogues that let their media out by a way, in a query : the way
      * follows ({@see \oihana\api\medias\helpers\mediaShareLinkStateExpression()}).
      */

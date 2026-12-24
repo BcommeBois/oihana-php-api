@@ -198,6 +198,7 @@ final class MediaSharesTest extends TestCase
 
         $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [] ) ) ;
         $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'owner' ] ) ) ;
+        $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'deposit' ] ) ) ;
         $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'view' , 'allFiles' => true ] ) ) ;
         $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'manage' , 'canShare' => true ] ) ) ;
         $this->assertRefused( MediaShareRefusal::RIGHTS , fn() => $this->shareDecks( $shares , 'user' , '4711' , [ 'role' => 'contribute' , 'canShare' => 'yes' ] ) ) ;

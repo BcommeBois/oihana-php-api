@@ -57,6 +57,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share link may take files into a folder, and show nothing of it** (2026-12-24) — the first part of the deposits : the
+  link and the page of who opens it. Sending the files comes next : no route takes any yet.
+  - `POST /medias/folders/{id}/shares/links` takes `role`, `view` by default. With `"role" : "deposit"`, the link names its
+    recipient (`email`), who opens it with a code sent by mail. `maxFiles` and `maxTotalBytes` cap what it takes, `PATCH`
+    changes them ; the role never changes. A link made before has no role : it lets see, as it did.
+  - Its author shares the folder **and** sends files into it himself, else `403`. The catalogue lets it by a rule of its
+    security, `deposit`, `false` by default : it is apart from `external`, as such a link lets nothing out. A closed folder
+    asks for `closed` too. The link is paused, `notAllowed`, when the rule is taken away or the catalogue archived.
+  - `GET /links/{token}` tells the name of the folder, `mimeTypes`, `maxBytes`, `filesLeft` and `bytesLeft`.
+    `GET /links/{token}/medias`, `…/medias/{id}/content` and `…/archive` answer `404`. A link that is full stays open, with
+    nothing left.
+  - `MediaDepositLimits`, the last parameter of `MediaShareLinks` : the largest file (20 MiB), the most files (200) and the
+    most bytes (2 GiB) a link takes. Without it the library takes no file : a creation and a visit answer `503`,
+    `unavailable`. Give it only where something examines what is sent.
+  - The invitation has its own words and subject (`MediaShareLinkNotifier::DEPOSIT_SUBJECT`), and so does the mail to those
+    who manage a closed folder (`MediaClosedChange::DEPOSIT_ADDED`, `DEPOSIT_REMOVED`, `DEPOSIT_RESUMED`).
+  - `can.shareDeposit` on a folder tells whether the caller may make such a link.
+
+  Every link is now served with its `role`, and with `files`, `bytes`, `maxFiles` and `maxTotalBytes`, null for one that lets
+  see ; the page of a visitor gets `role` too. Nothing to migrate. It needs the `role` of the links of `oihana/php-schema`.
+  ⚠️ A former version of the library does not know the key `deposit` : it no longer reads a catalogue whose security was
+  written by this one.
 - **A catalogue tells what is made on the spot in it** (2026-12-24) — taking sounds does not mean offering a microphone : a
   catalogue of music takes sound files and records none. `captures` lists what an application offers in a catalogue, in the
   order it shows them : a voice, a film, a photo, each with its longest duration, in seconds.

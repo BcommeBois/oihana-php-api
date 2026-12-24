@@ -148,14 +148,17 @@ final readonly class MediaClosedNotifier
      */
     public const array SENTENCES =
     [
-        MediaClosedChange::ADDED        => '%1$s a donné accès au dossier « %3$s » à %2$s.' ,
-        MediaClosedChange::CHANGED      => '%1$s a changé l’accès de %2$s au dossier « %3$s ».' ,
-        MediaClosedChange::EMPTIED      => '%1$s a vidé le dossier « %3$s » : %4$d fichiers sont à la corbeille. Vous pouvez encore les restaurer.' ,
-        MediaClosedChange::LINK_ADDED   => '%1$s a donné accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
-        MediaClosedChange::LINK_REMOVED => '%1$s a retiré le lien qui donnait accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
-        MediaClosedChange::LINK_RESUMED => '%1$s a rétabli le lien qui donne accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
-        MediaClosedChange::REMOVED      => '%1$s a retiré à %2$s l’accès au dossier « %3$s ».' ,
-        self::EMPTIED_ONE               => '%1$s a vidé le dossier « %3$s » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.' ,
+        MediaClosedChange::ADDED           => '%1$s a donné accès au dossier « %3$s » à %2$s.' ,
+        MediaClosedChange::CHANGED         => '%1$s a changé l’accès de %2$s au dossier « %3$s ».' ,
+        MediaClosedChange::DEPOSIT_ADDED   => '%1$s a permis à une personne extérieure de déposer des fichiers dans le dossier « %3$s » : %2$s. Elle ne voit pas ceux qu’il contient.' ,
+        MediaClosedChange::DEPOSIT_REMOVED => '%1$s a retiré le lien qui permettait à une personne extérieure de déposer des fichiers dans le dossier « %3$s » : %2$s.' ,
+        MediaClosedChange::DEPOSIT_RESUMED => '%1$s a rétabli le lien qui permet à une personne extérieure de déposer des fichiers dans le dossier « %3$s » : %2$s.' ,
+        MediaClosedChange::EMPTIED         => '%1$s a vidé le dossier « %3$s » : %4$d fichiers sont à la corbeille. Vous pouvez encore les restaurer.' ,
+        MediaClosedChange::LINK_ADDED      => '%1$s a donné accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::LINK_REMOVED    => '%1$s a retiré le lien qui donnait accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::LINK_RESUMED    => '%1$s a rétabli le lien qui donne accès au dossier « %3$s » à une personne extérieure : %2$s.' ,
+        MediaClosedChange::REMOVED         => '%1$s a retiré à %2$s l’accès au dossier « %3$s ».' ,
+        self::EMPTIED_ONE                  => '%1$s a vidé le dossier « %3$s » : 1 fichier est à la corbeille. Vous pouvez encore le restaurer.' ,
     ] ;
 
     /**
@@ -163,13 +166,16 @@ final readonly class MediaClosedNotifier
      */
     public const array SUBJECTS =
     [
-        MediaClosedChange::ADDED        => '%2$s a maintenant accès à « %1$s »' ,
-        MediaClosedChange::CHANGED      => 'L’accès de %2$s à « %1$s » a changé' ,
-        MediaClosedChange::EMPTIED      => 'Le dossier « %1$s » a été vidé' ,
-        MediaClosedChange::LINK_ADDED   => '%2$s a maintenant accès à « %1$s »' ,
-        MediaClosedChange::LINK_REMOVED => 'Le lien de %2$s vers « %1$s » a été retiré' ,
-        MediaClosedChange::LINK_RESUMED => '%2$s a de nouveau accès à « %1$s »' ,
-        MediaClosedChange::REMOVED      => '%2$s n’a plus accès à « %1$s »' ,
+        MediaClosedChange::ADDED           => '%2$s a maintenant accès à « %1$s »' ,
+        MediaClosedChange::CHANGED         => 'L’accès de %2$s à « %1$s » a changé' ,
+        MediaClosedChange::DEPOSIT_ADDED   => '%2$s peut maintenant déposer des fichiers dans « %1$s »' ,
+        MediaClosedChange::DEPOSIT_REMOVED => '%2$s ne peut plus déposer de fichiers dans « %1$s »' ,
+        MediaClosedChange::DEPOSIT_RESUMED => '%2$s peut de nouveau déposer des fichiers dans « %1$s »' ,
+        MediaClosedChange::EMPTIED         => 'Le dossier « %1$s » a été vidé' ,
+        MediaClosedChange::LINK_ADDED      => '%2$s a maintenant accès à « %1$s »' ,
+        MediaClosedChange::LINK_REMOVED    => 'Le lien de %2$s vers « %1$s » a été retiré' ,
+        MediaClosedChange::LINK_RESUMED    => '%2$s a de nouveau accès à « %1$s »' ,
+        MediaClosedChange::REMOVED         => '%2$s n’a plus accès à « %1$s »' ,
     ] ;
 
     /**
@@ -258,7 +264,8 @@ final readonly class MediaClosedNotifier
     /**
      * Tells those who manage the folder what was done to a share link that opens it — but who did it.
      *
-     * @param string       $change    What was done : {@see MediaClosedChange::LINK_ADDED}, `LINK_REMOVED` or `LINK_RESUMED`.
+     * @param string       $change    What was done : {@see MediaClosedChange::LINK_ADDED}, `LINK_REMOVED` or `LINK_RESUMED`,
+     *                                and `DEPOSIT_ADDED`, `DEPOSIT_REMOVED` or `DEPOSIT_RESUMED` for one that takes files.
      * @param string       $folder    The name of the folder.
      * @param list<object> $managers  The shares of those who manage it ({@see MediaShares::managers()}).
      * @param string       $actor     The key of the user who did it.

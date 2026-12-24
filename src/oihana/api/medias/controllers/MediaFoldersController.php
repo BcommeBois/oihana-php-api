@@ -543,6 +543,16 @@ class MediaFoldersController extends DocumentsController
     private const string NO_CLOSED_FOLDERS = 'The catalogue "%s" does not let its folders be closed.' ;
 
     /**
+     * Whether the library takes files by a share link ; false without the option {@see self::LINKS}.
+     *
+     * @return bool
+     */
+    protected function takesDeposits() :bool
+    {
+        return $this->links?->takesDeposits() === true ;
+    }
+
+    /**
      * Whether the security of a catalogue lets its folders be closed ({@see MediaSecurity::$closedFolders}).
      *
      * @param string $catalogue The key of the catalogue.

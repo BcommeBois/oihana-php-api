@@ -45,7 +45,9 @@ final class MediaShareLinkStateExpressionTest extends TestCase
         . " LET linkPause = ((linkClosed && !(doc.additionalType == 'folder' && linkObject.closedIn == linkObject._key && linkPersonal)) ? 'closed'"
         . " : (linkObject.trashed != null ? 'trashed'"
         . " : ((linkObject.catalogue NOT IN (linkClosed ? @mediaExternalCataloguesClosed"
-        . " : (linkPersonal ? @mediaExternalCataloguesCode : @mediaExternalCataloguesLink))"
+        . " : (doc.role == 'deposit' ? @mediaDepositCatalogues"
+        . " : (linkPersonal ? @mediaExternalCataloguesCode : @mediaExternalCataloguesLink)))"
+        . " || (doc.role == 'deposit' && linkObject.catalogue NOT IN @mediaDepositCatalogues)"
         . " || (linkObject.nature != null && linkObject.nature != 'hosted')) ? 'notAllowed'"
         . " : ((!linkPersonal && doc.catalogue IN @mediaPasswordCatalogues && !(doc.password != null && doc.password != '')) ? 'passwordMissing'"
         . " : ((!linkClosed && !FIRST(FOR linkUser IN [DOCUMENT('users',doc.author)]"
@@ -61,6 +63,7 @@ final class MediaShareLinkStateExpressionTest extends TestCase
      */
     private const array RULES =
     [
+        'mediaDepositCatalogues'        => [ 'flyers' ] ,
         'mediaExternalCataloguesClosed' => [ 'posters' ] ,
         'mediaExternalCataloguesCode'   => [ 'posters' , 'banners' ] ,
         'mediaExternalCataloguesLink'   => [ 'flyers' ] ,
@@ -71,10 +74,11 @@ final class MediaShareLinkStateExpressionTest extends TestCase
     {
         return new Catalogues
         ([
+            new Catalogue( 'old'     , 'Old'     , [ 'application/pdf' ] , 1024 , active : false , security : new MediaSecurity( deposit : true ) ) ,
             new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 1024 ) ,
             new Catalogue( 'posters' , 'Posters' , [ 'application/pdf' ] , 1024 , security : new MediaSecurity( [ 'code' , 'closed' ] ) ) ,
             new Catalogue( 'banners' , 'Banners' , [ 'application/pdf' ] , 1024 , security : new MediaSecurity( [ 'code' ] ) ) ,
-            new Catalogue( 'flyers'  , 'Flyers'  , [ 'application/pdf' ] , 1024 , security : new MediaSecurity( [ 'link' ] , passwordRequired : true ) ) ,
+            new Catalogue( 'flyers'  , 'Flyers'  , [ 'application/pdf' ] , 1024 , security : new MediaSecurity( [ 'link' ] , passwordRequired : true , deposit : true ) ) ,
         ]) ;
     }
 

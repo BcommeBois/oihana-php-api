@@ -687,4 +687,159 @@ final class MediaShareLinksTest extends TestCase
 
         $this->assertTrue( $this->links->canDownload( $made ) , 'it lets download again with its catalogue' ) ;
     }
+
+    // ------------------------------------------------------------------ the links that take files
+
+    /**
+     * @return array<string, array{array<string, mixed>, string, string, string}>
+     */
+    public static function depositRefusals() :array
+    {
+        return
+        [
+            'nobody named'                      => [ [ 'email'         => null           ] , '200'    , 'folder' , 'email'      ] ,
+            'a password'                        => [ [ 'password'      => 'oak-and-pine' ] , '200'    , 'folder' , 'email'      ] ,
+            'a media'                           => [ []                                    , '100042' , 'media'  , 'role'       ] ,
+            'a role no link has'                => [ [ 'role'          => 'manage'       ] , '200'    , 'folder' , 'role'       ] ,
+            'a role not a text'                 => [ [ 'role'          => 1              ] , '200'    , 'folder' , 'role'       ] ,
+            'a catalogue that takes no file'    => [ []                                    , '202'    , 'folder' , 'notAllowed' ] ,
+            'what a closed folder holds'        => [ []                                    , '221'    , 'folder' , 'closed'     ] ,
+            'a download'                        => [ [ 'canDownload'   => true           ] , '200'    , 'folder' , 'downloads'  ] ,
+            'a cap of downloads'                => [ [ 'maxDownloads'  => 3              ] , '200'    , 'folder' , 'downloads'  ] ,
+            'no file'                           => [ [ 'maxFiles'      => 0              ] , '200'    , 'folder' , 'deposit'    ] ,
+            'more files than the library lets'  => [ [ 'maxFiles'      => 21             ] , '200'    , 'folder' , 'deposit'    ] ,
+            'files that are no number'          => [ [ 'maxFiles'      => '3'            ] , '200'    , 'folder' , 'deposit'    ] ,
+            'more bytes than the library lets'  => [ [ 'maxTotalBytes' => 5242881        ] , '200'    , 'folder' , 'deposit'    ] ,
+            'a cap of files on one to see'      => [ [ 'role'          => 'view' , 'maxFiles' => 3 ] , '200' , 'folder' , 'deposit' ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    #[DataProvider( 'depositRefusals' )]
+    public function testWhatALinkThatTakesFilesCannotDoIsRefused( array $fields , string $key , string $type , string $reason ) :void
+    {
+        $this->takeDeposits() ;
+        $this->enter( '73005' ) ;
+
+        $this->assertSame( $reason , self::reason( fn() :object => $this->depositLink( $fields , $key , $type ) ) ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    public function testALinkTakesFilesWithinTheCapsOfTheLibrary() :void
+    {
+        $this->takeDeposits() ;
+
+        $served = $this->links->present( [ $this->depositLink() , $this->depositLink( [ 'maxFiles' => 3 , 'maxTotalBytes' => 1000 ] ) ] , '73005' ) ;
+        $told   = static fn( array $link ) :array => array_map( static fn( string $name ) :mixed => $link[ $name ] ?? null , [ 'role' , 'status' , 'canDownload' , 'files' , 'bytes' , 'maxFiles' , 'maxTotalBytes' ] ) ;
+
+        $this->assertSame( [ 'deposit' , 'active' , false , 0 , 0 , 20 , 5242880 ] , $told( $served[ 0 ] ?? [] ) ) ;
+        $this->assertSame( [ 'deposit' , 'active' , false , 0 , 0 , 3  , 1000    ] , $told( $served[ 1 ] ?? [] ) , 'its author asks for less' ) ;
+    }
+
+    public function testALinkThatSaysNothingOfItsRoleLetsSee() :void
+    {
+        $link = $this->link() ;
+
+        $this->assertSame( 'view' , $this->records->links[ '9001' ][ 'role' ] ?? null ) ;
+
+        unset( $this->records->links[ '9001' ][ 'role' ] ) ;
+
+        $former = $this->links->get( '9001' ) ?? $link ;
+        $served = $this->links->present( [ $former ] , '73005' )[ 0 ] ?? [] ;
+
+        $this->assertFalse( MediaShareLinks::isDeposit( $former ) ) ;
+        $this->assertSame( [ 'view' , 'active' , null , null ] , [ $served[ 'role' ] ?? null , $served[ 'status' ] ?? null , $served[ 'files' ] ?? null , $served[ 'maxFiles' ] ?? null ] , 'a link made before' ) ;
+        $this->assertNull( MediaShareLinks::filesLeft( $former ) ) ;
+        $this->assertNull( MediaShareLinks::bytesLeft( $former ) ) ;
+        $this->assertNull( $this->links->depositMaxBytes( $former ) ) ;
+    }
+
+    public function testNoLinkTakesFilesWithoutLimits() :void
+    {
+        $this->secure( new MediaSecurity( [ 'code' ] , deposit : true ) ) ;
+
+        $this->assertFalse( $this->links->takesDeposits() ) ;
+        $this->assertSame( 'unavailable' , self::reason( fn() :object => $this->depositLink() ) ) ;
+
+        $this->takeDeposits() ;
+
+        $this->assertTrue( $this->links->takesDeposits() ) ;
+        $this->assertSame( 524288 , $this->links->depositMaxBytes( $this->depositLink() ) , 'the limit of the library comes before that of the catalogue' ) ;
+    }
+
+    public function testACatalogueThatTakesNoFileAnyLongerPausesTheLink() :void
+    {
+        $this->takeDeposits() ;
+
+        $token = $this->tokenOf( $this->depositLink() ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) , 'no way out is needed' ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' , 'code' , 'closed' ] ) ) ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'what lets see lets no file in' ) ;
+        $this->assertSame( 'notAllowed' , $this->pauseFor( '73005' ) ) ;
+
+        $this->secure( new MediaSecurity( deposit : true ) , false ) ;
+
+        $this->assertNull( $this->links->visit( $token ) ) ;
+        $this->assertSame( 'notAllowed' , $this->pauseFor( '73005' ) , 'an archived catalogue takes nothing new' ) ;
+
+        $this->secure( new MediaSecurity( deposit : true ) ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) ) ;
+    }
+
+    public function testAClosedFolderTakesFilesWhenItsCatalogueLetsBoth() :void
+    {
+        $this->takeDeposits() ;
+        $this->enter( '73005' ) ;
+
+        $token = $this->tokenOf( $this->depositLink( key : '220' ) ) ;
+
+        $this->assertNotNull( $this->links->visit( $token ) ) ;
+
+        $this->secure( new MediaSecurity( deposit : true ) ) ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'the closed folders are not let out' ) ;
+
+        $this->secure( new MediaSecurity( [ 'closed' ] ) ) ;
+
+        $this->assertNull( $this->links->visit( $token ) , 'nor files in' ) ;
+        $this->assertSame( 'notAllowed' , $this->pauseFor( '73005' ) ) ;
+    }
+
+    public function testAFullLinkStaysOpenWithNothingLeft() :void
+    {
+        $this->takeDeposits() ;
+
+        $token = $this->tokenOf( $this->depositLink( [ 'maxFiles' => 2 , 'maxTotalBytes' => 1000 ] ) ) ;
+
+        $this->records->links[ '9001' ] = [ ...$this->records->links[ '9001' ] ?? [] , 'files' => 2 , 'bytes' => 1200 ] ;
+
+        $link = $this->links->visit( $token )[ 0 ] ?? null ;
+
+        $this->assertNotNull( $link , 'its recipient reads why he sends no more' ) ;
+        $this->assertSame( [ 0 , 0 ] , [ MediaShareLinks::filesLeft( $link ) , MediaShareLinks::bytesLeft( $link ) ] ) ;
+    }
+
+    public function testTheCapsChangeAndNothingElseOfTheFiles() :void
+    {
+        $this->takeDeposits() ;
+
+        $link    = $this->depositLink() ;
+        $changed = $this->links->update( $link , [ 'maxFiles' => 5 ] ) ;
+
+        $this->assertSame( [ 5 , 5242880 ] , [ MediaShareLinks::filesLeft( $changed ) , MediaShareLinks::bytesLeft( $changed ) ] , 'what is not given is kept' ) ;
+        $this->assertSame( 20 , MediaShareLinks::filesLeft( $this->links->update( $changed , [ 'maxFiles' => null ] ) ) , 'null is the cap of the library' ) ;
+        $this->assertSame( 'deposit'   , self::reason( fn() :object => $this->links->update( $link , [ 'maxFiles'     => 21   ] ) ) ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->links->update( $link , [ 'canDownload'  => true ] ) ) ) ;
+        $this->assertSame( 'downloads' , self::reason( fn() :object => $this->links->update( $link , [ 'maxDownloads' => 3    ] ) ) ) ;
+
+        $this->secure( new MediaSecurity( [ 'link' ] ) ) ;
+
+        $this->assertSame( 'deposit' , self::reason( fn() :object => $this->links->update( $this->link() , [ 'maxFiles' => 3 ] ) ) , 'a link that lets see has none' ) ;
+    }
 }

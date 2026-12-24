@@ -27,6 +27,12 @@ class MediaSecurityField
     public const string CLOSED_FOLDERS = 'closedFolders' ;
 
     /**
+     * Whether a share link may take files into a folder of the catalogue ; false by default. It is apart from
+     * {@see self::EXTERNAL} : such a link lets nothing out. A closed folder asks for {@see MediaExternal::CLOSED} too.
+     */
+    public const string DEPOSIT = 'deposit' ;
+
+    /**
      * The ways out the catalogue lets, a list of {@see MediaExternal} ; none by default.
      */
     public const string EXTERNAL = 'external' ;

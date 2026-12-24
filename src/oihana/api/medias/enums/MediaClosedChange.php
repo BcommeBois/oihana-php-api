@@ -26,6 +26,21 @@ class MediaClosedChange
     public const string CHANGED = 'changed' ;
 
     /**
+     * A share link takes files into the folder from someone without an account.
+     */
+    public const string DEPOSIT_ADDED = 'depositAdded' ;
+
+    /**
+     * A share link that takes files into the folder is removed.
+     */
+    public const string DEPOSIT_REMOVED = 'depositRemoved' ;
+
+    /**
+     * A share link the closing of the folder had paused takes files into it again.
+     */
+    public const string DEPOSIT_RESUMED = 'depositResumed' ;
+
+    /**
      * What the folder holds goes to the trash.
      */
     public const string EMPTIED = 'emptied' ;

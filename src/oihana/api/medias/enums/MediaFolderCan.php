@@ -59,6 +59,12 @@ class MediaFolderCan
     public const string SHARE_CODE = 'shareCode' ;
 
     /**
+     * Whether the caller makes a personal share link that takes files into the folder : he shares it, sends files into it,
+     * and the security of its catalogue lets it ({@see \oihana\api\medias\MediaSecurity::$deposit}).
+     */
+    public const string SHARE_DEPOSIT = 'shareDeposit' ;
+
+    /**
      * Whether the caller makes a share link to the folder.
      */
     public const string SHARE_LINK = 'shareLink' ;

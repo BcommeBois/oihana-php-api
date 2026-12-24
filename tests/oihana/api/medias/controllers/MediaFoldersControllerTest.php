@@ -7,8 +7,11 @@ use ReflectionClass ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaFoldersController ;
+use oihana\api\medias\MediaDepositLimits ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaSecurity ;
+use oihana\api\medias\MediaShareLinks ;
+use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\auth\CapabilityEnforcerInterface ;
@@ -29,6 +32,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
+use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
@@ -382,8 +386,8 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ '20' ] , $below->ancestors ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
 
-        $this->assertSame( [ 'upload' => false , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
-        $this->assertSame( [ 'upload' => true  , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
     }
 
     // ------------------------------------------------------------------ the writing through a share
@@ -439,7 +443,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
         $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => false , 'update' => true , 'delete' => true , 'events' => false , 'share' => false , 'shareCode' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => false , 'update' => true , 'delete' => true , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
     }
 
     public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void
@@ -517,5 +521,40 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertFalse( $can( [ ...$poster , 'closedIn' => '100' ] , self::MANAGER ) , 'a closed folder' ) ;
         $this->assertFalse( $can( [ ...$flyers , 'closedIn' => '102' ] , $manager , right : 'shareCode' ) , 'he does not manage the closed folder' ) ;
         $this->assertFalse( $can( $invoice , self::MANAGER ) , 'a catalogue that lets nothing out' ) ;
+    }
+
+    public function testAFolderTakesFilesByALinkFromWhoSharesItAndSendsIntoIt() :void
+    {
+        /** @param list<string> $granted */
+        $can = function( array $granted , ?MediaDepositLimits $limits , bool $deposit = true , bool $active = true , bool $m2m = false , ?string $closedIn = null ) :bool
+        {
+            $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , active : $active , security : new MediaSecurity( deposit : $deposit ) ) ] ) ;
+
+            $reflection = new ReflectionClass( MediaFoldersController::class ) ;
+            $controller = $this->controller( $granted , $m2m ) ;
+            $request    = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+            $init       = [] ;
+            $result     = (object) [ '_key' => '100' , 'catalogue' => 'posters' , 'closedIn' => $closedIn ] ;
+            $ends       = new MediaShareEndsModel() ;
+            $shares     = new MediaShares( new MediaSharesModel() , [ 'folder' => $ends , 'media' => $ends , 'user' => $ends , 'role' => $ends ] , [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] , $ends ) ;
+
+            $reflection->getProperty( 'catalogues' )->setValue( $controller , $catalogues ) ;
+            $reflection->getProperty( 'links'      )->setValue( $controller , new MediaShareLinks( new MediaShareLinksModel() , $shares , $catalogues , new MediaShareLinkSigner( 'a-secret-of-the-tests' , 'https://app.example.org/l/{token}' ) , deposits : $limits ) ) ;
+            $reflection->getMethod( 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$result ] ) ;
+
+            return ( ( (array) ( $result->can ?? [] ) )[ 'shareDeposit' ] ?? null ) === true ;
+        } ;
+
+        $limits = new MediaDepositLimits() ;
+        $sender = [ 'catalogue.posters' , 'manage.posters' , 'upload.posters' ] ;
+
+        $this->assertTrue ( $can( $sender , $limits ) ) ;
+        $this->assertFalse( $can( [ 'catalogue.posters' , 'manage.posters' ] , $limits ) , 'he shares it and sends nothing into it' ) ;
+        $this->assertFalse( $can( [ 'catalogue.posters' , 'upload.posters' ] , $limits ) , 'he sends into it and does not share it' ) ;
+        $this->assertFalse( $can( $sender , null ) , 'nothing examines the files' ) ;
+        $this->assertFalse( $can( $sender , $limits , deposit : false ) , 'the catalogue takes no file by a link' ) ;
+        $this->assertFalse( $can( $sender , $limits , active : false ) , 'an archived catalogue' ) ;
+        $this->assertFalse( $can( $sender , $limits , m2m : true ) , 'a service' ) ;
+        $this->assertFalse( $can( $sender , $limits , closedIn : '100' ) , 'a closed folder he does not manage' ) ;
     }
 }

@@ -32,6 +32,7 @@ use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\StreamModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -318,7 +319,7 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( 200 , $read->getStatusCode() ) ;
         $this->assertSame
         (
-            [ 'passwordRequired' => false , 'codeRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'canDownload' => true , 'downloadsLeft' => null , 'additionalType' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
+            [ 'passwordRequired' => false , 'codeRequired' => false , 'expires' => '2027-02-11T08:00:00Z' , 'role' => 'view' , 'canDownload' => true , 'downloadsLeft' => null , 'additionalType' => 'folder' , 'folder' => [ '_key' => '200' , 'name' => 'Decks' ] ] ,
             self::served( $read ) ,
             'neither the name of the link, nor its author, nor the catalogue'
         ) ;
@@ -1411,5 +1412,107 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->edges->edges = [] ;
 
         $this->assertSame( 404 , $this->ask( 'content' , [ 'token' => $token , 'id' => '100048' ] , headers : $headers )->getStatusCode() , 'at once, even with the code given' ) ;
+    }
+
+    // ------------------------------------------------------------------ a link that takes files
+
+    /**
+     * Makes a link that takes files into « Decks », opens it with its code, and returns its token, the header of its pass
+     * and what the opening serves.
+     *
+     * @return array{string, array<string, string>, array<mixed>}
+     */
+    private function openDeposit() :array
+    {
+        $this->takeDeposits() ;
+
+        $token = $this->tokenOf( $this->depositLink() ) ;
+
+        $this->ask( 'code' , [ 'token' => $token ] ) ;
+
+        $served = self::served( $this->ask( 'open' , [ 'token' => $token ] , body : [ 'code' => $this->lastCode() ] ) ) ;
+        $pass   = $served[ 'pass' ] ?? null ;
+
+        $this->assertIsString( $pass ) ;
+
+        return [ $token , [ 'X-Share-Pass' => $pass ] , $served ] ;
+    }
+
+    public function testALinkThatTakesFilesSaysWhatMayBeSentAndNothingOfTheFolder() :void
+    {
+        [ $token , $headers , $opened ] = $this->openDeposit() ;
+
+        $this->records->links[ '9001' ] = [ ...$this->records->links[ '9001' ] ?? [] , 'files' => 5 , 'bytes' => 1000 ] ;
+
+        $expected =
+        [
+            'passwordRequired' => false ,
+            'codeRequired'     => false ,
+            'expires'          => '2027-02-11T08:00:00Z' ,
+            'role'             => 'deposit' ,
+            'additionalType'   => 'folder' ,
+            'folder'           => [ '_key' => '200' , 'name' => 'Decks' ] ,
+            'mimeTypes'        => [ 'image/*' ] ,
+            'maxBytes'         => 524288 ,
+            'filesLeft'        => 15 ,
+            'bytesLeft'        => 5241880 ,
+        ] ;
+
+        $this->assertSame( [ 'deposit' , 20 ] , [ $opened[ 'role' ] ?? null , $opened[ 'filesLeft' ] ?? null ] ) ;
+        $this->assertSame( $expected , self::served( $this->ask( 'get' , [ 'token' => $token ] , headers : $headers ) ) ) ;
+        $this->assertSame( [ 'codeRequired' => true , 'email' => 'j•••@example.org' ] , self::served( $this->ask( 'get' , [ 'token' => $token ] ) ) , 'nothing before the code' ) ;
+    }
+
+    /**
+     * @return array<string, array{string, array<string, string>, array<string, string>}>
+     */
+    public static function readings() :array
+    {
+        return
+        [
+            'the folder'         => [ 'list'    , []                   , []                      ] ,
+            'a folder below'     => [ 'list'    , []                   , [ 'folder' => '210'   ] ] ,
+            'a search'           => [ 'list'    , []                   , [ 'search' => 'deck'  ] ] ,
+            'a file'             => [ 'content' , [ 'id' => '100042' ] , []                      ] ,
+            'a copy of an image' => [ 'content' , [ 'id' => '100042' ] , [ 'size' => 'thumb'   ] ] ,
+            'a download'         => [ 'content' , [ 'id' => '100042' ] , [ 'download' => '1'   ] ] ,
+            'a file below'       => [ 'content' , [ 'id' => '100046' ] , []                      ] ,
+            'the archive'        => [ 'archive' , []                   , []                      ] ,
+            'an archive below'   => [ 'archive' , []                   , [ 'folder' => '210'   ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, string> $args
+     * @param array<string, string> $query
+     */
+    #[DataProvider( 'readings' )]
+    public function testALinkThatTakesFilesShowsNoneOfThem( string $method , array $args , array $query ) :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $lines    = count( $this->journal->lines ) ;
+        $answered = $this->ask( $method , [ 'token' => $token , ...$args ] , $query , headers : $headers ) ;
+
+        $this->assertSame( 404 , $answered->getStatusCode() ) ;
+        $this->assertStringNotContainsString( 'deck' , (string) $answered->getBody() ) ;
+        $this->assertSame( 404 , $this->ask( $method , [ 'token' => $token , ...$args ] , $query )->getStatusCode() , 'without its pass' ) ;
+        $this->assertCount( $lines , $this->journal->lines , 'nothing was read' ) ;
+    }
+
+    public function testALinkThatTakesFilesWaitsWhenNothingExaminesThem() :void
+    {
+        [ $token , $headers ] = $this->openDeposit() ;
+
+        $this->deposits = null ;
+
+        $this->secure( new MediaSecurity( deposit : true ) ) ;
+
+        foreach ( [ 'get' , 'code' , 'open' ] as $method )
+        {
+            $answered = $this->ask( $method , [ 'token' => $token ] , headers : $headers ) ;
+
+            $this->assertSame( [ 503 , 'unavailable' ] , [ $answered->getStatusCode() , self::json( $answered )[ 'reason' ] ?? null ] , $method ) ;
+        }
     }
 }

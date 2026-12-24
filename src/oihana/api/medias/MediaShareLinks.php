@@ -14,6 +14,7 @@ use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaSharePause ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\traits\MediaMomentTrait ;
@@ -51,9 +52,9 @@ use function oihana\core\strings\key ;
 
 /**
  * The share links of the media library : a folder — and all it holds — or a media, opened to whoever holds the address
- * of the link, without an account. A link lets see and download, nothing more ; it always has an end, and may have a
- * password, let see only, or give a number of downloads and no more. An object has as many links as its sharers make : one
- * by reader, each removed without cutting the others.
+ * of the link, without an account. A link lets see and download, or send files — see below —, nothing more ; it always has
+ * an end, and may have a password, let see only, or give a number of downloads and no more. An object has as many links as
+ * its sharers make : one by reader, each removed without cutting the others.
  *
  * A **personal** link names the address of its recipient (`email`) : he alone opens it, with a code sent there
  * ({@see MediaShareLinkCodes}), in place of a password. The address never changes : another reader has another link.
@@ -85,6 +86,13 @@ use function oihana\core\strings\key ;
  * and each time the folder is closed again : whoever manages it may {@see resume()} it. Such a link never opens another
  * closed folder, even one that lies in its own.
  *
+ * A link that takes files ({@see MediaShareRole::DEPOSIT}) lets its recipient send some into a folder, and shows him nothing
+ * of what it holds. It is personal, its role never changes, and {@see MediaDepositLimits} bounds the files it takes. Its
+ * catalogue lets it apart from the ways out ({@see MediaSecurity::$deposit}) ; the link is paused when the catalogue does no
+ * longer, or is archived. A link that has taken all it may stays open, with nothing left ({@see filesLeft()},
+ * {@see bytesLeft()}) : its recipient reads why he sends no more. Without limits, the library takes no file by a link
+ * ({@see takesDeposits()}).
+ *
  * ```php
  * $links = new MediaShareLinks( $model , $shares , $catalogues , $signer ) ;
  *
@@ -110,6 +118,8 @@ final readonly class MediaShareLinks
      * @param MediaShareLinkSigner                                   $signer           The addresses, and the durations.
      * @param Closure():string|null                                  $clock            Returns the current date, as `now()` writes it ; `now()` when null.
      * @param int                                                    $expiredRetention The days an ended link is kept before the purge.
+     * @param MediaDepositLimits|null                                $deposits         The most a link takes, where something examines the files ;
+     *                                                                                 null when no link takes any.
      */
     public function __construct
     (
@@ -118,7 +128,8 @@ final readonly class MediaShareLinks
         private Catalogues                                             $catalogues ,
         private MediaShareLinkSigner                                   $signer ,
         private ?Closure                                               $clock            = null ,
-        private int                                                    $expiredRetention = 30
+        private int                                                    $expiredRetention = 30 ,
+        private ?MediaDepositLimits                                    $deposits         = null
     )
     {
     }
@@ -161,28 +172,33 @@ final readonly class MediaShareLinks
      */
     public const array FIELDS =
     [
-        Schema::_KEY                       => Filter::DEFAULT  ,
-        Schema::ADDITIONAL_TYPE            => Filter::DEFAULT  ,
-        MediaShareLinkField::OBJECT        => Filter::DEFAULT  ,
-        MediaProp::CATALOGUE               => Filter::DEFAULT  ,
-        Schema::NAME                       => Filter::DEFAULT  ,
-        MediaShareLinkField::EXPIRES       => Filter::DEFAULT  ,
-        MediaShareLinkField::PASSWORD      => Filter::DEFAULT  ,
-        MediaShareLinkField::EMAIL         => Filter::DEFAULT  ,
-        MediaShareLinkField::MAIL_ASKED    => Filter::DEFAULT  ,
-        MediaShareLinkField::MAIL_STATUS   => Filter::DEFAULT  ,
-        MediaShareLinkField::NOTIFIED      => Filter::DEFAULT  ,
-        MediaShareLinkField::SALT          => Filter::DEFAULT  ,
-        MediaShareLinkField::OPENED        => Filter::DEFAULT  ,
-        MediaShareLinkField::LAST_OPENED   => Filter::DEFAULT  ,
-        MediaShareLinkField::DOWNLOADS     => Filter::DEFAULT  ,
-        MediaShareLinkField::MAX_DOWNLOADS => Filter::DEFAULT  ,
-        MediaShareLinkField::CAN_DOWNLOAD  => Filter::DEFAULT  ,
-        MediaShareLinkField::VOUCHED_BY    => Filter::JOIN     ,
-        MediaShareLinkField::CLOSED_DATE   => Filter::DEFAULT  ,
-        Schema::AUTHOR                     => Filter::JOIN     ,
-        Schema::CREATED                    => Filter::DATETIME ,
-        Schema::MODIFIED                   => Filter::DATETIME ,
+        Schema::_KEY                         => Filter::DEFAULT  ,
+        Schema::ADDITIONAL_TYPE              => Filter::DEFAULT  ,
+        MediaShareLinkField::OBJECT          => Filter::DEFAULT  ,
+        MediaShareLinkField::ROLE            => Filter::DEFAULT  ,
+        MediaProp::CATALOGUE                 => Filter::DEFAULT  ,
+        Schema::NAME                         => Filter::DEFAULT  ,
+        MediaShareLinkField::EXPIRES         => Filter::DEFAULT  ,
+        MediaShareLinkField::PASSWORD        => Filter::DEFAULT  ,
+        MediaShareLinkField::EMAIL           => Filter::DEFAULT  ,
+        MediaShareLinkField::MAIL_ASKED      => Filter::DEFAULT  ,
+        MediaShareLinkField::MAIL_STATUS     => Filter::DEFAULT  ,
+        MediaShareLinkField::NOTIFIED        => Filter::DEFAULT  ,
+        MediaShareLinkField::SALT            => Filter::DEFAULT  ,
+        MediaShareLinkField::OPENED          => Filter::DEFAULT  ,
+        MediaShareLinkField::LAST_OPENED     => Filter::DEFAULT  ,
+        MediaShareLinkField::DOWNLOADS       => Filter::DEFAULT  ,
+        MediaShareLinkField::MAX_DOWNLOADS   => Filter::DEFAULT  ,
+        MediaShareLinkField::CAN_DOWNLOAD    => Filter::DEFAULT  ,
+        MediaShareLinkField::FILES           => Filter::DEFAULT  ,
+        MediaShareLinkField::BYTES           => Filter::DEFAULT  ,
+        MediaShareLinkField::MAX_FILES       => Filter::DEFAULT  ,
+        MediaShareLinkField::MAX_TOTAL_BYTES => Filter::DEFAULT  ,
+        MediaShareLinkField::VOUCHED_BY      => Filter::JOIN     ,
+        MediaShareLinkField::CLOSED_DATE     => Filter::DEFAULT  ,
+        Schema::AUTHOR                       => Filter::JOIN     ,
+        Schema::CREATED                      => Filter::DATETIME ,
+        Schema::MODIFIED                     => Filter::DATETIME ,
     ] ;
 
     /**
@@ -211,15 +227,18 @@ final readonly class MediaShareLinks
     public const int SALT_BYTES = 16 ;
 
     /**
-     * The properties a body may give a link, and change. The recipient of a personal link is given once, when it is made.
+     * The properties a body may give a link, and change. The recipient of a personal link and the role are given once, when
+     * the link is made.
      */
     public const array WRITES =
     [
-        MediaShareLinkField::CAN_DOWNLOAD  ,
-        MediaShareLinkField::EXPIRES       ,
-        MediaShareLinkField::MAX_DOWNLOADS ,
-        MediaShareLinkField::PASSWORD      ,
-        Schema::NAME                       ,
+        MediaShareLinkField::CAN_DOWNLOAD    ,
+        MediaShareLinkField::EXPIRES         ,
+        MediaShareLinkField::MAX_DOWNLOADS   ,
+        MediaShareLinkField::MAX_FILES       ,
+        MediaShareLinkField::MAX_TOTAL_BYTES ,
+        MediaShareLinkField::PASSWORD        ,
+        Schema::NAME                         ,
     ] ;
 
     /**
@@ -308,12 +327,17 @@ final readonly class MediaShareLinks
      *    {@see MediaShareRefusal::DOWNLOADS}.
      * 5. With `email`, it is personal : the address is one, and no password goes with it, else
      *    {@see MediaShareRefusal::EMAIL}.
+     * 6. With the `role` {@see MediaShareRole::DEPOSIT}, it takes files. It opens a folder : else {@see MediaShareRefusal::ROLE},
+     *    as for a role no link has. It is personal : else {@see MediaShareRefusal::EMAIL}. The library has limits for it : else
+     *    {@see MediaShareRefusal::UNAVAILABLE}. It says nothing of the downloads : else {@see MediaShareRefusal::DOWNLOADS}. Its
+     *    caps, `maxFiles` and `maxTotalBytes`, are those of the library unless it asks for less ; a link that lets see has
+     *    none : else {@see MediaShareRefusal::DEPOSIT}. The caller checks that its author sends files into the folder.
      *
      * Its author answers for a link to a closed folder : the caller checks he manages it ({@see MediaAccess::ceiling()}).
      *
      * @param string                $type   The type of the object, one of {@see MediaShareObject}.
      * @param object                $object The object, as {@see MediaShares::object()} reads it.
-     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}, and `email`.
+     * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}, `email` and `role`.
      * @param string                $author The key of the user who makes it.
      * @param list<MediaShareGrant> $offers What bounds him, when he shares without the capability of the catalogue
      *                                      ({@see MediaAccess::offers()}) ; empty bounds nothing more.
@@ -325,9 +349,18 @@ final readonly class MediaShareLinks
      */
     public function create( string $type , object $object , array $fields , string $author , array $offers = [] ) :object
     {
-        $email = self::email( $fields[ MediaShareLinkField::EMAIL ] ?? null ) ;
+        $email   = self::email( $fields[ MediaShareLinkField::EMAIL ] ?? null ) ;
+        $role    = self::role( $fields[ MediaShareLinkField::ROLE ] ?? null , $type ) ;
+        $deposit = $role === MediaShareRole::DEPOSIT ;
 
-        $this->assertOpen( $type , $object , $email !== null ) ;
+        if ( $deposit && $email === null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::EMAIL , 'A link that takes files is personal : it names the address of its recipient.' ) ;
+        }
+
+        [ $maxFiles , $maxTotalBytes ] = $this->capsOf( $fields , $deposit ) ;
+
+        $this->assertOpen( $type , $object , $email !== null , $deposit ) ;
 
         if ( $email !== null )
         {
@@ -342,7 +375,12 @@ final readonly class MediaShareLinks
             throw new MediaShareRefusedException( MediaShareRefusal::PASSWORD_REQUIRED , self::PASSWORD_ASKED ) ;
         }
 
-        [ $canDownload , $maxDownloads ] = self::downloadsOf( $fields , $security?->canDownload !== false , null ) ;
+        if ( $deposit )
+        {
+            self::assertNoDownloads( $fields ) ;
+        }
+
+        [ $canDownload , $maxDownloads ] = self::downloadsOf( $deposit ? [] : $fields , !$deposit && $security?->canDownload !== false , null ) ;
 
         self::assertDownloads( $canDownload , $maxDownloads , $security ) ;
 
@@ -350,27 +388,46 @@ final readonly class MediaShareLinks
         ([
             Arango::DOC =>
             [
-                Schema::ADDITIONAL_TYPE            => $type ,
-                MediaShareLinkField::OBJECT        => self::text( $object , Schema::_KEY ) ,
-                MediaProp::CATALOGUE               => $catalogue ,
-                Schema::NAME                       => self::name( $fields[ Schema::NAME ] ?? null ) ,
-                MediaShareLinkField::EXPIRES       => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
-                MediaShareLinkField::PASSWORD      => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
-                MediaShareLinkField::EMAIL         => $email ,
-                MediaShareLinkField::SALT          => self::salt() ,
-                MediaShareLinkField::OPENED        => 0 ,
-                MediaShareLinkField::LAST_OPENED   => null ,
-                MediaShareLinkField::DOWNLOADS     => 0 ,
-                MediaShareLinkField::MAX_DOWNLOADS => $maxDownloads ,
-                MediaShareLinkField::CAN_DOWNLOAD  => $canDownload ,
+                Schema::ADDITIONAL_TYPE              => $type ,
+                MediaShareLinkField::OBJECT          => self::text( $object , Schema::_KEY ) ,
+                MediaShareLinkField::ROLE            => $role ,
+                MediaProp::CATALOGUE                 => $catalogue ,
+                Schema::NAME                         => self::name( $fields[ Schema::NAME ] ?? null ) ,
+                MediaShareLinkField::EXPIRES         => $this->until( $fields[ MediaShareLinkField::EXPIRES ] ?? null , $catalogue , $offers , true ) ,
+                MediaShareLinkField::PASSWORD        => self::hash( $fields[ MediaShareLinkField::PASSWORD ] ?? null ) ,
+                MediaShareLinkField::EMAIL           => $email ,
+                MediaShareLinkField::SALT            => self::salt() ,
+                MediaShareLinkField::OPENED          => 0 ,
+                MediaShareLinkField::LAST_OPENED     => null ,
+                MediaShareLinkField::DOWNLOADS       => 0 ,
+                MediaShareLinkField::MAX_DOWNLOADS   => $maxDownloads ,
+                MediaShareLinkField::CAN_DOWNLOAD    => $canDownload ,
+                MediaShareLinkField::FILES           => $deposit ? 0 : null ,
+                MediaShareLinkField::BYTES           => $deposit ? 0 : null ,
+                MediaShareLinkField::MAX_FILES       => $maxFiles ,
+                MediaShareLinkField::MAX_TOTAL_BYTES => $maxTotalBytes ,
                 ...( self::isClosed( $object ) ? self::vouch( $object , $author ) : [] ) ,
-                Schema::AUTHOR                     => $author ,
+                Schema::AUTHOR                       => $author ,
             ] ,
         ]) ;
 
         $link = is_object( $link ) ? $link : (object) [] ;
 
         return $this->get( self::text( $link , Schema::_KEY ) ) ?? $link ;
+    }
+
+    /**
+     * Returns the largest file a link takes : the smaller of the limit of the library and of that of its catalogue.
+     *
+     * @param object $link The link.
+     *
+     * @return int|null In bytes ; null for a link that takes no file, and when the library takes none by a link.
+     */
+    public function depositMaxBytes( object $link ) :?int
+    {
+        $rules = $this->catalogues->get( self::text( $link , MediaProp::CATALOGUE ) ) ;
+
+        return $rules === null || $this->deposits === null || !self::isDeposit( $link ) ? null : min( $rules->maxBytes , $this->deposits->maxBytes ) ;
     }
 
     /**
@@ -613,30 +670,38 @@ final readonly class MediaShareLinks
      *
      * ```json
      * {
-     *     "_key"         : "9001" ,
-     *     "object"       : { "additionalType" : "folder" , "_key" : "200" , "name" : "Decks" } ,
-     *     "catalogue"    : "posters" ,
-     *     "name"         : "Oak Street" ,
-     *     "url"          : "https://app.example.org/l/9001-8PqU0c5mV…" ,
-     *     "expires"      : "2027-01-20T09:12:00Z" ,
-     *     "hasPassword"  : true ,
-     *     "email"        : null ,
-     *     "mailStatus"   : null ,
-     *     "notified"     : null ,
-     *     "status"       : "active" ,
-     *     "pauseReason"  : null ,
-     *     "canResume"    : false ,
-     *     "opened"       : 3 ,
-     *     "lastOpened"   : "2026-12-22T14:03:00Z" ,
-     *     "downloads"    : 1 ,
-     *     "maxDownloads" : null ,
-     *     "canDownload"  : true ,
-     *     "author"       : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
-     *     "vouchedBy"    : null ,
-     *     "created"      : "2026-12-21T09:12:00.000Z" ,
-     *     "modified"     : "2026-12-21T09:12:00.000Z"
+     *     "_key"          : "9001" ,
+     *     "object"        : { "additionalType" : "folder" , "_key" : "200" , "name" : "Decks" } ,
+     *     "role"          : "view" ,
+     *     "catalogue"     : "posters" ,
+     *     "name"          : "Oak Street" ,
+     *     "url"           : "https://app.example.org/l/9001-8PqU0c5mV…" ,
+     *     "expires"       : "2027-01-20T09:12:00Z" ,
+     *     "hasPassword"   : true ,
+     *     "email"         : null ,
+     *     "mailStatus"    : null ,
+     *     "notified"      : null ,
+     *     "status"        : "active" ,
+     *     "pauseReason"   : null ,
+     *     "canResume"     : false ,
+     *     "opened"        : 3 ,
+     *     "lastOpened"    : "2026-12-22T14:03:00Z" ,
+     *     "downloads"     : 1 ,
+     *     "maxDownloads"  : null ,
+     *     "canDownload"   : true ,
+     *     "files"         : null ,
+     *     "bytes"         : null ,
+     *     "maxFiles"      : null ,
+     *     "maxTotalBytes" : null ,
+     *     "author"        : { "_key" : "1203" , "givenName" : "Lea" , "familyName" : "Dubois" } ,
+     *     "vouchedBy"     : null ,
+     *     "created"       : "2026-12-21T09:12:00.000Z" ,
+     *     "modified"      : "2026-12-21T09:12:00.000Z"
      * }
      * ```
+     *
+     * A link that takes files says `"role" : "deposit"`, what it took, `files` and `bytes`, and its caps, `maxFiles` and
+     * `maxTotalBytes` ; the four are null for any other.
      *
      * @param list<object> $links  The links, with the fields of {@see self::FIELDS}.
      * @param string|null  $viewer The key of the user they are served to.
@@ -653,41 +718,47 @@ final readonly class MediaShareLinks
 
         foreach ( $links as $link )
         {
-            $object             = $this->objectOf( $link ) ;
-            $closed             = $object !== null && self::isClosed( $object ) ;
-            $named              = $reads || !$closed || ( $names && self::isClosedItself( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object ) ) ;
-            $hidden             = $object === null || ( !$named && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
+            $object              = $this->objectOf( $link ) ;
+            $closed              = $object !== null && self::isClosed( $object ) ;
+            $deposit             = self::isDeposit( $link ) ;
+            $named               = $reads || !$closed || ( $names && self::isClosedItself( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object ) ) ;
+            $hidden              = $object === null || ( !$named && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
             [ $status , $pause ] = $this->stateOf( $link , $object ) ;
 
             $served[] =
             [
-                Schema::_KEY                       => self::text( $link , Schema::_KEY ) ,
-                MediaShareLinkField::OBJECT        =>
+                Schema::_KEY                         => self::text( $link , Schema::_KEY ) ,
+                MediaShareLinkField::OBJECT          =>
                 [
                     Schema::ADDITIONAL_TYPE => self::text( $link , Schema::ADDITIONAL_TYPE ) ,
                     Schema::_KEY            => self::text( $link , MediaShareLinkField::OBJECT ) ,
                     Schema::NAME            => $hidden ? null : ( $object->{ Schema::NAME } ?? null ) ,
                 ] ,
-                MediaProp::CATALOGUE               => $link->{ MediaProp::CATALOGUE } ?? null ,
-                Schema::NAME                       => $link->{ Schema::NAME } ?? null ,
-                Schema::URL                        => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
-                MediaShareLinkField::EXPIRES       => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
-                MediaShareLinkField::HAS_PASSWORD  => self::hasPassword( $link ) ,
-                MediaShareLinkField::EMAIL         => self::recipientOf( $link ) ,
-                MediaShareLinkField::MAIL_STATUS   => $this->shares->mailStatusOf( $link ) ,
-                MediaShareLinkField::NOTIFIED      => $link->{ MediaShareLinkField::NOTIFIED } ?? null ,
-                MediaShareLinkField::STATUS        => $status ,
-                MediaShareLinkField::PAUSE_REASON  => $pause ,
-                MediaShareLinkField::CAN_RESUME    => $viewer !== null && $object !== null && self::isResumable( $pause ) && $this->manages( $viewer , $object ) ,
-                MediaShareLinkField::OPENED        => self::number( $link , MediaShareLinkField::OPENED ) ,
-                MediaShareLinkField::LAST_OPENED   => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
-                MediaShareLinkField::DOWNLOADS     => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
-                MediaShareLinkField::MAX_DOWNLOADS => self::maxDownloads( $link ) ,
-                MediaShareLinkField::CAN_DOWNLOAD  => $this->canDownload( $link ) ,
-                Schema::AUTHOR                     => $link->{ Schema::AUTHOR } ?? null ,
-                MediaShareLinkField::VOUCHED_BY    => $closed ? $link->{ MediaShareLinkField::VOUCHED_BY } ?? null : null ,
-                Schema::CREATED                    => $link->{ Schema::CREATED } ?? null ,
-                Schema::MODIFIED                   => $link->{ Schema::MODIFIED } ?? null ,
+                MediaShareLinkField::ROLE            => $deposit ? MediaShareRole::DEPOSIT : MediaShareRole::VIEW ,
+                MediaProp::CATALOGUE                 => $link->{ MediaProp::CATALOGUE } ?? null ,
+                Schema::NAME                         => $link->{ Schema::NAME } ?? null ,
+                Schema::URL                          => $viewer !== null && $viewer === self::authorOf( $link ) ? $this->signer->address( $link ) : null ,
+                MediaShareLinkField::EXPIRES         => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+                MediaShareLinkField::HAS_PASSWORD    => self::hasPassword( $link ) ,
+                MediaShareLinkField::EMAIL           => self::recipientOf( $link ) ,
+                MediaShareLinkField::MAIL_STATUS     => $this->shares->mailStatusOf( $link ) ,
+                MediaShareLinkField::NOTIFIED        => $link->{ MediaShareLinkField::NOTIFIED } ?? null ,
+                MediaShareLinkField::STATUS          => $status ,
+                MediaShareLinkField::PAUSE_REASON    => $pause ,
+                MediaShareLinkField::CAN_RESUME      => $viewer !== null && $object !== null && self::isResumable( $pause ) && $this->manages( $viewer , $object ) ,
+                MediaShareLinkField::OPENED          => self::number( $link , MediaShareLinkField::OPENED ) ,
+                MediaShareLinkField::LAST_OPENED     => $link->{ MediaShareLinkField::LAST_OPENED } ?? null ,
+                MediaShareLinkField::DOWNLOADS       => self::number( $link , MediaShareLinkField::DOWNLOADS ) ,
+                MediaShareLinkField::MAX_DOWNLOADS   => self::maxDownloads( $link ) ,
+                MediaShareLinkField::CAN_DOWNLOAD    => $this->canDownload( $link ) ,
+                MediaShareLinkField::FILES           => $deposit ? self::number( $link , MediaShareLinkField::FILES           ) : null ,
+                MediaShareLinkField::BYTES           => $deposit ? self::number( $link , MediaShareLinkField::BYTES           ) : null ,
+                MediaShareLinkField::MAX_FILES       => $deposit ? self::number( $link , MediaShareLinkField::MAX_FILES       ) : null ,
+                MediaShareLinkField::MAX_TOTAL_BYTES => $deposit ? self::number( $link , MediaShareLinkField::MAX_TOTAL_BYTES ) : null ,
+                Schema::AUTHOR                       => $link->{ Schema::AUTHOR } ?? null ,
+                MediaShareLinkField::VOUCHED_BY      => $closed ? $link->{ MediaShareLinkField::VOUCHED_BY } ?? null : null ,
+                Schema::CREATED                      => $link->{ Schema::CREATED } ?? null ,
+                Schema::MODIFIED                     => $link->{ Schema::MODIFIED } ?? null ,
             ] ;
         }
 
@@ -852,6 +923,16 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Whether the library takes files by a link : it has limits for them, so something examines what is sent.
+     *
+     * @return bool
+     */
+    public function takesDeposits() :bool
+    {
+        return $this->deposits !== null ;
+    }
+
+    /**
      * Whether a password is that of a link.
      *
      * @param object $link     The link.
@@ -868,7 +949,9 @@ final readonly class MediaShareLinks
      * Changes the name, the end, the password or the downloads of a link ; what is not given is kept. A null password
      * removes it, a null name and a null cap too ; an end is never null. The downloads already given stay counted : a cap
      * raised opens the link again. Another password, or none, makes the passes given fall. A personal link takes no
-     * password ; another keeps one while its catalogue asks it, and lets download only when its catalogue does.
+     * password ; another keeps one while its catalogue asks it, and lets download only when its catalogue does. A link that
+     * takes files changes its caps, not its downloads : a null cap is that of the library, and the files already sent stay
+     * counted.
      *
      * @param object                $link   The link, as {@see get()} reads it.
      * @param array<string,mixed>   $fields What the body gives, some of {@see self::WRITES}.
@@ -881,6 +964,7 @@ final readonly class MediaShareLinks
     public function update( object $link , array $fields , array $offers = [] ) :object
     {
         $changes = [] ;
+        $deposit = self::isDeposit( $link ) ;
 
         if ( array_key_exists( Schema::NAME , $fields ) )
         {
@@ -909,7 +993,22 @@ final readonly class MediaShareLinks
             $changes[ MediaShareLinkField::PASSWORD ] = self::hash( $fields[ MediaShareLinkField::PASSWORD ] ) ;
         }
 
-        if ( array_key_exists( MediaShareLinkField::CAN_DOWNLOAD , $fields ) || array_key_exists( MediaShareLinkField::MAX_DOWNLOADS , $fields ) )
+        if ( array_key_exists( MediaShareLinkField::MAX_FILES , $fields ) || array_key_exists( MediaShareLinkField::MAX_TOTAL_BYTES , $fields ) )
+        {
+            [ $maxFiles , $maxTotalBytes ] = $this->capsOf( $fields , $deposit ) ;
+
+            $changes +=
+            [
+                ...( array_key_exists( MediaShareLinkField::MAX_FILES       , $fields ) ? [ MediaShareLinkField::MAX_FILES       => $maxFiles      ] : [] ) ,
+                ...( array_key_exists( MediaShareLinkField::MAX_TOTAL_BYTES , $fields ) ? [ MediaShareLinkField::MAX_TOTAL_BYTES => $maxTotalBytes ] : [] ) ,
+            ] ;
+        }
+
+        if ( $deposit )
+        {
+            self::assertNoDownloads( $fields ) ;
+        }
+        else if ( array_key_exists( MediaShareLinkField::CAN_DOWNLOAD , $fields ) || array_key_exists( MediaShareLinkField::MAX_DOWNLOADS , $fields ) )
         {
             [ $changes[ MediaShareLinkField::CAN_DOWNLOAD ] , $changes[ MediaShareLinkField::MAX_DOWNLOADS ] ] = self::downloadsOf( $fields , self::letsDownload( $link ) , self::maxDownloads( $link ) ) ;
 
@@ -955,6 +1054,18 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns how many bytes a link still takes.
+     *
+     * @param object $link The link.
+     *
+     * @return int|null Null for a link that takes no file.
+     */
+    public static function bytesLeft( object $link ) :?int
+    {
+        return self::isDeposit( $link ) ? max( 0 , self::number( $link , MediaShareLinkField::MAX_TOTAL_BYTES ) - self::number( $link , MediaShareLinkField::BYTES ) ) : null ;
+    }
+
+    /**
      * Returns how many downloads a link still gives.
      *
      * @param object $link The link.
@@ -969,6 +1080,18 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Returns how many files a link still takes.
+     *
+     * @param object $link The link.
+     *
+     * @return int|null Null for a link that takes no file.
+     */
+    public static function filesLeft( object $link ) :?int
+    {
+        return self::isDeposit( $link ) ? max( 0 , self::number( $link , MediaShareLinkField::MAX_FILES ) - self::number( $link , MediaShareLinkField::FILES ) ) : null ;
+    }
+
+    /**
      * Whether a link asks for a password.
      *
      * @param object $link The link.
@@ -978,6 +1101,18 @@ final readonly class MediaShareLinks
     public static function hasPassword( object $link ) :bool
     {
         return self::text( $link , MediaShareLinkField::PASSWORD ) !== Char::EMPTY ;
+    }
+
+    /**
+     * Whether a link takes files into its folder, and shows nothing of it.
+     *
+     * @param object $link The link.
+     *
+     * @return bool False for a link that lets see, and for one that says nothing of its role.
+     */
+    public static function isDeposit( object $link ) :bool
+    {
+        return self::text( $link , MediaShareLinkField::ROLE ) === MediaShareRole::DEPOSIT ;
     }
 
     /**
@@ -1068,6 +1203,23 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Refuses what is said of the downloads on a link that takes files : it shows none.
+     *
+     * @param array<string,mixed> $fields What the body gives.
+     *
+     * @return void
+     *
+     * @throws MediaShareRefusedException
+     */
+    private static function assertNoDownloads( array $fields ) :void
+    {
+        if ( ( $fields[ MediaShareLinkField::CAN_DOWNLOAD ] ?? $fields[ MediaShareLinkField::MAX_DOWNLOADS ] ?? null ) !== null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::DOWNLOADS , 'A link that takes files gives none : it says nothing of the downloads.' ) ;
+        }
+    }
+
+    /**
      * Refuses a password on a personal link : its code takes its place.
      *
      * @param array<string,mixed> $fields What the body gives.
@@ -1090,24 +1242,69 @@ final readonly class MediaShareLinks
      * @param string $type     The type of the object, one of {@see MediaShareObject}.
      * @param object $object   The object.
      * @param bool   $personal Whether the link names its recipient.
+     * @param bool   $deposit  Whether it takes files.
      *
      * @return void
      *
      * @throws MediaShareRefusedException
      */
-    private function assertOpen( string $type , object $object , bool $personal ) :void
+    private function assertOpen( string $type , object $object , bool $personal , bool $deposit ) :void
     {
-        $reason = $this->refusalOf( $type , $object , $personal ) ;
+        $reason = $this->refusalOf( $type , $object , $personal , $deposit ) ;
 
         if ( $reason !== null )
         {
-            throw new MediaShareRefusedException( $reason , match ( $reason )
+            throw new MediaShareRefusedException( $reason , match ( true )
             {
-                MediaShareRefusal::CLOSED  => 'A closed folder is opened by a personal link to the folder itself only.' ,
-                MediaShareRefusal::TRASHED => 'A media of the trash is not opened by a link.' ,
-                default                    => 'The catalogue does not let its media out by such a link, or the media has no file here.' ,
+                $reason === MediaShareRefusal::CLOSED  => 'A closed folder is opened by a personal link to the folder itself only.' ,
+                $reason === MediaShareRefusal::TRASHED => 'A media of the trash is not opened by a link.' ,
+                $deposit                               => 'The catalogue takes no file by a link, or is archived.' ,
+                default                                => 'The catalogue does not let its media out by such a link, or the media has no file here.' ,
             }) ;
         }
+    }
+
+    /**
+     * Reads the caps of the files a link takes : those of the library, unless the body asks for less.
+     *
+     * @param array<string,mixed> $fields  What the body gives.
+     * @param bool                $deposit Whether the link takes files.
+     *
+     * @return array{int|null, int|null} The most files, and the most bytes ; null for a link that takes none.
+     *
+     * @throws MediaShareRefusedException When the library takes no file by a link, or a cap cannot be read, is above that of
+     *                                    the library, or is given to a link that lets see.
+     */
+    private function capsOf( array $fields , bool $deposit ) :array
+    {
+        $files = $fields[ MediaShareLinkField::MAX_FILES       ] ?? null ;
+        $bytes = $fields[ MediaShareLinkField::MAX_TOTAL_BYTES ] ?? null ;
+
+        if ( !$deposit )
+        {
+            return $files === null && $bytes === null
+                 ? [ null , null ]
+                 : throw new MediaShareRefusedException( MediaShareRefusal::DEPOSIT , 'A link that lets see takes no file : it has no cap of them.' ) ;
+        }
+
+        if ( $this->deposits === null )
+        {
+            throw new MediaShareRefusedException( MediaShareRefusal::UNAVAILABLE , 'The library takes no file by a link : nothing examines them.' ) ;
+        }
+
+        $files ??= $this->deposits->maxFiles ;
+        $bytes ??= $this->deposits->maxTotalBytes ;
+
+        if ( !is_int( $files ) || $files < 1 || $files > $this->deposits->maxFiles || !is_int( $bytes ) || $bytes < 1 || $bytes > $this->deposits->maxTotalBytes )
+        {
+            throw new MediaShareRefusedException
+            (
+                MediaShareRefusal::DEPOSIT ,
+                sprintf( 'A link takes from 1 to %d files, and from 1 to %d bytes in all : whole numbers, or null.' , $this->deposits->maxFiles , $this->deposits->maxTotalBytes )
+            ) ;
+        }
+
+        return [ $files , $bytes ] ;
     }
 
     /**
@@ -1380,13 +1577,17 @@ final readonly class MediaShareLinks
      * Returns why no link opens an object now. A closed folder is opened by a personal link to itself, never by one to what
      * it holds.
      *
+     * A link that takes files lets nothing out : its catalogue lets it by {@see MediaSecurity::$deposit}, while it is active. A
+     * closed folder asks for its own way too.
+     *
      * @param string $type     The type of the object, one of {@see MediaShareObject}.
      * @param object $object   The object.
      * @param bool   $personal Whether the link names its recipient.
+     * @param bool   $deposit  Whether it takes files.
      *
      * @return string|null One of {@see MediaShareRefusal} ; null when a link may open it.
      */
-    private function refusalOf( string $type , object $object , bool $personal ) :?string
+    private function refusalOf( string $type , object $object , bool $personal , bool $deposit ) :?string
     {
         $closed = self::isClosed( $object ) ;
         $itself = self::isClosedItself( $type , $object ) ;
@@ -1397,14 +1598,16 @@ final readonly class MediaShareLinks
             default   => MediaExternal::LINK   ,
         } ;
 
-        $allowed = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) )?->security->allows( $way ) === true ;
+        $rules   = $this->catalogues->get( self::text( $object , MediaProp::CATALOGUE ) ) ;
+        $takes   = $rules?->active === true && $rules->security->deposit ;
+        $allowed = ( $deposit && !$closed ) || $rules?->security->allows( $way ) === true ;
         $hosted  = ( $object->{ MediaProp::NATURE } ?? MediaNature::HOSTED ) === MediaNature::HOSTED ;
 
         return match ( true )
         {
             $closed && !( $itself && $personal )                 => MediaShareRefusal::CLOSED      ,
             ( $object->{ MediaProp::TRASHED } ?? null ) !== null => MediaShareRefusal::TRASHED     ,
-            !$allowed || !$hosted                                => MediaShareRefusal::NOT_ALLOWED ,
+            !$allowed || !$hosted || ( $deposit && !$takes )     => MediaShareRefusal::NOT_ALLOWED ,
             default                                              => null                           ,
         } ;
     }
@@ -1419,7 +1622,33 @@ final readonly class MediaShareLinks
      */
     private function refusalOfLink( object $link , object $object ) :?string
     {
-        return $this->refusalOf( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object , self::recipientOf( $link ) !== null ) ;
+        return $this->refusalOf( self::text( $link , Schema::ADDITIONAL_TYPE ) , $object , self::recipientOf( $link ) !== null , self::isDeposit( $link ) ) ;
+    }
+
+    /**
+     * Reads the role of a link.
+     *
+     * @param mixed  $role The role ; null for a link that lets see.
+     * @param string $type The type of its object, one of {@see MediaShareObject}.
+     *
+     * @return string {@see MediaShareRole::VIEW} or {@see MediaShareRole::DEPOSIT}.
+     *
+     * @throws MediaShareRefusedException When it is none of them, or a media would take files.
+     */
+    private static function role( mixed $role , string $type ) :string
+    {
+        $role ??= MediaShareRole::VIEW ;
+
+        if ( $role === MediaShareRole::VIEW || ( $role === MediaShareRole::DEPOSIT && $type === MediaShareObject::FOLDER ) )
+        {
+            return $role ;
+        }
+
+        throw new MediaShareRefusedException
+        (
+            MediaShareRefusal::ROLE ,
+            sprintf( 'The role of a link is "%s", or "%s" for a folder.' , MediaShareRole::VIEW , MediaShareRole::DEPOSIT )
+        ) ;
     }
 
     /**

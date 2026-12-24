@@ -40,7 +40,8 @@ class MediaSharePause
     public const string CLOSED_AGAIN = 'closedAgain' ;
 
     /**
-     * The catalogue of the object no longer lets it out by such a link, or the object is not hosted.
+     * The catalogue of the object no longer lets it out by such a link — or, for a link that takes files, takes none by a
+     * link any longer, or is archived —, or the object is not hosted.
      */
     public const string NOT_ALLOWED = MediaShareRefusal::NOT_ALLOWED ;
 

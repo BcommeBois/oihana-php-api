@@ -30,8 +30,14 @@ class MediaShareRefusal
     public const string CLOSED = 'closed' ;
 
     /**
+     * What a link says of the files it takes cannot be read : each cap is a whole number from 1, no higher than that of the
+     * library, and a link that lets see has none. A route answers `422`.
+     */
+    public const string DEPOSIT = 'deposit' ;
+
+    /**
      * What a link says of the downloads cannot be read : whether they are let is a boolean, their cap a whole number from
-     * 1, and a link that lets none has no cap. A route answers `422`.
+     * 1, and a link that lets none has no cap — one that takes files says nothing of them. A route answers `422`.
      */
     public const string DOWNLOADS = 'downloads' ;
 
@@ -41,7 +47,8 @@ class MediaShareRefusal
     public const string DOWNLOAD_ONLY = 'downloadOnly' ;
 
     /**
-     * The address of the recipient of a personal link is not one, or a password goes with it. A route answers `422`.
+     * The address of the recipient of a personal link is not one, or a password goes with it ; or a link that takes files
+     * has none. A route answers `422`.
      */
     public const string EMAIL = 'email' ;
 
@@ -83,7 +90,8 @@ class MediaShareRefusal
     public const string NOTIFY = 'notify' ;
 
     /**
-     * The catalogue of the object does not let its media out by such a link ({@see MediaExternal}).
+     * The catalogue of the object does not let its media out by such a link ({@see MediaExternal}), or takes no file by a
+     * link ({@see \oihana\api\medias\MediaSecurity::$deposit}).
      */
     public const string NOT_ALLOWED = 'notAllowed' ;
 
@@ -121,6 +129,11 @@ class MediaShareRefusal
     public const string RIGHTS = 'rights' ;
 
     /**
+     * The role of a link is not one, or a media would take files. A route answers `422`.
+     */
+    public const string ROLE = 'role' ;
+
+    /**
      * The caller would give more than he holds. A route answers `403`.
      */
     public const string TOO_MUCH = 'tooMuch' ;
@@ -134,6 +147,11 @@ class MediaShareRefusal
      * The media lies in the trash : what is thrown away is not shared. A route answers `409`.
      */
     public const string TRASHED = 'trashed' ;
+
+    /**
+     * The library takes no file by a link for now : nothing would examine it. A route answers `503`.
+     */
+    public const string UNAVAILABLE = 'unavailable' ;
 
     /**
      * The link lets see, not download — or the browser could only save the file. A route answers `403`.

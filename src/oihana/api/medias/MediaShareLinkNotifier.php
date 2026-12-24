@@ -47,40 +47,44 @@ final readonly class MediaShareLinkNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService                        $mailer       The mailer.
-     * @param MediaShareLinks                      $links        The links.
-     * @param string                               $template     The name of the template of the invitation.
-     * @param string                               $codeTemplate The name of the template of the code.
-     * @param string                               $subject      The subject of the invitation : `%1$s` the name of who
-     *                                                           shares, `%2$s` the name of what.
-     * @param string                               $codeSubject  The subject of the mail of the code. It never holds the
-     *                                                           code : a mailbox shows it on a locked screen.
-     * @param array<string, string>                $objects      What is shared, named for the reader, by type of object.
-     * @param array<string, array<string, string>> $access       What the link lets do, by type of object, then by
-     *                                                           {@see self::DOWNLOAD} or {@see self::VIEW}.
-     * @param string                               $limit        What follows it when the downloads are capped : `%d` those
-     *                                                           left.
-     * @param string                               $locale       The locale the end of a link is written in.
-     * @param string|null                          $timezone     The timezone it is written in ; that of PHP when null.
-     * @param array<string, string>                $variables    The variables of every mail : `logoUrl`, `companyName`,
-     *                                                           `supportEmail`.
-     * @param LoggerInterface|null                 $logger       The logger of a mail that does not leave.
+     * @param MailerService                        $mailer         The mailer.
+     * @param MediaShareLinks                      $links          The links.
+     * @param string                               $template       The name of the template of the invitation.
+     * @param string                               $codeTemplate   The name of the template of the code.
+     * @param string                               $subject        The subject of the invitation : `%1$s` the name of who
+     *                                                             shares, `%2$s` the name of what.
+     * @param string                               $codeSubject    The subject of the mail of the code. It never holds the
+     *                                                             code : a mailbox shows it on a locked screen.
+     * @param array<string, string>                $objects        What is shared, named for the reader, by type of object.
+     * @param array<string, array<string, string>> $access         What the link lets do, by type of object, then by
+     *                                                             {@see self::DEPOSIT}, {@see self::DOWNLOAD} or
+     *                                                             {@see self::VIEW}.
+     * @param string                               $limit          What follows it when the downloads are capped : `%d` those
+     *                                                             left.
+     * @param string                               $locale         The locale the end of a link is written in.
+     * @param string|null                          $timezone       The timezone it is written in ; that of PHP when null.
+     * @param array<string, string>                $variables      The variables of every mail : `logoUrl`, `companyName`,
+     *                                                             `supportEmail`.
+     * @param LoggerInterface|null                 $logger         The logger of a mail that does not leave.
+     * @param string                               $depositSubject The subject of the invitation to send files : `%1$s` the
+     *                                                             sharer, `%2$s` the name of the folder.
      */
     public function __construct
     (
         private MailerService    $mailer ,
         private MediaShareLinks  $links ,
-        private string           $template     = self::TEMPLATE ,
-        private string           $codeTemplate = self::CODE_TEMPLATE ,
-        private string           $subject      = MediaShareNotifier::SUBJECT ,
-        private string           $codeSubject  = self::CODE_SUBJECT ,
-        private array            $objects      = MediaShareNotifier::OBJECTS ,
-        private array            $access       = self::ACCESS ,
-        private string           $limit        = self::LIMIT ,
-        private string           $locale       = MediaShareNotifier::LOCALE ,
-        private ?string          $timezone     = null ,
-        private array            $variables    = [] ,
-        private ?LoggerInterface $logger       = null
+        private string           $template       = self::TEMPLATE ,
+        private string           $codeTemplate   = self::CODE_TEMPLATE ,
+        private string           $subject        = MediaShareNotifier::SUBJECT ,
+        private string           $codeSubject    = self::CODE_SUBJECT ,
+        private array            $objects        = MediaShareNotifier::OBJECTS ,
+        private array            $access         = self::ACCESS ,
+        private string           $limit          = self::LIMIT ,
+        private string           $locale         = MediaShareNotifier::LOCALE ,
+        private ?string          $timezone       = null ,
+        private array            $variables      = [] ,
+        private ?LoggerInterface $logger         = null ,
+        private string           $depositSubject = self::DEPOSIT_SUBJECT
     )
     {
     }
@@ -94,6 +98,7 @@ final readonly class MediaShareLinkNotifier
     [
         MediaShareObject::FOLDER =>
         [
+            self::DEPOSIT  => 'Vous pouvez y déposer des fichiers. Vous ne verrez pas ceux qu’il contient.' ,
             self::DOWNLOAD => 'Vous pouvez ouvrir et télécharger ses fichiers.' ,
             self::VIEW     => 'Vous pouvez ouvrir ses fichiers, sans les télécharger.' ,
         ] ,
@@ -113,6 +118,16 @@ final readonly class MediaShareLinkNotifier
      * The name of the template of the code, by default.
      */
     public const string CODE_TEMPLATE = 'media-share-code' ;
+
+    /**
+     * The key of what a link that takes files says.
+     */
+    public const string DEPOSIT = 'deposit' ;
+
+    /**
+     * The subject of the invitation to send files, by default.
+     */
+    public const string DEPOSIT_SUBJECT = '%1$s vous invite à déposer des fichiers dans « %2$s »' ;
 
     /**
      * The key of what a link that lets download says.
@@ -172,7 +187,7 @@ final readonly class MediaShareLinkNotifier
             (
                 $link ,
                 $email ,
-                sprintf( $this->subject , $sharer , $what ) ,
+                sprintf( MediaShareLinks::isDeposit( $link ) ? $this->depositSubject : $this->subject , $sharer , $what ) ,
                 $this->template ,
                 [
                     MailVariable::ACCESS       => $this->accessOf( $link , $type ) ,
@@ -227,6 +242,11 @@ final readonly class MediaShareLinkNotifier
      */
     private function accessOf( object $link , string $type ) :string
     {
+        if ( MediaShareLinks::isDeposit( $link ) )
+        {
+            return $this->access[ $type ][ self::DEPOSIT ] ?? Char::EMPTY ;
+        }
+
         $lets   = $this->links->canDownload( $link ) ;
         $access = $this->access[ $type ][ $lets ? self::DOWNLOAD : self::VIEW ] ?? Char::EMPTY ;
         $left   = $lets ? MediaShareLinks::downloadsLeft( $link ) : null ;

@@ -110,11 +110,18 @@ trait MediaShareOpenTrait
     public function code( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
     {
         $response = $response === null ? null : self::guarded( $response ) ;
-        $visit    = $this->links->visit( self::argument( $args , MediaShareLinkField::TOKEN ) ) ;
-        $link     = $visit[ 0 ] ?? null ;
-        $email    = $link === null ? null : MediaShareLinks::recipientOf( $link ) ;
+        $visit    = $this->visited( $request , $response , $args , $refusal ) ;
 
-        if ( $link === null || $email === null )
+        if ( $visit === null )
+        {
+            return $refusal ;
+        }
+
+        [ $link , $object ] = $visit ;
+
+        $email = MediaShareLinks::recipientOf( $link ) ;
+
+        if ( $email === null )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
@@ -158,7 +165,7 @@ trait MediaShareOpenTrait
 
         $ttl = $this->codes->ttl ;
 
-        $this->journal( $request , MediaShareEventType::CODE_SENT , $link , $visit[ 1 ] ?? null ) ;
+        $this->journal( $request , MediaShareEventType::CODE_SENT , $link , $object ) ;
 
         return $this->success
         (

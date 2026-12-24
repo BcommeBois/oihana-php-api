@@ -246,6 +246,7 @@ trait CatalogueRuleTrait
             $security  = $this->catalogues->get( $catalogue )?->security ;
             $codes     = $linkable && $security?->allows( $access->closed ? MediaExternal::CLOSED : MediaExternal::CODE ) === true ;
             $links     = $linkable && !$access->closed && $security?->allows( MediaExternal::LINK ) === true ;
+            $sends     = $this->sends( $access , $catalogue , $uploads ) ;
 
             if ( $type === MediaShareObject::FOLDER )
             {
@@ -253,7 +254,7 @@ trait CatalogueRuleTrait
 
                 $record->{ MediaProp::CAN } =
                 [
-                    MediaFolderCan::UPLOAD        => $this->catalogues->get( $catalogue )?->active === true && ( ( $uploads && !$access->closed ) || $access->receives() ) ,
+                    MediaFolderCan::UPLOAD        => $sends ,
                     MediaFolderCan::CREATE        => ( $manages && !$access->closed ) || $access->receives() ,
                     MediaFolderCan::CREATE_CLOSED => $closes && $security?->closedFolders !== false ,
                     MediaFolderCan::UPDATE        => $access->updates() ,
@@ -261,6 +262,7 @@ trait CatalogueRuleTrait
                     MediaFolderCan::EVENTS        => $access->transfers() ,
                     MediaFolderCan::SHARE         => $access->ceiling() !== null ,
                     MediaFolderCan::SHARE_CODE    => $codes ,
+                    MediaFolderCan::SHARE_DEPOSIT => $sends && $linkable && ( !$access->closed || $codes ) && $security?->deposit === true && $this->takesDeposits() ,
                     MediaFolderCan::SHARE_LINK    => $links ,
                     MediaFolderCan::CLOSE         => $closes && ( ( $record->{ MediaProp::CLOSED } ?? false ) === true || $security?->closedFolders !== false ) ,
                 ] ;
@@ -838,6 +840,32 @@ trait CatalogueRuleTrait
 
         return ( $open && in_array( $record->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
             || $this->accessOf( $request , $record , $type , false )->reads() ;
+    }
+
+    /**
+     * Whether a caller sends files into a folder : its catalogue is active, and he holds the capability that sends into it,
+     * or a share that lets him — in a closed folder, the share alone.
+     *
+     * @param MediaAccess $access    What he may do with the folder.
+     * @param string      $catalogue The key of its catalogue.
+     * @param bool        $uploads   Whether he holds the capability that sends into the catalogue.
+     *
+     * @return bool
+     */
+    protected function sends( MediaAccess $access , string $catalogue , bool $uploads ) :bool
+    {
+        return $this->catalogues->get( $catalogue )?->active === true && ( ( $uploads && !$access->closed ) || $access->receives() ) ;
+    }
+
+    /**
+     * Whether the library takes files by a share link ({@see \oihana\api\medias\MediaShareLinks::takesDeposits()}) : false
+     * for a controller that does not hold the links.
+     *
+     * @return bool
+     */
+    protected function takesDeposits() :bool
+    {
+        return false ;
     }
 
     /**

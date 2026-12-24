@@ -24,6 +24,7 @@ use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaAccess ;
@@ -53,6 +54,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use Random\RandomException ;
 
 use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\container\resolveDependency ;
 
 /**
@@ -62,7 +64,7 @@ use function oihana\core\container\resolveDependency ;
  *
  * - {@see list()} reads the links of an object — `GET /medias/folders/{id}/shares/links`, `GET /medias/{id}/shares/links` ;
  * - {@see post()} makes one — `POST` on the same routes ;
- * - {@see patch()} changes its name, its end, its password or its downloads — `PATCH /medias/shares/links/{id}` ;
+ * - {@see patch()} changes its name, its end, its password, its downloads or the files it takes — `PATCH /medias/shares/links/{id}` ;
  * - {@see renew()} gives it another address — `POST /medias/shares/links/{id}/renew` ;
  * - {@see resume()} lets a personal link into its folder closed since — `POST /medias/shares/links/{id}/resume` ;
  * - {@see notify()} sends a personal link to its recipient again — `POST /medias/shares/links/{id}/notify` ;
@@ -102,6 +104,9 @@ use function oihana\core\container\resolveDependency ;
  * A link with the address of its recipient, `email`, is **personal** : he alone opens it, with a code sent there. The API
  * sends it to him when asked (`notify`), with the option {@see self::NOTIFIER} ({@see MediaShareLinkNotifier}) — after the
  * response with {@see self::AFTER_RESPONSE}. Without a notifier no mail leaves, and the link says so (`mailStatus`).
+ *
+ * With the `role` {@see MediaShareRole::DEPOSIT}, a personal link takes files into a folder and shows nothing of it. Its
+ * author sends files into the folder himself, and its catalogue lets it ({@see MediaSecurity::$deposit}).
  *
  * An object that does not exist, or that the caller cannot read, answers `404` ; one he may not share, `403`. A refusal of
  * the links answers the status of {@see self::REFUSAL_STATUS}, and its reason under `reason`. Without a secret in the
@@ -191,12 +196,13 @@ class MediaShareLinksController extends DocumentsController
     public const string AFTER_RESPONSE = 'afterResponse' ;
 
     /**
-     * What the body of a new link takes : what it may change later, its recipient, and whether he is told.
+     * What the body of a new link takes : what it may change later, its recipient, its role, and whether he is told.
      */
     public const array CREATE_FIELDS =
     [
         ...MediaShareLinks::WRITES ,
         MediaShareLinkField::EMAIL ,
+        MediaShareLinkField::ROLE  ,
         MediaShareField::MESSAGE   ,
         MediaShareField::NOTIFY    ,
     ] ;
@@ -211,6 +217,18 @@ class MediaShareLinksController extends DocumentsController
      * in the container. Without it, nobody is told.
      */
     public const string CLOSED_NOTIFIER = 'closedNotifier' ;
+
+    /**
+     * What is told of a link that takes files, by what is told of any other.
+     *
+     * @var array<string, string>
+     */
+    private const array DEPOSIT_CHANGES =
+    [
+        MediaClosedChange::LINK_ADDED   => MediaClosedChange::DEPOSIT_ADDED   ,
+        MediaClosedChange::LINK_REMOVED => MediaClosedChange::DEPOSIT_REMOVED ,
+        MediaClosedChange::LINK_RESUMED => MediaClosedChange::DEPOSIT_RESUMED ,
+    ] ;
 
     /**
      * The option of the links : a {@see MediaShareLinks} instance, or its service in the container.
@@ -246,6 +264,7 @@ class MediaShareLinksController extends DocumentsController
     public const array REFUSAL_STATUS =
     [
         MediaShareRefusal::CLOSED            => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::DEPOSIT           => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::DOWNLOADS         => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::EMAIL             => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::EXHAUSTED         => HttpStatusCode::CONFLICT             ,
@@ -258,7 +277,9 @@ class MediaShareLinksController extends DocumentsController
         MediaShareRefusal::PASSWORD          => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::PASSWORD_REQUIRED => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::PAUSED            => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::ROLE              => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaShareRefusal::TRASHED           => HttpStatusCode::CONFLICT             ,
+        MediaShareRefusal::UNAVAILABLE       => HttpStatusCode::SERVICE_UNAVAILABLE  ,
     ] ;
 
     /**
@@ -558,6 +579,17 @@ class MediaShareLinksController extends DocumentsController
      * - `message`, with `notify` only : the words of the sender, {@see MediaShareNotifier::MESSAGE_MAX_LENGTH} characters at
      *   most. They are not kept.
      *
+     * A personal link to a folder may take files, and show none :
+     *
+     * ```json
+     * { "email" : "jane.doe@example.org" , "role" : "deposit" , "maxFiles" : 20 , "maxTotalBytes" : 104857600 }
+     * ```
+     *
+     * - `role`, `view` by default : `deposit` asks that the caller sends files into the folder himself, else `403` ; `503`
+     *   when the library takes no file by a link ({@see MediaShareLinks::takesDeposits()}) ;
+     * - `maxFiles` and `maxTotalBytes`, the caps of the library by default, and never above them. `canDownload` and
+     *   `maxDownloads` are refused.
+     *
      * Anything else answers `422`. The answer is the link, with its address under `url` : `201`.
      *
      * A closed folder takes a personal link only, from who manages it : else `409`, `closed` — as for what it holds.
@@ -599,6 +631,11 @@ class MediaShareLinksController extends DocumentsController
         if ( !$this->links->enabled() )
         {
             return $this->disabled( $request , $response ) ;
+        }
+
+        if ( $type === MediaShareObject::FOLDER && ( $body[ MediaShareLinkField::ROLE ] ?? null ) === MediaShareRole::DEPOSIT && !$this->sendsInto( $request , $object , $access ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who sends files into the folder makes a link that takes some.' ) ;
         }
 
         $notify = $body[ MediaShareField::NOTIFY ] ?? false ;
@@ -983,6 +1020,24 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
+     * Whether the caller sends files into a folder himself ({@see CatalogueRuleTrait::sends()}).
+     *
+     * @param Request|null     $request The request.
+     * @param object           $folder  The folder.
+     * @param MediaAccess|null $access  What he may do with it.
+     *
+     * @return bool
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    private function sendsInto( ?Request $request , object $folder , ?MediaAccess $access ) :bool
+    {
+        $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
+
+        return $access !== null && is_string( $catalogue ) && $this->sends( $access , $catalogue , $this->granted( $request , mediaUploadCapability( $catalogue ) ) ) ;
+    }
+
+    /**
      * Serves a link to the caller.
      *
      * @param Request|null  $request  The request.
@@ -1061,7 +1116,7 @@ class MediaShareLinksController extends DocumentsController
 
     /**
      * Tells the others who manage a closed folder what was done to a link that opens it ({@see MediaClosedNotifier}) — when
-     * its catalogue asks for it, or in any case.
+     * its catalogue asks for it, or in any case. A link that takes files is told as such.
      *
      * @param Request|null $request The request.
      * @param string       $change  What was done, one of {@see MediaClosedChange}.
@@ -1094,7 +1149,7 @@ class MediaShareLinksController extends DocumentsController
 
             $this->closedNotifier->notifyLink
             (
-                $change ,
+                MediaShareLinks::isDeposit( $link ) ? self::DEPOSIT_CHANGES[ $change ] ?? $change : $change ,
                 is_string( $name ) ? $name : Char::EMPTY ,
                 array_values( array_filter( $managers , fn( object $share ) :bool => $except === null || ( $this->shares->recipientOf( $share )[ 1 ] ?? null ) !== $except ) ) ,
                 $account ,

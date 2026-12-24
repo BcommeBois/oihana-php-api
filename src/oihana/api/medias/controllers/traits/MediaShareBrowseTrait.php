@@ -13,6 +13,7 @@ use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaSort ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\api\medias\MediaCopier ;
@@ -89,6 +90,7 @@ trait MediaShareBrowseTrait
      *     "passwordRequired" : false ,
      *     "codeRequired"     : false ,
      *     "expires"          : "2027-01-20T09:12:00Z" ,
+     *     "role"             : "view" ,
      *     "canDownload"      : true ,
      *     "downloadsLeft"    : null ,
      *     "additionalType"   : "folder" ,
@@ -98,6 +100,23 @@ trait MediaShareBrowseTrait
      *
      * A link to a file gives `media` instead of `folder`. A link read with its pass says `passwordRequired` and
      * `codeRequired` false : nothing more is asked for.
+     *
+     * A link that takes files shows none, and says what may be sent :
+     *
+     * ```json
+     * {
+     *     "passwordRequired" : false ,
+     *     "codeRequired"     : false ,
+     *     "expires"          : "2027-01-20T09:12:00Z" ,
+     *     "role"             : "deposit" ,
+     *     "additionalType"   : "folder" ,
+     *     "folder"           : { "_key" : "200" , "name" : "Decks" } ,
+     *     "mimeTypes"        : [ "image/*" , "application/pdf" ] ,
+     *     "maxBytes"         : 20971520 ,
+     *     "filesLeft"        : 188 ,
+     *     "bytesLeft"        : 2097152000
+     * }
+     * ```
      *
      * A personal link says to which address the code goes, partly hidden. Reading it sends no code : a mailbox that checks
      * the links it receives would ask for one each time ({@see code()}).
@@ -423,7 +442,8 @@ trait MediaShareBrowseTrait
     }
 
     /**
-     * Returns what is served of a link : its end, what it lets, and the folder or the media it opens.
+     * Returns what is served of a link : its end, what it lets, and the folder or the media it opens — or, for one that takes
+     * files, what may be sent.
      *
      * @param object $link   The link.
      * @param object $object Its object.
@@ -434,6 +454,24 @@ trait MediaShareBrowseTrait
     private function record( object $link , object $object , string $token ) :array
     {
         $type  = self::text( $link , Schema::ADDITIONAL_TYPE ) ;
+
+        if ( MediaShareLinks::isDeposit( $link ) )
+        {
+            return
+            [
+                MediaShareLinkField::PASSWORD_REQUIRED => false ,
+                MediaShareLinkField::CODE_REQUIRED     => false ,
+                MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+                MediaShareLinkField::ROLE              => MediaShareRole::DEPOSIT ,
+                Schema::ADDITIONAL_TYPE                => $type ,
+                MediaShareLinkField::FOLDER            => self::folderOf( $object ) ,
+                MediaShareLinkField::MIME_TYPES        => $this->catalogues->get( self::text( $link , MediaProp::CATALOGUE ) )->mimeTypes ?? [] ,
+                MediaShareLinkField::MAX_BYTES         => $this->links->depositMaxBytes( $link ) ,
+                MediaShareLinkField::FILES_LEFT        => MediaShareLinks::filesLeft( $link ) ,
+                MediaShareLinkField::BYTES_LEFT        => MediaShareLinks::bytesLeft( $link ) ,
+            ] ;
+        }
+
         $media = $type === MediaShareObject::MEDIA ? $this->mediaIn( $link , $object , self::text( $link , MediaShareLinkField::OBJECT ) , self::SHOWN_FIELDS ) : null ;
 
         return
@@ -441,6 +479,7 @@ trait MediaShareBrowseTrait
             MediaShareLinkField::PASSWORD_REQUIRED => false ,
             MediaShareLinkField::CODE_REQUIRED     => false ,
             MediaShareLinkField::EXPIRES           => $link->{ MediaShareLinkField::EXPIRES } ?? null ,
+            MediaShareLinkField::ROLE              => MediaShareRole::VIEW ,
             MediaShareLinkField::CAN_DOWNLOAD      => $this->links->canDownload( $link ) ,
             MediaShareLinkField::DOWNLOADS_LEFT    => $this->links->canDownload( $link ) ? MediaShareLinks::downloadsLeft( $link ) : null ,
             Schema::ADDITIONAL_TYPE                => $type ,

@@ -4,6 +4,7 @@ namespace oihana\api\medias\helpers ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaExternal ;
 use oihana\api\medias\enums\MediaNature ;
@@ -15,7 +16,6 @@ use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaSharePause ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
-use oihana\api\medias\MediaSecurity ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\db\enums\Logic ;
 use oihana\enums\Char ;
@@ -65,7 +65,7 @@ use function oihana\core\strings\predicates ;
  * those who manage a closed folder. The expression reads them, in one subquery :
  *
  * ```aql
- * FIRST( FOR linkObject IN [ doc.type == 'folder' ? DOCUMENT( … ) : … ]
+ * FIRST( FOR linkObject IN [ doc.additionalType == 'folder' ? DOCUMENT( … ) : … ]
  *     LET linkClosed   = …
  *     LET linkPersonal = …
  *     LET linkManaged  = …
@@ -149,17 +149,18 @@ function mediaShareLinkStateExpression
     $any   = static fn( string ...$conditions ) :string => (string) predicates( array_values( $conditions ) , Logic::OR  , true ) ;
     $text  = static fn( string $value ) :string => $all( notEqual( $value , AQL::NULL ) , notEqual( $value , $empty ) ) ;
 
-    // The catalogues that let their media out by each way, and those that ask a password.
+    // The catalogues that let their media out by each way, those that take files by a link, and those that ask a password.
 
-    $keysOf = static fn( callable $rule ) :array => array_values( array_filter( $catalogues->keys() , static fn( string $key ) :bool => $rule( $catalogues->get( $key )?->security ) === true ) ) ;
+    $keysOf = static fn( callable $rule ) :array => array_values( array_filter( $catalogues->keys() , static fn( string $key ) :bool => $rule( $catalogues->get( $key ) ) === true ) ) ;
     $ways   = [] ;
 
     foreach ( [ MediaExternal::CLOSED , MediaExternal::CODE , MediaExternal::LINK ] as $way )
     {
-        $ways[ $way ] = aqlBind( $keysOf( static fn( ?MediaSecurity $security ) :bool => $security?->allows( $way ) === true ) , $binds , Catalogues::BIND_EXTERNAL . ucfirst( $way ) ) ;
+        $ways[ $way ] = aqlBind( $keysOf( static fn( ?Catalogue $rules ) :bool => $rules?->security->allows( $way ) === true ) , $binds , Catalogues::BIND_EXTERNAL . ucfirst( $way ) ) ;
     }
 
-    $asked = aqlBind( $keysOf( static fn( ?MediaSecurity $security ) :bool => $security?->passwordRequired === true ) , $binds , Catalogues::BIND_PASSWORD ) ;
+    $takes = aqlBind( $keysOf( static fn( ?Catalogue $rules ) :bool => $rules?->active === true && $rules->security->deposit ) , $binds , Catalogues::BIND_DEPOSIT  ) ;
+    $asked = aqlBind( $keysOf( static fn( ?Catalogue $rules ) :bool => $rules?->security->passwordRequired === true          ) , $binds , Catalogues::BIND_PASSWORD ) ;
 
     // What the link opens.
 
@@ -211,13 +212,19 @@ function mediaShareLinkStateExpression
 
     // Why it opens nothing, the first true : the order of MediaSharePause, written from the last.
 
-    $itself = $all( $isFolder , equal( $closedIn , key( Schema::_KEY , $object ) ) , $personal ) ;
-    $since  = static fn( string $reference ) :string => notNull( key( MediaProp::CLOSED_DATE , $reference ) , $empty ) ;
-    $way    = betweenParentheses( ternary
+    $itself  = $all( $isFolder , equal( $closedIn , key( Schema::_KEY , $object ) ) , $personal ) ;
+    $deposit = equal( key( MediaShareLinkField::ROLE , $docRef ) , aqlString( MediaShareRole::DEPOSIT ) ) ;
+    $since   = static fn( string $reference ) :string => notNull( key( MediaProp::CLOSED_DATE , $reference ) , $empty ) ;
+    $way     = betweenParentheses( ternary
     (
         $closed ,
         $ways[ MediaExternal::CLOSED ] ,
-        betweenParentheses( ternary( $personal , $ways[ MediaExternal::CODE ] , $ways[ MediaExternal::LINK ] ) , trim : false )
+        betweenParentheses( ternary
+        (
+            $deposit ,
+            $takes ,
+            betweenParentheses( ternary( $personal , $ways[ MediaExternal::CODE ] , $ways[ MediaExternal::LINK ] ) , trim : false )
+        ) , trim : false )
     ) , trim : false ) ;
 
     $reasons =
@@ -234,6 +241,7 @@ function mediaShareLinkStateExpression
         MediaSharePause::NOT_ALLOWED      => $any
         (
             notIn( key( MediaProp::CATALOGUE , $object ) , $way ) ,
+            $all( $deposit , notIn( key( MediaProp::CATALOGUE , $object ) , $takes ) ) ,
             $all( notEqual( $nature , AQL::NULL ) , notEqual( $nature , aqlString( MediaNature::HOSTED ) ) )
         ) ,
         MediaSharePause::TRASHED          => notEqual( key( MediaProp::TRASHED , $object ) , AQL::NULL ) ,

@@ -8,11 +8,12 @@ use oihana\api\medias\enums\MediaExternal ;
 use oihana\api\medias\enums\MediaSecurityField ;
 
 /**
- * The security of a catalogue of the media library : what of it may reach someone without an account.
+ * The security of a catalogue of the media library : what of it may reach someone without an account, and whether he may
+ * send files into it.
  *
- * A catalogue that does not say lets nothing out. What it says only tightens the configuration : its `maxExpires`
- * shortens the longest a share link lasts, and never lengthens it. It may also ask a password of every link that is not
- * personal, keep its links from letting download, and keep its folders from being closed.
+ * A catalogue that does not say lets nothing out, and takes nothing in. What it says only tightens the configuration :
+ * its `maxExpires` shortens the longest a share link lasts, and never lengthens it. It may also ask a password of every
+ * link that is not personal, keep its links from letting download, and keep its folders from being closed.
  *
  * ```php
  * $security = MediaSecurity::fromArray( [ 'external' => [ 'link' ] , 'maxExpires' => 15 , 'canDownload' => false ] ) ;
@@ -38,6 +39,8 @@ final readonly class MediaSecurity
      * @param bool         $passwordRequired Whether a link that is not personal must have a password.
      * @param bool         $canDownload      Whether the links may let download ; else they only let see.
      * @param bool         $closedFolders    Whether a folder may be closed.
+     * @param bool         $deposit          Whether a link may take files into a folder. It lets nothing out : no way of
+     *                                       `$external` is needed, but {@see MediaExternal::CLOSED} for a closed folder.
      *
      * @throws InvalidArgumentException If a way out is not known or is named twice, or the days are not positive.
      */
@@ -48,7 +51,8 @@ final readonly class MediaSecurity
         public bool  $notifyManagers   = false ,
         public bool  $passwordRequired = false ,
         public bool  $canDownload      = true ,
-        public bool  $closedFolders    = true
+        public bool  $closedFolders    = true ,
+        public bool  $deposit          = false
     )
     {
         foreach ( $external as $way )
@@ -96,6 +100,7 @@ final readonly class MediaSecurity
             MediaSecurityField::PASSWORD_REQUIRED => $definition[ MediaSecurityField::PASSWORD_REQUIRED ] ?? false ,
             MediaSecurityField::CAN_DOWNLOAD      => $definition[ MediaSecurityField::CAN_DOWNLOAD      ] ?? true  ,
             MediaSecurityField::CLOSED_FOLDERS    => $definition[ MediaSecurityField::CLOSED_FOLDERS    ] ?? true  ,
+            MediaSecurityField::DEPOSIT           => $definition[ MediaSecurityField::DEPOSIT           ] ?? false ,
         ] ;
 
         if ( !is_array( $external ) || !array_is_list( $external ) || !array_all( $external , static fn( mixed $way ) :bool => is_string( $way ) ) )
@@ -123,7 +128,8 @@ final readonly class MediaSecurity
             $switches[ MediaSecurityField::NOTIFY_MANAGERS   ] === true ,
             $switches[ MediaSecurityField::PASSWORD_REQUIRED ] === true ,
             $switches[ MediaSecurityField::CAN_DOWNLOAD      ] === true ,
-            $switches[ MediaSecurityField::CLOSED_FOLDERS    ] === true
+            $switches[ MediaSecurityField::CLOSED_FOLDERS    ] === true ,
+            $switches[ MediaSecurityField::DEPOSIT           ] === true
         ) ;
     }
 
@@ -160,9 +166,9 @@ final readonly class MediaSecurity
     }
 
     /**
-     * Returns the security as a block, its six keys always there.
+     * Returns the security as a block, its seven keys always there.
      *
-     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool}
+     * @return array{external: list<string>, maxExpires: int|null, notifyManagers: bool, passwordRequired: bool, canDownload: bool, closedFolders: bool, deposit: bool}
      */
     public function toArray() :array
     {
@@ -174,6 +180,7 @@ final readonly class MediaSecurity
             MediaSecurityField::PASSWORD_REQUIRED => $this->passwordRequired ,
             MediaSecurityField::CAN_DOWNLOAD      => $this->canDownload ,
             MediaSecurityField::CLOSED_FOLDERS    => $this->closedFolders ,
+            MediaSecurityField::DEPOSIT           => $this->deposit ,
         ] ;
     }
 }

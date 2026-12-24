@@ -10,6 +10,7 @@ use oihana\api\medias\controllers\MediaShareLinksController ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaClosedNotifier ;
+use oihana\api\medias\MediaDepositLimits ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinkRemovedNotifier ;
@@ -750,5 +751,89 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->assertStringNotContainsString( 'm.durand@example.org' , implode( $this->logged ) ) ;
         $this->assertNotSame( [] , $this->logged ) ;
         $this->assertArrayHasKey( $paul , $this->edges->edges ) ;
+    }
+
+    // ------------------------------------------------------------------ the links that take files
+
+    public function testWhoSharesAFolderAndSendsIntoItMakesALinkThatTakesFiles() :void
+    {
+        $this->takeDeposits() ;
+
+        $body   = [ 'email' => 'jane.doe@example.org' , 'role' => 'deposit' , 'maxFiles' => 3 ] ;
+        $sender = [ ...self::MANAGER , 'upload.posters' ] ;
+
+        $this->assertSame( 403 , $this->ask( 'post' , self::MANAGER , 'folder' , '200' , $body )[ 0 ] , 'he shares it, and sends nothing into it' ) ;
+        $this->assertSame( 403 , $this->ask( 'post' , [ 'catalogue.posters' , 'upload.posters' ] , 'folder' , '200' , $body )[ 0 ] , 'he sends into it, and does not share it' ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+
+        [ $status , $json ] = $this->ask( 'post' , $sender , 'folder' , '200' , $body ) ;
+
+        $link = (array) ( $json[ 'result' ] ?? [] ) ;
+
+        $this->assertSame( [ 201 , 'deposit' , 0 , 3 , 5242880 ] , [ $status , $link[ 'role' ] ?? null , $link[ 'files' ] ?? null , $link[ 'maxFiles' ] ?? null , $link[ 'maxTotalBytes' ] ?? null ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , $sender , null , '9001' , [ 'maxFiles' => 5 ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , $sender , null , '9001' , [ 'role' => 'view' ] )[ 0 ] , 'its role never changes' ) ;
+
+        $this->shareDecks() ;
+
+        $this->assertSame( 201 , $this->ask( 'post' , [] , 'folder' , '200' , $body )[ 0 ] , 'a share that lets send and share is enough' ) ;
+    }
+
+    public function testARefusalOfALinkThatTakesFilesSaysItsReason() :void
+    {
+        $sender = [ ...self::MANAGER , 'upload.posters' ] ;
+        $jane   = [ 'email' => 'jane.doe@example.org' , 'role' => 'deposit' ] ;
+
+        /** @param array<string, mixed> $body */
+        $ask = function( array $body , string $type = 'folder' , string $key = '200' ) use ( $sender ) :array
+        {
+            [ $status , $json ] = $this->ask( 'post' , $sender , $type , $key , $body ) ;
+
+            return [ $status , $json[ 'reason' ] ?? null ] ;
+        } ;
+
+        $this->assertSame( [ 503 , 'unavailable' ] , $ask( $jane ) , 'nothing examines the files' ) ;
+
+        $this->takeDeposits() ;
+
+        $this->assertSame( [ 422 , 'role'    ] , $ask( [ ...$jane , 'role' => 'manage' ] ) ) ;
+        $this->assertSame( [ 422 , 'role'    ] , $ask( $jane , 'media' , '100042' ) ) ;
+        $this->assertSame( [ 422 , 'email'   ] , $ask( [ 'role' => 'deposit' ] ) ) ;
+        $this->assertSame( [ 422 , 'deposit' ] , $ask( [ ...$jane , 'maxFiles' => 21 ] ) ) ;
+
+        $this->secure( new MediaSecurity( [ 'code' ] ) ) ;
+
+        $this->assertSame( [ 403 , 'notAllowed' ] , $ask( $jane ) ) ;
+    }
+
+    public function testWhoManagesAClosedFolderIsToldThatALinkTakesFilesIntoIt() :void
+    {
+        $this->enter( self::USER ) ;
+        $this->enter( '73006' ) ;
+
+        $this->tellThem( true ) ;
+
+        $this->deposits = new MediaDepositLimits() ;
+
+        $this->secure( new MediaSecurity( [ 'closed' ] , notifyManagers : true , deposit : true ) ) ;
+
+        $this->assertSame( 201 , $this->ask( 'post' , self::READER , 'folder' , '220' , [ 'email' => 'jane.doe@example.org' , 'role' => 'deposit' ] )[ 0 ] ) ;
+        $this->assertCount( 1 , $this->sent ) ;
+        $this->assertSame( 'jane.doe@example.org peut maintenant déposer des fichiers dans « Prices »' , $this->sent[ 0 ]->getSubject() ) ;
+        $this->assertStringContainsString( 'Lea Dubois a permis à une personne extérieure de déposer des fichiers dans le dossier « Prices » : jane.doe@example.org.' , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+
+        $this->records->links[ '9001' ][ 'vouchedBy' ] = 'nobody' ;
+
+        $this->ask( 'resume' , self::READER , null , '9001' ) ;
+
+        $this->assertSame( 'jane.doe@example.org peut de nouveau déposer des fichiers dans « Prices »' , $this->sent[ 1 ]->getSubject() ) ;
+
+        unset( $this->edges->edges[ '220-' . self::USER ] ) ;
+
+        $this->records->links[ '9001' ][ 'author' ] = '73006' ;
+
+        $this->ask( 'delete' , [ 'closed.admin' ] , null , '9001' ) ;
+
+        $this->assertSame( 'jane.doe@example.org ne peut plus déposer de fichiers dans « Prices »' , $this->sent[ 2 ]->getSubject() ) ;
     }
 }
