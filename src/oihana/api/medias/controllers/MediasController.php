@@ -23,6 +23,7 @@ use oihana\api\medias\controllers\traits\MediaContentTrait ;
 use oihana\api\medias\controllers\traits\MediaFileTrait ;
 use oihana\api\medias\controllers\traits\MediaLinkTrait ;
 use oihana\api\medias\controllers\traits\MediaMoveTrait ;
+use oihana\api\medias\controllers\traits\MediaPeopleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaSearchTrait ;
 use oihana\api\medias\controllers\traits\MediaThumbnailTrait ;
@@ -139,8 +140,9 @@ use function oihana\core\date\parseDateTime ;
  * Each family of routes lives in its trait, with its options, its constants and its own helpers :
  * {@see MediaContentTrait} (the file read with a token, and the journal of the shares), {@see MediaLinkTrait} (the
  * files read without a token), {@see MediaThumbnailTrait}, {@see MediaTrashTrait}, {@see MediaMoveTrait} and
- * {@see MediaUsagesTrait}. The class
- * keeps the reading, the sending and the change of a record, and the rule they share.
+ * {@see MediaUsagesTrait}. The class keeps the reading, the sending and the change of a record, and the rule they share.
+ *
+ * A list that counts its media by `author` or `owner` gives the names of these people ({@see MediaPeopleTrait}).
  *
  * A media of a public catalogue is published by {@see patch()} (`published`, the capability
  * {@see mediaPublishCapability()}). Its record then gives the public addresses ({@see self::PUBLIC_URL}) : its copies,
@@ -225,6 +227,7 @@ class MediasController extends DocumentsController
         MediaFileTrait ,
         MediaLinkTrait ,
         MediaMoveTrait ,
+        MediaPeopleTrait ,
         MediaPresentationTrait ,
         MediaSearchTrait ,
         MediaThumbnailTrait ,

@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A list of media names the people it counts** (2026-12-24) — `?facetCounts=author,owner` gave the `_key` of each account and
+  its number of media : an application that offers to filter by person had to read the accounts itself, which its user may
+  not be allowed to do. Each value now holds `givenName` and `familyName` too.
+  - Both are `null` for the media sent by a service, whose value is `null`, and for an account that is no longer.
+  - `MediaPeopleTrait` reads the names, in one query, only when a list counts people. `MediasController` uses it, for the list
+    and for the trash ; without the users model, the facets are served as they were counted.
+  - Only the names are served : the records of the list already give them to the same reader.
 - **A media that is not an image is shown by a picture sent with it** (2026-12-23) — a PDF, a video, a sound or an archive had
   no thumbnail : the library showed the same icon for all of them. The application that sends a file may now join a picture
   of it, the first page of a PDF for instance.
