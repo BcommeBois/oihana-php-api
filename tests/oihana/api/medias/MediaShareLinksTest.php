@@ -591,6 +591,41 @@ final class MediaShareLinksTest extends TestCase
         $this->assertNull( $name() ) ;
     }
 
+    public function testWhoAdministersTheClosedFoldersIsToldTheirNamesAndNotWhatTheyHold() :void
+    {
+        $this->enter( '73005' ) ;
+        $this->linkToPrices() ;
+        $this->link( 'media' , '100042' ) ;
+
+        $this->ends[ 'media' ]->documents[ '100042' ][ 'closedIn' ] = '220' ;
+
+        $names = function( bool $told ) :array
+        {
+            $served = [] ;
+
+            foreach ( $this->links->present( $this->links->by( '73005' ) , '73006' , false , $told ) as $link )
+            {
+                $served[ is_string( $link[ '_key' ] ) ? $link[ '_key' ] : '' ] = $link[ 'object' ][ 'name' ] ?? null ;
+            }
+
+            ksort( $served ) ;
+
+            return array_values( $served ) ;
+        } ;
+
+        $this->assertSame( [ null , null ]     , $names( false ) ) ;
+        $this->assertSame( [ 'Prices' , null ] , $names( true ) , 'the closed folder itself, not the media it holds' ) ;
+    }
+
+    public function testTellsAClosedFolderFromWhatItHolds() :void
+    {
+        $this->assertTrue ( MediaShareLinks::isClosedItself( 'folder' , (object) [ '_key' => '220'    , 'closedIn' => '220' ] ) ) ;
+        $this->assertFalse( MediaShareLinks::isClosedItself( 'folder' , (object) [ '_key' => '221'    , 'closedIn' => '220' ] ) , 'a folder below' ) ;
+        $this->assertFalse( MediaShareLinks::isClosedItself( 'media'  , (object) [ '_key' => '220'    , 'closedIn' => '220' ] ) , 'a media of the same key' ) ;
+        $this->assertFalse( MediaShareLinks::isClosedItself( 'folder' , (object) [ '_key' => '200'    , 'closedIn' => null  ] ) , 'an open folder' ) ;
+        $this->assertFalse( MediaShareLinks::isClosedItself( 'folder' , (object) [] ) ) ;
+    }
+
     // ------------------------------------------------------------------ the security of the catalogue
 
     public function testACatalogueThatAsksAPasswordPausesTheLinksWithoutOne() :void

@@ -60,6 +60,18 @@ final readonly class Catalogues
     }
 
     /**
+     * The start of the name of the bind variable of the catalogues that let their media out by a way, in a query : the way
+     * follows ({@see \oihana\api\medias\helpers\mediaShareLinkStateExpression()}).
+     */
+    public const string BIND_EXTERNAL = 'mediaExternalCatalogues' ;
+
+    /**
+     * The name of the bind variable of the catalogues that ask a password of their links, in a query
+     * ({@see \oihana\api\medias\helpers\mediaShareLinkStateExpression()}).
+     */
+    public const string BIND_PASSWORD = 'mediaPasswordCatalogues' ;
+
+    /**
      * The name of the bind variable of the public catalogues, in a query
      * ({@see \oihana\api\medias\helpers\mediaPublicationExpression()}).
      */

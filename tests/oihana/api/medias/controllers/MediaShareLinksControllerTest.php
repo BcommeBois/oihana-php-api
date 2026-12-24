@@ -308,6 +308,34 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->assertSame( [] , $this->records->links ) ;
     }
 
+    public function testWhoAdministersTheLinksRemovesThemAll() :void
+    {
+        $admin = [ 'links.admin' ] ;
+
+        $this->link( author : '73006' ) ;
+        $this->link( author : '73006' ) ;
+        $this->linkToPrices( '73006' ) ;
+        $this->enter( '73006' ) ;
+        $this->tellThem( false ) ;
+
+        $this->assertSame( 404 , $this->ask( 'delete' , $admin , null , '9001' , m2m : true )[ 0 ] , 'a service' ) ;
+        $this->assertSame( 404 , $this->ask( 'patch' , $admin , null , '9001' , [ 'name' => 'Mine' ] )[ 0 ] , 'he does not change them' ) ;
+        $this->assertSame( 404 , $this->ask( 'renew' , $admin , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( 404 , $this->ask( 'list' , $admin , 'folder' , '200' )[ 0 ] , 'nor reads what they open' ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , $admin , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( [] , $this->sent ) ;
+
+        unset( $this->ends[ 'folder' ]->documents[ '200' ] ) ;
+
+        $this->assertSame( 404 , $this->ask( 'delete' , self::MANAGER , null , '9002' )[ 0 ] ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , $admin , null , '9002' )[ 0 ] , 'even once its object is gone' ) ;
+        $this->assertSame( [] , $this->sent ) ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , $admin , null , '9003' )[ 0 ] ) ;
+        $this->assertCount( 1 , $this->sent , 'those who manage the closed folder are told' ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+    }
+
     public function testReadsTheLinksOfTheCaller() :void
     {
         $this->link() ;

@@ -57,6 +57,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **All the share links of the library are read in one list** (2026-12-24) — a share link was found from its folder, from its
+  media, or by who made it. Nobody could tell which links are open to the outside, find what a person received, or remove the
+  link of a folder that is gone. `MediaShareLinksAdminController::list()` reads them all, for a route such as
+  `GET /medias/shares/links` :
+  - It asks for a new capability, `MediaCapability::LINKS_ADMIN` (`PARAM:links.admin`), of a user : a service answers `403`.
+    `MediaShareLinksController::delete()` takes it too, even for a link whose object or author is gone. It lets neither
+    change a link nor read what it opens.
+  - 25 links a page, 100 at most, the most recent first ; the filters, the facets and the sorts are those of the model.
+    `?facetCounts=author` gives the names of the people.
+  - The address of a link is served to who made it only. What lies in a closed folder is not named ; the closed folder itself
+    is, to who holds `closed.admin`.
+  - The state of a link is kept nowhere. `mediaShareLinkStateCondition()` filters it, `status` and `pauseReason`, and
+    `mediaShareLinkStateExpression()` writes it in AQL, for that filter and for a facet (`Facet::EXPRESSION`).
+    `MediaShareCollection` names the collections they read.
+  - The rule is written in PHP (`MediaShareLinks::statusOf()` and `pauseOf()`) and in AQL : the two change together.
+  - `mediaValueCondition()` holds what this filter and `mediaPublicationCondition()` share.
+
+  ⚠️ A project declares the controller, its route and its permission, and gives the capability to a role : until then,
+  nothing changes.
 - **A media tells what its publication gives now** (2026-12-24) — a published media may be paused : its catalogue is not
   public, it lies in a closed folder or in the trash, its rights of use have ended. An application had to work it out from
   several fields, and could not filter on it. The records read by `MediasController` and `MediaAttachmentsController` now hold

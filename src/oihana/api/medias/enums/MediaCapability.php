@@ -35,6 +35,14 @@ class MediaCapability
     public const string CONTENT_ORIGINAL = 'content.original' ;
 
     /**
+     * Administers the share links of the whole library — a whole capability, not a prefix : it is checked as
+     * `PARAM:links.admin`, for every catalogue, and for a user only. It lists the links, whoever made them, and removes
+     * them, even once their object or their author is gone. It never gives their address, nor changes them, nor reads
+     * what they open.
+     */
+    public const string LINKS_ADMIN = 'links.admin' ;
+
+    /**
      * Reads the position of a photo (`contentLocation`) — a whole capability, not a prefix : it is checked as
      * `FIELDS:location.read`, for every catalogue. Without it, a record is read without its position.
      */

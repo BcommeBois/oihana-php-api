@@ -600,6 +600,27 @@ trait CatalogueRuleTrait
     }
 
     /**
+     * Whether the caller administers the share links of the whole library : a user who holds
+     * {@see MediaCapability::LINKS_ADMIN} — never a service, nobody would be named.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws CasbinException When the capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
+     */
+    protected function administersLinks( ?Request $request ) :bool
+    {
+        return $this->granted( $request , MediaCapability::LINKS_ADMIN ) && $this->callerOf( $request )[ 0 ] !== null ;
+    }
+
+    /**
      * Whether the caller of a request holds a capability, on the object of the controller.
      *
      * @param Request|null $request    The request.

@@ -642,10 +642,12 @@ final readonly class MediaShareLinks
      * @param string|null  $viewer The key of the user they are served to.
      * @param bool         $reads  Whether he reads their objects now ; else what lies in a closed folder is named
      *                              only when he manages that folder.
+     * @param bool         $names  Whether he is told the names of the closed folders themselves, never those of what
+     *                              they hold : he administers them ({@see \oihana\api\medias\enums\MediaCapability::CLOSED_ADMIN}).
      *
      * @return list<array<string, mixed>>
      */
-    public function present( array $links , ?string $viewer , bool $reads = true ) :array
+    public function present( array $links , ?string $viewer , bool $reads = true , bool $names = false ) :array
     {
         $served = [] ;
 
@@ -653,7 +655,8 @@ final readonly class MediaShareLinks
         {
             $object             = $this->objectOf( $link ) ;
             $closed             = $object !== null && self::isClosed( $object ) ;
-            $hidden             = $object === null || ( !$reads && $closed && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
+            $named              = $reads || !$closed || ( $names && self::isClosedItself( self::text( $link , MediaShareLinkField::TYPE ) , $object ) ) ;
+            $hidden             = $object === null || ( !$named && !$this->manages( $viewer ?? Char::EMPTY , $object ) ) ;
             [ $status , $pause ] = $this->stateOf( $link , $object ) ;
 
             $served[] =
@@ -1016,6 +1019,21 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Whether an object is a closed folder itself, and not what one holds.
+     *
+     * @param string $type   The type of the object, one of {@see MediaShareObject}.
+     * @param object $object The object, as {@see MediaShares::object()} reads it.
+     *
+     * @return bool
+     */
+    public static function isClosedItself( string $type , object $object ) :bool
+    {
+        $closedIn = MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        return $type === MediaShareObject::FOLDER && $closedIn !== Char::EMPTY && $closedIn === MediaShareRights::keyOf( $object ) ;
+    }
+
+    /**
      * Returns the address of the recipient of a personal link.
      *
      * @param object $link The link.
@@ -1371,7 +1389,7 @@ final readonly class MediaShareLinks
     private function refusalOf( string $type , object $object , bool $personal ) :?string
     {
         $closed = self::isClosed( $object ) ;
-        $itself = $type === MediaShareObject::FOLDER && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === self::text( $object , Schema::_KEY ) ;
+        $itself = self::isClosedItself( $type , $object ) ;
         $way    = match ( true )
         {
             $closed   => MediaExternal::CLOSED ,

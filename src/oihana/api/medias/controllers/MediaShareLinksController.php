@@ -75,6 +75,7 @@ use function oihana\core\container\resolveDependency ;
  * | holds the capability {@see mediaManageCapability()} of the catalogue | every link of the object | his own                | every one |
  * | may share the object ({@see MediaAccess::ceiling()})                 | his own                  | his own                | his own   |
  * | may not share the object any longer                                  | his own, by `mine()`     | none                   | his own   |
+ * | administers the links ({@see MediaCapability::LINKS_ADMIN})          | elsewhere ²              | none                   | every one |
  *
  * In a **closed folder**, only a user it is shared with counts, whatever the capabilities :
  *
@@ -83,7 +84,9 @@ use function oihana\core\container\resolveDependency ;
  * | manages the folder                                      | every link | his own        | every one | every one |
  * | administers the closed folders, and does not read it ¹  | every link | none           | none      | every one |
  *
- * ¹ {@see MediaCapability::CLOSED_ADMIN}.
+ * ¹ {@see MediaCapability::CLOSED_ADMIN}. Who administers the links removes those too.
+ *
+ * ² {@see MediaShareLinksAdminController}, all those of the library.
  *
  * A link opens a closed folder when it is personal and the catalogue lets it ({@see MediaExternal::CLOSED}). Those who
  * manage the folder are told by mail of a link an administrator removes ; and, when the catalogue asks for it
@@ -685,10 +688,7 @@ class MediaShareLinksController extends DocumentsController
      */
     private function administersAt( ?Request $request , string $type , ?object $object ) :bool
     {
-        return $object !== null
-            && $type === MediaShareObject::FOLDER
-            && MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) === MediaShareRights::keyOf( $object )
-            && $this->administersClosed( $request ) ;
+        return $object !== null && MediaShareLinks::isClosedItself( $type , $object ) && $this->administersClosed( $request ) ;
     }
 
     /**
@@ -900,13 +900,14 @@ class MediaShareLinksController extends DocumentsController
     }
 
     /**
-     * Whether the caller removes a link : he made it, governs those of its object ({@see governs()}), or administers the
-     * closed folder it opens.
+     * Whether the caller removes a link : he made it, governs those of its object ({@see governs()}), administers the
+     * closed folder it opens, or administers the links — even those whose object is gone.
      *
      * @param Request|null $request The request.
      * @param object       $link    The link.
      * @param int|null     $denial  Set to `403` when he reads the object but may not remove the link.
-     * @param bool|null    $outside Set to whether he does it as who administers the closed folder, without reading it.
+     * @param bool|null    $outside Set to whether the link opens a closed folder he does not govern : he administers
+     *                              the closed folders, or the links.
      *
      * @param-out bool $outside
      *
@@ -939,6 +940,13 @@ class MediaShareLinksController extends DocumentsController
         if ( $this->administersAt( $request , $type , $object ) )
         {
             return $outside = true ;
+        }
+
+        if ( $this->administersLinks( $request ) )
+        {
+            $outside = $object !== null && MediaShareLinks::isClosedItself( $type , $object ) ;
+
+            return true ;
         }
 
         $denial = $reads ? HttpStatusCode::FORBIDDEN : null ;

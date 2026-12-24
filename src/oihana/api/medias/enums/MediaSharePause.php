@@ -9,8 +9,9 @@ use oihana\reflect\traits\ConstantsTrait ;
  * ({@see \oihana\api\medias\MediaShareLinks::pauseOf()}). Who opens the link never learns it.
  *
  * One reason is given, the first true in this order : {@see CLOSED}, {@see TRASHED}, {@see NOT_ALLOWED},
- * {@see AUTHOR_DISABLED}, {@see CLOSED_AGAIN}, {@see NOT_MANAGER}. The last two alone are lifted by resuming the link :
- * they come last, so that a link is never offered to be resumed while something else keeps it closed.
+ * {@see PASSWORD_MISSING}, {@see AUTHOR_DISABLED}, {@see CLOSED_AGAIN}, {@see NOT_MANAGER}. The last two alone are lifted
+ * by resuming the link : they come last, so that a link is never offered to be resumed while something else keeps it
+ * closed. The same order is written in AQL, {@see \oihana\api\medias\helpers\mediaShareLinkStateExpression()}.
  *
  * The first three are the refusals of the same name ({@see MediaShareRefusal}).
  *
