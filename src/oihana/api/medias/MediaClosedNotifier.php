@@ -2,7 +2,6 @@
 
 namespace oihana\api\medias ;
 
-use Closure ;
 use Throwable ;
 
 use oihana\api\init\AfterResponse ;
@@ -253,7 +252,7 @@ final readonly class MediaClosedNotifier
             }
         } ;
 
-        $this->later( $send ) ;
+        self::later( $send , $this->afterResponse ) ;
     }
 
     /**
@@ -290,31 +289,13 @@ final readonly class MediaClosedNotifier
             MailVariable::REASON      => $this->reasonOf( $actor , $name , $managers ) ,
         ] ;
 
-        $this->later( function() use ( $subject , $told , $variables ) :void
+        self::later( function() use ( $subject , $told , $variables ) :void
         {
             foreach ( $told as $share )
             {
                 $this->send( $share , $subject , $variables , false ) ;
             }
-        } ) ;
-    }
-
-    /**
-     * Sends mails after the response when they can wait, else at once.
-     *
-     * @param Closure():void $send Sends them.
-     *
-     * @return void
-     */
-    private function later( Closure $send ) :void
-    {
-        if ( $this->afterResponse?->isAvailable() === true )
-        {
-            $this->afterResponse->defer( $send ) ;
-            return ;
-        }
-
-        $send() ;
+        } , $this->afterResponse ) ;
     }
 
     /**

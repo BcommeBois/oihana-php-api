@@ -31,6 +31,7 @@ use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareGrant ;
 use oihana\api\medias\MediaShareLinkNotifier ;
+use oihana\api\medias\MediaShareLinkRemovedNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareNotifier ;
 use oihana\api\medias\MediaShareRights ;
@@ -93,6 +94,9 @@ use function oihana\core\container\resolveDependency ;
  * ({@see MediaSecurity::$notifyManagers}), of one that another of them makes or resumes — with the option
  * {@see self::CLOSED_NOTIFIER} ({@see MediaClosedNotifier}).
  *
+ * Who made a link is told by mail when another user removes it, with the option {@see self::REMOVED_NOTIFIER}
+ * ({@see MediaShareLinkRemovedNotifier}).
+ *
  * The address of a link is served to its author only. A service (M2M) makes no link : nobody would answer for it.
  *
  * A link with the address of its recipient, `email`, is **personal** : he alone opens it, with a code sent there. The API
@@ -130,8 +134,9 @@ class MediaShareLinksController extends DocumentsController
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::LINKS}, {@see self::SHARES} and {@see self::TYPE} ;
      *                                       {@see self::NOTIFIER} to send a personal link to its recipient,
-     *                                       {@see self::AFTER_RESPONSE} to do it after the response, and
-     *                                       {@see self::CLOSED_NOTIFIER} to tell those who manage a closed folder.
+     *                                       {@see self::AFTER_RESPONSE} to do it after the response,
+     *                                       {@see self::CLOSED_NOTIFIER} to tell those who manage a closed folder, and
+     *                                       {@see self::REMOVED_NOTIFIER} to tell who made a link that it is removed.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -148,12 +153,13 @@ class MediaShareLinksController extends DocumentsController
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
 
-        $afterResponse  = resolveDependency( $init[ self::AFTER_RESPONSE  ] ?? null , $container ) ;
-        $closedNotifier = resolveDependency( $init[ self::CLOSED_NOTIFIER ] ?? null , $container ) ;
-        $links          = resolveDependency( $init[ self::LINKS           ] ?? null , $container ) ;
-        $notifier       = resolveDependency( $init[ self::NOTIFIER        ] ?? null , $container ) ;
-        $shares         = resolveDependency( $init[ self::SHARES          ] ?? null , $container ) ;
-        $type           = $init[ self::TYPE ] ?? null ;
+        $afterResponse   = resolveDependency( $init[ self::AFTER_RESPONSE   ] ?? null , $container ) ;
+        $closedNotifier  = resolveDependency( $init[ self::CLOSED_NOTIFIER  ] ?? null , $container ) ;
+        $links           = resolveDependency( $init[ self::LINKS            ] ?? null , $container ) ;
+        $notifier        = resolveDependency( $init[ self::NOTIFIER         ] ?? null , $container ) ;
+        $removedNotifier = resolveDependency( $init[ self::REMOVED_NOTIFIER ] ?? null , $container ) ;
+        $shares          = resolveDependency( $init[ self::SHARES           ] ?? null , $container ) ;
+        $type            = $init[ self::TYPE ] ?? null ;
 
         if ( !$links instanceof MediaShareLinks || !$shares instanceof MediaShares )
         {
@@ -165,13 +171,14 @@ class MediaShareLinksController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the share links is a folder, a media, or none.' ) ;
         }
 
-        $this->afterResponse  = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
-        $this->closedNotifier = $closedNotifier instanceof MediaClosedNotifier ? $closedNotifier : null ;
-        $this->links          = $links ;
-        $this->notifier       = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
-        $this->readShares     = $shares ;
-        $this->shares         = $shares ;
-        $this->type           = is_string( $type ) ? $type : null ;
+        $this->afterResponse   = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->closedNotifier  = $closedNotifier instanceof MediaClosedNotifier ? $closedNotifier : null ;
+        $this->links           = $links ;
+        $this->notifier        = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
+        $this->readShares      = $shares ;
+        $this->removedNotifier = $removedNotifier instanceof MediaShareLinkRemovedNotifier ? $removedNotifier : null ;
+        $this->shares          = $shares ;
+        $this->type            = is_string( $type ) ? $type : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -255,6 +262,12 @@ class MediaShareLinksController extends DocumentsController
     ] ;
 
     /**
+     * The option of the mail to who made a link someone else removes : a {@see MediaShareLinkRemovedNotifier} instance, or
+     * its service in the container. Without it, he is not told.
+     */
+    public const string REMOVED_NOTIFIER = 'removedNotifier' ;
+
+    /**
      * The method that gives a link another address ({@see renew()}), for a route.
      */
     public const string RENEW = 'renew' ;
@@ -296,6 +309,11 @@ class MediaShareLinksController extends DocumentsController
     protected ?MediaShareLinkNotifier $notifier = null ;
 
     /**
+     * The mail to who made a link someone else removes ; null sends none.
+     */
+    protected ?MediaShareLinkRemovedNotifier $removedNotifier = null ;
+
+    /**
      * The shares, which read an object.
      */
     protected MediaShares $shares ;
@@ -308,7 +326,10 @@ class MediaShareLinksController extends DocumentsController
     /**
      * Removes a link : `DELETE /medias/shares/links/{id}`. Its address opens nothing any longer. The author of a link
      * always removes it, even when he may not share its object any longer.
-     * Those who manage a closed folder are told by mail when an administrator who does not read it removes one.
+     *
+     * Who made it is told by mail when another user removes it ({@see self::REMOVED_NOTIFIER}) — not when a service does,
+     * nobody would be named. Those who manage a closed folder are told too when an administrator who does not read it removes
+     * one ; who made the link receives the first mail only.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -333,9 +354,16 @@ class MediaShareLinksController extends DocumentsController
 
         $this->links->remove( [ $this->keyOf( $args ) ] ) ;
 
+        [ $account ] = $this->callerOf( $request ) ;
+
+        if ( $account !== null )
+        {
+            $this->removedNotifier?->notify( $link , $account ) ;
+        }
+
         if ( $folder !== null )
         {
-            $this->tellManagers( $request , MediaClosedChange::LINK_REMOVED , $folder , $link , true ) ;
+            $this->tellManagers( $request , MediaClosedChange::LINK_REMOVED , $folder , $link , true , $this->removedNotifier === null ? null : MediaShareLinks::authorOf( $link ) ) ;
         }
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? true ;
@@ -1040,12 +1068,13 @@ class MediaShareLinksController extends DocumentsController
      * @param object       $folder  The object of the link : nobody is told of one that is not closed.
      * @param object       $link    The link.
      * @param bool         $always  Whether they are told whatever the catalogue says.
+     * @param string|null  $except  The key of one of them who is told by another mail.
      *
      * @return void
      *
      * @throws BindException If a bind variable is already bound to another value.
      */
-    private function tellManagers( ?Request $request , string $change , object $folder , object $link , bool $always = false ) :void
+    private function tellManagers( ?Request $request , string $change , object $folder , object $link , bool $always = false , ?string $except = null ) :void
     {
         $account   = $this->account( $request ) ;
         $catalogue = $folder->{ MediaProp::CATALOGUE } ?? null ;
@@ -1061,11 +1090,13 @@ class MediaShareLinksController extends DocumentsController
 
         if ( $always || ( is_string( $catalogue ) && $this->catalogues->get( $catalogue )?->security->notifyManagers === true ) )
         {
+            $managers = $this->shares->managers( [ $closedIn ] )[ $closedIn ] ?? [] ;
+
             $this->closedNotifier->notifyLink
             (
                 $change ,
                 is_string( $name ) ? $name : Char::EMPTY ,
-                $this->shares->managers( [ $closedIn ] )[ $closedIn ] ?? [] ,
+                array_values( array_filter( $managers , fn( object $share ) :bool => $except === null || ( $this->shares->recipientOf( $share )[ 1 ] ?? null ) !== $except ) ) ,
                 $account ,
                 $recipient ,
                 $change !== MediaClosedChange::LINK_REMOVED && is_string( $expires ) ? $expires : null

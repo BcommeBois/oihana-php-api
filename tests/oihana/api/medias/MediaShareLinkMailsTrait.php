@@ -5,10 +5,12 @@ namespace tests\oihana\api\medias ;
 use RuntimeException ;
 use Stringable ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\api\mail\EmailTemplateRenderer ;
 use oihana\api\mail\MailerService ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaShareLinkNotifier ;
+use oihana\api\medias\MediaShareLinkRemovedNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
 
@@ -86,6 +88,26 @@ trait MediaShareLinkMailsTrait
             openUrl  : 'https://app.example.org/shared/{share}' ,
             logger   : $logger ,
             timezone : 'Europe/Paris'
+        ) ;
+    }
+
+    /**
+     * Returns the notifier of who made a link someone else removes.
+     */
+    protected function linkRemovedNotifier( MediaShareLinks $links , MediaShares $shares , ?AfterResponse $afterResponse = null ) :MediaShareLinkRemovedNotifier
+    {
+        [ $mailer , $logger ] = $this->mailTools() ;
+
+        $template = '{{ firstName }} {{ lastName }}|{{ actorName }}|{{ objectName }}|{{ change|raw }}|{{ access|raw }}|{{ reason|raw }}|{{ openUrl }}|{{ subject|raw }}|{{ companyName }}' ;
+
+        return new MediaShareLinkRemovedNotifier
+        (
+            mailer        : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => $template ] ) ) ) , 'noreply@example.org' ) ,
+            links         : $links ,
+            shares        : $shares ,
+            variables     : [ 'companyName' => 'Acme' ] ,
+            logger        : $logger ,
+            afterResponse : $afterResponse
         ) ;
     }
 

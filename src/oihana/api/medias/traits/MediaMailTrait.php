@@ -2,14 +2,16 @@
 
 namespace oihana\api\medias\traits ;
 
+use Closure ;
 use IntlDateFormatter ;
 
+use oihana\api\init\AfterResponse ;
 use oihana\enums\Char ;
 
 use org\schema\constants\Schema ;
 
 /**
- * What the mails of the media library write for their reader : a day, the name of an account.
+ * What the mails of the media library write for their reader — a day, the name of an account —, and when they leave.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\traits
@@ -37,6 +39,25 @@ trait MediaMailTrait
         $day = new IntlDateFormatter( $locale , IntlDateFormatter::LONG , IntlDateFormatter::NONE , $timezone )->format( $timestamp ) ;
 
         return is_string( $day ) ? $day : $end ;
+    }
+
+    /**
+     * Sends mails after the response when they can wait, else at once.
+     *
+     * @param Closure():void     $send          Sends them.
+     * @param AfterResponse|null $afterResponse The tasks left for after the response.
+     *
+     * @return void
+     */
+    private static function later( Closure $send , ?AfterResponse $afterResponse ) :void
+    {
+        if ( $afterResponse?->isAvailable() === true )
+        {
+            $afterResponse->defer( $send ) ;
+            return ;
+        }
+
+        $send() ;
     }
 
     /**

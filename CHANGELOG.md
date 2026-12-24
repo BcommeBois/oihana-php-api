@@ -57,6 +57,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Who made a share link is told when someone else removes it** (2026-12-24) — a link removed by a manager of its catalogue
+  stopped working without a word to who had made it, and who administers the links may now remove any of them.
+  `MediaShareLinkRemovedNotifier` tells its author by mail : who did it, which link, and that its address opens nothing any
+  longer.
+  - The link is told by its name, else by who receives it, else by the folder or the media it opens. The name of a closed
+    folder is left out when the author no longer manages it.
+  - Nothing leaves when he removed the link himself, when his account is gone or disabled, or when a service removed it.
+  - Those who manage a closed folder are still told of a link an administrator removes. When its author is one of them, he
+    receives this mail only.
+  - The mail leaves after the response when it can. One that does not leave is logged, and the link stays removed.
+  - It takes the template `media-closed` by default.
+
+  ⚠️ A project gives it to its controller as `MediaShareLinksController::REMOVED_NOTIFIER` : until then, nobody is told.
 - **All the share links of the library are read in one list** (2026-12-24) — a share link was found from its folder, from its
   media, or by who made it. Nobody could tell which links are open to the outside, find what a person received, or remove the
   link of a folder that is gone. `MediaShareLinksAdminController::list()` reads them all, for a route such as

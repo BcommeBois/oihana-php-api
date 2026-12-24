@@ -12,6 +12,7 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinkNotifier ;
+use oihana\api\medias\MediaShareLinkRemovedNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShares ;
 use oihana\auth\CapabilityEnforcerInterface ;
@@ -74,6 +75,11 @@ final class MediaShareLinksControllerTest extends TestCase
      */
     private ?MediaShareLinkNotifier $notifier = null ;
 
+    /**
+     * What tells who made a link someone else removes.
+     */
+    private ?MediaShareLinkRemovedNotifier $removedNotifier = null ;
+
     protected function setUp() :void
     {
         $this->openLinks() ;
@@ -130,6 +136,7 @@ final class MediaShareLinksControllerTest extends TestCase
         $reflection->getProperty( 'links'              )->setValue( $controller , $this->links ) ;
         $reflection->getProperty( 'notifier'           )->setValue( $controller , $this->notifier ) ;
         $reflection->getProperty( 'readShares'         )->setValue( $controller , $this->shares ) ;
+        $reflection->getProperty( 'removedNotifier'    )->setValue( $controller , $this->removedNotifier ) ;
         $reflection->getProperty( 'shares'             )->setValue( $controller , $this->shares ) ;
         $reflection->getProperty( 'type'               )->setValue( $controller , $type ) ;
 
@@ -334,6 +341,96 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->assertSame( 204 , $this->ask( 'delete' , $admin , null , '9003' )[ 0 ] ) ;
         $this->assertCount( 1 , $this->sent , 'those who manage the closed folder are told' ) ;
         $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    /**
+     * The addresses the mails were sent to, and their subjects.
+     *
+     * @return list<array{string, string|null}>
+     */
+    private function told() :array
+    {
+        $told = [] ;
+
+        foreach ( $this->sent as $mail )
+        {
+            $told[] = [ $mail->getTo()[ 0 ]->getAddress() , $mail->getSubject() ] ;
+        }
+
+        return $told ;
+    }
+
+    public function testWhoMadeALinkIsToldWhenAnotherRemovesIt() :void
+    {
+        $this->tellThem( false ) ;
+
+        $this->removedNotifier = $this->linkRemovedNotifier( $this->links , $this->shares ) ;
+
+        $this->link( fields : [ 'name' => 'Oak Street' ] , author : '73006' ) ;
+        $this->link( fields : [ 'name' => 'Elm Street' ] , author : '73006' ) ;
+        $this->link( author : '73006' ) ;
+        $this->link() ;
+
+        $this->assertSame( 403 , $this->ask( 'delete' , self::READER , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( [] , $this->told() , 'a refusal removes nothing' ) ;
+
+        $this->ask( 'delete' , self::MANAGER , null , '9001' ) ;
+
+        $this->assertSame( [ [ 'paul@example.org' , 'Votre lien « Oak Street » a été supprimé' ] ] , $this->told() , 'by a manager of the catalogue' ) ;
+
+        $this->ask( 'delete' , [ 'links.admin' ] , null , '9002' ) ;
+
+        $this->assertSame( [ 'paul@example.org' , 'Votre lien « Elm Street » a été supprimé' ] , $this->told()[ 1 ] ?? null , 'by who administers the links' ) ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '9003' , m2m : true )[ 0 ] ) ;
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '9004' )[ 0 ] ) ;
+        $this->assertCount( 2 , $this->sent , 'neither for a service, nor for his own' ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+    }
+
+    public function testWhoMadeTheLinkOfAClosedFolderReceivesOneMail() :void
+    {
+        $this->ends[ 'user' ]->documents[ '73007' ] = [ 'givenName' => 'Zoe' , 'familyName' => 'Roux' , 'status' => 'active' , 'email' => 'zoe@example.org' ] ;
+
+        $this->enter( '73006' ) ;
+        $this->enter( '73007' ) ;
+        $this->tellThem( false ) ;
+        $this->linkToPrices( '73006' ) ;
+        $this->linkToPrices( '73006' ) ;
+
+        $this->removedNotifier = $this->linkRemovedNotifier( $this->links , $this->shares ) ;
+
+        $this->ask( 'delete' , [ 'closed.admin' ] , null , '9001' ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'paul@example.org' , 'Votre lien pour jane.doe@example.org a été supprimé' ] ,
+                [ 'zoe@example.org'  , 'Le lien de jane.doe@example.org vers « Prices » a été retiré' ] ,
+            ] ,
+            $this->told()
+        ) ;
+
+        $this->sent = [] ;
+
+        $this->enter( self::USER ) ;
+        $this->ask( 'delete' , [] , null , '9002' ) ;
+
+        $this->assertSame( [ [ 'paul@example.org' , 'Votre lien pour jane.doe@example.org a été supprimé' ] ] , $this->told() , 'by another who manages the folder : its author only' ) ;
+    }
+
+    public function testAMailThatDoesNotLeaveNeverKeepsALink() :void
+    {
+        $this->tellThem( false ) ;
+
+        $this->mailDown        = true ;
+        $this->removedNotifier = $this->linkRemovedNotifier( $this->links , $this->shares ) ;
+
+        $this->link( author : '73006' ) ;
+
+        $this->assertSame( 204 , $this->ask( 'delete' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+        $this->assertSame( [] , $this->records->links ) ;
+        $this->assertCount( 1 , $this->logged ) ;
     }
 
     public function testReadsTheLinksOfTheCaller() :void
