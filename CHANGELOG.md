@@ -1455,6 +1455,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The test suite passes again on GitHub Actions** (2026-12-24) — the test of a picture with too many pixels gave one of
+  50,000 pixels wide. On Ubuntu, ImageMagick refuses to read an image with a side above 16,000 pixels : the picture was
+  refused as unreadable, before its pixels were counted. The test now gives 10,000 × 5,001 pixels. The code does not change.
 - **A published media stops being public when its rights of use end** (2026-12-24) — the record of a media holds the end of its
   rights, `expires`, and nothing read it : a photo bought until March stayed on `GET /files/{id}` in April. Now, once that
   moment has passed :

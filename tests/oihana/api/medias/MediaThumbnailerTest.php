@@ -243,12 +243,13 @@ final class MediaThumbnailerTest extends TestCase
     public function testAPictureTooHeavyOrTooLargeIsRefusedBeforeItIsDecoded() :void
     {
         $heavy = $this->picture( 30 , 20 ) ;
-        $large = $this->file( self::declaredPng( 50_000 , 1_001 ) ) ;
+        // No side above 16,000 pixels : ImageMagick refuses to read such a picture on Ubuntu, before its pixels are counted.
+        $large = $this->file( self::declaredPng( 10_000 , 5_001 ) ) ;
 
         file_put_contents( $heavy , str_repeat( "\0" , MediaThumbnailer::MAX_BYTES ) , FILE_APPEND ) ;
 
         $this->assertStringContainsString( 'weighs' , $this->refusal( $heavy )->getMessage() ) ;
-        $this->assertStringContainsString( '50000 × 1001 pixels' , $this->refusal( $large )->getMessage() ) ;
+        $this->assertStringContainsString( '10000 × 5001 pixels' , $this->refusal( $large )->getMessage() ) ;
         $this->assertSame( [] , $this->kept() ) ;
     }
 
