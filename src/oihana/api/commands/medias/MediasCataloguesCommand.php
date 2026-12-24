@@ -101,8 +101,9 @@ use function oihana\files\writeFileAtomic ;
  *
  * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
  * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
- * the data of a photo `<data>=<rule>`, a list (`--types`, `--formats`) the option given again or its values separated
- * by commas. A color (`--color`) is `#RRGGBB` ; empty, it is erased.
+ * the data of a photo `<data>=<rule>`, what is made on the spot `<type>[:<seconds>]` (`--capture voice:300`,
+ * `--capture photo`), a list (`--types`, `--formats`) the option given again or its values separated by commas. A color
+ * (`--color`) is `#RRGGBB` ; empty, it is erased.
  *
  * `trash` and `destroy` ask for the key of the catalogue again, in a terminal.
  *
@@ -322,6 +323,11 @@ class MediasCataloguesCommand extends Kernel
     public const string OPTION_BACKUP = 'backup' ;
 
     /**
+     * The option : what an application offers to make on the spot in it.
+     */
+    public const string OPTION_CAPTURE = 'capture' ;
+
+    /**
      * The option : its color, `#RRGGBB`.
      */
     public const string OPTION_COLOR = 'color' ;
@@ -476,6 +482,11 @@ class MediasCataloguesCommand extends Kernel
      * The name of the export of a catalogue destroyed : its key, the date.
      */
     private const string BACKUP_FILE = 'medias-catalogue-%s-%s.json' ;
+
+    /**
+     * What is made on the spot : `<type>[:<seconds>]`.
+     */
+    private const string CAPTURE_PATTERN = '/^([^:]+)(?::(\d+))?$/' ;
 
     /**
      * What separates the values of a list given in one option.
@@ -640,6 +651,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_FORMATS         , null , $many                       , 'The formats of its copies, in the order it prefers them.' ) ;
         $this->addOption( self::OPTION_QUALITY         , null , InputOption::VALUE_REQUIRED , 'The quality of its copies, from 1 to 100.' ) ;
         $this->addOption( self::OPTION_PHOTO_DATA      , null , $many                       , 'What it keeps of a data of a photo : <data>=<rule>.' ) ;
+        $this->addOption( self::OPTION_CAPTURE         , null , $many                       , 'What an application offers to make on the spot : <type>[:<seconds>], voice, video or photo ; empty for none.' ) ;
         $this->addOption( self::OPTION_POLICY          , null , $many                       , 'With create and grant, a policy that receives its capabilities too.' ) ;
         $this->addOption( self::OPTION_NARROW_PROPERTIES , null , InputOption::VALUE_NONE   , 'With change, narrow the properties of media the change would break, rather than refuse it.' ) ;
         $this->addOption( self::OPTION_NOW             , null , InputOption::VALUE_NONE     , 'With destroy, export then purge the media of the catalogue first.' ) ;
@@ -726,6 +738,41 @@ class MediasCataloguesCommand extends Kernel
         }
 
         return rtrim( $this->backups , DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . sprintf( self::BACKUP_FILE , $key , date( self::BACKUP_DATE ) ) ;
+    }
+
+    /**
+     * Reads what is made on the spot : `<type>[:<seconds>]` ; an empty value for none.
+     *
+     * @param list<string> $values The values of the option.
+     *
+     * @return list<array<string, int|string>>
+     *
+     * @throws InvalidArgumentException When a value cannot be read.
+     */
+    private static function captures( array $values ) :array
+    {
+        if ( $values === [ '' ] )
+        {
+            return [] ;
+        }
+
+        $captures = [] ;
+
+        foreach ( $values as $value )
+        {
+            if ( preg_match( self::CAPTURE_PATTERN , $value , $matches ) !== 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is <type>[:<seconds>], "%s" given.' , self::OPTION_CAPTURE , $value ) ) ;
+            }
+
+            $captures[] =
+            [
+                Schema::ADDITIONAL_TYPE => $matches[ 1 ] ,
+                ...( isset( $matches[ 2 ] ) ? [ Oihana::MAX_DURATION => (int) $matches[ 2 ] ] : [] ) ,
+            ] ;
+        }
+
+        return $captures ;
     }
 
     /**
@@ -1061,6 +1108,13 @@ class MediasCataloguesCommand extends Kernel
         if ( $sizes !== null )
         {
             $fields[ MediaCatalogue::SIZES ] = self::sizes( $sizes ) ;
+        }
+
+        $captures = self::values( $input , self::OPTION_CAPTURE ) ;
+
+        if ( $captures !== null )
+        {
+            $fields[ MediaCatalogue::CAPTURES ] = self::captures( $captures ) ;
         }
 
         $photoData = self::values( $input , self::OPTION_PHOTO_DATA ) ;

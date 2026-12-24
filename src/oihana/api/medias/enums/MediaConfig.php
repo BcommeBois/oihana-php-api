@@ -45,6 +45,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * copies     = "demand"
  * formats    = [ "webp" ]
  * quality    = 80
+ * captures   = [ { additionalType = "voice" , maxDuration = 300 } , { additionalType = "photo" } ]
  * sizes      = [ { name = "thumb" , width = 160 , height = 160 , fit = "cover" } , { name = "medium" , width = 640 } ]
  * ```
  *

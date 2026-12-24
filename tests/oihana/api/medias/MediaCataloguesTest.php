@@ -864,4 +864,36 @@ final class MediaCataloguesTest extends TestCase
 
         $catalogues->secure( 'posters' , [] ) ;
     }
+
+    /**
+     * 🔑 A catalogue written before `captures` reads as one that offers nothing : an import finds nothing to change.
+     */
+    public function testTheCapturesAreWrittenWithTheirDurationAndNothingWhenThereIsNone() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] , 'nothing to say, nothing kept' ) ;
+
+        $exported = $catalogues->all() ;
+
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+
+        $this->assertSame( [] , array_filter( $catalogues->import( $exported ) , static fn( string $change ) :bool => $change !== MediaCatalogueChange::UNCHANGED ) ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'video' ] ] ] , true ) ;
+
+        $kept = [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'video' , 'maxDuration' => 60 ] ] ;
+
+        $this->assertSame( $kept , $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'image/png' ] ] , true ) ;
+
+        $this->assertSame( $kept , $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] , 'its types change without them' ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::CAPTURES => [] ] , true ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+    }
 }

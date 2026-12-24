@@ -276,6 +276,10 @@ final class CatalogueTest extends TestCase
             'a label as a number'     => [ [ ...$posters , Schema::ALTERNATE_NAME => 42 ] ] ,
             'a label by no language'  => [ [ ...$posters , Schema::ALTERNATE_NAME => [ 'french' => 'Affiches' ] ] ] ,
             'an empty label'          => [ [ ...$posters , Schema::DESCRIPTION => [] ] ] ,
+            'captures as text'        => [ [ ...$posters , MediaCatalogue::CAPTURES => 'voice' ] ] ,
+            'a capture as text'       => [ [ ...$posters , MediaCatalogue::CAPTURES => [ 'voice' ] ] ] ,
+            'captures not a list'     => [ [ ...$posters , MediaCatalogue::CAPTURES => [ 'additionalType' => 'voice' ] ] ] ,
+            'a capture twice'         => [ [ ...$posters , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'voice' ] , [ 'additionalType' => 'voice' , 'maxDuration' => 60 ] ] ] ] ,
             'an order as text'        => [ [ ...$posters , MediaCatalogue::ORDER => '2' ] ] ,
             'a color without its hash' => [ [ ...$posters , MediaCatalogue::COLOR => 'F59E0B' ] ] ,
             'a short color'           => [ [ ...$posters , MediaCatalogue::COLOR => '#FFF' ] ] ,
@@ -370,5 +374,17 @@ final class CatalogueTest extends TestCase
         $this->expectExceptionMessage( 'security' ) ;
 
         Catalogue::fromArray( [ ...self::posters() , 'security' => 'link' ] ) ;
+    }
+
+    /**
+     * 🔑 A catalogue may offer what it does not take : the application shows it when both hold.
+     */
+    public function testItsCapturesKeepTheirOrderAndNeedNoTypeOfFile() :void
+    {
+        $catalogue = Catalogue::fromArray( [ ...self::posters() , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'voice' ] , [ 'additionalType' => 'photo' ] ] ] ) ;
+
+        $this->assertSame( [ 'voice' , 'photo' ] , array_column( $catalogue->captures , 'additionalType' ) ) ;
+        $this->assertFalse( $catalogue->admits( 'audio/mp4' ) , 'it takes what it took' ) ;
+        $this->assertSame( [] , Catalogue::fromArray( self::posters() )->captures , 'none by default' ) ;
     }
 }

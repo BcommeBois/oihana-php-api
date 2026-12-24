@@ -57,6 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A catalogue tells what is made on the spot in it** (2026-12-24) — taking sounds does not mean offering a microphone : a
+  catalogue of music takes sound files and records none. `captures` lists what an application offers in a catalogue, in the
+  order it shows them : a voice, a film, a photo, each with its longest duration, in seconds.
+  - `"captures" : [ { "additionalType" : "voice" , "maxDuration" : 300 } , { "additionalType" : "photo" } ]` — a list, empty
+    by default ; the same type is not named twice, and a photo has no duration. A duration not given is filled in : 300 for
+    a voice, 60 for a film (`MediaCapture::DURATIONS`).
+  - It is a rule of the catalogue : it changes with the right of the rules, by `POST` and `PATCH`, by the command
+    (`--capture voice:300 --capture photo`, empty for none) and by an import.
+  - It is served with the catalogues, and in the `catalogue` of a share. A catalogue written before gives an empty list :
+    nothing to migrate.
+
+  It says what to show, never what is taken : no file is refused for it, whatever its length. The types and the weight stay
+  those of `mimeTypes` and `maxBytes`. New : `MediaCapture`, `MediaCaptureType`. It needs the `captures` of `oihana/php-schema`.
+  A former version of the library still reads the catalogue, without its captures ; it refuses to import a file that holds
+  some.
+
 - **Who made a share link is told when someone else removes it** (2026-12-24) — a link removed by a manager of its catalogue
   stopped working without a word to who had made it, and who administers the links may now remove any of them.
   `MediaShareLinkRemovedNotifier` tells its author by mail : who did it, which link, and that its address opens nothing any

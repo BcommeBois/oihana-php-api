@@ -36,6 +36,7 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\constants\UserStatus ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\greaterThan ;
@@ -857,7 +858,8 @@ final readonly class MediaShares
      *     "object"    : { "type" : "folder" , "_key" : "200" , "name" : "Decks" } ,
      *     "recipient" : { "type" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
      *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" ,
-     *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } } ,
+     *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } ,
+     *                     "captures" : [ { "additionalType" : "voice" , "maxDuration" : 300 } ] } ,
      *     "role"      : "view" ,
      *     "allFiles"  : false ,
      *     "canShare"  : false ,
@@ -1210,9 +1212,12 @@ final readonly class MediaShares
                 $photoData = is_array( $photoData ) || is_object( $photoData ) ? toAssociativeArray( $photoData ) : [] ;
                 $location  = $photoData[ MediaPhotoData::LOCATION ] ?? Catalogue::PHOTO_DATA[ MediaPhotoData::LOCATION ] ;
 
+                $captures = $read->{ MediaCatalogue::CAPTURES } ?? null ;
+
                 $served[ MediaCatalogue::MIME_TYPES ] = $read->{ MediaCatalogue::MIME_TYPES } ?? null ;
                 $served[ MediaCatalogue::MAX_BYTES  ] = $read->{ MediaCatalogue::MAX_BYTES  } ?? null ;
                 $served[ MediaCatalogue::PHOTO_DATA ] = [ MediaPhotoData::LOCATION => $location ] ;
+                $served[ MediaCatalogue::CAPTURES   ] = is_array( $captures ) ? mediaDocumentFields( $captures ) : [] ;
             }
 
             $catalogues[ $key ] = $served ;

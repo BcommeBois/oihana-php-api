@@ -22,6 +22,7 @@ use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\api\medias\MediaCapture ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaSecurity ;
@@ -227,6 +228,7 @@ class MediaCataloguesController extends DocumentsController
         Schema::DESCRIPTION             => AQLType::I18N   ,
         MediaCatalogue::ORDER           => AQLType::INT    ,
         MediaCatalogue::STORAGE         => AQLType::STRING ,
+        MediaCatalogue::CAPTURES        => AQLType::ARRAY  ,
         MediaCatalogue::COPIES          => AQLType::STRING ,
         MediaCatalogue::DUPLICATES      => AQLType::STRING ,
         MediaCatalogue::FORMATS         => AQLType::ARRAY  ,
@@ -839,7 +841,8 @@ class MediaCataloguesController extends DocumentsController
             $fields[ MediaCatalogue::PHOTO_DATA ] = $photoData ;
         }
 
-        $fields[ MediaConfig::SECURITY ] = $catalogue->security->toArray() ;
+        $fields[ MediaCatalogue::CAPTURES ] = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $fields[ MediaConfig::SECURITY    ] = $catalogue->security->toArray() ;
 
         return new MediaCatalogue
         ([

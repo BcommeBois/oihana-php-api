@@ -775,4 +775,26 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 404 , $this->ask( 'security' , [ 'security' ] , 'posters' , [ 'external' => [ 'link' ] ] )[ 0 ] , 'a catalogue he does not read' ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'FIELDS:rules.update' ] , 'posters' , [ 'security' => [ 'external' => [ 'link' ] ] ] )[ 0 ] , 'never by the route of its other fields' ) ;
     }
+
+    /**
+     * 🔑 Served to whoever reads the catalogue, one written before `captures` included : an empty list, never a null.
+     */
+    public function testTheCapturesAreAlwaysServedAndChangeWithTheRightOfTheRules() :void
+    {
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+
+        $this->assertSame( [ [] , [] ] , array_column( $this->ask( 'list' )[ 1 ] , MediaCatalogue::CAPTURES ) ) ;
+        $this->assertSame( [] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAPTURES ] ) ;
+        $this->assertSame( [ Write::TYPE => 'array' ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::WRITES ][ 'patch' ][ MediaCatalogue::CAPTURES ] ) ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] ;
+        $voice  = [ MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'voice' ] ] ] ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , $voice )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , $voice )[ 0 ] ) ;
+        $this->assertSame( [ [ 'additionalType' => 'voice' , 'maxDuration' => 300 ] ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::CAPTURES ] , 'plain, as a client sends it back' ) ;
+
+        $this->assertSame( 422 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'screen' ] ] ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::CAPTURES => null ] )[ 0 ] , 'an empty list, not a null' ) ;
+    }
 }

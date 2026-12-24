@@ -392,6 +392,25 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'notes' , '--order' => '1' ] )->getStatusCode() ) ;
     }
 
+    public function testChangeReadsWhatIsMadeOnTheSpot() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--capture' => [ 'voice:120' , 'video' , 'photo' ] ] )->getStatusCode() ) ;
+        $this->assertSame
+        (
+            [ [ 'additionalType' => 'voice' , 'maxDuration' => 120 ] , [ 'additionalType' => 'video' , 'maxDuration' => 60 ] , [ 'additionalType' => 'photo' ] ] ,
+            $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ]
+        ) ;
+
+        $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--capture' => [ 'voice:long' ] ] )->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--capture' => [ 'screen' ] ] )->getStatusCode() ) ;
+        $this->assertCount( 3 , $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] , 'a value refused changes nothing' ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--capture' => [ '' ] ] )->getStatusCode() ) ;
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+    }
+
     public function testTheFlagsAndTheState() :void
     {
         $this->posters() ;

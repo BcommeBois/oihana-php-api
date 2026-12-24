@@ -75,7 +75,8 @@ use function oihana\files\matchesMimeType ;
  * others, `color` the color a reader sees it in (`#RRGGBB`, {@see self::COLOR_PATTERN}). `active` is false for an archived
  * catalogue : its media are still read, it takes no new one. `system` keeps it from being archived or destroyed,
  * `protected` freezes its rules through a route. `security` says what of it may reach someone without an account
- * ({@see MediaSecurity}) : nothing by default.
+ * ({@see MediaSecurity}) : nothing by default. `captures` lists what an application offers to make on the spot in it — a
+ * voice, a film, a photo ({@see MediaCapture}) — : nothing by default, and never a reason to refuse a file.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -110,6 +111,8 @@ final readonly class Catalogue
      * @param bool            $protected Whether its rules are frozen through a route.
      * @param string|null     $color     The color a reader sees it in, `#RRGGBB` ; null for none.
      * @param MediaSecurity   $security  What of it may reach someone without an account ; nothing by default.
+     * @param list<MediaCapture> $captures What an application offers to make on the spot, in the order it shows them,
+     *                                     each type once ; none by default.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -137,7 +140,8 @@ final readonly class Catalogue
         public bool              $system        = false ,
         public bool              $protected     = false ,
         public ?string           $color         = null ,
-        public MediaSecurity     $security      = new MediaSecurity()
+        public MediaSecurity     $security      = new MediaSecurity() ,
+        public array             $captures      = []
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -196,6 +200,13 @@ final readonly class Catalogue
         if ( $trashDays < 1 )
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" must keep a media in its trash at least one day, %d given.' , $key , $trashDays ) ) ;
+        }
+
+        $made = array_map( static fn( MediaCapture $capture ) :string => $capture->additionalType , $captures ) ;
+
+        if ( array_unique( $made ) !== $made )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a capture twice : %s.' , $key , implode( ', ' , $made ) ) ) ;
         }
 
         if ( $maxTotalBytes !== null && $maxTotalBytes < $maxBytes )
@@ -305,6 +316,7 @@ final readonly class Catalogue
     [
         Schema::ACTIVE               ,
         Schema::ALTERNATE_NAME       ,
+        MediaCatalogue::CAPTURES     ,
         MediaCatalogue::COLOR        ,
         MediaConfig::COPIES          ,
         Schema::DESCRIPTION          ,
@@ -363,9 +375,9 @@ final readonly class Catalogue
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
      * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
      * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description`, `order` and
-     * `color` on nothing, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on nothing — but it
-     * is required when the catalogue takes images ; every other key is required, and a key the catalogue does not know
-     * is refused — a misspelled rule would otherwise be dropped in silence.
+     * `color` on nothing, `captures` on none, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on
+     * nothing — but it is required when the catalogue takes images ; every other key is required, and a key the
+     * catalogue does not know is refused — a misspelled rule would otherwise be dropped in silence.
      *
      * @param array<mixed> $definition The block, with the keys of {@see MediaConfig}.
      *
@@ -411,6 +423,7 @@ final readonly class Catalogue
         $system     = $definition[ MediaCatalogue::SYSTEM       ] ?? false ;
         $protected  = $definition[ MediaCatalogue::PROTECTED    ] ?? false ;
         $security   = $definition[ MediaConfig::SECURITY        ] ?? [] ;
+        $captures   = $definition[ MediaCatalogue::CAPTURES     ] ?? [] ;
 
         if ( !is_string( $name ) )
         {
@@ -505,12 +518,18 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The security of the catalogue "%s" must be a table.' , $key ) ) ;
         }
 
+        if ( !is_array( $captures ) || !array_is_list( $captures ) || array_filter( $captures , is_array( ... ) ) !== $captures )
+        {
+            throw new InvalidArgumentException( sprintf( 'The captures of the catalogue "%s" must be a list of tables.' , $key ) ) ;
+        }
+
         if ( !is_bool( $active ) || !is_bool( $system ) || !is_bool( $protected ) )
         {
             throw new InvalidArgumentException( sprintf( 'The flags "%s", "%s" and "%s" of the catalogue "%s" must be true or false.' , Schema::ACTIVE , MediaCatalogue::SYSTEM , MediaCatalogue::PROTECTED , $key ) ) ;
         }
 
-        $sizes = array_map( static fn( array $size ) :MediaSize => MediaSize::fromArray( $size , $key ) , $sizes ) ;
+        $captures = array_map( static fn( array $capture ) :MediaCapture => MediaCapture::fromArray( $capture , $key ) , $captures ) ;
+        $sizes    = array_map( static fn( array $size ) :MediaSize => MediaSize::fromArray( $size , $key ) , $sizes ) ;
 
         /**
          * @var array<string, string>             $photoData
@@ -521,7 +540,7 @@ final readonly class Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
-            $color , MediaSecurity::fromArray( $security )
+            $color , MediaSecurity::fromArray( $security ) , $captures
         ) ;
     }
 

@@ -191,6 +191,7 @@ final readonly class MediaCatalogues
         MediaCatalogue::SYSTEM          => Filter::DEFAULT ,
         MediaCatalogue::PROTECTED       => Filter::DEFAULT ,
         MediaConfig::SECURITY           => Filter::DEFAULT ,
+        MediaCatalogue::CAPTURES        => Filter::DEFAULT ,
         Schema::ACTIVE                  => Filter::DEFAULT ,
     ] ;
 
@@ -236,6 +237,7 @@ final readonly class MediaCatalogues
      */
     public const array RULES =
     [
+        MediaCatalogue::CAPTURES        ,
         MediaCatalogue::COPIES          ,
         MediaCatalogue::DUPLICATES      ,
         MediaCatalogue::FORMATS         ,
@@ -869,7 +871,8 @@ final readonly class MediaCatalogues
     }
 
     /**
-     * Returns the document of a catalogue : every field but its key, its default when it gives none.
+     * Returns the document of a catalogue : every field but its key, its default when it gives none — null for one that
+     * offers nothing to make on the spot, as for one written before `captures`.
      *
      * @param Catalogue $catalogue The catalogue.
      *
@@ -877,7 +880,8 @@ final readonly class MediaCatalogues
      */
     private static function document( Catalogue $catalogue ) :array
     {
-        $sizes = [] ;
+        $captures = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $sizes    = [] ;
 
         foreach ( $catalogue->sizes as $size )
         {
@@ -916,6 +920,7 @@ final readonly class MediaCatalogues
             MediaCatalogue::SYSTEM          => $catalogue->system        ,
             MediaCatalogue::PROTECTED       => $catalogue->protected     ,
             MediaConfig::SECURITY           => self::secured( $catalogue->security ) ,
+            MediaCatalogue::CAPTURES        => $captures === [] ? null : $captures ,
             Schema::ACTIVE                  => $catalogue->active        ,
         ] ;
     }
