@@ -14,8 +14,11 @@ use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
  */
 final class MediaBrokenLinkConditionTest extends TestCase
 {
+    /**
+     * Between parentheses : a condition beside it, such as the type of the links, applies to both cases.
+     */
     public function testALinkWhoseResourceOrMediaIsGone() :void
     {
-        $this->assertSame( 'DOCUMENT(doc._from) == null || DOCUMENT(doc._to) == null' , mediaBrokenLinkCondition() ) ;
+        $this->assertSame( '(DOCUMENT(doc._from) == null || DOCUMENT(doc._to) == null)' , mediaBrokenLinkCondition() ) ;
     }
 }

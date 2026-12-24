@@ -1512,6 +1512,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The broken links of a type are those of this type** (2026-12-24) — `MediaAttacher::broken( $type )` also returned the
+  links of the other types whose resource was gone, and `detachBroken( $type )` removed them : the type was only applied to
+  the links whose media was gone. `mediaBrokenLinkCondition()` now holds its own parentheses. Without a type, nothing changes.
 - **A voice recorded in a browser is a sound, and the files of Apple enter the media library** (2026-12-24) — an MP4 and a
   WebM may hold a film, or a sound alone, and `finfo` says a video for both : a voice was filed with the videos, and a
   catalogue of sounds refused it. An M4A and an M4V of Apple were refused everywhere, for the name `finfo` gives them.
