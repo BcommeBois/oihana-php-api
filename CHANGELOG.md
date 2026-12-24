@@ -1436,6 +1436,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A published media stops being public when its rights of use end** (2026-12-24) — the record of a media holds the end of its
+  rights, `expires`, and nothing read it : a photo bought until March stayed on `GET /files/{id}` in April. Now, once that
+  moment has passed :
+  - `GET /files/{id}` answers `404`, its copies too, and the records give the addresses that ask for a token. The publication is
+    paused, not removed : a later end opens the media again, at the same address. The signed links and the share links have
+    their own end, and do not change ;
+  - before it, `Cache-Control` never keeps the file longer than the rights last ;
+  - `PATCH /medias/{id}` refuses to publish the media : `409`, `reason` = `rightsEnded` (`MediaRejection::RIGHTS_ENDED`). The end the
+    same body gives counts.
+
+  `expires` is now stored as a moment in UTC : `tomorrow` was kept as it was written, and moved every day. A date without an hour
+  is the start of that day in UTC, as for the shares. The dates already stored are still read.
+
+  `mediaRelationFields()` reads `expires`, so that a media shown in the record of a resource follows the same rule ;
+  `MediaRelationTrait` takes it out of the answer. New function : `mediaRightsLeft()`, the seconds the rights still last.
 - **An RTF enters the media library** (2026-12-23) — it was in the list of the types, and refused every time : `finfo` calls it
   `text/rtf`, which nothing linked with `application/rtf`. The fix is in `oihana/php-files`, at `c66e9dc`.
 - **An account can be named on a media again** (2026-12-23) — `PATCH /medias/{id}` answered `422` for every `owner`,

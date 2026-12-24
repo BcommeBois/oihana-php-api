@@ -71,6 +71,11 @@ class MediaRejection
     public const string PROPERTY_FULL = 'propertyFull' ;
 
     /**
+     * The rights of use of the media have ended (`expires`) : it is not published.
+     */
+    public const string RIGHTS_ENDED = 'rightsEnded' ;
+
+    /**
      * A media is moved to the catalogue it is already in.
      */
     public const string SAME_CATALOGUE = 'sameCatalogue' ;

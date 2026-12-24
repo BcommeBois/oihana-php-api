@@ -269,6 +269,37 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertSame( 200 , $this->patch( $unpublished , [ Schema::CAPTION => 'A red square' ] )->getStatusCode() , 'its record still changes' ) ;
     }
 
+    public function testAMediaWhoseRightsHaveEndedIsNotPublished() :void
+    {
+        $key = $this->record( 'leaflets' , $this->pdf() ) ;
+
+        $this->records->update( [ 'value' => $key , 'doc' => [ Schema::EXPIRES => '2020-01-01T00:00:00Z' ] ] ) ;
+
+        $response = $this->patch( $key , [ 'published' => true ] ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( 'rightsEnded' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( Schema::DATE_PUBLISHED , $this->stored( $key ) ) ;
+        $this->assertSame( 200 , $this->patch( $key , [ 'published' => false ] )->getStatusCode() , 'unpublishing is always possible' ) ;
+    }
+
+    public function testTheEndGivenWithThePublicationCounts() :void
+    {
+        $key     = $this->record( 'leaflets' , $this->pdf() ) ;
+        $granted = [ ...self::PUBLISHER , 'FIELDS:rights.update' ] ;
+
+        $response = $this->patch( $key , [ 'published' => true , Schema::EXPIRES => '2020-01-01' ] , $granted ) ;
+
+        $this->assertSame( 409 , $response->getStatusCode() ) ;
+        $this->assertSame( 'rightsEnded' , self::json( $response )[ 'reason' ] ?? null ) ;
+        $this->assertArrayNotHasKey( Schema::EXPIRES , $this->stored( $key ) , 'nothing is written' ) ;
+
+        $this->records->update( [ 'value' => $key , 'doc' => [ Schema::EXPIRES => '2020-01-01T00:00:00Z' ] ] ) ;
+
+        $this->assertSame( 200 , $this->patch( $key , [ 'published' => true , Schema::EXPIRES => null ] , $granted )->getStatusCode() , 'rights without an end any more' ) ;
+        $this->assertIsString( $this->stored( $key )[ Schema::DATE_PUBLISHED ] ?? null ) ;
+    }
+
     public function testPublishedIsTrueOrFalse() :void
     {
         $key = $this->record( 'leaflets' , $this->pdf() ) ;
@@ -294,6 +325,71 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $etag = $response->getHeaderLine( 'ETag' ) ;
 
         $this->assertSame( 304 , $this->file( $key , '' , [ 'If-None-Match' => $etag ] )->getStatusCode() ) ;
+    }
+
+    public function testTheEndOfTheRightsPausesThePublication() :void
+    {
+        $granted = [ ...self::PUBLISHER , 'FIELDS:rights.update' ] ;
+        $leaflet = $this->record( 'leaflets' , $this->pdf() , true ) ;
+        $photo   = $this->record( 'gallery'  , $this->png() , true ) ;
+
+        foreach ( [ [ $leaflet , '' ] , [ $photo , 'size=thumb' ] ] as [ $key , $query ] )
+        {
+            $this->assertSame( 200 , $this->file( $key , $query )->getStatusCode() ) ;
+
+            $ended = $this->patch( $key , [ Schema::EXPIRES => '2020-01-01' ] , $granted ) ;
+
+            $this->assertSame( 200 , $ended->getStatusCode() ) ;
+            $this->assertStringNotContainsString( self::PUBLIC_URL , (string) json_encode( self::json( $ended ) , JSON_UNESCAPED_SLASHES ) , 'its record gives no public address' ) ;
+
+            $response = $this->file( $key , $query ) ;
+
+            $this->assertSame( 404 , $response->getStatusCode() ) ;
+            $this->assertArrayNotHasKey( 'reason' , self::json( $response ) ) ;
+            $this->assertSame( '2026-01-02T10:00:00Z' , $this->stored( $key )[ Schema::DATE_PUBLISHED ] , 'paused, not removed' ) ;
+
+            $longer = $this->patch( $key , [ Schema::EXPIRES => '2099-01-01' ] , $granted ) ;
+
+            $this->assertSame( 200 , $longer->getStatusCode() ) ;
+            $this->assertSame( 200 , $this->file( $key , $query )->getStatusCode() , 'public again' ) ;
+
+            if ( $key === $leaflet )
+            {
+                $this->assertSame( self::PUBLIC_URL . '/' . $key , self::json( $longer )[ 'result' ][ 'contentUrl' ] ?? null ) ;
+            }
+        }
+    }
+
+    public function testAFileIsKeptNoLongerThanItsRights() :void
+    {
+        $key = $this->record( 'leaflets' , $this->pdf() , true ) ;
+
+        foreach ( [ [ 600 , 595 , 600 ] , [ 7200 , 3600 , 3600 ] ] as [ $left , $least , $most ] )
+        {
+            $this->records->update( [ 'value' => $key , 'doc' => [ Schema::EXPIRES => gmdate( 'Y-m-d\TH:i:s\Z' , time() + $left ) ] ] ) ;
+
+            $header = $this->file( $key )->getHeaderLine( 'Cache-Control' ) ;
+
+            $this->assertMatchesRegularExpression( '/^public, max-age=\d+$/' , $header ) ;
+
+            $seconds = (int) substr( $header , strlen( 'public, max-age=' ) ) ;
+
+            $this->assertGreaterThanOrEqual( $least , $seconds ) ;
+            $this->assertLessThanOrEqual( $most , $seconds ) ;
+        }
+    }
+
+    public function testALinkStillOpensAMediaWhoseRightsHaveEnded() :void
+    {
+        $key  = $this->record( 'leaflets' , $this->pdf() , true ) ;
+        $link = self::json( $this->link( $key ) )[ 'result' ][ 'url' ] ?? null ;
+
+        $this->assertIsString( $link ) ;
+
+        $this->records->update( [ 'value' => $key , 'doc' => [ Schema::EXPIRES => '2020-01-01T00:00:00Z' ] ] ) ;
+
+        $this->assertSame( 404 , $this->file( $key )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->file( $key , (string) parse_url( $link , PHP_URL_QUERY ) )->getStatusCode() , 'a link has its own end' ) ;
     }
 
     public function testAPublishedImageOfAPublicCatalogueIsReadInItsSizesOnly() :void

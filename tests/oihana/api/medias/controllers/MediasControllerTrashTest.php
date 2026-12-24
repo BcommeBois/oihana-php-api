@@ -189,6 +189,24 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         $this->assertSame( 'CC-BY-4.0' , $this->records->find( $key )[ Schema::LICENSE ] ?? null ) ;
     }
 
+    public function testTheEndOfTheRightsIsStoredAsAMomentInUtc() :void
+    {
+        $key     = $this->record( 'posters' , $this->png() ) ;
+        $granted = [ ...self::MANAGER , 'FIELDS:rights.update' ] ;
+
+        foreach ( [ '2030-01-01' => '2030-01-01T00:00:00Z' , '2030-03-31T23:59:59+02:00' => '2030-03-31T21:59:59Z' ] as $given => $stored )
+        {
+            $this->assertSame( 200 , $this->ask( 'patch' , $granted , $key , [ Schema::EXPIRES => $given ] )->getStatusCode() ) ;
+            $this->assertSame( $stored , $this->records->find( $key )[ Schema::EXPIRES ] ?? null ) ;
+        }
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $granted , $key , [ Schema::EXPIRES => 'tomorrow' ] )->getStatusCode() ) ;
+        $this->assertMatchesRegularExpression( '/^\d{4}-\d{2}-\d{2}T00:00:00Z$/' , (string) ( $this->records->find( $key )[ Schema::EXPIRES ] ?? '' ) , 'a relative date is fixed when it is written' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $granted , $key , [ Schema::EXPIRES => null ] )->getStatusCode() ) ;
+        $this->assertNull( $this->records->find( $key )[ Schema::EXPIRES ] ?? null ) ;
+    }
+
     public function testReadingWithoutManagingIsForbidden() :void
     {
         $key = $this->record( 'posters' , $this->png() ) ;

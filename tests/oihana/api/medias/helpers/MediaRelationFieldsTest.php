@@ -25,7 +25,7 @@ final class MediaRelationFieldsTest extends TestCase
     {
         $this->assertSame
         (
-            [ '_key' , 'additionalType' , 'name' , 'caption' , 'catalogue' , 'companions' , 'nature' , 'encodingFormat' , 'sha256' , 'width' , 'height' , 'contentUrl' , 'datePublished' , 'position' ] ,
+            [ '_key' , 'additionalType' , 'name' , 'caption' , 'catalogue' , 'companions' , 'nature' , 'encodingFormat' , 'sha256' , 'width' , 'height' , 'contentUrl' , 'expires' , 'datePublished' , 'position' ] ,
             array_keys( mediaRelationFields( '/medias' ) )
         ) ;
     }
@@ -42,11 +42,11 @@ final class MediaRelationFieldsTest extends TestCase
         $this->assertSame( [ Field::FILTER => Filter::NUMBER , Field::SCOPE => Scope::EDGE ] , mediaRelationFields( '/medias' )[ 'position' ] ) ;
     }
 
-    public function testThePositionOfAPhotoAndItsRightsAreNotShown() :void
+    public function testThePositionOfAPhotoAndItsLicenseAreNotRead() :void
     {
         $fields = mediaRelationFields( '/medias' ) ;
 
-        foreach ( [ 'contentLocation' , 'exifData' , 'license' , 'expires' , 'trashed' ] as $name )
+        foreach ( [ 'contentLocation' , 'exifData' , 'license' , 'trashed' ] as $name )
         {
             $this->assertArrayNotHasKey( $name , $fields ) ;
         }

@@ -137,6 +137,35 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertSame( [ '_key' => '13' , 'cover' => null ] , array_intersect_key( get_object_vars( $bare ) , [ '_key' => 0 , 'cover' => 0 , 'photos' => 0 ] ) , 'a field that is not read stays out' ) ;
     }
 
+    public function testTheEndOfTheRightsDecidesAndIsNotShown() :void
+    {
+        $this->container->set( Catalogues::class , new Catalogues
+        ([
+            new Catalogue( 'photos' , 'Photos' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000 , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
+        ])) ;
+
+        $image = static fn( string $expires ) :stdClass => (object) [ ...(array) self::image() , '_key' => '42' , 'datePublished' => '2026-01-02T10:00:00Z' , 'expires' => $expires ] ;
+        $shop  = (object) [ '_key' => '12' , 'cover' => $image( '2099-01-01T00:00:00Z' ) , 'photos' => [ $image( '2020-01-01T00:00:00Z' ) , (array) $image( '2099-01-01T00:00:00Z' ) ] ] ;
+        $alone = (object) [ '_key' => '13' , 'cover' => (array) $image( '2020-01-01T00:00:00Z' ) ] ;
+        $list  = [ $shop , $alone ] ;
+        $init  = [] ;
+
+        $after = new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' ) ;
+        $after->invokeArgs( $this->controller( publicUrl : 'https://api.example.org/files' ) , [ $this->request() , &$init , &$list ] ) ;
+
+        $address = static fn( array|object $media ) :string => (string) json_encode( ( (array) $media )[ 'thumbnail' ] ?? null , JSON_UNESCAPED_SLASHES ) ;
+
+        $this->assertStringContainsString( '/files/42?size=thumb'          , $address( $shop->cover       ) ) ;
+        $this->assertStringContainsString( '/medias/42/content?size=thumb' , $address( $shop->photos[ 0 ] ) , 'its rights have ended' ) ;
+        $this->assertStringContainsString( '/files/42?size=thumb'          , $address( $shop->photos[ 1 ] ) ) ;
+        $this->assertStringContainsString( '/medias/42/content?size=thumb' , $address( $alone->cover      ) , 'its rights have ended' ) ;
+
+        foreach ( [ $shop->cover , ...$shop->photos , $alone->cover ] as $media )
+        {
+            $this->assertArrayNotHasKey( 'expires' , (array) $media ) ;
+        }
+    }
+
     public function testARecordWithoutTheFieldIsLeftAsItIs() :void
     {
         $shop = (object) [ '_key' => '12' ] ;
@@ -194,7 +223,8 @@ final class MediaRelationTraitTest extends TestCase
         string  $object      = '/medias' ,
         ?string $catalogues  = Catalogues::class ,
         string  $mediaObject = '/medias' ,
-        array   $fields      = [ 'cover' , 'photos' ]
+        array   $fields      = [ 'cover' , 'photos' ] ,
+        ?string $publicUrl   = null
     )
     :ShopsMediaController
     {
@@ -205,6 +235,7 @@ final class MediaRelationTraitTest extends TestCase
             MediaRelation::CATALOGUES => $catalogues  ,
             MediaRelation::FIELDS     => $fields      ,
             MediaRelation::OBJECT     => $mediaObject ,
+            MediaRelation::PUBLIC_URL => $publicUrl   ,
         ]) ;
 
         $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;

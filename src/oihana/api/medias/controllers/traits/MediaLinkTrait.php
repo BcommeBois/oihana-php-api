@@ -43,6 +43,7 @@ use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaPicture ;
 use function oihana\api\medias\helpers\mediaLargestSize ;
+use function oihana\api\medias\helpers\mediaRightsLeft ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\formatDateTime ;
@@ -83,6 +84,7 @@ trait MediaLinkTrait
     [
         ...self::CONTENT_FIELDS ,
         Schema::DATE_PUBLISHED => Filter::DEFAULT ,
+        Schema::EXPIRES        => Filter::DEFAULT ,
         MediaProp::CLOSED_IN   => Filter::DEFAULT ,
         MediaProp::TRASHED     => Filter::DEFAULT ,
     ] ;
@@ -161,7 +163,8 @@ trait MediaLinkTrait
      * 2. **The public key** : the media is read without a token by its publication ({@see mediaIsPublic()}). Its copies
      *    are read, and its original only when it is not an image its catalogue makes copies of — as for a caller without
      *    `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
-     *    `immutable`, so that a media unpublished stops being seen.
+     *    `immutable`, so that a media unpublished stops being seen —, and no longer than its rights of use last
+     *    (`expires`, {@see mediaRightsLeft()}) : once they have ended, the public key opens nothing.
      *
      * The answer is that of {@see content()} : the same file, `ETag`, `304`, `Range`, name and format of a copy.
      *
@@ -231,7 +234,7 @@ trait MediaLinkTrait
             $cacheControl = buildCacheControl
             ([
                 CacheDirective::PUBLIC  => true ,
-                CacheDirective::MAX_AGE => $this->publicMaxAge ,
+                CacheDirective::MAX_AGE => min( $this->publicMaxAge , mediaRightsLeft( $media->{ Schema::EXPIRES } ?? null ) ?? $this->publicMaxAge ) ,
             ]) ;
         }
 

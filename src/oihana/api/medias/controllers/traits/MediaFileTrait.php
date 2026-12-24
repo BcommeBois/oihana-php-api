@@ -86,6 +86,7 @@ trait MediaFileTrait
         MediaRejection::NOT_ADMITTED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::RIGHTS_ENDED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::SAME_CATALOGUE     => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::THUMBNAIL          => HttpStatusCode::UNPROCESSABLE_ENTITY   ,

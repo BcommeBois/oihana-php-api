@@ -14,7 +14,11 @@ use org\schema\constants\Schema ;
  * Returns the fields of a media shown in the record of a resource ({@see mediaPropertyRelation()}) : what a reader
  * needs to show it — its key, its type ({@see mediaAdditionalType()}), its name, its address, its format, its dimensions,
  * its caption —, its catalogue its nature, the hash of its original and the files kept with it — to give it its copies and their versions —,
- * the date it was published — to give a published media its public addresses —, and its place, read on the link.
+ * the date it was published and the end of its rights — to give a published media its public addresses —, and its place,
+ * read on the link.
+ *
+ * The files kept with it and the end of its rights decide, and are not shown : `presentMediaRelations()` takes them out of the
+ * record ({@see \oihana\api\medias\controllers\traits\MediaRelationTrait}).
  *
  * The rest of a media — its photo data, its position, its rights… — is read at `/medias/{key}`, under its own rights.
  *
@@ -48,6 +52,7 @@ function mediaRelationFields( string $path ) :array
         Schema::WIDTH           => $fields[ Schema::WIDTH           ] ,
         Schema::HEIGHT          => $fields[ Schema::HEIGHT          ] ,
         Schema::CONTENT_URL     => $fields[ Schema::CONTENT_URL     ] ,
+        Schema::EXPIRES         => $fields[ Schema::EXPIRES         ] ,
         Schema::DATE_PUBLISHED  => $fields[ Schema::DATE_PUBLISHED  ] ,
         MediaLinkField::POSITION =>
         [

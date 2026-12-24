@@ -82,6 +82,7 @@
             "src/oihana/api/medias/helpers/mediaReadSize.php" ,
             "src/oihana/api/medias/helpers/mediaRelationFields.php" ,
             "src/oihana/api/medias/helpers/mediaResponseBytes.php" ,
+            "src/oihana/api/medias/helpers/mediaRightsLeft.php" ,
             "src/oihana/api/medias/helpers/mediaTextType.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnails.php" ,

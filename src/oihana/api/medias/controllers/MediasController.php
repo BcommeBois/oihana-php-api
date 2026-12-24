@@ -50,6 +50,7 @@ use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\core\date\DateFormat ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -71,12 +72,15 @@ use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaPurgeDateOf ;
+use function oihana\api\medias\helpers\mediaRightsLeft ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\container\resolveDependency ;
+use function oihana\core\date\formatDate ;
 use function oihana\core\date\now ;
+use function oihana\core\date\parseDateTime ;
 
 /**
  * The controller of the media library.
@@ -279,7 +283,7 @@ class MediasController extends DocumentsController
 
     /**
      * The fields of a record read before it is managed : those of the purge, its folder, the date it was
-     * published, and what tells who may change it : its path and its accounts.
+     * published, the end of its rights, and what tells who may change it : its path and its accounts.
      */
     public const array MANAGED_FIELDS =
     [
@@ -288,6 +292,7 @@ class MediasController extends DocumentsController
         Schema::CONTRIBUTOR     => Filter::DEFAULT ,
         Schema::DATE_PUBLISHED  => Filter::DEFAULT ,
         Schema::ENCODING_FORMAT => Filter::DEFAULT ,
+        Schema::EXPIRES         => Filter::DEFAULT ,
         Schema::IS_PART_OF      => Filter::DEFAULT ,
         Schema::OWNER           => Filter::DEFAULT ,
         MediaProp::ANCESTORS    => Filter::DEFAULT ,
@@ -360,7 +365,7 @@ class MediasController extends DocumentsController
      * 1. The body holds only the properties of {@see MediaUploadField::RECORD_FIELDS} and {@see self::RIGHTS_FIELDS},
      *    `isPartOf`, and `published` (5.), each a text or null — null, or an empty text, clears it. Anything else answers `422` : what
      *    the way in read from the file (`catalogue`, `encodingFormat`, `sha256`…) is never written by hand. `expires`
-     *    must be a date. It may name accounts too ({@see self::ACCOUNT_FIELDS}) : `owner` and `author`, the `_key` of
+     *    must be a date, stored as a moment in UTC : without an offset, it is read in UTC. It may name accounts too ({@see self::ACCOUNT_FIELDS}) : `owner` and `author`, the `_key` of
      *    a user or null ; `contributor`, a list of `_key` of users — `[]` or null clears it. A key no user holds
      *    answers `422`. `service` never changes : `422`. It may give what is told of the file
      *    ({@see MediaUploadField::FACT_FIELDS}, {@see MediaFacts}) : a number, a list, or null to clear it — a value that
@@ -382,7 +387,8 @@ class MediasController extends DocumentsController
      *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
      *    manages it is enough : such a catalogue holds no capability that publishes
      *    ({@see \oihana\api\medias\MediaCatalogueRights::withdraw()}), and its media published stay so until then.
-     *    A media of a closed folder is not published : `409`, `reason` = `closed`.
+     *    A media of a closed folder is not published : `409`, `reason` = `closed`. Neither is one whose rights of use
+     *    have ended : `409`, `reason` = `rightsEnded` — the end the same body gives counts, not the former one.
      *    A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) is not published for the first
      *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Publishing writes `datePublished`
      *    and `publishedBy` — a media already published keeps them —, unpublishing removes them. Neither is ever
@@ -470,9 +476,16 @@ class MediasController extends DocumentsController
             $value = $value === null ? null : trim( $value ) ;
             $value = $value === '' ? null : $value ;
 
-            if ( $field === Schema::EXPIRES && $value !== null && strtotime( $value ) === false )
+            if ( $field === Schema::EXPIRES && $value !== null )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date.' , Schema::EXPIRES ) ) ;
+                $end = parseDateTime( $value ) ;
+
+                if ( $end === null )
+                {
+                    return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date.' , Schema::EXPIRES ) ) ;
+                }
+
+                $value = formatDate( $end , DateFormat::ZULU ) ;
             }
 
             $fields[ (string) $field ] = $value ;
@@ -553,6 +566,20 @@ class MediasController extends DocumentsController
                     self::REJECTION_STATUS[ MediaRejection::CLOSED ] ,
                     'A media of a closed folder is not published.' ,
                     [ Output::REASON => MediaRejection::CLOSED ]
+                ) ;
+            }
+
+            $expires = array_key_exists( Schema::EXPIRES , $fields ) ? $fields[ Schema::EXPIRES ] : $media->{ Schema::EXPIRES } ?? null ;
+
+            if ( $published && mediaRightsLeft( $expires ) === 0 )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    self::REJECTION_STATUS[ MediaRejection::RIGHTS_ENDED ] ,
+                    'A media whose rights of use have ended is not published.' ,
+                    [ Output::REASON => MediaRejection::RIGHTS_ENDED ]
                 ) ;
             }
 

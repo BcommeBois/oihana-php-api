@@ -49,6 +49,19 @@ final class MediaIsPublicTest extends TestCase
         $this->assertTrue( mediaIsPublic( self::posters() , self::media( [ 'trashed' => null ] ) ) ) ;
     }
 
+    public function testItIsPublicUntilItsRightsOfUseEnd() :void
+    {
+        $media = self::media( [ 'expires' => '2027-03-31T21:59:59Z' ] ) ;
+        $end   = 1806530399 ;
+
+        $this->assertTrue( mediaIsPublic( self::posters() , $media , $end - 1 ) , 'a second before' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , $media , $end ) , 'at the end' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , (object) $media , $end + 1 ) , 'after it' ) ;
+        $this->assertTrue( mediaIsPublic( self::posters() , self::media( [ 'expires' => null ] ) ) , 'rights without an end' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'expires' => 'someday' ] ) ) , 'an end that cannot be read' ) ;
+        $this->assertFalse( mediaIsPublic( self::posters() , self::media( [ 'expires' => '2020-01-01T00:00:00Z' ] ) ) , 'by the clock of the system' ) ;
+    }
+
     public function testEachConditionMissingKeepsItPrivate() :void
     {
         $this->assertFalse( mediaIsPublic( self::posters( false ) , self::media() ) , 'a catalogue that is not public' ) ;

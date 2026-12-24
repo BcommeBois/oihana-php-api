@@ -14,6 +14,8 @@ use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\RequestAttribute ;
 
+use org\schema\constants\Schema ;
+
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
@@ -192,6 +194,8 @@ trait MediaRelationTrait
     /**
      * Gives the media of the records their copies, and a published media its public addresses ({@see mediaThumbnails()}) :
      * in each field of {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
+     * Then takes out of them the end of their rights of use, `expires` : it is read to tell whether a media is public, and
+     * shown by the media library only.
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -211,8 +215,46 @@ trait MediaRelationTrait
                 if ( isset( $record->{ $field } ) )
                 {
                     mediaThumbnails( $this->mediaCatalogues , $record->{ $field } , $this->mediaRelationPublicUrl ) ;
+
+                    $this->hideRightsEnd( $record->{ $field } ) ;
                 }
             }
         }
+    }
+
+    /**
+     * Takes the end of the rights of use, `expires`, out of a media or of a list of media.
+     *
+     * @param mixed $medias One media or a list — objects or arrays (by reference).
+     *
+     * @return void
+     */
+    private function hideRightsEnd( mixed &$medias ) :void
+    {
+        if ( is_object( $medias ) )
+        {
+            unset( $medias->{ Schema::EXPIRES } ) ;
+
+            return ;
+        }
+
+        if ( !is_array( $medias ) )
+        {
+            return ;
+        }
+
+        if ( !array_is_list( $medias ) )
+        {
+            unset( $medias[ Schema::EXPIRES ] ) ;
+
+            return ;
+        }
+
+        foreach ( $medias as &$media )
+        {
+            $this->hideRightsEnd( $media ) ;
+        }
+
+        unset( $media ) ;
     }
 }
