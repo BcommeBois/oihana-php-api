@@ -21,6 +21,8 @@ use oihana\api\enums\ApiHeader ;
 use oihana\api\enums\ApiReason ;
 use oihana\api\middlewares\CheckJwtAuthentication ;
 use oihana\api\middlewares\ClientIp ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\arango\models\Documents ;
 use oihana\auth\jwt\IdTokenValidator ;
 use oihana\auth\jwt\JwksKeyFetcher ;
@@ -49,6 +51,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\auth\Service ;
 use xyz\oihana\schema\auth\Session ;
+use xyz\oihana\schema\auth\User ;
 use xyz\oihana\schema\constants\SessionRevocationReason ;
 use xyz\oihana\schema\constants\UserStatus ;
 
@@ -290,6 +293,21 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $this->assertRefused( $response , 503 , ApiReason::AUTHENTICATION_UNAVAILABLE ) ;
     }
 
+    /**
+     * Only the status decides : nothing else is read of the owner.
+     */
+    public function testTheOwnerOfAServiceIsReadForItsStatusAlone() :void
+    {
+        $read     = [] ;
+        $services = $this->model( [ 'get' => $this->service( owner : '42' ) , 'update' => null ] ) ;
+        $users    = $this->model( [ 'get' => $this->reader( $read , $this->user( UserStatus::ACTIVE ) ) ] ) ;
+
+        $response = $this->middleware( [ 'servicesModel' => $services , 'usersModel' => $users ] )->process( $this->request( $this->token() ) , $this->handler() ) ;
+
+        $this->assertSame( 200 , $response->getStatusCode() ) ;
+        $this->assertSame( [ $this->statusRead( Schema::_KEY , '42' ) ] , $read ) ;
+    }
+
     public function testWhenTheServicesCannotBeReadTheCallerIsAUser() :void
     {
         $services = $this->model( [ 'get' => new RuntimeException( 'Arango down' ) ] ) ;
@@ -367,6 +385,25 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
 
         $this->assertRefused( $response , 401 , $reason ) ;
         $this->assertLogged( LogLevel::WARNING , 'lazyCreateSession refused: client_id stale-key is not a known OIDC application' ) ;
+    }
+
+    /**
+     * A session revoked without a reason : the account is read for its status alone.
+     */
+    public function testTheAccountOfARevokedSessionIsReadForItsStatusAlone() :void
+    {
+        $read       = [] ;
+        $middleware = $this->middleware
+        ([
+            'sessionsModel' => $this->model( [ 'get' => $this->session( active : false ) ] ) ,
+            'usersModel'    => $this->model( [ 'get' => $this->reader( $read , $this->user( 'disabled' ) ) ] ) ,
+        ]) ;
+
+        $response = $middleware->process( $this->request( $this->token() ) , $this->handler() ) ;
+
+        $this->assertRefused( $response , 401 , ApiReason::ACCOUNT_DISABLED ) ;
+        $this->assertContains( $this->statusRead( Schema::IDENTIFIER , self::SUB ) , $read ) ;
+        $this->assertNotContains( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::SUB ] , $read ) ;
     }
 
     public function testATokenWithoutASessionGetsOne() :void
@@ -710,6 +747,20 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         return new ReflectionClass( CheckJwtAuthentication::class )->getProperty( $property )->getValue( $middleware ) ;
     }
 
+    /**
+     * A read of a model that keeps what is asked, and answers the given document.
+     *
+     * @param list<array<string, mixed>> $read
+     */
+    private function reader( array &$read , ?object $document ) :Closure
+    {
+        return function( array $init ) use ( &$read , $document ) :?object
+        {
+            $read[] = $init ;
+            return $document ;
+        } ;
+    }
+
     private function request( ?string $token = null ) :ServerRequestInterface
     {
         $request = new ServerRequestFactory()->createServerRequest( 'GET' , 'https://api.example.test/products' ) ;
@@ -737,6 +788,21 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $session->active = $active ;
 
         return $session ;
+    }
+
+    /**
+     * The read of an account for its status.
+     *
+     * @return array<string, mixed>
+     */
+    private function statusRead( string $key , string $value ) :array
+    {
+        return
+        [
+            Arango::KEY          => $key ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , User::STATUS => Filter::DEFAULT ] ,
+            Arango::VALUE        => $value ,
+        ] ;
     }
 
     /**

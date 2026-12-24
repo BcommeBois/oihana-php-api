@@ -12,6 +12,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\controllers\enums\Skin;
 use oihana\enums\http\RequestAttribute;
 
@@ -115,6 +116,9 @@ trait CurrentUserTrait
      * no user, so `resolveUserKey( $this->getCurrentUserId( $request ) )` answers
      * null instead of failing on the type.
      *
+     * Only the `_key` is read : without fields to read, the users model answers the
+     * whole account, its roles, permissions and identities included.
+     *
      * @param string|null $identifier The Zitadel user ID (sub claim), or null.
      *
      * @return string|null The ArangoDB user _key or null.
@@ -135,8 +139,9 @@ trait CurrentUserTrait
 
         $user = $this->usersModel->get
         ([
-            Arango::KEY   => Schema::IDENTIFIER ,
-            Arango::VALUE => $identifier ,
+            Arango::KEY          => Schema::IDENTIFIER ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+            Arango::VALUE        => $identifier ,
         ]) ;
 
         $key = is_object( $user ) ? ( $user->_key ?? null ) : null ;

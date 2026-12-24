@@ -6,6 +6,7 @@ use ReflectionClass;
 
 use oihana\api\middlewares\AuditLog;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\arango\models\Documents;
 
 use org\schema\constants\Schema;
@@ -147,6 +148,54 @@ class AuditLogTest extends TestCase
         $this->assertSame( 'products' , $document[ Oihana::RESOURCE ] ) ;
         $this->assertSame( '7' , $document[ Oihana::RESOURCE_ID ] ) ;
         $this->assertEqualsWithDelta( time() + 30 * 86400 , strtotime( $document[ 'purgeAt' ] ) , 5 ) ;
+    }
+
+    /**
+     * The journal names the account by its `_key` : nothing else is read of it.
+     */
+    public function testTheKeyAloneOfTheCallerIsRead() :void
+    {
+        $read  = null ;
+        $users = $this->createStub( Documents::class ) ;
+
+        $users->method( 'get' )->willReturnCallback
+        (
+            function( array $init ) use ( &$read ) :object
+            {
+                $read = $init ;
+                return (object) [ Schema::_KEY => '42' ] ;
+            }
+        ) ;
+
+        $request = new ServerRequestFactory()->createServerRequest( 'DELETE' , '/products/7' )->withAttribute( RequestAttribute::USER_ID , 'zitadel-42' ) ;
+
+        $document = $this->journal( $request , 204 , [ 'usersModel' => $users ] ) ;
+
+        $this->assertSame( '42' , $document[ Schema::AGENT ] ?? null ) ;
+
+        $this->assertSame
+        (
+            [
+                Arango::KEY          => Schema::IDENTIFIER ,
+                Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+                Arango::VALUE        => 'zitadel-42' ,
+            ] ,
+            $read
+        ) ;
+    }
+
+    public function testACallerWithoutAnAccountIsWrittenWithoutAKey() :void
+    {
+        $users = $this->createStub( Documents::class ) ;
+        $users->method( 'get' )->willReturn( null ) ;
+
+        $request = new ServerRequestFactory()->createServerRequest( 'DELETE' , '/products/7' )->withAttribute( RequestAttribute::USER_ID , 'zitadel-42' ) ;
+
+        $document = $this->journal( $request , 204 , [ 'usersModel' => $users ] ) ;
+
+        $this->assertNotNull( $document ) ;
+        $this->assertNull( $document[ Schema::AGENT ] ) ;
+        $this->assertSame( 'zitadel-42' , $document[ Schema::IDENTIFIER ] ) ;
     }
 
     /**

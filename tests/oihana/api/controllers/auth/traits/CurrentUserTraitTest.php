@@ -4,6 +4,7 @@ namespace tests\oihana\api\controllers\auth\traits;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\arango\models\Documents;
 use oihana\controllers\enums\Skin;
 use oihana\enums\http\RequestAttribute;
@@ -151,16 +152,34 @@ final class CurrentUserTraitTest extends TestCase
         $this->assertNull( new CurrentUserFixture()->resolveUserKey( self::CALLER_ID ) ) ;
     }
 
-    public function testTheKeyIsReadByTheIdentifier() :void
+    /**
+     * The account is found by its identifier, and only its `_key` is read.
+     */
+    public function testTheKeyAloneIsReadByTheIdentifier() :void
     {
+        $read  = null ;
         $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
 
         $model->method( 'get' )->willReturnCallback
         (
-            fn( array $init ) :?object => $init === [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID ] ? (object) [ Schema::_KEY => self::CALLER_KEY ] : null
+            function( array $init ) use ( &$read ) :object
+            {
+                $read = $init ;
+                return (object) [ Schema::_KEY => self::CALLER_KEY ] ;
+            }
         ) ;
 
         $this->assertSame( self::CALLER_KEY , new CurrentUserFixture()->withUsersModel( $model )->resolveUserKey( self::CALLER_ID ) ) ;
+
+        $this->assertSame
+        (
+            [
+                Arango::KEY          => Schema::IDENTIFIER ,
+                Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+                Arango::VALUE        => self::CALLER_ID ,
+            ] ,
+            $read
+        ) ;
     }
 
     /**

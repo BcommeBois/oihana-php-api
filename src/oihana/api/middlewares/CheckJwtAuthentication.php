@@ -40,6 +40,7 @@ use oihana\api\enums\ApiReason;
 use oihana\api\exceptions\AuthenticationUnavailableException;
 use oihana\api\middlewares\traits\AuthPassthroughTrait;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\auth\enums\CasbinSubject;
 use oihana\auth\exceptions\IdTokenUnverifiableException;
 use oihana\auth\exceptions\IdTokenValidationException;
@@ -63,6 +64,7 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
 use xyz\oihana\schema\constants\UserStatus;
 use xyz\oihana\schema\auth\Service;
 use xyz\oihana\schema\auth\Session;
+use xyz\oihana\schema\auth\User;
 
 use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
@@ -310,6 +312,19 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * can proceed downstream).
      */
     public const string VALID = 'valid' ;
+
+    /**
+     * What is read of an account to tell whether it is disabled : without fields to
+     * read, the users model answers the whole account, its roles, permissions and
+     * identities included.
+     *
+     * @var array<string, string|null>
+     */
+    private const array ACCOUNT_STATUS_FIELDS =
+    [
+        Schema::_KEY => Filter::DEFAULT ,
+        User::STATUS => Filter::DEFAULT ,
+    ] ;
 
     /**
      * The expected JWT issuer URL.
@@ -1399,7 +1414,12 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
 
         try
         {
-            $user = $this->usersModel->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $sub ]) ;
+            $user = $this->usersModel->get
+            ([
+                Arango::KEY          => Schema::IDENTIFIER ,
+                Arango::QUERY_FIELDS => self::ACCOUNT_STATUS_FIELDS ,
+                Arango::VALUE        => $sub ,
+            ]) ;
 
             if( !$user )
             {
@@ -1445,7 +1465,12 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
 
         try
         {
-            $user = $this->usersModel->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $ownerKey ]) ;
+            $user = $this->usersModel->get
+            ([
+                Arango::KEY          => Schema::_KEY ,
+                Arango::QUERY_FIELDS => self::ACCOUNT_STATUS_FIELDS ,
+                Arango::VALUE        => $ownerKey ,
+            ]) ;
         }
         catch( Throwable $e )
         {

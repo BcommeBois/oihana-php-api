@@ -10,6 +10,7 @@ use oihana\api\enums\SensitiveBodyField;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
@@ -224,8 +225,9 @@ class AuditLog extends Controller implements MiddlewareInterface
             {
                 $user = $this->usersModel->get
                 ([
-                    Arango::KEY   => Schema::IDENTIFIER ,
-                    Arango::VALUE => $userId ,
+                    Arango::KEY          => Schema::IDENTIFIER ,
+                    Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+                    Arango::VALUE        => $userId ,
                 ]) ;
 
                 $agentKey = $user->_key ?? null ;

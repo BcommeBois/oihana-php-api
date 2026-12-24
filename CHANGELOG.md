@@ -1125,6 +1125,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The connected account is no longer read whole to find its key** (2026-12-24) — a request carries the identifier of the
+  provider of identity, and the API needs the `_key` of the account, or its status. The users model was asked without any
+  field : it answered the roles, the permissions and the identities too, which were then dropped. The reads now name their
+  fields, with `Arango::QUERY_FIELDS` :
+  - `CurrentUserTrait::resolveUserKey()` and `AuditLog` read the `_key` ;
+  - `CheckJwtAuthentication` reads the `_key` and the `status`, for the account of a session that is no longer valid and for
+    the owner of a service.
+
+  The answers and the refusals do not change.
 - **A catalogue that takes no image may name sizes** (2026-12-23) — it was refused, for want of an image to make the copies
   from. They are now those of the pictures kept with its media.
 - ⚠️ **A media without a size answers `null`** (2026-12-23) — the `width` and `height` of a sound, of a PDF or of a video were
