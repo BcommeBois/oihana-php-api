@@ -99,6 +99,7 @@
             "src/oihana/api/medias/helpers/mediaUnadmittedFormats.php" ,
             "src/oihana/api/medias/helpers/mediaUploadCapability.php" ,
             "src/oihana/api/medias/helpers/mediaValueCondition.php" ,
+            "src/oihana/api/medias/helpers/mediaZipEntry.php" ,
             "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,
             "src/oihana/api/helpers/emails/resolveSupportEmail.php" ,
             "src/oihana/api/helpers/alerts/alertOrigin.php" ,

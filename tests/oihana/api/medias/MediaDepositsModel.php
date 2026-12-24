@@ -181,6 +181,9 @@ final class MediaDepositsModel implements DeleteModel , GetModel , InsertModel ,
             $kept = match ( $condition )
             {
                 'doc.status == @mediaDepositsStatus'     => ( $deposit[ MediaDepositField::STATUS ] ?? null ) === $binds[ MediaDeposits::BIND_STATUS ] ,
+                'doc.status IN @mediaDepositsStatuses'   => in_array( $deposit[ MediaDepositField::STATUS ] ?? null , (array) $binds[ MediaDeposits::BIND_STATUSES ] , true ) ,
+                'doc.isPartOf == @mediaDepositsFolder'   => ( $deposit[ Schema::IS_PART_OF ] ?? null ) === $binds[ MediaDeposits::BIND_FOLDER ] ,
+                'doc.notified == null'                   => ( $deposit[ MediaDepositField::NOTIFIED ] ?? null ) === null ,
                 'doc.examined == null'                   => $examined === null ,
                 'doc.examined == @mediaDepositsExamined' => $examined === $binds[ MediaDeposits::BIND_EXAMINED ] ,
                 'doc.purgeDate <= @mediaDepositsNow'     => ( $deposit[ MediaDepositField::PURGE_DATE ] ?? null ) <= $binds[ MediaDeposits::BIND_NOW ] ,

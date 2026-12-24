@@ -19,6 +19,7 @@ use oihana\api\medias\exceptions\MediaScannerUnavailableException ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
 
 use org\schema\constants\Schema ;
 
@@ -48,6 +49,9 @@ use function oihana\api\medias\helpers\mediaIsLocked ;
  * ```php
  * $examiner->examine( $deposit ) ; // one, just received
  * $examiner->run() ;               // all those that wait, by a scheduled task
+ *
+ * $examiner->accept( $deposit , '73005' ) ; // one held, that someone takes as it is
+ * $examiner->reject( $deposit , '73005' ) ; // one nobody wants
  * ```
  *
  * @author  Marc Alcaraz
@@ -102,6 +106,59 @@ final readonly class MediaDepositExaminer
         MediaRejection::STORAGE_FULL ,
         MediaRejection::UNKNOWN_CATALOGUE ,
     ] ;
+
+    /**
+     * Lets a file held into its folder, because someone who manages the folder takes it as it is. The journal names them.
+     *
+     * A file that cannot enter — its catalogue or the disk is full, its folder is gone, its catalogue does not take it — is held
+     * as before.
+     *
+     * @param object $deposit The deposit, as {@see MediaDeposits} reads it.
+     * @param string $user    The `_key` of who lets it in.
+     *
+     * @return object|null The deposit : admitted, or refused when its file is lost ; null when it is not held any longer.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException When it cannot enter : its `reason` is one of {@see MediaRejection}, or
+     *                                {@see MediaDepositReason::FOLDER_GONE}.
+     * @throws Throwable              When it cannot be stored.
+     */
+    public function accept( object $deposit , string $user ) :?object
+    {
+        $taken = $this->deposits->claim( $deposit , status : MediaDepositStatus::HELD ) ;
+
+        if ( $taken === null )
+        {
+            return null ;
+        }
+
+        try
+        {
+            $file = $this->deposits->fileOf( $taken ) ;
+
+            if ( $file === null )
+            {
+                return $this->refuse( $taken , MediaDepositReason::FILE_LOST ) ;
+            }
+
+            $folder = $this->folderOf( $taken ) ?? throw new MediaRejectedException
+            (
+                MediaDepositReason::FOLDER_GONE ,
+                self::text( $taken , MediaDepositField::CATALOGUE ) ,
+                'The folder of the file is gone, or went to another catalogue.'
+            ) ;
+
+            $media = $this->record( $taken , $file , $folder ) ;
+        }
+        catch ( Throwable $error )
+        {
+            $this->hold( $taken , self::text( $deposit , MediaDepositField::THREAT ) ?: null ) ;
+
+            throw $error ;
+        }
+
+        return $this->enter( $taken , $folder , $media , $user ) ;
+    }
 
     /**
      * Examines a deposit, and says what became of it.
@@ -166,6 +223,33 @@ final readonly class MediaDepositExaminer
     }
 
     /**
+     * Removes a file that is not in its folder, because someone who manages the folder does not want it. The journal names them,
+     * unless the file was refused already : its line is written.
+     *
+     * @param object $deposit The deposit, as {@see MediaDeposits} reads it.
+     * @param string $user    The `_key` of who removes it.
+     *
+     * @return bool False when it is being examined : it stays.
+     *
+     * @throws BindException
+     * @throws StorageException When the file cannot be erased : the deposit stays.
+     */
+    public function reject( object $deposit , string $user ) :bool
+    {
+        if ( !$this->deposits->discard( $deposit ) )
+        {
+            return false ;
+        }
+
+        if ( self::text( $deposit , MediaDepositField::STATUS ) !== MediaDepositStatus::REFUSED )
+        {
+            $this->journalRefusal( $deposit , MediaDepositReason::REMOVED , $user ) ;
+        }
+
+        return true ;
+    }
+
+    /**
      * Examines the deposits that wait, the oldest first, until none is left or {@see self::MAX_SECONDS} seconds are over. It
      * stops when the examiner does not answer.
      *
@@ -219,37 +303,16 @@ final readonly class MediaDepositExaminer
      */
     private function admit( object $deposit , string $file ) :?object
     {
-        $catalogue = self::text( $deposit , MediaDepositField::CATALOGUE ) ;
-        $key       = self::text( $deposit , Schema::IS_PART_OF ) ;
-        $name      = self::text( $deposit , Schema::NAME ) ;
-        $folder    = $this->folders->find( $key ) ;
+        $folder = $this->folderOf( $deposit ) ;
 
-        if ( $folder === null || self::text( $folder , MediaProp::CATALOGUE ) !== $catalogue )
+        if ( $folder === null )
         {
             return $this->wait( $deposit , MediaDepositReason::FOLDER_GONE ) ;
         }
 
-        $closedIn = $this->folders->closedInOf( $key ) ;
-
         try
         {
-            $media = $this->recorder->record
-            (
-                catalogue  : $catalogue ,
-                file       : $file ,
-                provenance : MediaProvenance::DEPOSITED ,
-                fields     :
-                [
-                    Schema::NAME            => $name ,
-                    Schema::IS_PART_OF      => $key ,
-                    Schema::OWNER           => self::text( $deposit , Schema::OWNER ) ,
-                    MediaProp::ANCESTORS    => $this->folders->ancestorsOf( $key ) ,
-                    MediaProp::DEPOSITED_BY => self::text( $deposit , MediaDepositField::DEPOSITED_BY ) ,
-                    ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
-                ] ,
-                reusable   : static fn() :bool => false ,
-                filename   : $name
-            ) ;
+            $media = $this->record( $deposit , $file , $folder ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -264,26 +327,7 @@ final readonly class MediaDepositExaminer
             return $this->wait( $deposit , MediaDepositReason::NOT_STORED ) ;
         }
 
-        $entered = is_object( $media ) ? $media : (object) [] ;
-        $id      = self::text( $entered , Schema::_KEY ) ;
-
-        $written = $this->deposits->write
-        (
-            $deposit ,
-            [
-                MediaDepositField::MEDIA  => $id ,
-                MediaDepositField::REASON => null ,
-                MediaDepositField::STATUS => MediaDepositStatus::ADMITTED ,
-                MediaDepositField::THREAT => null ,
-            ]
-        ) ;
-
-        $this->folders->settle( MediaShareObject::MEDIA , $id , $key , $closedIn ) ;
-        $this->deposits->erase( $deposit ) ;
-
-        $this->journal( MediaShareEventType::DEPOSIT_ADMITTED , $deposit , $folder , $entered ) ;
-
-        return $written ;
+        return $this->enter( $deposit , $folder , $media ) ;
     }
 
     /**
@@ -301,6 +345,54 @@ final readonly class MediaDepositExaminer
         {
             return false ;
         }
+    }
+
+    /**
+     * Writes that a file is in its folder, and empties the waiting room of it.
+     *
+     * @param object      $deposit The deposit.
+     * @param object      $folder  Its folder.
+     * @param object      $media   The media it became.
+     * @param string|null $user    The `_key` of who let it in ; null for a clean file.
+     *
+     * @return object|null The deposit.
+     */
+    private function enter( object $deposit , object $folder , object $media , ?string $user = null ) :?object
+    {
+        $key = self::text( $folder , Schema::_KEY ) ;
+        $id  = self::text( $media  , Schema::_KEY ) ;
+
+        $written = $this->deposits->write
+        (
+            $deposit ,
+            [
+                MediaDepositField::MEDIA  => $id ,
+                MediaDepositField::REASON => null ,
+                MediaDepositField::STATUS => MediaDepositStatus::ADMITTED ,
+                MediaDepositField::THREAT => null ,
+            ]
+        ) ;
+
+        $this->folders->settle( MediaShareObject::MEDIA , $id , $key , self::text( $media , MediaProp::CLOSED_IN ) ?: null ) ;
+        $this->deposits->erase( $deposit ) ;
+
+        $this->journal( MediaShareEventType::DEPOSIT_ADMITTED , $deposit , $folder , $media , $user === null ? [] : [ MediaShareEventField::USER => $user ] ) ;
+
+        return $written ;
+    }
+
+    /**
+     * Returns the folder a file is sent for.
+     *
+     * @param object $deposit The deposit.
+     *
+     * @return object|null Null when it is gone, or went to another catalogue.
+     */
+    private function folderOf( object $deposit ) :?object
+    {
+        $folder = $this->folders->find( self::text( $deposit , Schema::IS_PART_OF ) ) ;
+
+        return $folder !== null && self::text( $folder , MediaProp::CATALOGUE ) === self::text( $deposit , MediaDepositField::CATALOGUE ) ? $folder : null ;
     }
 
     /**
@@ -348,6 +440,71 @@ final readonly class MediaDepositExaminer
     }
 
     /**
+     * Writes in the journal that a file never enters its folder, which may be gone.
+     *
+     * @param object      $deposit The deposit.
+     * @param string      $reason  Why.
+     * @param string|null $user    The `_key` of who removed it ; null when nobody did.
+     *
+     * @return void
+     */
+    private function journalRefusal( object $deposit , string $reason , ?string $user = null ) :void
+    {
+        $key = self::text( $deposit , Schema::IS_PART_OF ) ;
+
+        $this->journal
+        (
+            MediaShareEventType::DEPOSIT_REFUSED ,
+            $deposit ,
+            $this->folders->find( $key ) ?? (object) [ Schema::_KEY => $key , MediaProp::CATALOGUE => self::text( $deposit , MediaDepositField::CATALOGUE ) ] ,
+            fields :
+            [
+                MediaShareEventField::REASON => $reason ,
+                ...( $user === null ? [] : [ MediaShareEventField::USER => $user ] ) ,
+            ]
+        ) ;
+    }
+
+    /**
+     * Makes a file a media of its folder.
+     *
+     * @param object $deposit The deposit.
+     * @param string $file    The path of its file.
+     * @param object $folder  Its folder.
+     *
+     * @return object The media.
+     *
+     * @throws MediaRejectedException When the way in refuses it.
+     * @throws Throwable              When it cannot be stored.
+     */
+    private function record( object $deposit , string $file , object $folder ) :object
+    {
+        $key      = self::text( $folder  , Schema::_KEY ) ;
+        $name     = self::text( $deposit , Schema::NAME ) ;
+        $closedIn = $this->folders->closedInOf( $key ) ;
+
+        $media = $this->recorder->record
+        (
+            catalogue  : self::text( $deposit , MediaDepositField::CATALOGUE ) ,
+            file       : $file ,
+            provenance : MediaProvenance::DEPOSITED ,
+            fields     :
+            [
+                Schema::NAME            => $name ,
+                Schema::IS_PART_OF      => $key ,
+                Schema::OWNER           => self::text( $deposit , Schema::OWNER ) ,
+                MediaProp::ANCESTORS    => $this->folders->ancestorsOf( $key ) ,
+                MediaProp::DEPOSITED_BY => self::text( $deposit , MediaDepositField::DEPOSITED_BY ) ,
+                ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
+            ] ,
+            reusable   : static fn() :bool => false ,
+            filename   : $name
+        ) ;
+
+        return is_object( $media ) ? $media : (object) [] ;
+    }
+
+    /**
      * Refuses a file : it never enters its folder.
      *
      * @param object      $deposit The deposit.
@@ -368,15 +525,7 @@ final readonly class MediaDepositExaminer
             ]
         ) ;
 
-        $key = self::text( $deposit , Schema::IS_PART_OF ) ;
-
-        $this->journal
-        (
-            MediaShareEventType::DEPOSIT_REFUSED ,
-            $deposit ,
-            $this->folders->find( $key ) ?? (object) [ Schema::_KEY => $key , MediaProp::CATALOGUE => self::text( $deposit , MediaDepositField::CATALOGUE ) ] ,
-            fields : [ MediaShareEventField::REASON => $reason ]
-        ) ;
+        $this->journalRefusal( $deposit , $reason ) ;
 
         return $written ;
     }

@@ -256,4 +256,17 @@ final class MediaShareEventsTest extends TestCase
 
         $this->assertSame( [ MediaShareEvents::BATCH + 3 , 2 , 0 ] , [ $events->forget() , $this->model->updates , $events->aged() ] ) ;
     }
+
+    public function testWhatAReaderDecidedOfAFileSentStays() :void
+    {
+        $model  = new MediaShareEventsModel() ;
+        $events = new MediaShareEvents( $model ) ;
+        $folder = self::folder( '200' , [ '100' ] ) ;
+
+        $events->write( 'depositAdmitted' , self::link( '4100' ) , $folder , self::media( '100046' , [ '100' , '200' ] ) , fields : [ 'deposit' => 'abc' , 'user' => '73005' ] ) ;
+        $events->writeOf( 'fileRead' , '73005' , self::media( '100046' , [ '100' , '200' ] ) ) ;
+
+        $this->assertSame( [ 'depositAdmitted' ] , self::kinds( $events->ofFolder( '200' , except : '73005' ) ) , 'their own readings alone are left out' ) ;
+        $this->assertSame( [ 'fileRead' ] , self::kinds( $events->ofShare( '73005' , '200' ) ) , 'a share tells what was read' ) ;
+    }
 }

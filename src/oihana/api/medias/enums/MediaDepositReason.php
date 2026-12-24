@@ -46,6 +46,11 @@ class MediaDepositReason
     public const string NOT_STORED = 'notStored' ;
 
     /**
+     * Someone removed it, rather than let it in.
+     */
+    public const string REMOVED = 'removed' ;
+
+    /**
      * The examiner could not look into it.
      */
     public const string UNEXAMINED = 'unexamined' ;

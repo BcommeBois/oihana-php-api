@@ -57,6 +57,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Who manages a folder decides of the files sent by its share links, and who made the link is told** (2026-12-25) — the last
+  part of the deposits.
+  - `MediaDepositsController`, a new controller, for who manages the folder — in a closed one, by a share that manages it :
+    - `GET /medias/folders/{id}/deposits` : the files that are not in the folder, `pending`, `held` or `refused`, with `can` ;
+    - `POST /medias/folders/{id}/deposits/{deposit}/admit` : lets in a file that is `held`. One with a virus never is : `409` ;
+    - `DELETE /medias/folders/{id}/deposits/{deposit}` : removes one, but not while it is examined : `409`.
+
+    A service (M2M) reads the list and decides of nothing. No route gives the content of such a file.
+  - The journal names who let a file in (`depositAdmitted`) or removed it (`depositRefused`, `reason` = `removed`), under `user`.
+    `MediaShareEvents::ofFolder()` left out all the lines of who reads it : it keeps what they decided. `ofShare()` leaves
+    these lines out : it tells what was read.
+  - `MediaDepositNotifier` sends one mail to who made the link, ten minutes after the last file, once all are examined :
+    « 12 fichiers déposés », and what became of them. It reuses the template `media-closed`. One that does not leave is tried
+    again for a day. `MediasDepositsExamineCommand` runs it, with the option `NOTIFIER`.
+  - `MediaDepositDoctor`, given to `MediaDoctor` (`deposits`), alerts when files wait for more than 30 minutes, and checks the
+    examiner itself with three files it makes : the EICAR test file, an encrypted archive, and one too deep to be opened.
+    ClamAV calls the last two clean without `AlertEncrypted yes` and `AlertExceedsMax yes`. `mediaZipEntry()` writes them.
+  - The `can` of a folder gets `deposits` (`MediaFolderCan::DEPOSITS`).
+  - `MediaShareLinks::manages()` is public.
 - **A visitor sends files by a share link, and each is examined before anyone reads it** (2026-12-24) — the third part of the
   deposits.
   - `POST /links/{token}/files` (`MediaSharePublicController::deposit()`) receives one file, under `file`, with the pass of the
@@ -80,8 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MediaShareLinks::takeFile()` and `giveBackFile()` count the files of a link in one exclusive writing.
   - `mediaMimeType()` reads the type of a file for the way in and for the deposits alike.
 
-  Nobody can read, accept or remove a file held yet, and nobody is told of it : this comes next. A project gives the options
-  `DEPOSITS` and `EXAMINER` to its controller ; the directory of the deposits must not be a storage of the media library. It
+  A project gives the options `DEPOSITS` and `EXAMINER` to its controller ; the directory of the deposits must not be a storage of the media library. It
   needs the `reason` of `MediaShareEvent` of `oihana/php-schema` : without it, the reason of a refusal is kept and not served.
 - **A file is examined by an antivirus** (2026-12-24) — the second part of the deposits : what will examine a file before
   anyone opens it.

@@ -42,6 +42,12 @@ class MediaFolderCan
     public const string DELETE = 'delete' ;
 
     /**
+     * Whether the caller reads the files sent into it by the share links and that are not in it yet, lets them in or removes
+     * them (`GET /medias/folders/{id}/deposits`) : as {@see self::EVENTS}, when the library takes files by a share link.
+     */
+    public const string DEPOSITS = 'deposits' ;
+
+    /**
      * Whether the caller reads the journal of the share links of the folder and of what it holds
      * (`GET /medias/folders/{id}/events`) : the capability `manage.<key>` outside a closed folder, or a share that
      * manages the folder. The administrator of the closed folders reads it on each closed folder he lists.

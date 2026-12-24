@@ -48,6 +48,9 @@ final readonly class MediaDiagnosis
      * @param list<object>|null            $lost       The share links whose object or author is gone
      *                                                 ({@see MediaShareLinks::orphans()}) ; null when they were not looked
      *                                                 for. Counted, never a disagreement : they open nothing.
+     * @param list<string>|null            $deposits   What must be looked at so that the files sent by the share links are
+     *                                                 examined ({@see MediaDepositDoctor::alerts()}) ; null when it was not
+     *                                                 looked for.
      */
     public function __construct
     (
@@ -63,7 +66,8 @@ final readonly class MediaDiagnosis
         public array  $undated    = [] ,
         public ?array $misplaced  = null ,
         public ?array $unmanaged  = null ,
-        public ?array $lost       = null
+        public ?array $lost       = null ,
+        public ?array $deposits   = null
     )
     {
     }

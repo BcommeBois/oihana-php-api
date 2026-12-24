@@ -10,6 +10,7 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\medias\MediaDepositExaminer ;
+use oihana\api\medias\MediaDepositNotifier ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
 
@@ -23,7 +24,8 @@ use function oihana\core\container\resolveDependency ;
 
 /**
  * Examines the files sent by the share links that still wait ({@see MediaDepositExaminer}) : those not examined right after
- * they came, those whose examination broke off, and those that wait for some room or for their folder.
+ * they came, those whose examination broke off, and those that wait for some room or for their folder. Then it tells those
+ * who made the links of what came, with the option {@see self::NOTIFIER} ({@see MediaDepositNotifier}).
  *
  * It is made for a scheduled task, every few minutes : it stops by itself after {@see MediaDepositExaminer::MAX_SECONDS}
  * seconds, and two runs at once never examine the same file.
@@ -45,7 +47,7 @@ class MediasDepositsExamineCommand extends Kernel
      *
      * @param string|null         $name      The name of the command.
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a command, and {@see self::EXAMINER}.
+     * @param array<string,mixed> $init      The options of a command, {@see self::EXAMINER}, and maybe {@see self::NOTIFIER}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -64,7 +66,10 @@ class MediasDepositsExamineCommand extends Kernel
             throw new InvalidArgumentException( 'The files sent by the share links are examined by an examiner, as an instance or a service of the container.' ) ;
         }
 
+        $notifier = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
+
         $this->examiner = $examiner ;
+        $this->notifier = $notifier instanceof MediaDepositNotifier ? $notifier : null ;
     }
 
     /**
@@ -73,9 +78,20 @@ class MediasDepositsExamineCommand extends Kernel
     public const string EXAMINER = 'examiner' ;
 
     /**
+     * The option of the mails to those who made the links : a {@see MediaDepositNotifier} instance, or its service in the
+     * container. Without it, nobody is told.
+     */
+    public const string NOTIFIER = 'notifier' ;
+
+    /**
      * What examines the files.
      */
     protected MediaDepositExaminer $examiner ;
+
+    /**
+     * The mails to those who made the links ; null sends none.
+     */
+    protected ?MediaDepositNotifier $notifier = null ;
 
     /**
      * Examines the files that wait.
@@ -112,9 +128,25 @@ class MediasDepositsExamineCommand extends Kernel
             $io->writeln( sprintf( '  <error>failed</error> %s' , $failure ) ) ;
         }
 
-        $io->newLine() ;
-
         $failed = $run->failures !== [] || $run->late ;
+
+        try
+        {
+            $told = $this->notifier?->run() ?? 0 ;
+
+            if ( $told > 0 )
+            {
+                $io->writeln( sprintf( '  mails sent : %d' , $told ) ) ;
+            }
+        }
+        catch ( Throwable $exception )
+        {
+            $failed = true ;
+
+            $io->error( sprintf( 'Those who made the links cannot be told : %s' , $exception->getMessage() ) ) ;
+        }
+
+        $io->newLine() ;
 
         match ( true )
         {

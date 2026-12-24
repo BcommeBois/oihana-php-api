@@ -156,13 +156,14 @@ final class MediaShareEventsModel implements CountModel , InsertModel , ListMode
 
             $under = ( $line[ MediaShareEventField::MEDIA ] ?? null ) === $key || ( is_array( $ancestors ) && in_array( $key , $ancestors , true ) ) ;
             $owner = $line[ MediaShareEventField::USER ] ?? null ;
+            $sent  = ( $line[ MediaShareEventField::DEPOSIT ] ?? null ) !== null ;
 
             $kept = match ( true )
             {
                 $before !== null => $time < $before && ( $line[ MediaShareEventField::IP ] ?? null ) !== null ,
                 $byLink          => ( $line[ MediaShareEventField::LINK ] ?? null ) === $key ,
-                $byUser          => $owner === $user && $under ,
-                default          => is_array( $ancestors ) && in_array( $key , $ancestors , true ) && ( $user === null || $owner !== $user ) ,
+                $byUser          => $owner === $user && !$sent && $under ,
+                default          => is_array( $ancestors ) && in_array( $key , $ancestors , true ) && ( $user === null || $owner !== $user || $sent ) ,
             } ;
 
             $kept = $kept

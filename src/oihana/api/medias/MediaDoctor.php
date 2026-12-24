@@ -51,6 +51,8 @@ use function oihana\files\formatFileSize ;
  * 5. **a broken link** — a link to a resource, or to a media, that is gone — : counted, never an alert ; only when the
  *    diagnosis has the links ({@see MediaAttacher::broken()}).
  *
+ * With {@see MediaDepositDoctor}, it also checks that the files sent by the share links are examined : what is wrong is an alert.
+ *
  * The files kept with a media ({@see MediaCompanion}) are checked as its own, and told apart : without one, the media
  * loses its picture, not its content.
  *
@@ -97,6 +99,8 @@ final class MediaDoctor
      *                                                           leaves them aside.
      * @param MediaShareLinks|null               $shareLinks     The share links, to find those whose object or author is
      *                                                           gone ; null looks for none.
+     * @param MediaDepositDoctor|null            $deposits       What examines the files sent by the share links ; null leaves
+     *                                                           it aside.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -114,7 +118,8 @@ final class MediaDoctor
         private readonly MediaTypes                       $types          = new MediaTypes() ,
         private readonly ?MediaFolders                    $folders        = null ,
         private readonly ?MediaClosedFolders              $closed         = null ,
-        private readonly ?MediaShareLinks                 $shareLinks     = null
+        private readonly ?MediaShareLinks                 $shareLinks     = null ,
+        private readonly ?MediaDepositDoctor              $deposits       = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -300,6 +305,8 @@ final class MediaDoctor
             $alerts[] = sprintf( '%d closed folder(s) nobody manages any longer : name someone.' , count( $diagnosis->unmanaged ) ) ;
         }
 
+        array_push( $alerts , ...( $diagnosis->deposits ?? [] ) ) ;
+
         foreach ( $room ? $diagnosis->catalogues : [] as $key => $catalogue )
         {
             $share = $catalogue->share() ;
@@ -383,7 +390,8 @@ final class MediaDoctor
             undated    : $this->undated() ,
             misplaced  : $this->folders?->misplaced() ,
             unmanaged  : $this->closed?->orphans() ,
-            lost       : $this->shareLinks?->orphans()
+            lost       : $this->shareLinks?->orphans() ,
+            deposits   : $this->deposits?->alerts()
         ) ;
     }
 

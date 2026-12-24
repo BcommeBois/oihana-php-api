@@ -325,4 +325,70 @@ final class MediaDepositsTest extends TestCase
 
         $this->room( 0 ) ;
     }
+
+    public function testAFolderTellsWhatIsNotInIt() :void
+    {
+        $this->send( name : 'waits.png' ) ;
+
+        $this->waiting->deposits[ 'in' ]      = [ '_key' => 'in'      , 'isPartOf' => '200' , 'status' => 'admitted' , 'created' => '2027-01-10T08:00:00Z' ] ;
+        $this->waiting->deposits[ 'refused' ] = [ '_key' => 'refused' , 'isPartOf' => '200' , 'status' => 'refused'  , 'created' => '2027-01-10T08:00:00Z' , 'name' => 'refused.png' ] ;
+        $this->waiting->deposits[ 'held' ]    = [ '_key' => 'held'    , 'isPartOf' => '200' , 'status' => 'held'     , 'created' => '2027-01-11T08:00:00Z' , 'name' => 'held.png' ] ;
+        $this->waiting->deposits[ 'under' ]   = [ '_key' => 'under'   , 'isPartOf' => '210' , 'status' => 'held'     , 'created' => '2027-01-11T08:00:00Z' ] ;
+
+        $this->assertSame( [ 'refused.png' , 'held.png' , 'waits.png' ] , array_map( static fn( object $deposit ) :mixed => $deposit->name ?? null , $this->room()->ofFolder( '200' ) ) ) ;
+    }
+
+    public function testADepositHeldIsTakenByOneOnly() :void
+    {
+        $this->send() ;
+
+        $key = (string) array_key_first( $this->waiting->deposits ) ;
+
+        $this->waiting->deposits[ $key ] = [ ...$this->waiting->deposits[ $key ] , 'status' => 'held' , 'reason' => 'unexamined' , 'examined' => '2027-01-12T07:00:00Z' ] ;
+
+        $held = $this->room()->get( $key ) ?? (object) [] ;
+
+        $this->assertNull( $this->room()->claim( $held ) , 'it does not wait' ) ;
+        $this->assertNotNull( $this->room()->claim( $held , status : 'held' ) ) ;
+        $this->assertSame( [ 'pending' , 'examining' , '2027-01-12T08:00:00Z' ] , $this->told( 'status' , 'reason' , 'examined' ) , 'when all stops here, it is examined again' ) ;
+        $this->assertNull( $this->room()->claim( $held , status : 'held' ) ) ;
+    }
+
+    public function testAFileIsNotRemovedWhileItIsExamined() :void
+    {
+        $deposit = $this->room()->claim( $this->send() ) ?? (object) [] ;
+
+        $this->assertTrue( $this->room()->isExamined( $deposit ) ) ;
+        $this->assertFalse( $this->room()->discard( $deposit ) ) ;
+        $this->assertCount( 1 , $this->waiting->deposits ) ;
+
+        $this->now = '2027-01-12T08:10:01Z' ;
+
+        $this->assertFalse( $this->room()->isExamined( $deposit ) , 'the examination broke off' ) ;
+        $this->assertTrue( $this->room()->discard( $deposit ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->waiting->deposits , [ ...$this->yard->keys() ] ] ) ;
+        $this->assertSame( 1 , $this->taken()[ 0 ] , 'the link counts it still' ) ;
+    }
+
+    public function testAFileAnExaminationJustTookIsNotRemoved() :void
+    {
+        $seen = $this->send() ;
+
+        $this->room()->claim( $seen ) ;
+
+        $this->assertFalse( $this->room()->discard( $seen ) , 'read before it was taken' ) ;
+        $this->assertCount( 1 , $this->waiting->deposits ) ;
+    }
+
+    public function testADepositIsToldOnce() :void
+    {
+        $this->send() ;
+
+        $this->assertCount( 1 , $untold = $this->room()->untold() ) ;
+
+        $this->room()->markNotified( ...$untold ) ;
+
+        $this->assertSame( [ '2027-01-12T08:00:00Z' ] , $this->told( 'notified' ) ) ;
+        $this->assertSame( [] , $this->room()->untold() ) ;
+    }
 }

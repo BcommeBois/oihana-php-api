@@ -7,6 +7,7 @@ use RuntimeException ;
 
 use oihana\api\commands\medias\MediasDepositsExamineCommand ;
 use oihana\api\medias\MediaDepositExaminer ;
+use oihana\api\medias\MediaDepositNotifier ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -15,6 +16,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaDepositsFixtureTrait ;
+use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 
 use function oihana\files\deleteDirectory ;
 
@@ -27,7 +29,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediasDepositsExamineCommand::class )]
 final class MediasDepositsExamineCommandTest extends TestCase
 {
-    use MediaDepositsFixtureTrait ;
+    use MediaDepositsFixtureTrait ,
+        MediaShareLinkMailsTrait ;
 
     protected function setUp() :void
     {
@@ -49,8 +52,15 @@ final class MediasDepositsExamineCommandTest extends TestCase
         $tester = new CommandTester( new MediasDepositsExamineCommand
         (
             'command:medias:deposits:examine' ,
-            ControllerContainer::create( [ MediaDepositExaminer::class => $this->examiner() ] ) ,
-            [ MediasDepositsExamineCommand::EXAMINER => MediaDepositExaminer::class ]
+            ControllerContainer::create
+            ([
+                MediaDepositExaminer::class => $this->examiner() ,
+                MediaDepositNotifier::class => $this->depositNotifier( $this->room() , $this->links , $this->shares ) ,
+            ]) ,
+            [
+                MediasDepositsExamineCommand::EXAMINER => MediaDepositExaminer::class ,
+                MediasDepositsExamineCommand::NOTIFIER => MediaDepositNotifier::class ,
+            ]
         )) ;
 
         return [ $tester->execute( [] ) , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ] ;
@@ -102,6 +112,23 @@ final class MediasDepositsExamineCommandTest extends TestCase
         $this->assertSame( 1 , $code ) ;
         $this->assertStringContainsString( 'Something broke.' , $said ) ;
         $this->assertStringContainsString( '1 examinations failed' , $said ) ;
+    }
+
+    public function testWhoMadeTheLinkIsToldAfterTheExaminations() :void
+    {
+        $this->ends[ 'user' ]->documents[ '73005' ][ 'email' ] = 'lea@example.org' ;
+
+        $this->send() ;
+
+        $this->assertStringNotContainsString( 'mails sent' , $this->examine()[ 1 ] , 'other files may come' ) ;
+
+        $this->now = '2027-01-12T08:11:00Z' ;
+
+        [ $code , $said ] = $this->examine() ;
+
+        $this->assertSame( 0 , $code ) ;
+        $this->assertStringContainsString( 'mails sent : 1' , $said ) ;
+        $this->assertCount( 1 , $this->sent ) ;
     }
 
     public function testTheCommandNeedsItsExaminer() :void

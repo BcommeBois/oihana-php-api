@@ -129,6 +129,11 @@ final readonly class MediaDeposits
     public const string BIND_EXAMINED = 'mediaDepositsExamined' ;
 
     /**
+     * The bind variable of the folder the deposits wait for.
+     */
+    public const string BIND_FOLDER = 'mediaDepositsFolder' ;
+
+    /**
      * The bind variable of the current moment, when the expired deposits are read.
      */
     public const string BIND_NOW = 'mediaDepositsNow' ;
@@ -142,6 +147,11 @@ final readonly class MediaDeposits
      * The bind variable of the state of the deposits.
      */
     public const string BIND_STATUS = 'mediaDepositsStatus' ;
+
+    /**
+     * The bind variable of the states of the deposits that are not in their folder.
+     */
+    public const string BIND_STATUSES = 'mediaDepositsStatuses' ;
 
     /**
      * The bind variable of the moment before which an examination under way has broken off.
@@ -204,29 +214,36 @@ final readonly class MediaDeposits
     public const int STOPPED_MINUTES = 10 ;
 
     /**
+     * The states of a file that is not in its folder.
+     */
+    public const array OUTSIDE = [ MediaDepositStatus::HELD , MediaDepositStatus::PENDING , MediaDepositStatus::REFUSED ] ;
+
+    /**
      * The seconds a file no deposit holds is left alone : one that is being received has none yet.
      */
     public const int STRAY_SECONDS = 86400 ;
 
     /**
-     * Takes a deposit to examine it. Of two that ask for it at the same instant, one gets it.
+     * Takes a deposit to examine it, or to decide what becomes of it. Of two that ask for it at the same instant, one gets
+     * it. A deposit held waits again once taken : when what follows breaks off, it is examined, and held again.
      *
      * @param object $deposit The deposit, as it was read.
      * @param string $reason  Which examination it is : {@see MediaDepositReason::EXAMINING}, the first, or
      *                        {@see MediaDepositReason::EXAMINATION_FAILED}, the second.
+     * @param string $status  The state it must be in, {@see MediaDepositStatus::PENDING} or {@see MediaDepositStatus::HELD}.
      *
-     * @return object|null The deposit ; null when it no longer waits, or another one examines it.
+     * @return object|null The deposit ; null when it is no longer in that state, or another one took it.
      *
      * @throws BindException
      */
-    public function claim( object $deposit , string $reason = MediaDepositReason::EXAMINING ) :?object
+    public function claim( object $deposit , string $reason = MediaDepositReason::EXAMINING , string $status = MediaDepositStatus::PENDING ) :?object
     {
         $binds = [] ;
         $seen  = self::text( $deposit , MediaDepositField::EXAMINED ) ;
 
         $conditions =
         [
-            equal( key( MediaDepositField::STATUS   , AQL::DOC ) , aqlBind( MediaDepositStatus::PENDING , $binds , self::BIND_STATUS ) ) ,
+            equal( key( MediaDepositField::STATUS   , AQL::DOC ) , aqlBind( $status , $binds , self::BIND_STATUS ) ) ,
             equal( key( MediaDepositField::EXAMINED , AQL::DOC ) , $seen === Char::EMPTY ? AQL::NULL : aqlBind( $seen , $binds , self::BIND_EXAMINED ) ) ,
         ] ;
 
@@ -234,12 +251,45 @@ final readonly class MediaDeposits
         ([
             Arango::BINDS      => $binds ,
             Arango::CONDITIONS => $conditions ,
-            Arango::DOC        => [ MediaDepositField::EXAMINED => $this->date() , MediaDepositField::REASON => $reason ] ,
+            Arango::DOC        =>
+            [
+                MediaDepositField::EXAMINED => $this->date() ,
+                MediaDepositField::REASON   => $reason ,
+                MediaDepositField::STATUS   => MediaDepositStatus::PENDING ,
+            ] ,
             Arango::OPTIONS    => [ UpdateOptions::EXCLUSIVE => true ] ,
             Arango::VALUE      => self::text( $deposit , Schema::_KEY ) ,
         ]) ;
 
         return $taken === null ? null : $this->get( self::text( $deposit , Schema::_KEY ) ) ;
+    }
+
+    /**
+     * Removes a deposit nobody wants, with its file — never while it is examined : the file would enter its folder all the
+     * same.
+     *
+     * @param object $deposit The deposit, as it was read.
+     *
+     * @return bool False when it is being examined : it stays.
+     *
+     * @throws BindException
+     * @throws StorageException When the file cannot be erased : the deposit stays.
+     */
+    public function discard( object $deposit ) :bool
+    {
+        $status = self::text( $deposit , MediaDepositField::STATUS ) ;
+
+        if ( $this->isExamined( $deposit ) )
+        {
+            return false ;
+        }
+
+        if ( in_array( $status , [ MediaDepositStatus::HELD , MediaDepositStatus::PENDING ] , true ) && $this->claim( $deposit , status : $status ) === null )
+        {
+            return false ;
+        }
+
+        return $this->remove( [ self::text( $deposit , Schema::_KEY ) ] ) === 1 ;
     }
 
     /**
@@ -345,6 +395,20 @@ final readonly class MediaDeposits
     }
 
     /**
+     * Whether a deposit is being examined at this moment.
+     *
+     * @param object $deposit The deposit.
+     *
+     * @return bool False for one whose examination broke off.
+     */
+    public function isExamined( object $deposit ) :bool
+    {
+        return self::text( $deposit , MediaDepositField::STATUS ) === MediaDepositStatus::PENDING
+            && in_array( self::text( $deposit , MediaDepositField::REASON ) , [ MediaDepositReason::EXAMINING , MediaDepositReason::EXAMINATION_FAILED ] , true )
+            && self::text( $deposit , MediaDepositField::EXAMINED ) >= $this->date( - self::STOPPED_MINUTES ) ;
+    }
+
+    /**
      * Whether a deposit came more than some minutes ago.
      *
      * @param object $deposit The deposit.
@@ -357,6 +421,47 @@ final readonly class MediaDeposits
         $created = parseDateTime( self::text( $deposit , Schema::CREATED ) ) ;
 
         return $created !== null && $created->getTimestamp() < $this->moment()->getTimestamp() - $minutes * 60 ;
+    }
+
+    /**
+     * Writes that who answers for some deposits was told of them.
+     *
+     * @param object ...$deposits The deposits.
+     *
+     * @return void
+     */
+    public function markNotified( object ...$deposits ) :void
+    {
+        $date = $this->date() ;
+
+        foreach ( $deposits as $deposit )
+        {
+            $this->model->update( [ Arango::DOC => [ MediaDepositField::NOTIFIED => $date ] , Arango::VALUE => self::text( $deposit , Schema::_KEY ) ] ) ;
+        }
+    }
+
+    /**
+     * Returns the files sent for a folder that are not in it, the oldest first : those that wait, those that are held and
+     * those refused.
+     *
+     * @param string $folder The key of the folder ; what is sent for the folders it holds is left out.
+     *
+     * @return list<object> With the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function ofFolder( string $folder ) :array
+    {
+        $binds = [] ;
+
+        return $this->read
+        (
+            [
+                equal( key( Schema::IS_PART_OF , AQL::DOC ) , aqlBind( $folder , $binds , self::BIND_FOLDER ) ) ,
+                in( key( MediaDepositField::STATUS , AQL::DOC ) , aqlBind( self::OUTSIDE , $binds , self::BIND_STATUSES ) ) ,
+            ] ,
+            $binds
+        ) ;
     }
 
     /**
@@ -542,6 +647,16 @@ final readonly class MediaDeposits
         }
 
         return $strays ;
+    }
+
+    /**
+     * Returns the deposits who answers for them was not told of yet, the oldest first, whatever became of them.
+     *
+     * @return list<object> With the fields of {@see self::FIELDS}.
+     */
+    public function untold() :array
+    {
+        return $this->read( [ equal( key( MediaDepositField::NOTIFIED , AQL::DOC ) , AQL::NULL ) ] , [] ) ;
     }
 
     /**

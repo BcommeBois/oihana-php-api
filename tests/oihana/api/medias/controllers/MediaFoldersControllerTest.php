@@ -386,8 +386,8 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( [ '20' ] , $below->ancestors ) ;
         $this->assertObjectNotHasProperty( 'ancestorsTruncated' , $own ) ;
 
-        $this->assertSame( [ 'upload' => false , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
-        $this->assertSame( [ 'upload' => true  , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
+        $this->assertSame( [ 'upload' => false , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'deposits' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $shared->can ) ;
+        $this->assertSame( [ 'upload' => true  , 'create' => false , 'createClosed' => false , 'update' => false , 'delete' => false , 'deposits' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $own->can ) ;
     }
 
     // ------------------------------------------------------------------ the writing through a share
@@ -443,7 +443,7 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertIsArray( $folder ) ;
         $this->assertSame( self::USER , $folder[ 'author' ] ?? null ) ;
         $this->assertSame( [ '101' ]  , $folder[ 'ancestors' ] ?? null , 'the folder above the share is not told' ) ;
-        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => false , 'update' => true , 'delete' => true , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
+        $this->assertSame( [ 'upload' => true , 'create' => true , 'createClosed' => false , 'update' => true , 'delete' => true , 'deposits' => false , 'events' => false , 'share' => false , 'shareCode' => false , 'shareDeposit' => false , 'shareLink' => false , 'close' => false ] , $folder[ 'can' ] ?? null ) ;
     }
 
     public function testTheFolderSharedItselfIsRenamedNeverMovedNorRemoved() :void
@@ -526,7 +526,7 @@ final class MediaFoldersControllerTest extends TestCase
     public function testAFolderTakesFilesByALinkFromWhoSharesItAndSendsIntoIt() :void
     {
         /** @param list<string> $granted */
-        $can = function( array $granted , ?MediaDepositLimits $limits , bool $deposit = true , bool $active = true , bool $m2m = false , ?string $closedIn = null ) :bool
+        $can = function( array $granted , ?MediaDepositLimits $limits , bool $deposit = true , bool $active = true , bool $m2m = false , ?string $closedIn = null , string $right = 'shareDeposit' ) :bool
         {
             $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , maxPixels : 1000000 , active : $active , security : new MediaSecurity( deposit : $deposit ) ) ] ) ;
 
@@ -542,7 +542,7 @@ final class MediaFoldersControllerTest extends TestCase
             $reflection->getProperty( 'links'      )->setValue( $controller , new MediaShareLinks( new MediaShareLinksModel() , $shares , $catalogues , new MediaShareLinkSigner( 'a-secret-of-the-tests' , 'https://app.example.org/l/{token}' ) , deposits : $limits ) ) ;
             $reflection->getMethod( 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$result ] ) ;
 
-            return ( ( (array) ( $result->can ?? [] ) )[ 'shareDeposit' ] ?? null ) === true ;
+            return ( ( (array) ( $result->can ?? [] ) )[ $right ] ?? null ) === true ;
         } ;
 
         $limits = new MediaDepositLimits() ;
@@ -556,5 +556,10 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertFalse( $can( $sender , $limits , active : false ) , 'an archived catalogue' ) ;
         $this->assertFalse( $can( $sender , $limits , m2m : true ) , 'a service' ) ;
         $this->assertFalse( $can( $sender , $limits , closedIn : '100' ) , 'a closed folder he does not manage' ) ;
+
+        $this->assertTrue ( $can( [ 'catalogue.posters' , 'manage.posters' ] , $limits , deposit : false , right : 'deposits' ) , 'what came stays read by who manages the folder' ) ;
+        $this->assertFalse( $can( [ 'catalogue.posters' , 'upload.posters' ] , $limits , right : 'deposits' ) , 'who sends into it does not read them' ) ;
+        $this->assertFalse( $can( $sender , null , right : 'deposits' ) , 'the library takes no file by a link' ) ;
+        $this->assertFalse( $can( $sender , $limits , closedIn : '100' , right : 'deposits' ) ) ;
     }
 }

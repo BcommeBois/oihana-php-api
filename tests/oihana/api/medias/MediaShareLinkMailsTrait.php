@@ -9,6 +9,8 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\mail\EmailTemplateRenderer ;
 use oihana\api\mail\MailerService ;
 use oihana\api\medias\MediaClosedNotifier ;
+use oihana\api\medias\MediaDepositNotifier ;
+use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinkRemovedNotifier ;
 use oihana\api\medias\MediaShareLinks ;
@@ -69,6 +71,27 @@ trait MediaShareLinkMailsTrait
             mailer    : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( $templates ) , [ 'autoescape' => 'html' ] ) ) , 'noreply@example.org' ) ,
             links     : $links ,
             timezone  : 'Europe/Paris' ,
+            variables : [ 'companyName' => 'Acme' ] ,
+            logger    : $logger
+        ) ;
+    }
+
+    /**
+     * Returns the notifier of who made a link that received files.
+     */
+    protected function depositNotifier( MediaDeposits $deposits , MediaShareLinks $links , MediaShares $shares ) :MediaDepositNotifier
+    {
+        [ $mailer , $logger ] = $this->mailTools() ;
+
+        $template = '{{ firstName }} {{ lastName }}|{{ actorName }}|{{ objectName }}|{{ change|raw }}|{{ access|raw }}|{{ reason|raw }}|{{ openUrl }}|{{ companyName }}' ;
+
+        return new MediaDepositNotifier
+        (
+            mailer    : new MailerService( $mailer , new EmailTemplateRenderer( new Environment( new ArrayLoader( [ 'media-closed.html' => $template ] ) ) ) , 'noreply@example.org' ) ,
+            deposits  : $deposits ,
+            links     : $links ,
+            shares    : $shares ,
+            openUrl   : 'https://app.example.org/folders/{folder}' ,
             variables : [ 'companyName' => 'Acme' ] ,
             logger    : $logger
         ) ;

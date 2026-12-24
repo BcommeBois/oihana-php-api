@@ -259,6 +259,7 @@ trait CatalogueRuleTrait
                     MediaFolderCan::CREATE_CLOSED => $closes && $security?->closedFolders !== false ,
                     MediaFolderCan::UPDATE        => $access->updates() ,
                     MediaFolderCan::DELETE        => $access->leaves() ,
+                    MediaFolderCan::DEPOSITS      => $access->transfers() && $this->takesDeposits() ,
                     MediaFolderCan::EVENTS        => $access->transfers() ,
                     MediaFolderCan::SHARE         => $access->ceiling() !== null ,
                     MediaFolderCan::SHARE_CODE    => $codes ,

@@ -7,6 +7,7 @@ use ZipArchive ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\exceptions\MediaScannerUnavailableException ;
 use oihana\api\medias\MediaDepositExaminer ;
 use oihana\api\medias\MediaDepositsRun ;
@@ -328,5 +329,109 @@ final class MediaDepositExaminerTest extends TestCase
 
         $this->assertSame( [] , $this->examiner()->run( 0 )->counts ) ;
         $this->assertSame( [ 'admitted' => 1 ] , $this->examiner()->run()->counts ) ;
+    }
+
+    /**
+     * A file the examiner could not look into.
+     */
+    private function held() :object
+    {
+        $this->scanner->says = new MediaScan( 'unexamined' , 'Heuristics.Encrypted.Zip' ) ;
+
+        $deposit = $this->examiner()->examine( $this->send() ) ?? (object) [] ;
+
+        $this->assertSame( [ 'held' ] , $this->told( 'status' ) ) ;
+
+        return $deposit ;
+    }
+
+    public function testSomeoneLetsInAFileHeld() :void
+    {
+        $held = $this->held() ;
+
+        $this->assertSame( 'admitted' , self::statusOf( $this->examiner()->accept( $held , '73006' ) ) ) ;
+        $this->assertSame( [ 'admitted' , null , '1' ] , $this->told( 'status' , 'reason' , 'media' ) ) ;
+        $this->assertSame( [ '73005' , 'jane.doe@example.org' ] , [ $this->library->records[ 0 ][ 'owner' ] ?? null , $this->library->records[ 0 ][ 'depositedBy' ] ?? null ] , 'it is still the one of who made the link' ) ;
+        $this->assertSame( [] , [ ...$this->yard->keys() ] ) ;
+        $this->assertSame( [ [ 'depositAdmitted' , '73006' , '9001' , '200' , '1' ] ] , $this->journal( 'additionalType' , 'user' , 'link' , 'folder' , 'media' ) ) ;
+
+        $this->assertNull( $this->examiner()->accept( $held , '73005' ) , 'another one, at the same instant' ) ;
+        $this->assertCount( 1 , $this->library->records ) ;
+    }
+
+    public function testOnlyAFileHeldIsLetIn() :void
+    {
+        $this->scanner->says = new MediaScan( 'infected' , 'Eicar-Test-Signature' ) ;
+
+        $refused = $this->examiner()->examine( $this->send() ) ?? (object) [] ;
+
+        $this->assertNull( $this->examiner()->accept( $refused , '73006' ) ) ;
+        $this->assertSame( [ [] , [ 'refused' ] ] , [ $this->library->records , $this->told( 'status' ) ] ) ;
+    }
+
+    public function testAFileThatCannotEnterIsStillHeld() :void
+    {
+        $held = $this->held() ;
+
+        $this->tree->folders = [] ;
+
+        try
+        {
+            $this->examiner()->accept( $held , '73006' ) ;
+            $this->fail( 'Its folder is gone.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( 'folderGone' , $rejection->reason ) ;
+        }
+
+        $this->assertSame( [ 'held' , 'unexamined' , 'Heuristics.Encrypted.Zip' ] , $this->told( 'status' , 'reason' , 'threat' ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->library->records , $this->lines->lines ] ) ;
+        $this->assertCount( 1 , [ ...$this->yard->keys() ] ) ;
+    }
+
+    public function testAFileHeldThenLostIsRefused() :void
+    {
+        $held = $this->held() ;
+
+        foreach ( [ ...$this->yard->keys() ] as $key )
+        {
+            $this->yard->delete( $key ) ;
+        }
+
+        $this->assertSame( 'refused' , self::statusOf( $this->examiner()->accept( $held , '73006' ) ) ) ;
+        $this->assertSame( [ 'fileLost' ] , $this->told( 'reason' ) ) ;
+    }
+
+    public function testSomeoneRemovesAFile() :void
+    {
+        $this->assertTrue( $this->examiner()->reject( $this->held() , '73006' ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->waiting->deposits , [ ...$this->yard->keys() ] ] ) ;
+        $this->assertSame( [ [ 'depositRefused' , 'removed' , '73006' , '200' ] ] , $this->journal( 'additionalType' , 'reason' , 'user' , 'folder' ) ) ;
+    }
+
+    public function testAFileRefusedThenRemovedHasOneLine() :void
+    {
+        $this->scanner->says = new MediaScan( 'infected' , 'Eicar-Test-Signature' ) ;
+
+        $this->assertTrue( $this->examiner()->reject( $this->examiner()->examine( $this->send() ) ?? (object) [] , '73006' ) ) ;
+        $this->assertSame( [ [ 'depositRefused' , 'infected' , null ] ] , $this->journal( 'additionalType' , 'reason' , 'user' ) ) ;
+        $this->assertSame( [] , $this->waiting->deposits ) ;
+    }
+
+    public function testAFileUnderExaminationIsNotRemoved() :void
+    {
+        $sent    = $this->send() ;
+        $removed = null ;
+
+        $this->scanner->during = function() use ( $sent , &$removed ) :void
+        {
+            $removed = $this->examiner()->reject( $this->room()->get( (string) $sent->_key ) ?? $sent , '73006' ) ;
+        } ;
+
+        $this->examiner()->examine( $sent ) ;
+
+        $this->assertFalse( $removed ) ;
+        $this->assertSame( [ [ 'depositAdmitted' ] ] , $this->journal( 'additionalType' ) ) ;
     }
 }

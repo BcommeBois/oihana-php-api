@@ -556,6 +556,27 @@ final readonly class MediaShareLinks
     }
 
     /**
+     * Whether a user, not disabled, manages the closed folder an object lies in ({@see MediaShares::managers()}).
+     *
+     * @param string $user   The key of the user.
+     * @param object $object The object.
+     *
+     * @return bool
+     *
+     * @throws BindException
+     */
+    public function manages( string $user , object $object ) :bool
+    {
+        $folder = MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) ;
+
+        return $user !== Char::EMPTY && $folder !== Char::EMPTY && array_any
+        (
+            $this->shares->managers( [ $folder ] )[ $folder ] ?? [] ,
+            fn( object $share ) :bool => ( $this->shares->recipientOf( $share )[ 1 ] ?? null ) === $user
+        ) ;
+    }
+
+    /**
      * Keeps what became of the mail of a link, without touching its date of change.
      *
      * @param object $link   The link.
@@ -1508,27 +1529,6 @@ final readonly class MediaShareLinks
     private static function later( DateTimeImmutable $moment , int $days ) :DateTimeImmutable
     {
         return $moment->setTimestamp( $moment->getTimestamp() + $days * self::DAY_SECONDS ) ;
-    }
-
-    /**
-     * Whether a user, not disabled, manages the closed folder an object lies in ({@see MediaShares::managers()}).
-     *
-     * @param string $user   The key of the user.
-     * @param object $object The object.
-     *
-     * @return bool
-     *
-     * @throws BindException
-     */
-    private function manages( string $user , object $object ) :bool
-    {
-        $folder = MediaShareRights::keyOf( $object->{ MediaProp::CLOSED_IN } ?? null ) ;
-
-        return $user !== Char::EMPTY && $folder !== Char::EMPTY && array_any
-        (
-            $this->shares->managers( [ $folder ] )[ $folder ] ?? [] ,
-            fn( object $share ) :bool => ( $this->shares->recipientOf( $share )[ 1 ] ?? null ) === $user
-        ) ;
     }
 
     /**

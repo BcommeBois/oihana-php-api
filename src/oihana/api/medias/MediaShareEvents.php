@@ -246,8 +246,8 @@ final class MediaShareEvents
      * @param string|null  $until  The moment the reading stops at, excluded, ISO 8601 in UTC.
      * @param int          $limit  The most lines read.
      * @param int          $offset The lines skipped.
-     * @param string|null  $except The `_key` of a user whose lines are left out : who reads the journal never reads the
-     *                             files they opened themselves.
+     * @param string|null  $except The `_key` of a user whose readings are left out : who reads the journal never reads the
+     *                             files they opened themselves. What they decided of a file sent by a link stays.
      *
      * @return array{0: list<object>, 1: int} The lines, and how many there are in all.
      *
@@ -260,7 +260,11 @@ final class MediaShareEvents
 
         if ( $except !== null )
         {
-            $conditions[] = notEqual( key( MediaShareEventField::USER , AQL::DOC ) , aqlBind( $except , $binds , self::BIND_USER ) ) ;
+            $conditions[] = betweenParentheses( logicalOr
+            (
+                notEqual( key( MediaShareEventField::USER    , AQL::DOC ) , aqlBind( $except , $binds , self::BIND_USER ) ) ,
+                notEqual( key( MediaShareEventField::DEPOSIT , AQL::DOC ) , AQL::NULL )
+            ) ) ;
         }
 
         return $this->read( $conditions , $binds , $types , $since , $until , $limit , $offset ) ;
@@ -289,7 +293,8 @@ final class MediaShareEvents
 
     /**
      * Reads the lines of a user under what was shared with them, the most recent first : the files they read, and the
-     * signed links they asked, in the folder shared and the folders it holds, or on the media shared.
+     * signed links they asked, in the folder shared and the folders it holds, or on the media shared. What they decided of a
+     * file sent by a link is left out.
      *
      * @param string       $user   The `_key` of the recipient of the share.
      * @param string       $object The key of the folder or the media shared.
@@ -310,7 +315,8 @@ final class MediaShareEvents
 
         $conditions =
         [
-            equal( key( MediaShareEventField::USER , AQL::DOC ) , aqlBind( $user , $binds , self::BIND_USER ) ) ,
+            equal( key( MediaShareEventField::USER    , AQL::DOC ) , aqlBind( $user , $binds , self::BIND_USER ) ) ,
+            equal( key( MediaShareEventField::DEPOSIT , AQL::DOC ) , AQL::NULL ) ,
             betweenParentheses( logicalOr( equal( key( MediaShareEventField::MEDIA , AQL::DOC ) , $key ) , in( $key , key( MediaShareEventField::ANCESTORS , AQL::DOC ) ) ) ) ,
         ] ;
 
@@ -334,7 +340,8 @@ final class MediaShareEvents
      * @param string|null          $ip     The address of the visitor.
      * @param array<string, mixed> $fields What the line tells more : {@see MediaShareEventField::BYTES},
      *                                     {@see MediaShareEventField::FILES}, {@see MediaShareEventField::ATTEMPTS},
-     *                                     {@see MediaShareEventField::DEPOSIT}, {@see MediaShareEventField::REASON}.
+     *                                     {@see MediaShareEventField::DEPOSIT}, {@see MediaShareEventField::REASON}, and
+     *                                     {@see MediaShareEventField::USER} for who decided of a deposit.
      *
      * @return bool Whether the line is written.
      */
