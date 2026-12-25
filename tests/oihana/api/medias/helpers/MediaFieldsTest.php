@@ -115,13 +115,14 @@ final class MediaFieldsTest extends TestCase
     }
 
     /**
-     * A size nobody knows is null, where a number alone would read `0`.
+     * A size nobody knows is null, where a number alone would read `0` : a media of another site has no file here, and does
+     * not weigh 0 bytes.
      */
     public function testASizeNobodyKnowsIsNull() :void
     {
         $fields = mediaFields( '/medias' ) ;
 
-        foreach ( [ Schema::WIDTH , Schema::HEIGHT ] as $field )
+        foreach ( [ Schema::CONTENT_SIZE , Schema::WIDTH , Schema::HEIGHT ] as $field )
         {
             $this->assertSame( [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] , $fields[ $field ] ) ;
             $this->assertStringContainsString( 'null' , (string) aqlFields( [ $field => $fields[ $field ] ] , 'doc' ) ) ;

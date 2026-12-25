@@ -1712,6 +1712,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A media without a file here no longer weighs 0 bytes** (2026-12-25) — the record of a video of another site answered
+  `"contentSize" : 0`, as if its file were empty. `mediaFields()` now reads the size as it reads `width` and `height` : null
+  when it is not known, and so left out of the answer. A file the API keeps still tells its size.
 - **The broken links of a type are those of this type** (2026-12-24) — `MediaAttacher::broken( $type )` also returned the
   links of the other types whose resource was gone, and `detachBroken( $type )` removed them : the type was only applied to
   the links whose media was gone. `mediaBrokenLinkCondition()` now holds its own parentheses. Without a type, nothing changes.

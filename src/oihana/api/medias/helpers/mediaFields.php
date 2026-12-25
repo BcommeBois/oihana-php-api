@@ -43,7 +43,8 @@ use org\schema\constants\Schema ;
  *
  * `width` and `height` are those of the original turned upright — as it is seen —, read once when the file comes in ;
  * those of a video, its `duration`, its `peaks` and the `numberOfPages` of a PDF are what its sender told
- * ({@see \oihana\api\medias\MediaFacts}). Each is null when it is not known.
+ * ({@see \oihana\api\medias\MediaFacts}). Each is null when it is not known, and so is `contentSize` for a media whose file
+ * is not here.
  *
  * `peaks`, the waveform of a sound, is read in the skin `full` only : a list of media would weigh twice as much.
  *
@@ -87,7 +88,7 @@ function mediaFields( string $path ) :array
         MediaProp::NATURE        => Filter::DEFAULT ,
 
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,
-        Schema::CONTENT_SIZE     => Filter::NUMBER ,
+        Schema::CONTENT_SIZE     => [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] ,
         Schema::SHA256           => Filter::DEFAULT ,
         Schema::WIDTH            => [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] ,
         Schema::HEIGHT           => [ Field::FILTER => Filter::NUMBER , Field::NULLABLE => true ] ,
