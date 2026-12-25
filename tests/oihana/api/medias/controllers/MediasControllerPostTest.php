@@ -168,6 +168,28 @@ final class MediasControllerPostTest extends MediasControllerTestCase
         $this->assertSame( $before , self::temporaries() ) ;
     }
 
+    public function testAnSvgThatCarriesCodeIsUnprocessableAndTheAnswerTellsWhy() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'icons' , 'Icons' , [ 'image/svg+xml' ] , 1048576 ) ] ) ;
+
+        $before  = self::temporaries() ;
+        $trapped = $this->work . '/trapped.svg' ;
+        $safe    = $this->work . '/safe.svg' ;
+
+        file_put_contents( $trapped , '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><image href="https://example.org/a.png"/></svg>' ) ;
+        file_put_contents( $safe    , '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' ) ;
+
+        $refused = $this->send( [ 'upload.icons' ] , [ 'catalogue' => 'icons' ] , $trapped ) ;
+        $answer  = self::json( $refused ) ;
+
+        $this->assertSame( 422 , $refused->getStatusCode() ) ;
+        $this->assertSame( [ 'unsafeSvg' , [ 'event' , 'externalReference' ] ] , [ $answer[ 'reason' ] ?? null , $answer[ 'threats' ] ?? null ] ) ;
+        $this->assertSame( $before , self::temporaries() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+
+        $this->assertSame( 201 , $this->send( [ 'upload.icons' ] , [ 'catalogue' => 'icons' ] , $safe )->getStatusCode() ) ;
+    }
+
     /**
      * The name the client gives the file tells the type of a text ; the record keeps the name of the form, and the file is
      * saved under it, with the extension of its type.

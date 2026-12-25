@@ -445,7 +445,7 @@ trait MediaUploadTrait
                 $response ,
                 static::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
                 $rejection->getMessage() ,
-                [ Output::REASON => $rejection->reason ]
+                [ Output::REASON => $rejection->reason , ...$rejection->details ]
             ) ;
 
             return null ;

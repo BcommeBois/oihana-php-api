@@ -102,6 +102,21 @@ final class MediaDepositExaminerTest extends TestCase
         $this->assertSame( [ [ 'depositRefused' , 'infected' , '200' , null ] ] , $this->journal( 'additionalType' , 'reason' , 'folder' , 'media' ) ) ;
     }
 
+    public function testAnSvgThatCarriesCodeNeverEntersEvenCalledClean() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/svg+xml' ] , 1048576 ) ] ) ;
+
+        $file = $this->files . '/plan.svg' ;
+
+        file_put_contents( $file , '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' ) ;
+
+        $this->examiner()->examine( $this->send( $file , 'plan.svg' ) ) ;
+
+        $this->assertSame( [ 'refused' , 'unsafeSvg' , null ] , $this->told( 'status' , 'reason' , 'media' ) ) ;
+        $this->assertSame( [] , $this->library->records ) ;
+        $this->assertSame( [ [ 'depositRefused' , 'unsafeSvg' ] ] , $this->journal( 'additionalType' , 'reason' ) ) ;
+    }
+
     public function testAFileNothingLooksIntoIsHeld() :void
     {
         $this->scanner->says = new MediaScan( 'unexamined' , 'Heuristics.Encrypted.Zip' ) ;

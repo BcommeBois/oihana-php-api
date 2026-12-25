@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A SVG that carries code no longer enters the media library** (2026-12-25) — a SVG is a text a browser may run. A
+  catalogue that names `image/svg+xml` took any of them, without looking into it. `MediaRecorder` now reads a SVG with
+  `getSvgThreats()` of `oihana/php-files`, and refuses one that does more than draw : a script, an attribute `on…`, an address
+  that leaves the file… Every file goes through it : sent to `/medias`, sent through a property, or received by a share link.
+  - `MediaRejection::UNSAFE_SVG`, `unsafeSvg`, answers `422`. The answer lists what was found under `threats`
+    (`MediaRecorder::THREATS`), values of `SvgThreat`, so that the sender corrects the file in one go.
+  - A file received by a share link is refused with the same reason, even when the antivirus calls it clean.
+  - The answer to a file sent now gives the details of its refusal, as the answer to a move already does.
+  - The file is never changed, and a SVG that only draws enters as before.
+
+  ⚠️ A SVG already in the media library is not looked at again.
 - **The log no longer holds the address of who receives a mail** (2026-12-21) — `MailerService` wrote the whole address and
   the subject of every mail it sent, and a subject may name a person or a folder. The address is now partly hidden
   (`a•••@example.com`), and the subject is left out : a line still tells that a mail left, when and with which template.

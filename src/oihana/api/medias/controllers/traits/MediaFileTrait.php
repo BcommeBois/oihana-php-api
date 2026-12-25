@@ -107,6 +107,7 @@ trait MediaFileTrait
         MediaRejection::UNKNOWN_SIZE       => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_EMBED   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_IMAGE   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::UNSAFE_SVG         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
     ] ;
 
     /**

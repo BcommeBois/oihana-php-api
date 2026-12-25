@@ -21,6 +21,7 @@ use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\enums\Arango ;
+use oihana\files\enums\SvgThreat ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\storage\DiskStorage ;
 
@@ -282,6 +283,51 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
         $this->assertSame( ImageObject::getSchemaType() , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
         $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: list<string>}>
+     */
+    public static function unsafeDrawings() :array
+    {
+        return
+        [
+            'a script'                 => [ '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'                                        , [ SvgThreat::SCRIPT ] ] ,
+            'an event and a picture'   => [ '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><image href="https://example.org/a.png"/></svg>'        , [ SvgThreat::EVENT , SvgThreat::EXTERNAL_REFERENCE ] ] ,
+            'a drawing cut in the way' => [ '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/>'                    , [ SvgThreat::UNREADABLE ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string> $threats
+     */
+    #[DataProvider( 'unsafeDrawings' )]
+    public function testAnSvgThatDoesMoreThanDrawIsRefusedWithEveryReason( string $content , array $threats ) :void
+    {
+        try
+        {
+            $this->recorder()->record( 'datasheets' , $this->file( $content , 'icon.svg' ) , MediaProvenance::UPLOADED ) ;
+            $this->fail( 'The file was not refused.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::UNSAFE_SVG              , $exception->reason    ) ;
+            $this->assertSame( 'datasheets'                            , $exception->catalogue ) ;
+            $this->assertSame( [ MediaRecorder::THREATS => $threats ] , $exception->details   ) ;
+            $this->assertStringContainsString( implode( ', ' , $threats ) , $exception->getMessage() ) ;
+        }
+
+        $this->assertSame( [] , $this->model->records , 'no record is written' ) ;
+        $this->assertDirectoryDoesNotExist( $this->root . '/' . dirname( hashPath( hash( 'sha256' , $content ) ) ) , 'nothing is stored' ) ;
+    }
+
+    public function testASafeSvgIsStoredAsItCame() :void
+    {
+        $content = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>.a { fill : #22C55E }</style><rect class="a" width="10" height="10"/></svg>' ;
+
+        $this->recorder()->record( 'datasheets' , $this->file( $content , 'icon.svg' ) , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( $content , file_get_contents( $this->root . '/' . hashPath( hash( 'sha256' , $content ) ) ) ) ;
     }
 
     /**

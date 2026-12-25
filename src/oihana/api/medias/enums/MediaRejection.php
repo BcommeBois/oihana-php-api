@@ -169,4 +169,11 @@ class MediaRejection
      * The content says an image, but its dimensions cannot be read.
      */
     public const string UNREADABLE_IMAGE = 'unreadableImage' ;
+
+    /**
+     * The SVG carries code, loads something from elsewhere, or cannot be read as a browser reads it
+     * ({@see \oihana\files\images\getSvgThreats()}). The refusal lists why, under
+     * {@see \oihana\api\medias\MediaRecorder::THREATS}.
+     */
+    public const string UNSAFE_SVG = 'unsafeSvg' ;
 }

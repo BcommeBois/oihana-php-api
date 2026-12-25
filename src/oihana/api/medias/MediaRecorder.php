@@ -16,6 +16,7 @@ use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
+use oihana\files\enums\ImageMimeType ;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\InsertModel ;
@@ -40,6 +41,7 @@ use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\images\getImageDimensions ;
+use function oihana\files\images\getSvgThreats ;
 use function oihana\files\images\readImageData ;
 use function oihana\files\matchesMimeType ;
 
@@ -56,15 +58,17 @@ use function oihana\files\matchesMimeType ;
  *    takes ({@see MediaTypes}) — a catalogue that still names a type no longer taken admits none. The name of the file
  *    counts for a text only, whose type the content often tells badly : a Markdown, a CSV, a note ({@see mediaTextType()}).
  *    An MP4 or a WebM that holds a sound and no picture is a sound, told by its tracks ({@see getSoundMimeType()}) ;
- * 4. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
+ * 4. a SVG only draws : one that carries code, or loads something from elsewhere, is refused with every reason found
+ *    ({@see getSvgThreats()}) — its file is never changed ;
+ * 5. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
  *    has no more pixels than the catalogue takes ;
- * 5. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
- * 6. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
+ * 6. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
+ * 7. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
  *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
  *    more room on it ;
- * 7. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
+ * 8. the file is stored by its hash, in the storage of the catalogue — after the picture sent with it, when the file is
  *    not an image : one that cannot be used refuses the file too ({@see MediaThumbnailer}) ;
- * 8. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
+ * 9. the record is written — its `additionalType` told by the type of its content (`ImageObject`, `VideoObject`,
  *    `AudioObject`, or `MediaObject`), and what an image tells of itself, as its catalogue and the sending keep it
  *    ({@see mediaKeptPhotoData()}, {@see mediaPhotoFields()}) : the position, the camera, the author in
  *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
@@ -187,6 +191,11 @@ final class MediaRecorder
         MediaProp::SOURCE       ,
         MediaProp::STORAGE      ,
     ] ;
+
+    /**
+     * The detail of a refusal that lists what makes a SVG unsafe, values of {@see \oihana\files\enums\SvgThreat}.
+     */
+    public const string THREATS = 'threats' ;
 
     /**
      * The keys the identity of a file at its source may hold.
@@ -313,6 +322,11 @@ final class MediaRecorder
                 $catalogue ,
                 sprintf( 'The media library does not take the type "%s".' , $mimeType )
             ) ;
+        }
+
+        if ( $mimeType === ImageMimeType::SVG )
+        {
+            self::assertSafeSvg( $rules , $file ) ;
         }
 
         $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
@@ -451,6 +465,34 @@ final class MediaRecorder
         }
 
         mediaAssertStorageRoom( $this->storages , $storageKey , $rules->key , $sha256 , $size , $this->alerter ) ;
+    }
+
+    /**
+     * Refuses a SVG that does more than draw : the refusal lists every reason found, under {@see THREATS}.
+     *
+     * The file is read whole : its weight is checked before.
+     *
+     * @param Catalogue $rules The catalogue.
+     * @param string    $file  The path of the file.
+     *
+     * @return void
+     *
+     * @throws MediaRejectedException When the SVG is not safe ({@see getSvgThreats()}).
+     */
+    private static function assertSafeSvg( Catalogue $rules , string $file ) :void
+    {
+        $threats = getSvgThreats( $file ) ;
+
+        if ( $threats !== [] )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::UNSAFE_SVG ,
+                $rules->key ,
+                sprintf( 'The SVG is not safe : %s.' , implode( ', ' , $threats ) ) ,
+                details : [ self::THREATS => $threats ]
+            ) ;
+        }
     }
 
     /**
