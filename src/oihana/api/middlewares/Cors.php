@@ -8,6 +8,7 @@ use DI\NotFoundException ;
 
 use oihana\controllers\Controller ;
 
+use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 
@@ -37,9 +38,9 @@ use function oihana\middleware\helpers\cors\applyCorsHeaders ;
  * - **Origin allowlist** : the request `Origin` is compared against
  *   {@see self::ALLOWED_ORIGINS}. Only a matching origin is echoed in
  *   `Access-Control-Allow-Origin` — never a wildcard fallback.
- * - **`Vary: Origin`** : idempotently added when the allowlist is
- *   dynamic, so CDN / shared caches do not leak a CORS response across
- *   origins.
+ * - **`Vary: Origin`** : added to every response when origins are listed,
+ *   so that a browser or a shared cache never gives the response made for
+ *   one origin to another.
  * - **Preflight handling** : `OPTIONS` is short-circuited to a `204 No
  *   Content` carrying `Access-Control-Allow-Methods`,
  *   `Access-Control-Allow-Headers` and `Access-Control-Max-Age`.
@@ -49,6 +50,20 @@ use function oihana\middleware\helpers\cors\applyCorsHeaders ;
  *   {@see self::ALLOW_CREDENTIALS} is `true` — a combination browsers
  *   silently reject. Mis-configuration is surfaced immediately rather
  *   than producing a quiet broken state.
+ *
+ * **Public paths** : {@see self::PUBLIC_PATHS} lists the beginnings of the
+ * paths any site may read. Such a response always carries
+ * `Access-Control-Allow-Origin: *`, without credentials, whatever
+ * {@see self::ALLOWED_ORIGINS} holds ; every other path keeps the
+ * allowlist. It is meant for what is already read without a token, like the
+ * published files of the media library : a browser asks for this permission
+ * to show the subtitles of a video from another site, or to read a file in
+ * a script.
+ *
+ * ```php
+ * Cors::ALLOWED_ORIGINS => [ 'https://app.example.com' ] ,
+ * Cors::PUBLIC_PATHS    => [ '/files/' ] ,
+ * ```
  *
  * Configuration is injected via `$init` (DI factory pattern, see
  * `definitions/@api/security/middlewares.php`) — the middleware never
@@ -78,6 +93,7 @@ class Cors extends Controller implements MiddlewareInterface
      *                             - {@see self::EXPOSED_HEADERS}: list<string>
      *                             - {@see self::ALLOW_CREDENTIALS}: bool
      *                             - {@see self::MAX_AGE}: int
+     *                             - {@see self::PUBLIC_PATHS}: list<string> (beginnings of paths, each starting with `/`)
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -96,6 +112,7 @@ class Cors extends Controller implements MiddlewareInterface
         $enabled          = $init[ self::ENABLED           ] ?? true ;
         $exposedHeaders   = $init[ self::EXPOSED_HEADERS   ] ?? [] ;
         $maxAge           = $init[ self::MAX_AGE           ] ?? 0 ;
+        $publicPaths      = $init[ self::PUBLIC_PATHS      ] ?? [] ;
 
         $this->allowCredentials = is_bool ( $allowCredentials ) ? $allowCredentials : false ;
         $this->allowedHeaders   = is_array( $allowedHeaders   ) ? array_values( array_filter( $allowedHeaders , 'is_string' ) ) : [] ;
@@ -104,6 +121,7 @@ class Cors extends Controller implements MiddlewareInterface
         $this->enabled          = is_bool ( $enabled          ) ? $enabled          : true ;
         $this->exposedHeaders   = is_array( $exposedHeaders   ) ? array_values( array_filter( $exposedHeaders , 'is_string' ) ) : [] ;
         $this->maxAge           = is_int  ( $maxAge           ) ? $maxAge           : 0 ;
+        $this->publicPaths      = is_array( $publicPaths      ) ? array_values( array_filter( $publicPaths , self::isPublicPath( ... ) ) ) : [] ;
     }
 
     /**
@@ -141,6 +159,11 @@ class Cors extends Controller implements MiddlewareInterface
      * Initialization key for the preflight cache TTL (seconds).
      */
     public const string MAX_AGE = 'maxAge' ;
+
+    /**
+     * Initialization key for the beginnings of the paths any site may read.
+     */
+    public const string PUBLIC_PATHS = 'publicPaths' ;
 
     /**
      * Whether `Access-Control-Allow-Credentials: true` should be emitted.
@@ -196,6 +219,13 @@ class Cors extends Controller implements MiddlewareInterface
     protected int $maxAge = 0 ;
 
     /**
+     * Beginnings of the paths any site may read, without credentials.
+     *
+     * @var list<string>
+     */
+    protected array $publicPaths = [] ;
+
+    /**
      * Processes the request and applies CORS headers on the outgoing
      * response.
      *
@@ -220,15 +250,46 @@ class Cors extends Controller implements MiddlewareInterface
             $response = $handler->handle( $request ) ;
         }
 
+        $public = $this->isPublic( $request ) ;
+
         return applyCorsHeaders( $request , $response ,
         [
-            CorsOption::ALLOWED_ORIGINS   => $this->allowedOrigins   ,
-            CorsOption::ALLOWED_METHODS   => $this->allowedMethods   ,
-            CorsOption::ALLOWED_HEADERS   => $this->allowedHeaders   ,
-            CorsOption::EXPOSED_HEADERS   => $this->exposedHeaders   ,
-            CorsOption::ALLOW_CREDENTIALS => $this->allowCredentials ,
-            CorsOption::MAX_AGE           => $this->maxAge           ,
+            CorsOption::ALLOWED_ORIGINS   => $public ? Char::ASTERISK : $this->allowedOrigins ,
+            CorsOption::ALLOWED_METHODS   => $this->allowedMethods ,
+            CorsOption::ALLOWED_HEADERS   => $this->allowedHeaders ,
+            CorsOption::EXPOSED_HEADERS   => $this->exposedHeaders ,
+            CorsOption::ALLOW_CREDENTIALS => !$public && $this->allowCredentials ,
+            CorsOption::MAX_AGE           => $this->maxAge ,
         ]) ;
+    }
+
+    /**
+     * Tells whether any site may read the path of a request.
+     *
+     * @param Request $request The request.
+     *
+     * @return bool `true` when the path starts with one of {@see self::$publicPaths}.
+     */
+    protected function isPublic( Request $request ) : bool
+    {
+        $path = $request->getUri()->getPath() ;
+
+        return array_any( $this->publicPaths , static fn( string $beginning ) :bool => str_starts_with( $path , $beginning ) ) ;
+    }
+
+    /**
+     * Tells whether an entry of {@see self::PUBLIC_PATHS} can be kept : the beginning of a path (`/…`). `/` alone would
+     * open the whole API : it is left out, {@see self::ALLOWED_ORIGINS} says it with `"*"`.
+     *
+     * @param mixed $value The entry, as given.
+     *
+     * @return bool
+     *
+     * @phpstan-assert-if-true string $value
+     */
+    private static function isPublicPath( mixed $value ) : bool
+    {
+        return is_string( $value ) && str_starts_with( $value , Char::SLASH ) && trim( $value , Char::SLASH ) !== Char::EMPTY ;
     }
 
     /**

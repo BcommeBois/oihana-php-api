@@ -8,6 +8,7 @@ use oihana\api\middlewares\Cors ;
 
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpMethod ;
+use oihana\enums\http\HttpStatusCode ;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations ;
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -47,6 +48,7 @@ class CorsTest extends TestCase
                 Cors::ENABLED           => false ,
                 Cors::EXPOSED_HEADERS   => [ 'X-Total-Count' ] ,
                 Cors::MAX_AGE           => 600 ,
+                Cors::PUBLIC_PATHS      => [ '/files/' , 'files/' , '/' , '//' , '' , 5 , [ '/nested/' ] , '/public/' ] ,
             ]
         ) ;
         $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
@@ -58,6 +60,7 @@ class CorsTest extends TestCase
         $this->assertFalse( $read( 'enabled' ) ) ;
         $this->assertSame( [ 'X-Total-Count' ] , $read( 'exposedHeaders' ) ) ;
         $this->assertSame( 600 , $read( 'maxAge' ) ) ;
+        $this->assertSame( [ '/files/' , '/public/' ] , $read( 'publicPaths' ) , 'a path only, and never the whole API' ) ;
     }
 
     public function testMistypedSettingsFallBackOnTheDefaults() :void
@@ -72,6 +75,7 @@ class CorsTest extends TestCase
                 Cors::ENABLED           => 'no' ,
                 Cors::EXPOSED_HEADERS   => 'X-Total-Count' ,
                 Cors::MAX_AGE           => '600' ,
+                Cors::PUBLIC_PATHS      => '/files/' ,
             ]
         ) ;
         $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
@@ -83,6 +87,7 @@ class CorsTest extends TestCase
         $this->assertTrue( $read( 'enabled' ) ) ;
         $this->assertSame( [] , $read( 'exposedHeaders' ) ) ;
         $this->assertSame( 0 , $read( 'maxAge' ) ) ;
+        $this->assertSame( [] , $read( 'publicPaths' ) ) ;
     }
 
     /**
@@ -110,6 +115,7 @@ class CorsTest extends TestCase
      * @param list<string>             $exposedHeaders
      * @param bool                     $allowCredentials
      * @param int                      $maxAge
+     * @param list<string>             $publicPaths
      *
      * @throws \ReflectionException
      */
@@ -122,6 +128,7 @@ class CorsTest extends TestCase
         array            $exposedHeaders   = [] ,
         bool             $allowCredentials = false ,
         int              $maxAge           = 0 ,
+        array            $publicPaths      = [] ,
     )
     :Cors
     {
@@ -135,6 +142,7 @@ class CorsTest extends TestCase
         $ref->getProperty( 'enabled'          )->setValue( $middleware , $enabled          ) ;
         $ref->getProperty( 'exposedHeaders'   )->setValue( $middleware , $exposedHeaders   ) ;
         $ref->getProperty( 'maxAge'           )->setValue( $middleware , $maxAge           ) ;
+        $ref->getProperty( 'publicPaths'      )->setValue( $middleware , $publicPaths      ) ;
 
         return $middleware ;
     }
@@ -152,8 +160,8 @@ class CorsTest extends TestCase
     }
 
     /**
-     * Creates a request with the given method, optional Origin and
-     * optional preflight headers.
+     * Creates a request with the given method, optional Origin,
+     * optional preflight headers and path.
      */
     private function createRequest
     (
@@ -161,10 +169,11 @@ class CorsTest extends TestCase
         ?string $origin                = null ,
         ?string $requestMethodHeader   = null ,
         ?string $requestHeadersHeader  = null ,
+        string  $path                  = '/test' ,
     )
     :ServerRequestInterface
     {
-        $request = ( new ServerRequestFactory() )->createServerRequest( $method , '/test' ) ;
+        $request = ( new ServerRequestFactory() )->createServerRequest( $method , $path ) ;
 
         if ( $origin !== null )
         {
@@ -209,15 +218,16 @@ class CorsTest extends TestCase
     // Non-CORS request (no Origin header) — pass through
     // =========================================================================
 
-    public function testNonCorsRequestGetsNoCorsHeader() :void
+    public function testNonCorsRequestOnlyGetsVary() :void
     {
         $middleware = $this->createMiddleware( allowedOrigins: [ 'https://app.example.com' ] ) ;
 
-        // GET without Origin header is not a CORS request.
+        // GET without Origin header is not a CORS request. A browser may keep the
+        // response : Vary tells it not to use it again for a page that sends an origin.
         $response = $middleware->process( $this->createRequest( 'GET' ) , $this->createHandler() ) ;
 
         $this->assertFalse( $response->hasHeader( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN ) ) ;
-        $this->assertFalse( $response->hasHeader( HttpHeader::VARY                       ) ) ;
+        $this->assertSame( HttpHeader::ORIGIN , $response->getHeaderLine( HttpHeader::VARY ) ) ;
     }
 
     // =========================================================================
@@ -237,7 +247,7 @@ class CorsTest extends TestCase
         $this->assertSame( 'https://admin.example.com' , $response->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN ) ) ;
     }
 
-    public function testDisallowedOriginGetsNoCorsHeader() :void
+    public function testDisallowedOriginOnlyGetsVary() :void
     {
         $middleware = $this->createMiddleware( allowedOrigins: [ 'https://app.example.com' ] ) ;
 
@@ -298,6 +308,105 @@ class CorsTest extends TestCase
 
         $this->assertSame( '*' , $response->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN ) ) ;
         $this->assertFalse( $response->hasHeader( HttpHeader::VARY ) ) ;
+    }
+
+    // =========================================================================
+    // Public paths
+    // =========================================================================
+
+    /**
+     * Any site reads a public path, without credentials, and the response is the same for everyone : the one a
+     * browser keeps for a page that sends no origin serves another page that sends one.
+     */
+    public function testAPublicPathIsReadByAnySiteWithoutCredentials() :void
+    {
+        $middleware = $this->createMiddleware
+        (
+            allowedOrigins   : [ 'https://app.example.com' ] ,
+            allowCredentials : true ,
+            publicPaths      : [ '/files/' ] ,
+        ) ;
+
+        foreach( [ null , 'https://anyone.example.com' , 'https://app.example.com' ] as $origin )
+        {
+            $response = $middleware->process
+            (
+                $this->createRequest( HttpMethod::GET , $origin , path: '/files/12' ) ,
+                $this->createHandler() ,
+            ) ;
+
+            $this->assertSame( [ HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN => [ '*' ] ] , $response->getHeaders() , $origin ?? 'no origin' ) ;
+        }
+    }
+
+    /**
+     * An error on a public path says why to the site that asked : its script reads the status.
+     */
+    public function testAnErrorOnAPublicPathIsReadByAnySite() :void
+    {
+        $response = $this->createMiddleware( allowedOrigins: [ 'https://app.example.com' ] , publicPaths: [ '/files/' ] )->process
+        (
+            $this->createRequest( HttpMethod::GET , 'https://anyone.example.com' , path: '/files/404' ) ,
+            $this->createHandler( HttpStatusCode::NOT_FOUND ) ,
+        ) ;
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $response->getStatusCode() ) ;
+        $this->assertSame( '*' , $response->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN ) ) ;
+    }
+
+    /**
+     * Every other path keeps the list of origins, even when it holds the public path further on.
+     */
+    public function testTheOtherPathsKeepTheAllowlist() :void
+    {
+        $middleware = $this->createMiddleware
+        (
+            allowedOrigins   : [ 'https://app.example.com' ] ,
+            allowCredentials : true ,
+            publicPaths      : [ '/files/' ] ,
+        ) ;
+
+        foreach( [ '/medias/12/content' , '/files' , '/filesystem' , '/links/files/12' , '/FILES/12' ] as $path )
+        {
+            $refused = $middleware->process( $this->createRequest( HttpMethod::GET , 'https://anyone.example.com' , path: $path ) , $this->createHandler() ) ;
+            $allowed = $middleware->process( $this->createRequest( HttpMethod::GET , 'https://app.example.com'    , path: $path ) , $this->createHandler() ) ;
+
+            $this->assertFalse( $refused->hasHeader( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN ) , $path ) ;
+            $this->assertSame( 'https://app.example.com' , $allowed->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN      ) , $path ) ;
+            $this->assertSame( 'true'                    , $allowed->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_CREDENTIALS ) , $path ) ;
+        }
+    }
+
+    public function testThePreflightOfAPublicPathAnswersAnySite() :void
+    {
+        $response = $this->createMiddleware
+        (
+            allowedOrigins   : [ 'https://app.example.com' ] ,
+            allowedMethods   : [ HttpMethod::GET ] ,
+            allowCredentials : true ,
+            publicPaths      : [ '/files/' ] ,
+        )
+        ->process
+        (
+            $this->createRequest( HttpMethod::OPTIONS , 'https://anyone.example.com' , HttpMethod::GET , path: '/files/12' ) ,
+            $this->createHandler() ,
+        ) ;
+
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $response->getStatusCode() ) ;
+        $this->assertSame( '*'             , $response->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN  ) ) ;
+        $this->assertSame( HttpMethod::GET , $response->getHeaderLine( HttpHeader::ACCESS_CONTROL_ALLOW_METHODS ) ) ;
+        $this->assertFalse( $response->hasHeader( HttpHeader::ACCESS_CONTROL_ALLOW_CREDENTIALS ) ) ;
+    }
+
+    public function testTheKillSwitchClosesThePublicPathsToo() :void
+    {
+        $response = $this->createMiddleware( enabled: false , publicPaths: [ '/files/' ] )->process
+        (
+            $this->createRequest( HttpMethod::GET , 'https://anyone.example.com' , path: '/files/12' ) ,
+            $this->createHandler() ,
+        ) ;
+
+        $this->assertSame( [] , $response->getHeaders() ) ;
     }
 
     // =========================================================================

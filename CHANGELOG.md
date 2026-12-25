@@ -57,6 +57,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Any site may read the paths that are public** (2026-12-25) — a browser shows the subtitles of a video from another site,
+  or gives a file to a script, only when the API allows that site. `Cors` had one list of origins for every path : each site
+  that shows a published file had to be added to it.
+  - `Cors::PUBLIC_PATHS` lists the beginnings of the paths any site may read, as `/files/` : the response always carries
+    `Access-Control-Allow-Origin: *`, without credentials, and is the same with or without an `Origin`. Every other path keeps
+    `Cors::ALLOWED_ORIGINS`. An entry that does not start with `/` is left out, and so is `/` alone.
+  - `SecurityConfigTrait::PUBLIC_PATHS` names the key, `[security.cors] publicPaths`.
+  - A response made for a list of origins now always carries `Vary: Origin`, also for an origin that is refused and for a
+    request without one : a browser no longer gives a page the response it kept for another.
+
+  ⚠️ It needs `oihana/php-middleware` at `7356645`. Without `publicPaths`, no path is opened.
 - **A video takes subtitles, one file for each language** (2026-12-25) — a player shows subtitles only when it is given them
   apart from the video. They are now kept with it, as the picture of a PDF is : no media of their own, they follow the video
   in the trash, the purge, the diagnosis and a change of storage.

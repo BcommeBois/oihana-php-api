@@ -189,6 +189,12 @@ trait SecurityConfigTrait
     public const string PROXIES = 'proxies' ;
 
     /**
+     * `[security.cors] publicPaths` — beginnings of the paths any site may read, without credentials
+     * (`[ "/files/" ]`). Every other path keeps `allowedOrigins`.
+     */
+    public const string PUBLIC_PATHS = 'publicPaths' ;
+
+    /**
      * `[security.headers.referrerPolicy]` — Referrer-Policy sub-section.
      */
     public const string REFERRER_POLICY = 'referrerPolicy' ;
