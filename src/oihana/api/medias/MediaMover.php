@@ -3,6 +3,7 @@
 namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
+use LogicException ;
 
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\embeds\MediaEmbeds ;
@@ -21,14 +22,18 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
+use oihana\files\enums\ImageMimeType ;
+use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\ListModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaAssertSafeSvg ;
 use function oihana\api\medias\helpers\mediaExisting ;
 use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
+use function oihana\api\medias\helpers\mediaSvgThreats ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -40,8 +45,8 @@ use function oihana\files\matchesMimeType ;
 /**
  * Moves a media from its catalogue to another one : the same record, the same key, the same file.
  *
- * The target is checked as a sending would check the file, with what the record already tells — never by reading the
- * file again —, in this order, and the first that fails refuses the move with a {@see MediaRejectedException} :
+ * The target is checked as a sending would check the file, with what the record already tells — only a SVG is read
+ * again —, in this order, and the first that fails refuses the move with a {@see MediaRejectedException} :
  *
  * 1. the media is there, out of the trash ;
  * 2. the target exists, and takes new media — the catalogue it leaves may be archived ;
@@ -53,7 +58,9 @@ use function oihana\files\matchesMimeType ;
  *    already holds the file, or the media of another site (`details.media`) — two records are never merged ;
  * 6. the files of the target, its trash included, stay within its `maxTotalBytes` ;
  * 7. the folder given is one of the target — else an {@see InvalidArgumentException} ;
- * 8. every property the media is linked to takes the target — else the links, in `details.usages`.
+ * 8. every property the media is linked to takes the target — else the links, in `details.usages` ;
+ * 9. a SVG does no more than draw ({@see mediaSvgThreats()}) — else what was found, in `details.threats` : it may have come in
+ *    before the way in looked into it, and the target may be public.
  *
  * Then the record is written once : its catalogue ; its folder, the root of the target when none is given ; the data
  * of the photo the target drops (`contentLocation`, `dateCreated`, the author and the camera of `exifData`) — never
@@ -91,6 +98,7 @@ final readonly class MediaMover
      *                                          none.
      * @param MediaEmbeds           $embeds     The sites whose media the instance takes : a media of any other does not
      *                                          move, whatever the target says.
+     * @param Storages|null         $storages   The storages, to read a SVG again ; null reads none, and lets it move.
      */
     public function __construct
     (
@@ -102,7 +110,8 @@ final readonly class MediaMover
         private MediaTypes            $types      = new MediaTypes() ,
         private ?MediaShares          $shares     = null ,
         private ?MediaShareLinks      $links      = null ,
-        private MediaEmbeds           $embeds     = new MediaEmbeds()
+        private MediaEmbeds           $embeds     = new MediaEmbeds() ,
+        private ?Storages             $storages   = null
     )
     {
     }
@@ -153,6 +162,7 @@ final readonly class MediaMover
         MediaProp::CLOSED_IN     => Filter::DEFAULT ,
         MediaProp::NATURE        => Filter::DEFAULT ,
         MediaProp::SOURCE        => Filter::DEFAULT ,
+        MediaProp::STORAGE       => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -194,7 +204,9 @@ final readonly class MediaMover
      *
      * @throws BindException
      * @throws InvalidArgumentException When the folder is not one of the target.
+     * @throws LogicException           When no temporary file can be made to read a SVG.
      * @throws MediaRejectedException   When the move is refused.
+     * @throws StorageException         When the storage of a SVG cannot be read.
      */
     public function check( string $key , string $catalogue , ?string $folder = null ) :object
     {
@@ -230,6 +242,7 @@ final readonly class MediaMover
         }
 
         $this->assertLinks( $key , $catalogue ) ;
+        $this->assertSvg( $media , $rules ) ;
 
         return $media ;
     }
@@ -288,7 +301,9 @@ final readonly class MediaMover
      *
      * @throws BindException
      * @throws InvalidArgumentException When the folder is not one of the target.
+     * @throws LogicException           When no temporary file can be made to read a SVG.
      * @throws MediaRejectedException   When the move is refused.
+     * @throws StorageException         When the storage of a SVG cannot be read.
      */
     public function move( string $key , string $catalogue , ?string $folder = null ) :array
     {
@@ -508,6 +523,27 @@ final readonly class MediaMover
                 )
             ) ;
         }
+    }
+
+    /**
+     * Refuses a SVG that does more than draw. It is the only check that opens the file, so it comes last.
+     *
+     * @throws LogicException         When no temporary file can be made.
+     * @throws MediaRejectedException
+     * @throws StorageException       When the storage cannot be read.
+     */
+    private function assertSvg( object $media , Catalogue $rules ) :void
+    {
+        $hosted = ( $media->{ MediaProp::NATURE } ?? null ) === MediaNature::HOSTED ;
+
+        if ( $this->storages === null || !$hosted || self::text( $media->{ Schema::ENCODING_FORMAT } ?? null ) !== ImageMimeType::SVG )
+        {
+            return ;
+        }
+
+        $storage = $this->storages->get( self::text( $media->{ MediaProp::STORAGE } ?? null ) ) ;
+
+        mediaAssertSafeSvg( $rules->key , mediaSvgThreats( $storage , self::text( $media->{ Schema::SHA256 } ?? null ) ) ) ;
     }
 
     /**

@@ -25,6 +25,7 @@ use oihana\models\interfaces\ListModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
+use function oihana\api\medias\helpers\mediaAssertSafeSvg ;
 use function oihana\api\medias\helpers\mediaAssertStorageRoom ;
 use function oihana\api\medias\helpers\mediaExisting ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
@@ -326,7 +327,7 @@ final class MediaRecorder
 
         if ( $mimeType === ImageMimeType::SVG )
         {
-            self::assertSafeSvg( $rules , $file ) ;
+            mediaAssertSafeSvg( $rules->key , getSvgThreats( $file ) ) ;
         }
 
         $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
@@ -465,34 +466,6 @@ final class MediaRecorder
         }
 
         mediaAssertStorageRoom( $this->storages , $storageKey , $rules->key , $sha256 , $size , $this->alerter ) ;
-    }
-
-    /**
-     * Refuses a SVG that does more than draw : the refusal lists every reason found, under {@see THREATS}.
-     *
-     * The file is read whole : its weight is checked before.
-     *
-     * @param Catalogue $rules The catalogue.
-     * @param string    $file  The path of the file.
-     *
-     * @return void
-     *
-     * @throws MediaRejectedException When the SVG is not safe ({@see getSvgThreats()}).
-     */
-    private static function assertSafeSvg( Catalogue $rules , string $file ) :void
-    {
-        $threats = getSvgThreats( $file ) ;
-
-        if ( $threats !== [] )
-        {
-            throw new MediaRejectedException
-            (
-                MediaRejection::UNSAFE_SVG ,
-                $rules->key ,
-                sprintf( 'The SVG is not safe : %s.' , implode( ', ' , $threats ) ) ,
-                details : [ self::THREATS => $threats ]
-            ) ;
-        }
     }
 
     /**

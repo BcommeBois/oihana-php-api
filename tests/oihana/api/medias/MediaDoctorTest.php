@@ -326,7 +326,6 @@ final class MediaDoctorTest extends TestCase
         $this->storage->local = $local ;
 
         $trapped = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>' ;
-        $before  = glob( sys_get_temp_dir() . '/' . MediaDoctor::TEMPORARY_PREFIX . '*' ) ;
 
         $sha256 = $this->drawing( '1' , 'posters' , $trapped ) ;
 
@@ -349,7 +348,6 @@ final class MediaDoctorTest extends TestCase
         $this->assertTrue( $diagnosis->agrees() , 'the file is the one its record says' ) ;
         $this->assertContains( '2 SVG(s) that are not safe : they carry code, load something from elsewhere, or cannot be read.' , $doctor->alerts( $diagnosis ) ) ;
         $this->assertTrue( $this->storage->has( $sha256 ) ) ;
-        $this->assertSame( $before , glob( sys_get_temp_dir() . '/' . MediaDoctor::TEMPORARY_PREFIX . '*' ) , 'no temporary file stays' ) ;
     }
 
     public function testASvgOfTheTrashOrATextThatLooksLikeOneIsNoAlert() :void

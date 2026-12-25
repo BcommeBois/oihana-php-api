@@ -23,13 +23,18 @@ use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\MediaTypes ;
+use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaSource ;
+use oihana\files\enums\ImageMimeType ;
+use oihana\files\enums\SvgThreat ;
+use oihana\files\storage\Storage ;
 use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use xyz\oihana\schema\medias\VideoObject ;
@@ -335,6 +340,76 @@ final class MediaMoverTest extends TestCase
         $this->assertSame( MediaRejection::NOT_ADMITTED , $rejection->reason ) ;
         $this->assertIsArray( $usages ) ;
         $this->assertSame( [ 'banners' ] , array_map( static fn( object $link ) :mixed => $link->property ?? null , $usages ) , 'photos takes library' ) ;
+    }
+
+    /**
+     * The move of the media `100042`, turned into a SVG that is or is not on its storage, to `icons`, which names the SVG :
+     * `image/*` does not take it.
+     */
+    private function moverOfASvg( ?string $content ) :MediaMover
+    {
+        $stream = fopen( 'php://memory' , 'r+' ) ;
+
+        $this->assertIsResource( $stream ) ;
+
+        fwrite( $stream , $content ?? '' ) ;
+        rewind( $stream ) ;
+
+        $storage = $this->createStub( Storage::class ) ;
+
+        $storage->method( 'has'  )->willReturn( $content !== null ) ;
+        $storage->method( 'open' )->willReturn( $stream ) ;
+        $storage->method( 'path' )->willReturn( null ) ;
+
+        $this->model->records[ '100042' ] =
+        [
+            ...$this->model->records[ '100042' ] ,
+            Schema::ENCODING_FORMAT => ImageMimeType::SVG ,
+            MediaProp::NATURE       => MediaNature::HOSTED ,
+            MediaProp::STORAGE      => 'disk' ,
+        ] ;
+
+        $catalogues = new Catalogues( [ new Catalogue( 'icons' , 'Icons' , [ ImageMimeType::SVG ] , self::MEGA , public : true ) ] ) ;
+
+        return new MediaMover( $catalogues , $this->model , new MediaFolders( $this->folders ) , storages : new Storages( [ 'disk' => $storage ] ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0: ?string, 1: list<string>}>
+     */
+    public static function unsafeDrawings() :array
+    {
+        return
+        [
+            'an event and a script'  => [ '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script/></svg>' , [ SvgThreat::EVENT , SvgThreat::SCRIPT ] ] ,
+            'a file that is missing' => [ null , [ SvgThreat::UNREADABLE ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string> $threats
+     */
+    #[DataProvider( 'unsafeDrawings' )]
+    public function testASvgThatIsNotSafeStaysWhereItIs( ?string $content , array $threats ) :void
+    {
+        try
+        {
+            $this->moverOfASvg( $content )->move( '100042' , 'icons' ) ;
+            $this->fail( 'The SVG moved.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( [ MediaRejection::UNSAFE_SVG , 'icons' , [ 'threats' => $threats ] ] , [ $rejection->reason , $rejection->catalogue , $rejection->details ] ) ;
+        }
+
+        $this->assertSame( [] , $this->model->updates , 'nothing written' ) ;
+    }
+
+    public function testASafeSvgMoves() :void
+    {
+        $this->moverOfASvg( '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' )->move( '100042' , 'icons' ) ;
+
+        $this->assertSame( 'icons' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] ) ;
     }
 
     public function testTheKeysOfACatalogueAreThoseOutOfTheTrashOfTheTypesGiven() :void

@@ -16,6 +16,7 @@ use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
+use oihana\files\exceptions\StorageException ;
 
 use org\schema\constants\Schema ;
 
@@ -78,7 +79,8 @@ trait MediaMoveTrait
      *
      * @throws BindException    If the bind variable of the rule is already bound to another value.
      * @throws CasbinException  When a capability cannot be checked.
-     * @throws LogicException   When the controller has no move.
+     * @throws LogicException   When the controller has no move, or no temporary file can be made to read a SVG.
+     * @throws StorageException When the storage of a SVG cannot be read.
      */
     public function move( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {

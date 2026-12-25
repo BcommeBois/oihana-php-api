@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `command:medias:doctor` names each record with what was found : `SVGs that are not safe : 1`. It is an alert, so the command
   ends on a failure until the media is thrown away. The file is neither changed nor removed.
   - `MediaDiagnosis::$unsafe` lists them, `FileIssue::$threats` tells why, with the values of `SvgThreat`.
+- **A SVG that is not safe no longer moves to another catalogue** (2026-12-25) — a move decided with the record alone : a SVG
+  that entered before the way in looked into it could go from a private catalogue to a public one. `MediaMover` now reads the
+  SVG again, once every other check passed, and refuses the move with `unsafeSvg` and its `threats`, as a sending. A SVG whose
+  file is missing does not move either : it is `unreadable`.
+  - Two functions hold what the way in, the diagnosis and the move share : `mediaSvgThreats()` reads a SVG of a storage,
+    `mediaAssertSafeSvg()` refuses it.
+
+  ⚠️ `MediaMover` reads the SVGs only when it is given its new argument, `storages` : add it to its definition.
 - **The log no longer holds the address of who receives a mail** (2026-12-21) — `MailerService` wrote the whole address and
   the subject of every mail it sent, and a subject may name a person or a folder. The address is now partly hidden
   (`a•••@example.com`), and the subject is left out : a line still tells that a mail left, when and with which template.

@@ -30,6 +30,7 @@ use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaHolderConditions ;
 use function oihana\api\medias\helpers\mediaPropertyIssues ;
+use function oihana\api\medias\helpers\mediaSvgThreats ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -38,7 +39,6 @@ use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
-use function oihana\files\images\getSvgThreats ;
 
 /**
  * The diagnosis of the media library : it measures the room of the storages, of their copies and of the catalogues, and
@@ -54,7 +54,7 @@ use function oihana\files\images\getSvgThreats ;
  * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte ;
  * 5. **a broken link** — a link to a resource, or to a media, that is gone — : counted, never an alert ; only when the
  *    diagnosis has the links ({@see MediaAttacher::broken()}) ;
- * 6. **a SVG that is not safe** ({@see getSvgThreats()}) — it entered before the way in looked into it, or the rules became
+ * 6. **a SVG that is not safe** ({@see mediaSvgThreats()}) — it entered before the way in looked into it, or the rules became
  *    stricter since : an alert, until the media is thrown away. The file is never changed nor removed.
  *
  * With {@see MediaDepositDoctor}, it also checks that the files sent by the share links are examined : what is wrong is an alert.
@@ -196,11 +196,6 @@ final class MediaDoctor
      * The variable of the count of the records, in the room of the catalogues.
      */
     public const string RECORDS = 'records' ;
-
-    /**
-     * The prefix of the temporary file of a SVG whose storage keeps no local file.
-     */
-    public const string TEMPORARY_PREFIX = 'media-doctor-' ;
 
     /**
      * The variable that tells the trash, in the room of the catalogues.
@@ -406,7 +401,7 @@ final class MediaDoctor
 
             if ( $drawing )
             {
-                $found = $threats[ $storageKey ][ $sha256 ] ??= $this->threatsOf( $storage , $sha256 ) ;
+                $found = $threats[ $storageKey ][ $sha256 ] ??= mediaSvgThreats( $storage , $sha256 ) ;
 
                 if ( $found !== [] )
                 {
@@ -806,52 +801,6 @@ final class MediaDoctor
         }
 
         return $rooms ;
-    }
-
-    /**
-     * Reads a SVG again, and tells what makes it unsafe ({@see getSvgThreats()}). A storage that keeps no local file gives its
-     * content, read from a temporary file that goes at once.
-     *
-     * @return list<string> Values of {@see \oihana\files\enums\SvgThreat} ; empty when the SVG is safe.
-     *
-     * @throws LogicException   When no temporary file can be made.
-     * @throws StorageException When the file cannot be opened.
-     */
-    private function threatsOf( Storage $storage , string $sha256 ) :array
-    {
-        $path = $storage->path( $sha256 ) ;
-
-        if ( $path !== null )
-        {
-            return getSvgThreats( $path ) ;
-        }
-
-        $temporary = tempnam( sys_get_temp_dir() , self::TEMPORARY_PREFIX ) ;
-
-        if ( $temporary === false )
-        {
-            throw new LogicException( 'No temporary file can be made to read a SVG.' ) ;
-        }
-
-        try
-        {
-            $stream = $storage->open( $sha256 ) ;
-
-            try
-            {
-                file_put_contents( $temporary , $stream ) ;
-            }
-            finally
-            {
-                fclose( $stream ) ;
-            }
-
-            return getSvgThreats( $temporary ) ;
-        }
-        finally
-        {
-            unlink( $temporary ) ;
-        }
     }
 
     /**
