@@ -35,8 +35,8 @@ use function oihana\api\mail\helpers\maskEmailsIn ;
  * ({@see MediaShareLinks::markMail()}). The code is never logged.
  *
  * The invitation ({@see self::TEMPLATE} by default) reads the variables of {@see MailVariable} : `sharerName`,
- * `objectLabel`, `objectName`, `access`, `expiresOn`, `message` (empty without one), `openUrl` and `email`. The mail of the
- * code ({@see self::CODE_TEMPLATE}) reads `code`, `expirationMinutes` and `email` only : it names neither the folder nor
+ * `objectLabel`, `objectName`, `access`, `deposit` (true when the link takes files and shows none), `expiresOn`, `message`
+ * (empty without one), `openUrl` and `email`. The mail of the code ({@see self::CODE_TEMPLATE}) reads `code`, `expirationMinutes` and `email` only : it names neither the folder nor
  * the file, for who would read it without having asked for it. Both read `logoUrl`, `companyName` and `supportEmail`.
  *
  * @author  Marc Alcaraz
@@ -191,6 +191,7 @@ final readonly class MediaShareLinkNotifier
                 $this->template ,
                 [
                     MailVariable::ACCESS       => $this->accessOf( $link , $type ) ,
+                    MailVariable::DEPOSIT      => MediaShareLinks::isDeposit( $link ) ,
                     MailVariable::EXPIRES_ON   => self::dayOf( self::string( $link->{ MediaShareLinkField::EXPIRES } ?? null ) , $this->locale , $this->timezone ) ,
                     MailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
                     MailVariable::OBJECT_LABEL => $this->objects[ $type ] ?? $type ,
@@ -257,11 +258,11 @@ final readonly class MediaShareLinkNotifier
     /**
      * Sends a mail to the recipient of a link ; one that does not leave is logged, without what it says.
      *
-     * @param object                    $link      The link.
-     * @param string                    $email     The address of its recipient.
-     * @param string                    $subject   The subject.
-     * @param string                    $template  The name of the template.
-     * @param array<string, int|string> $variables Its variables.
+     * @param object                         $link      The link.
+     * @param string                         $email     The address of its recipient.
+     * @param string                         $subject   The subject.
+     * @param string                         $template  The name of the template.
+     * @param array<string, bool|int|string> $variables Its variables.
      *
      * @return bool Whether the mail left.
      */

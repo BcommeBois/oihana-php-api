@@ -60,6 +60,11 @@ class MailVariable
     public const string CONFIRM_URL = 'confirmUrl' ;
 
     /**
+     * Whether the link takes files instead of showing some.
+     */
+    public const string DEPOSIT = 'deposit' ;
+
+    /**
      * The e-mail address of the recipient.
      */
     public const string EMAIL = 'email' ;

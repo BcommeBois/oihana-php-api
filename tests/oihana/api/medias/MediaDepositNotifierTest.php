@@ -54,6 +54,7 @@ final class MediaDepositNotifierTest extends TestCase
             'reason'      => $reason ,
             'link'        => '9001' ,
             'owner'       => '73005' ,
+            'catalogue'   => 'posters' ,
             'isPartOf'    => '200' ,
             'depositedBy' => 'jane.doe@example.org' ,
             'created'     => '2027-01-12T08:30:00Z' ,
@@ -107,7 +108,7 @@ final class MediaDepositNotifierTest extends TestCase
                 'jane.doe@example.org a déposé 12 fichiers dans le dossier « Decks ».' ,
                 '11 sont dans le dossier. 1 contient un virus : il est refusé.' ,
                 'Vous recevez ce courriel car vous avez créé le lien qui a reçu ces fichiers.' ,
-                'https://app.example.org/folders/200' ,
+                'https://app.example.org/posters?folder=200' ,
                 'Acme' ,
             ] ,
             $this->parts()

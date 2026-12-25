@@ -62,7 +62,7 @@ trait MediaShareLinkMailsTrait
 
         $templates =
         [
-            'media-share-link.html' => "sharer={{ sharerName }}\nobject={{ objectLabel }} {{ objectName }}\naccess={{ access }}\nexpires={{ expiresOn }}\nmessage={{ message }}\nopen={{ openUrl }}\nto={{ email }}\ncompany={{ companyName }}\n" ,
+            'media-share-link.html' => "sharer={{ sharerName }}\nobject={{ objectLabel }} {{ objectName }}\naccess={{ access }}\ndeposit={{ deposit ? 'yes' : 'no' }}\nexpires={{ expiresOn }}\nmessage={{ message }}\nopen={{ openUrl }}\nto={{ email }}\ncompany={{ companyName }}\n" ,
             'media-share-code.html' => "code={{ code }}\nminutes={{ expirationMinutes }}\nto={{ email }}\nobject={{ objectName }}\nsharer={{ sharerName }}\ncompany={{ companyName }}\n" ,
         ] ;
 
@@ -91,7 +91,7 @@ trait MediaShareLinkMailsTrait
             deposits  : $deposits ,
             links     : $links ,
             shares    : $shares ,
-            openUrl   : 'https://app.example.org/folders/{folder}' ,
+            openUrl   : 'https://app.example.org/{catalogue}?folder={folder}' ,
             variables : [ 'companyName' => 'Acme' ] ,
             logger    : $logger
         ) ;

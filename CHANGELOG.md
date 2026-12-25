@@ -57,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The task that examines the files sent does not alert each time** (2026-12-25) — `MediasDepositsExamineCommand`, run every
+  few minutes, ended on a failure at each run while the examiner was stopped.
+  - `STATE_DIR`, a directory where the failure is remembered : it alerts once, then once every `ALERT_EVERY` seconds, an hour
+    by default. Without the option, every run that fails alerts, as before.
+  - An examiner whose service gives null is a library that takes no file by a link : the command does nothing and ends well,
+    so that the same task may run on every instance. A missing option, or a service that is not set, is still refused.
+- **The ceiling of a body, for a route with a name in its path** (2026-12-25) — the path of a route of `MaxBodySize` may hold
+  `:name`, one segment : `/links/:token/files` receives a file, and `/links/:token/open` keeps the general ceiling.
+- **The mails of a link that takes files** (2026-12-25)
+  - The template of the invitation reads `deposit`, true when the link takes files : the words « shared with you » are wrong there.
+  - `openUrl` of `MediaDepositNotifier` takes `{catalogue}` beside `{folder}`, for an application that opens a folder in its
+    catalogue.
 - **Who manages a folder decides of the files sent by its share links, and who made the link is told** (2026-12-25) — the last
   part of the deposits.
   - `MediaDepositsController`, a new controller, for who manages the folder — in a closed one, by a share that manages it :

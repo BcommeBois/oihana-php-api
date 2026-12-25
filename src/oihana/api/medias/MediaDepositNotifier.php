@@ -58,8 +58,9 @@ final readonly class MediaDepositNotifier
      * @param MediaDeposits                              $deposits  The waiting room.
      * @param MediaShareLinks                            $links     The links, which say who manages a closed folder.
      * @param MediaShares                                $shares    The shares, which read an account and a folder.
-     * @param string                                     $openUrl   The address of a folder in the application ; `{folder}` is
-     *                                                              its key. Empty : the mail has no button.
+     * @param string                                     $openUrl   The address of a folder in the application ; `{catalogue}`
+     *                                                              is the key of its catalogue, `{folder}` its own. Empty :
+     *                                                              the mail has no button.
      * @param string                                     $template  The name of the template.
      * @param array<string, array{0: string, 1: string}> $subjects  The subjects, for one file and for several, by
      *                                                              {@see self::NAMED} or {@see self::NAMELESS} : `%1$d` how
@@ -126,6 +127,11 @@ final readonly class MediaDepositNotifier
      * What the address of the application writes the key of the folder over.
      */
     public const string PLACEHOLDER = '{folder}' ;
+
+    /**
+     * What the address of the application writes the key of the catalogue over.
+     */
+    public const string PLACEHOLDER_CATALOGUE = '{catalogue}' ;
 
     /**
      * The minutes without a file after which the mail leaves.
@@ -208,6 +214,22 @@ final readonly class MediaDepositNotifier
         }
 
         return $sent ;
+    }
+
+    /**
+     * Returns the address of the folder of a file in the application.
+     *
+     * @param object $deposit The file.
+     *
+     * @return string Empty without an address.
+     */
+    private function addressOf( object $deposit ) :string
+    {
+        return strtr( $this->openUrl ,
+        [
+            self::PLACEHOLDER           => rawurlencode( self::string( $deposit->{ Schema::IS_PART_OF           } ?? null ) ) ,
+            self::PLACEHOLDER_CATALOGUE => rawurlencode( self::string( $deposit->{ MediaDepositField::CATALOGUE } ?? null ) ) ,
+        ]) ;
     }
 
     /**
@@ -314,7 +336,7 @@ final readonly class MediaDepositNotifier
         $given   = self::string( $user->{ Schema::GIVEN_NAME  } ?? null ) ;
         $family  = self::string( $user->{ Schema::FAMILY_NAME } ?? null ) ;
         $subject = sprintf( self::textOf( $this->subjects[ $by ] ?? [] , $count ) , $count , $folder ) ;
-        $openUrl = $by === self::NAMED ? str_replace( self::PLACEHOLDER , rawurlencode( self::string( $first->{ Schema::IS_PART_OF } ?? null ) ) , $this->openUrl ) : Char::EMPTY ;
+        $openUrl = $by === self::NAMED ? $this->addressOf( $first ) : Char::EMPTY ;
 
         $this->mailer->sendTemplate
         (

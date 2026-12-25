@@ -50,6 +50,33 @@ final class MaxBodyBytesForTest extends TestCase
         $this->assertSame( $expected , maxBodyBytesFor( $path , $routes , self::DEFAULT ) ) ;
     }
 
+    /**
+     * @return array<string, array{0: string, 1: int}>
+     */
+    public static function segments() :array
+    {
+        return
+        [
+            'the route'                    => [ '/boxes/a-B_9/files' , 1000 ] ,
+            'a path under it'              => [ '/boxes/42/files/7'  , 1000 ] ,
+            'another route of the same'    => [ '/boxes/42/open'     , self::DEFAULT ] ,
+            'its parent'                   => [ '/boxes/42'          , self::DEFAULT ] ,
+            'two segments in place of one' => [ '/boxes/42/43/files' , self::DEFAULT ] ,
+            'no segment'                   => [ '/boxes//files'      , self::DEFAULT ] ,
+            'a path that only starts like' => [ '/boxes/42/filesX'   , self::DEFAULT ] ,
+            'one further down'             => [ '/v2/boxes/42/files' , self::DEFAULT ] ,
+        ] ;
+    }
+
+    /**
+     * 🚨 A name in the path of a route opens that route alone, never those beside it.
+     */
+    #[DataProvider( 'segments' )]
+    public function testANameInTheRouteStandsForOneSegment( string $path , int $expected ) :void
+    {
+        $this->assertSame( $expected , maxBodyBytesFor( $path , [ self::route( '/boxes/:id/files' , 1000 ) ] , self::DEFAULT ) ) ;
+    }
+
     public function testNoRouteGivesTheDefault() :void
     {
         $this->assertSame( self::DEFAULT , maxBodyBytesFor( '/uploads' , [] , self::DEFAULT ) ) ;

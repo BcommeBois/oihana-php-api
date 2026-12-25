@@ -39,8 +39,8 @@ use function oihana\middleware\helpers\body\enforceMaxBodySize ;
  * One ceiling for every route, {@see self::MAX_BYTES}, kept low on purpose :
  * the routes that must receive larger bodies — the upload of a file — are
  * given their own ceiling in {@see self::ROUTES}, each covering a path and
- * every path under it, the most precise one winning (see
- * {@see maxBodyBytesFor()}). A route badly written is ignored : its path
+ * every path under it, `:name` standing for one segment, the most precise one
+ * winning (see {@see maxBodyBytesFor()}). A route badly written is ignored : its path
  * keeps the general ceiling, never a larger one.
  *
  * ```php

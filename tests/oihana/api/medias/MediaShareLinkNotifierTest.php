@@ -152,6 +152,6 @@ final class MediaShareLinkNotifierTest extends TestCase
 
         $this->assertTrue( $this->linkNotifier( $this->links )->invite( $this->personal( fields : [ 'role' => 'deposit' ] ) ) ) ;
         $this->assertSame( 'Lea Dubois vous invite à déposer des fichiers dans « Decks »' , $this->sent[ 0 ]->getSubject() ) ;
-        $this->assertStringContainsString( "access=Vous pouvez y déposer des fichiers. Vous ne verrez pas ceux qu’il contient.\n" , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
+        $this->assertStringContainsString( "access=Vous pouvez y déposer des fichiers. Vous ne verrez pas ceux qu’il contient.\ndeposit=yes\n" , (string) $this->sent[ 0 ]->getHtmlBody() ) ;
     }
 }
