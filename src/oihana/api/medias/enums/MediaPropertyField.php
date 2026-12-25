@@ -74,12 +74,12 @@ class MediaPropertyField
     public const string MIME_TYPES = 'mimeTypes' ;
 
     /**
-     * The smallest height of an image the property takes, in pixels.
+     * The smallest height of an image the property takes, in pixels. A SVG passes it.
      */
     public const string MIN_HEIGHT = 'minHeight' ;
 
     /**
-     * The smallest width of an image the property takes, in pixels.
+     * The smallest width of an image the property takes, in pixels. A SVG passes it.
      */
     public const string MIN_WIDTH = 'minWidth' ;
 

@@ -9,6 +9,7 @@ use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\enums\Char ;
+use oihana\files\enums\ImageMimeType ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\files\matchesMimeType ;
@@ -38,7 +39,8 @@ use function oihana\files\matchesMimeType ;
  * ```
  *
  * `max` gives its shape : 1, one media ; more, an ordered list. An empty `mimeTypes` takes the types of its
- * catalogues ; a null `maxBytes`, `minWidth` or `minHeight` sets no limit of its own.
+ * catalogues ; a null `maxBytes`, `minWidth` or `minHeight` sets no limit of its own. The last two keep a blurred image out :
+ * a SVG, drawn at any size without loss, always passes them.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -54,8 +56,8 @@ final readonly class MediaProperty
      * @param list<string>          $catalogues The keys of the catalogues its media come from, at least one, each once.
      * @param list<string>          $mimeTypes  The types of file it takes ; none, those of its catalogues.
      * @param int|null              $maxBytes   The largest file it takes, in bytes ; null for the limit of its catalogues.
-     * @param int|null              $minWidth   The smallest width of an image it takes, in pixels ; null for none.
-     * @param int|null              $minHeight  The smallest height of an image it takes, in pixels ; null for none.
+     * @param int|null              $minWidth   The smallest width of an image it takes, in pixels ; null for none. A SVG passes it.
+     * @param int|null              $minHeight  The smallest height of an image it takes, in pixels ; null for none. A SVG passes it.
      * @param array<string, string> $photoData  What it keeps of the data of a photo sent through it : a rule of
      *                                          {@see MediaPhotoRule} by data of {@see MediaPhotoData}.
      * @param bool                  $active     Whether it takes new media.
@@ -422,10 +424,11 @@ final readonly class MediaProperty
      *
      * A limit the property does not set is not checked ; a dimension the media does not tell fails a smallest one. Only
      * the dimensions of an image count : they are measured. Those of a video are told by its sender ({@see MediaFacts}),
-     * and a video always fails a smallest one.
+     * and a video always fails a smallest one. A SVG never does : it is drawn at any size without loss.
      *
      * ```php
      * $photos->refusal( 'posters' , 'image/webp' , 204800 , 1600 , 1200 ) ; // null : taken
+     * $photos->refusal( 'posters' , 'image/svg+xml' , 2048 , 24 , 24 ) ;    // null : a drawing has no smallest size
      * $photos->refusal( 'sheets'  , 'application/pdf' , 204800 ) ;          // 'The catalogue "sheets" is not one of …'
      * ```
      *
@@ -455,6 +458,11 @@ final readonly class MediaProperty
         if ( $this->maxBytes !== null && ( $bytes ?? 0 ) > $this->maxBytes )
         {
             return sprintf( 'The property "%s" takes files of %d bytes at most.' , $label , $this->maxBytes ) ;
+        }
+
+        if ( $mimeType === ImageMimeType::SVG )
+        {
+            return null ;
         }
 
         $measured = mediaHasPixels( $mimeType ) ;

@@ -86,6 +86,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A SVG gives its width and its height** (2026-12-25) — only an image made of pixels was measured, so a page did not know how
+  much wider than high a SVG is, and kept it a square. `MediaRecorder` now writes the `width` and the `height` its file tells,
+  read by `getSvgDimensions()` of `oihana/php-files` : `<svg viewBox="0 0 246 80">` gives `246` and `80`. They give its shape,
+  not a number of pixels : it is drawn at any size without loss.
+  - A SVG that tells none enters as before, with neither. It is never a refusal.
+  - Nothing else changes for a SVG : no copies, no `maxPixels`, no data of a photo, and its file is never changed.
+  - A SVG takes part in what reads these two fields, as a filter, a sort, or the page of a share link.
+
+  ⚠️ The SVGs already in the media library stay without dimensions : an application that wants them writes them once.
 - **A property says what becomes of its media when its resource goes** (2026-12-25) — a photo taken for one visit stayed in the
   media library for ever once the visit was removed : nobody could tell it from the others, and nothing threw it away. A
   property now has `onRemove` : `keep` (the default), `trash`, or `purge` for a personal data, erased at once. It applies when
@@ -1456,6 +1465,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A smallest width or height no longer refuses a SVG** (2026-12-25) — a property with a `minWidth` or a `minHeight` refused
+  every SVG, as it does a video. These limits keep a blurred image out, and a SVG is never blurred : `MediaProperty::refusal()`
+  now takes it, whatever its dimensions. Its catalogue, its type and its weight are still checked.
 - ⚠️ **`additionalType` everywhere in the media library, `type` nowhere** (2026-12-24) — a media named its kind with
   `additionalType`, a share, a link and a line of the journal with `type`. They all say `additionalType` now. The values do
   not change.

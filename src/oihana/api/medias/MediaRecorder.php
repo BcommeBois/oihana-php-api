@@ -43,6 +43,7 @@ use function oihana\files\assertFile ;
 use function oihana\files\fileChecksum ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\images\getImageDimensions ;
+use function oihana\files\images\getSvgDimensions ;
 use function oihana\files\images\getSvgThreats ;
 use function oihana\files\images\readImageData ;
 use function oihana\files\matchesMimeType ;
@@ -63,7 +64,8 @@ use function oihana\files\matchesMimeType ;
  * 4. a SVG only draws : one that carries code, or loads something from elsewhere, is refused with every reason found
  *    ({@see getSvgThreats()}) — its file is never changed ;
  * 5. an image gives its dimensions without being decoded — those of the image turned upright, as it is seen —, and
- *    has no more pixels than the catalogue takes ;
+ *    has no more pixels than the catalogue takes. A SVG gives those its file tells ({@see getSvgDimensions()}) : it has no
+ *    pixels, so no limit is checked, and one that tells nothing enters without any ;
  * 6. its SHA-256 hash is computed, and the `duplicates` rule of the catalogue is applied ;
  * 7. there is room : the files of the catalogue, its trash included, stay within its `maxTotalBytes`, and its storage
  *    keeps its own `minFreeBytes` free ({@see Storages::minFreeBytes()}) — a file the storage already holds takes no
@@ -375,7 +377,7 @@ final class MediaRecorder
 
         $record =
         [
-            ...( $dimensions === null ? [] : $this->photoFields( $file , $kept , $fields ) ) ,
+            ...( mediaHasPixels( $mimeType ) ? $this->photoFields( $file , $kept , $fields ) : [] ) ,
             ...$fields ,
             ...( $facts?->of( $mimeType ) ?? [] ) ,
             MediaProp::CATALOGUE    => $catalogue ,
@@ -511,7 +513,8 @@ final class MediaRecorder
     /**
      * Reads the dimensions of an image, and refuses one that has too many pixels.
      *
-     * An SVG has no pixels and is not measured ; a type that is not an image is not measured.
+     * A SVG has no pixels : its dimensions are those its file tells, they give its shape, and are never refused. A type that
+     * is not an image is not measured.
      *
      * @return array{0: int, 1: int}|null
      *
@@ -520,6 +523,11 @@ final class MediaRecorder
      */
     private function dimensions( Catalogue $rules , string $file , string $mimeType ) :?array
     {
+        if ( $mimeType === ImageMimeType::SVG )
+        {
+            return getSvgDimensions( $file ) ;
+        }
+
         if ( !mediaHasPixels( $mimeType ) )
         {
             return null ;

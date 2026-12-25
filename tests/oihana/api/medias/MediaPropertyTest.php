@@ -256,6 +256,24 @@ final class MediaPropertyTest extends TestCase
         $this->assertNull( self::property()->refusal( 'posters' , 'video/mp4' , 1024 , 9999 , 9999 ) , 'no smallest size asked' ) ;
     }
 
+    /**
+     * A smallest size keeps a blurred image out ; a SVG is never blurred. The other rules still hold for it.
+     */
+    public function testASvgHasNoSmallestSize() :void
+    {
+        $property = self::property( [ MediaPropertyField::MIN_WIDTH => 800 , MediaPropertyField::MIN_HEIGHT => 600 , MediaPropertyField::MAX_BYTES => 2048 ] ) ;
+
+        $this->assertNull( $property->refusal( 'posters' , 'image/svg+xml' , 1024 , 24 , 24 ) ) ;
+        $this->assertNull( $property->refusal( 'posters' , 'image/svg+xml' , 1024 ) , 'a SVG that tells no dimensions' ) ;
+
+        $this->assertStringContainsString( '2048 bytes' , (string) $property->refusal( 'posters' , 'image/svg+xml' , 2049 , 24 , 24 ) ) ;
+        $this->assertStringContainsString( 'not one of' , (string) $property->refusal( 'sheets'  , 'image/svg+xml' , 1024 , 24 , 24 ) ) ;
+
+        $photos = self::property( [ MediaPropertyField::MIN_WIDTH => 800 , MediaPropertyField::MIME_TYPES => [ 'image/png' ] ] ) ;
+
+        $this->assertStringContainsString( 'does not take the type' , (string) $photos->refusal( 'posters' , 'image/svg+xml' , 1024 , 24 , 24 ) ) ;
+    }
+
     public function testNarrowedAPropertyKeepsWhatItSaysOfItsMedia() :void
     {
         $narrowed = self::property

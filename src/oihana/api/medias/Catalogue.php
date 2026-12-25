@@ -703,7 +703,7 @@ final readonly class Catalogue
     }
 
     /**
-     * Tells whether the catalogue takes images it must measure : a type `image/…` other than SVG, which has no pixels.
+     * Tells whether the catalogue takes images made of pixels : a type `image/…` other than SVG, which has none.
      *
      * @return bool
      */

@@ -8,7 +8,8 @@ use oihana\files\enums\ImageMimeType ;
 /**
  * Tells whether a type of file is an image made of pixels : a type `image/…` other than SVG, which is drawn.
  *
- * Such an image is measured when it comes in, and its copies are made by the API ; an SVG is neither.
+ * Such an image is measured when it comes in, and its copies are made by the API. A SVG has no copies, and the dimensions of
+ * its record are those its file tells : its shape, not a number of pixels.
  *
  * ```php
  * mediaHasPixels( 'image/jpeg'    ) ; // true

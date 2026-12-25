@@ -15,6 +15,8 @@ use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaPhotoData ;
+use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaRejection ;
@@ -274,7 +276,7 @@ final class MediaRecorderTest extends TestCase
         $this->assertArrayNotHasKey( Schema::HEIGHT , $record ) ;
     }
 
-    public function testAnSvgNamedInFullEntersWithoutBeingMeasured() :void
+    public function testAnSvgNamedInFullEntersWithTheDimensionsItsFileTells() :void
     {
         $svg = $this->file( '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' , 'icon.svg' ) ;
 
@@ -282,7 +284,41 @@ final class MediaRecorderTest extends TestCase
 
         $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
         $this->assertSame( ImageObject::getSchemaType() , $this->model->records[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
-        $this->assertArrayNotHasKey( Schema::WIDTH , $this->model->records[ 0 ] ) ;
+        $this->assertSame( 10 , $this->model->records[ 0 ][ Schema::WIDTH  ] ) ;
+        $this->assertSame( 10 , $this->model->records[ 0 ][ Schema::HEIGHT ] ) ;
+    }
+
+    public function testAnSvgGivesItsShapeAndNothingElseOfAPhoto() :void
+    {
+        $svg = $this->file( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 246 80"><path d="M0 0h246v80z"/></svg>' , 'logo.svg' ) ;
+
+        // The limit of pixels of the catalogue is far below 246 × 80.
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'logos' , 'Logos' , [ 'image/*' , 'image/svg+xml' ] , 4096 , maxPixels : 100 ) ] ) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() => self::NOW
+        ) ;
+
+        $recorder->record( 'logos' , $svg , MediaProvenance::UPLOADED , [] , photoData : [ MediaPhotoData::LOCATION => MediaPhotoRule::KEEP , MediaPhotoData::CAMERA => MediaPhotoRule::KEEP ] ) ;
+
+        $record = $this->model->records[ 0 ] ;
+
+        $this->assertSame( [ 246 , 80 ] , [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] ) ;
+        $this->assertArrayNotHasKey( Schema::EXIF_DATA        , $record ) ;
+        $this->assertArrayNotHasKey( Schema::CONTENT_LOCATION , $record ) ;
+    }
+
+    public function testAnSvgThatTellsNoDimensionsEntersWithoutAny() :void
+    {
+        $svg = $this->file( '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><path d="M0 0h9v9z"/></svg>' , 'icon.svg' ) ;
+
+        $this->recorder()->record( 'datasheets' , $svg , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( 'image/svg+xml' , $this->model->records[ 0 ][ Schema::ENCODING_FORMAT ] ) ;
+        $this->assertArrayNotHasKey( Schema::WIDTH  , $this->model->records[ 0 ] ) ;
+        $this->assertArrayNotHasKey( Schema::HEIGHT , $this->model->records[ 0 ] ) ;
     }
 
     /**
