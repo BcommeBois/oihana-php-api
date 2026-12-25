@@ -16,16 +16,17 @@ use org\schema\constants\Schema ;
  * that is not an image, or that is one of another site, gets those of the picture kept with it, when it has one
  * ({@see mediaPicture()}). Nothing is read on the disk ; anything else is left as it is.
  *
- * A video whose file is kept here gets its subtitles too, `subtitles` ({@see mediaSubtitles()}), read at its address with a
- * token, whether its catalogue makes copies or not ; without subtitles, the field is left out.
+ * A video whose file is kept here gets its subtitles too, `subtitles` ({@see mediaSubtitles()}), read at its address, whether
+ * its catalogue makes copies or not ; without subtitles, the field is left out.
  *
  * `companions`, the files kept with a media, is taken out of every record : it tells the copies, and is not served. So is
  * the `contentUrl` of a media of another site : its copies are read there, and it has no file.
  *
  * With `$publicUrl` — the absolute address of the route that reads a file without a token —, a media read without a
  * token by its publication ({@see mediaIsPublic()}) gets the public addresses : its copies are read at
- * `<publicUrl>/<key>?size=…&v=…`, and so is its file, `contentUrl`, when no copy stands for it (a document, a drawing). The
- * original of an image that has copies keeps its address with a token : the public route serves its copies only.
+ * `<publicUrl>/<key>?size=…&v=…`, its subtitles at `<publicUrl>/<key>?subtitle=…&v=…`, and so is its file, `contentUrl`,
+ * when no copy stands for it (a document, a drawing, a video). The original of an image that has copies keeps its address
+ * with a token : the public route serves its copies only.
  *
  * A record is an object, or an array with keys — as a relation of a model gives its media ; a list is an array without
  * keys. The result is taken by reference, so that a record given as an array gets its copies too.
@@ -118,7 +119,7 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
         $fields[ Schema::THUMBNAIL ] = mediaThumbnail( $rules , $public ?? $contentUrl , $picture->width , $picture->height , $picture->sha256 ) ;
     }
 
-    $subtitles = $nature === MediaNature::HOSTED && is_string( $contentUrl ) ? mediaSubtitles( (object) $media , $contentUrl ) : [] ;
+    $subtitles = $nature === MediaNature::HOSTED && is_string( $contentUrl ) ? mediaSubtitles( (object) $media , $public ?? $contentUrl ) : [] ;
 
     if ( $subtitles !== [] )
     {

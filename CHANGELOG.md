@@ -77,9 +77,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `mediaSubtitlesCondition()` is the filter `subtitles` of a list, for the `AQL::FILTERS` of the model : the media with
     subtitles in a language (`"val":"fr"`), in one of several (`"op":"in"`), or without any (`"val":null`), and their
     opposites, `ne` and `nin`.
+  - The subtitles of a published video are read without a token, `GET /files/{id}?subtitle=fr`, and its record gives this
+    address. They are kept as long as the video, never for good. A signed link opens the video only.
+  - A share link gives them with the video its page plays : `subtitles`, an empty list without any, and
+    `GET /links/{token}/medias/{id}/content?subtitle=fr`. A link that does not let see the video, as one that caps its
+    downloads, answers `403`. Nothing is counted nor written in the journal, and an archive holds the video only.
 
   ⚠️ The controller needs its new option `MediasController::SUBTITLER`, and the two routes and the filter are declared by the
-  application. The public address of a published video and the share links do not give the subtitles yet.
+  application.
 - **A video or a sound of another site takes a picture** (2026-12-25) — the last step for the videos and the sounds of YouTube,
   Vimeo and SoundCloud : a list showed the same icon for all of them. The picture is sent by the person or the application ;
   no site is asked for one.

@@ -13,7 +13,13 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaSharePublicController ;
+use oihana\api\medias\enums\MediaCompanionRole ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\enums\MediaShareLinkField ;
+use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\MediaArchiver ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaDepositExaminer ;
 use oihana\api\medias\MediaDeposits ;
@@ -32,9 +38,15 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\enums\Search ;
+use oihana\enums\http\HttpHeader ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
+use oihana\files\enums\FileMimeType ;
 use oihana\files\enums\ImageFit ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\StreamModel ;
+
+use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -78,6 +90,11 @@ final class MediaSharePublicControllerTest extends TestCase
     use MediaCountersTrait ,
         MediaShareLinkMailsTrait ,
         MediaShareLinksFixtureTrait ;
+
+    /**
+     * The subtitles of a video.
+     */
+    private const string SUBTITLES = "WEBVTT\n\n00:01.000 --> 00:04.000\nBonjour\n" ;
 
     /**
      * The options of the controller that receive the files of the visitors.
@@ -351,7 +368,8 @@ final class MediaSharePublicControllerTest extends TestCase
         $media = self::served( $this->ask( 'get' , [ 'token' => $token ] , copies : true ) )[ 'media' ] ?? null ;
 
         $this->assertIsArray( $media ) ;
-        $this->assertSame( [ '_key' , 'name' , 'additionalType' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'duration' , 'numberOfPages' , 'peaks' , 'contentUrl' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
+        $this->assertSame( [ '_key' , 'name' , 'additionalType' , 'encodingFormat' , 'contentSize' , 'width' , 'height' , 'duration' , 'numberOfPages' , 'peaks' , 'contentUrl' , 'subtitles' , 'thumbnail' , 'viewable' ] , array_keys( $media ) ) ;
+        $this->assertSame( [] , $media[ MediaProp::SUBTITLES ] ) ;
         $this->assertSame( 'https://api.example.org/links/' . $token . '/medias/100042/content' , $media[ 'contentUrl' ] ) ;
         $this->assertSame( [ 'thumb' , 'large' , 'medium' ] , array_column( (array) $media[ 'thumbnail' ] , 'name' ) ) ;
     }
@@ -1004,6 +1022,116 @@ final class MediaSharePublicControllerTest extends TestCase
 
         $this->assertSame( 200 , $this->ask( 'content' , $media , [ 'size' => 'banner' ] )->getStatusCode() ) ;
         $this->assertSame( 403 , $this->ask( 'content' , $media , [ 'size' => 'medium' ] )->getStatusCode() ) ;
+    }
+
+    /**
+     * Makes of the media `100042` a video with French subtitles.
+     */
+    private function subtitled( string $mimeType = FileMimeType::MP4 ) :void
+    {
+        $file   = $this->directory . '/french.vtt' ;
+        $sha256 = hash( 'sha256' , self::SUBTITLES ) ;
+
+        file_put_contents( $file , self::SUBTITLES ) ;
+
+        new DiskStorage( $this->directory . '/storage' )->put( $sha256 , $file ) ;
+
+        $companion = new MediaCompanion( MediaCompanionRole::SUBTITLE , $sha256 , FileMimeType::VTT , inLanguage : 'fr' , name : 'Français' ) ;
+
+        $this->medias->documents[ '100042' ] =
+        [
+            ...$this->medias->documents[ '100047' ] ,
+            Schema::NAME            => 'visit.mp4' ,
+            Schema::ENCODING_FORMAT => $mimeType ,
+            MediaProp::COMPANIONS   => [ $companion->toArray() ] ,
+        ] ;
+    }
+
+    /**
+     * The languages of the subtitles the page of a link gives for the media `100042`, by their addresses.
+     *
+     * @return array<mixed>
+     */
+    private function subtitlesOf( string $token ) :array
+    {
+        $page  = self::json( $this->ask( 'list' , [ MediaShareLinkField::TOKEN => $token ] ) )[ Output::RESULT ] ?? null ;
+        $media = array_column( is_array( $page ) ? $page : [] , null , Schema::_KEY )[ '100042' ] ?? null ;
+
+        $this->assertIsArray( $media ) ;
+        $this->assertArrayNotHasKey( MediaProp::COMPANIONS , $media ) ;
+        $this->assertIsArray( $media[ MediaProp::SUBTITLES ] ?? null ) ;
+
+        return array_column( $media[ MediaProp::SUBTITLES ] , Schema::IN_LANGUAGE , Schema::CONTENT_URL ) ;
+    }
+
+    public function testTheVisitorReadsTheSubtitlesOfAVideoAndNothingIsCounted() :void
+    {
+        $this->subtitled() ;
+
+        foreach ( [ [] , [ MediaShareLinkField::CAN_DOWNLOAD => false ] ] as $fields )
+        {
+            $token   = $this->tokenOf( $this->link( fields : $fields ) ) ;
+            $version = substr( hash( 'sha256' , self::SUBTITLES ) , 0 , 16 ) ;
+            $address = 'https://api.example.org/links/' . $token . '/medias/100042/content?subtitle=fr&v=' . $version ;
+
+            $this->assertSame( [ $address => 'fr' ] , $this->subtitlesOf( $token ) ) ;
+
+            // With their version too, they are checked again on every reading : a link removed opens nothing at once.
+            foreach ( [ [] , [ MediaQuery::VERSION => $version ] , [ MediaSharePublicController::DOWNLOAD => '1' ] , [ MediaQuery::SIZE => 'large' ] ] as $query )
+            {
+                $response = $this->ask( MediaSharePublicController::CONTENT , [ MediaShareLinkField::TOKEN => $token , Schema::ID => '100042' ] , [ ...$query , MediaQuery::SUBTITLE => 'fr' ] ) ;
+
+                $this->assertSame( [ HttpStatusCode::OK , FileMimeType::VTT , self::SUBTITLES ] , [ $response->getStatusCode() , $response->getHeaderLine( HttpHeader::CONTENT_TYPE ) , (string) $response->getBody() ] ) ;
+            }
+
+            $this->assertSame( HttpStatusCode::NOT_FOUND , $this->ask( MediaSharePublicController::CONTENT , [ MediaShareLinkField::TOKEN => $token , Schema::ID => '100042' ] , [ MediaQuery::SUBTITLE => 'en' ] )->getStatusCode() ) ;
+        }
+
+        $this->assertSame( [] , array_filter( array_column( $this->records->links , MediaShareLinkField::DOWNLOADS ) ) ) ;
+        $this->assertCount( 0 , $this->journal->lines ) ;
+    }
+
+    public function testTheSubtitlesOfAVideoTheLinkDoesNotShowAreNotGiven() :void
+    {
+        $refused = function( string $field , mixed $value ) :array
+        {
+            $token    = $this->tokenOf( $this->link( fields : [ $field => $value ] ) ) ;
+            $response = $this->ask( MediaSharePublicController::CONTENT , [ MediaShareLinkField::TOKEN => $token , Schema::ID => '100042' ] , [ MediaQuery::SUBTITLE => 'fr' ] ) ;
+
+            return [ $this->subtitlesOf( $token ) , $response->getStatusCode() , self::json( $response )[ Output::REASON ] ?? null ] ;
+        } ;
+
+        $this->subtitled() ;
+
+        $this->assertSame( [ [] , HttpStatusCode::FORBIDDEN , MediaShareRefusal::DOWNLOAD_ONLY ] , $refused( MediaShareLinkField::MAX_DOWNLOADS , 2 ) , 'the video is downloaded, not played' ) ;
+
+        $this->subtitled( FileMimeType::ZIP ) ;
+
+        $this->assertSame( [ [] , HttpStatusCode::FORBIDDEN , MediaShareRefusal::VIEW_ONLY ] , $refused( MediaShareLinkField::CAN_DOWNLOAD , false ) , 'a file the page does not show' ) ;
+        $this->assertCount( 0 , $this->journal->lines ) ;
+    }
+
+    public function testTheSubtitlesAreAskedWithThePassOfTheLinkAndInItsFolder() :void
+    {
+        $this->subtitled() ;
+
+        $this->medias->documents[ '100049' ] = [ ...$this->medias->documents[ '100042' ] , ...array_intersect_key( $this->medias->documents[ '100049' ] , [ MediaProp::ANCESTORS => true , Schema::IS_PART_OF => true ] ) ] ;
+
+        $query  = [ MediaQuery::SUBTITLE => 'fr' ] ;
+        $locked = $this->tokenOf( $this->link( fields : [ MediaShareLinkField::PASSWORD => 'a long enough password' ] ) ) ;
+        $open   = $this->tokenOf( $this->link() ) ;
+
+        $this->assertSame( HttpStatusCode::UNAUTHORIZED , $this->ask( MediaSharePublicController::CONTENT , [ MediaShareLinkField::TOKEN => $locked , Schema::ID => '100042' ] , $query )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->ask( MediaSharePublicController::CONTENT , [ MediaShareLinkField::TOKEN => $open , Schema::ID => '100049' ] , $query )->getStatusCode() , 'a video that lies elsewhere' ) ;
+    }
+
+    public function testTheSubtitlesAreNotInAnArchive() :void
+    {
+        $this->subtitled() ;
+
+        $archive = $this->ask( 'archive' , [ MediaShareLinkField::TOKEN => $this->tokenOf( $this->link() ) ] ) ;
+
+        $this->assertSame( [ 'Oak/oak.png' , 'plan.svg' , 'visit.mp4' ] , $this->namesIn( (string) $archive->getBody() ) ) ;
     }
 
     public function testTheWholeFolderIsDownloadedInAnArchive() :void

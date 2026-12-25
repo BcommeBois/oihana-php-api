@@ -7,13 +7,20 @@ use ReflectionProperty ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaLinks ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
+use oihana\arango\enums\Arango ;
+use oihana\enums\http\HttpHeader ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
+use oihana\files\enums\FileMimeType ;
 use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
@@ -23,6 +30,8 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use Psr\Http\Message\ResponseInterface as Response ;
 
 use tests\oihana\api\medias\MediaCopiesModel ;
+
+use function oihana\api\medias\helpers\mediaSubtitleVersion ;
 
 /**
  * Tests of the reading without a token in {@see MediasController} : the publication (`PATCH … published`), the public
@@ -54,6 +63,11 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
      */
     private const string SECRET = 'a-fictitious-secret' ;
 
+    /**
+     * The subtitles of the videos.
+     */
+    private const string SUBTITLES = "WEBVTT\n\n00:01.000 --> 00:04.000\nBonjour\n" ;
+
     protected function setUp() :void
     {
         parent::setUp() ;
@@ -67,6 +81,8 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
             new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , duplicates : MediaDuplicates::REUSE ) ,
             new Catalogue( 'leaflets' , 'Leaflets' , [ 'application/pdf' ] , 1048576 , public : true ) ,
             new Catalogue( 'gallery'  , 'Gallery'  , [ 'image/*' ]         , 1048576 , public : true , maxPixels : 1000000 , sizes : [ new MediaSize( 'thumb' , 8 , 8 ) ] ) ,
+            new Catalogue( 'films'    , 'Films'    , [ 'video/mp4' ]       , 1048576 , public : true , duplicates : MediaDuplicates::ALLOW ) ,
+            new Catalogue( 'rushes'   , 'Rushes'   , [ 'video/mp4' ]       , 1048576 , duplicates : MediaDuplicates::ALLOW ) ,
         ]) ;
 
         $this->storages = new Storages( [ 'disk' => new DiskStorage( $this->root ) ] , [ 'disk' => new DiskStorage( $cache ) ] ) ;
@@ -401,6 +417,68 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertSame( 200 , $copy->getStatusCode() ) ;
         $this->assertSame( 'public, max-age=3600' , $copy->getHeaderLine( 'Cache-Control' ) , 'never immutable' ) ;
         $this->assertSame( 404 , $this->file( $key )->getStatusCode() , 'its original is not public' ) ;
+    }
+
+    /**
+     * Records a video with French subtitles, and returns the key of its record.
+     */
+    private function film( string $catalogue , bool $published ) :string
+    {
+        $key    = $this->record( $catalogue , $this->mp4() , $published ) ;
+        $file   = $this->work . '/french.vtt' ;
+        $sha256 = hash( 'sha256' , self::SUBTITLES ) ;
+
+        file_put_contents( $file , self::SUBTITLES ) ;
+
+        new DiskStorage( $this->root )->put( $sha256 , $file ) ;
+
+        $companion = new MediaCompanion( MediaCompanionRole::SUBTITLE , $sha256 , FileMimeType::VTT , inLanguage : 'fr' , name : 'Français' ) ;
+
+        $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::COMPANIONS => [ $companion->toArray() ] ] ] ) ;
+
+        return $key ;
+    }
+
+    public function testTheSubtitlesOfAPublishedVideoAreReadWithoutAToken() :void
+    {
+        $key      = $this->film( 'films' , true ) ;
+        $response = $this->file( $key , 'subtitle=fr&v=' . mediaSubtitleVersion( hash( 'sha256' , self::SUBTITLES ) ) ) ;
+
+        $this->assertSame( [ HttpStatusCode::OK , self::SUBTITLES ] , [ $response->getStatusCode() , (string) $response->getBody() ] ) ;
+        $this->assertSame( FileMimeType::VTT , $response->getHeaderLine( HttpHeader::CONTENT_TYPE ) ) ;
+        $this->assertSame( 'public, max-age=3600' , $response->getHeaderLine( HttpHeader::CACHE_CONTROL ) , 'never for good : a video unpublished stops being seen' ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->file( $key , 'subtitle=en' )->getStatusCode() ) ;
+        $this->assertSame( FileMimeType::MP4 , $this->file( $key )->getHeaderLine( HttpHeader::CONTENT_TYPE ) , 'the video stays itself' ) ;
+    }
+
+    public function testTheSubtitlesOfAVideoThatIsNotReadAreNotEither() :void
+    {
+        $unpublished = $this->film( 'films'  , false ) ;
+        $private     = $this->film( 'rushes' , true  ) ;
+        $trashed     = $this->film( 'films'  , true  ) ;
+        $ended       = $this->film( 'films'  , true  ) ;
+
+        $this->records->update( [ Arango::VALUE => $trashed , Arango::DOC => [ MediaProp::TRASHED => '2026-01-03T10:00:00Z' ] ] ) ;
+        $this->records->update( [ Arango::VALUE => $ended   , Arango::DOC => [ Schema::EXPIRES    => '2020-01-01T00:00:00Z' ] ] ) ;
+
+        foreach ( [ $unpublished , $private , $trashed , $ended ] as $key )
+        {
+            $this->assertSame( HttpStatusCode::NOT_FOUND , $this->file( $key , 'subtitle=fr' )->getStatusCode() , $key ) ;
+        }
+    }
+
+    public function testALinkToAVideoOpensTheVideoOnly() :void
+    {
+        $key    = $this->film( 'films' , true ) ;
+        $result = self::json( $this->link( $key , [ 'catalogue.films' ] ) )[ Output::RESULT ] ?? null ;
+        $link   = is_array( $result ) ? $result[ Schema::URL ] ?? null : null ;
+
+        $this->assertIsString( $link ) ;
+
+        $query = (string) parse_url( $link , PHP_URL_QUERY ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $this->file( $key , $query )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->file( $key , $query . '&subtitle=fr' )->getStatusCode() ) ;
     }
 
     public function testEveryOtherMediaAnswersNotFound() :void

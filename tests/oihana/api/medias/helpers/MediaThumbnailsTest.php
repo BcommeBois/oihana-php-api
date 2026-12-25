@@ -268,6 +268,22 @@ final class MediaThumbnailsTest extends TestCase
         $this->assertArrayNotHasKey( MediaProp::SUBTITLES , $embedded ) ;
     }
 
+    public function testTheSubtitlesOfAPublishedVideoAreReadAtItsPublicAddress() :void
+    {
+        $video =
+        [
+            ...self::sheet( 'sheets' ) ,
+            Schema::ENCODING_FORMAT => FileMimeType::MP4 ,
+            MediaProp::COMPANIONS   => [ new MediaCompanion( MediaCompanionRole::SUBTITLE , str_repeat( 'c3' , 32 ) , FileMimeType::VTT , inLanguage : 'fr' , name : 'Français' )->toArray() ] ,
+        ] ;
+
+        $query     = '?subtitle=fr&v=' . str_repeat( 'c3' , 8 ) ;
+        $addresses = static fn( array $media ) :array => array_column( (array) ( self::servedOf( $media )[ MediaProp::SUBTITLES ] ?? [] ) , Schema::CONTENT_URL ) ;
+
+        $this->assertSame( [ self::PUBLIC_URL . '/7' . $query ] , $addresses( [ ...$video , Schema::DATE_PUBLISHED => '2026-01-02T10:00:00Z' ] ) ) ;
+        $this->assertSame( [ 'https://api.example.org/medias/7/content' . $query ] , $addresses( $video ) , 'a video that is not published' ) ;
+    }
+
     public function testAMediaWithoutSubtitlesHasNoSuchField() :void
     {
         $media = self::sheet() ;

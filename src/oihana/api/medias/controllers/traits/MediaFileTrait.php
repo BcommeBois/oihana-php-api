@@ -389,24 +389,35 @@ trait MediaFileTrait
     }
 
     /**
-     * Returns the subtitles of a video in a language : the part of {@see content()} that reads `?subtitle=`. A language the
-     * video does not have, and what is not a language, answer `404`.
+     * Returns the subtitles of a video in a language : the part of {@see content()} and {@see file()} that reads
+     * `?subtitle=`. A language the video does not have, and what is not a language, answer `404`.
      *
      * The address the record gives carries the version of the file ({@see mediaSubtitleVersion()}) : the reader keeps it for
      * good. Without it, or with another one, the file is still sent, and checked again on every reading.
      *
-     * @param Request|null $request  The request.
-     * @param Response     $response The response.
-     * @param Storages     $storages The storages.
-     * @param object       $media    The record, read with {@see self::CONTENT_FIELDS}.
-     * @param mixed        $language The language asked for.
+     * @param Request|null $request      The request.
+     * @param Response     $response     The response.
+     * @param Storages     $storages     The storages.
+     * @param object       $media        The record, read with {@see self::CONTENT_FIELDS}.
+     * @param mixed        $language     The language asked for.
+     * @param string|null  $cacheControl The `Cache-Control` of the file ; null for that of a reading with a token, by the
+     *                                   version its address carries.
      *
      * @return Response|null
      *
      * @throws FileException            When the file cannot be read.
      * @throws InvalidArgumentException When the hash of the file is not a SHA-256 hash.
      */
-    protected function subtitle( ?Request $request , Response $response , Storages $storages , object $media , mixed $language ) :?Response
+    protected function subtitle
+    (
+        ?Request $request ,
+        Response $response ,
+        Storages $storages ,
+        object   $media ,
+        mixed    $language ,
+        ?string  $cacheControl = null
+    )
+    :?Response
     {
         $code      = is_string( $language ) ? MediaSubtitler::languageOf( $language ) : null ;
         $companion = $code === null ? null : array_find
@@ -421,6 +432,7 @@ trait MediaFileTrait
         }
 
         $version = $request?->getQueryParams()[ MediaQuery::VERSION ] ?? null ;
+        $current = is_string( $version ) && hash_equals( mediaSubtitleVersion( $companion->sha256 ) , $version ) ;
         $video   = mediaCopyName( self::text( $media , Schema::NAME ) , self::text( $media , Schema::ENCODING_FORMAT ) ) ;
 
         return $this->stored
@@ -432,7 +444,7 @@ trait MediaFileTrait
             $companion->sha256 ,
             $companion->encodingFormat ,
             ( $video === Char::EMPTY ? self::text( $media , Schema::_KEY ) : $video ) . Char::DOT . $code ,
-            is_string( $version ) && hash_equals( mediaSubtitleVersion( $companion->sha256 ) , $version ) ? self::keptForGood() : ConditionalRequest::CACHE_CONTROL_READ
+            $cacheControl ?? ( $current ? self::keptForGood() : ConditionalRequest::CACHE_CONTROL_READ )
         ) ;
     }
 

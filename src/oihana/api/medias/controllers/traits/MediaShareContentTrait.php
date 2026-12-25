@@ -28,7 +28,7 @@ use function oihana\api\medias\helpers\mediaResponseBytes ;
 
 /**
  * The file a share link gives : {@see content()}, `GET /links/{token}/medias/{id}/content?size=&download=1` — the
- * original, or a copy of an image, whole or by pieces, as the link lets it.
+ * original, or a copy of an image, whole or by pieces, as the link lets it —, and with `?subtitle=` the subtitles of a video.
  *
  * The class that uses it uses {@see MediaFileTrait}, {@see MediaShareTreeTrait}, whose media it reads, and
  * {@see MediaShareBrowseTrait}, which tells why a file is not given that way.
@@ -82,7 +82,10 @@ trait MediaShareContentTrait
      * - `download=1` has the browser save the file, and counts a download. A drawing (SVG) is always saved : opened, it
      *   could run what it holds. The file is sent again to who already holds it : a download is never answered `304`, and
      *   goes without its `ETag` when it is asked with `If-None-Match` or `If-Modified-Since`. A piece from the first byte
-     *   counts, and the journal tells the bytes of the whole file.
+     *   counts, and the journal tells the bytes of the whole file ;
+     * - `subtitle` names the language of the subtitles of a video ({@see subtitle()}), which go with the video the page plays :
+     *   a link that does not let see it does not give them. They are read, never downloaded : nothing is counted, nothing is
+     *   written in the journal, and `size` and `download` are left aside.
      *
      * A link that lets see only answers `403` to `download=1`, and to a file its page does not show. A text is shown by
      * the page, which reads it ; a browser that opens its address saves it. A link that caps its downloads answers `403`
@@ -122,8 +125,20 @@ trait MediaShareContentTrait
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $query      = $request?->getQueryParams() ?? [] ;
-        $rules      = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
+        $storages = $this->storages ?? throw new LogicException( 'A file is read with the storages.' ) ;
+        $query    = $request?->getQueryParams() ?? [] ;
+        $rules    = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
+        $subtitle = $query[ MediaQuery::SUBTITLE ] ?? null ;
+
+        if ( $subtitle !== null )
+        {
+            $refusal = $this->refusalOf( $link , $media , $rules , false , null ) ;
+
+            return $refusal === null
+                 ? $this->subtitle( $request , $response , $storages , $media , $subtitle , ConditionalRequest::CACHE_CONTROL_READ )
+                 : $this->kept( $request , $response , $refusal ) ;
+        }
+
         $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
         $download   = ( $query[ self::DOWNLOAD ] ?? null ) === '1' ;
         $size       = $query[ MediaQuery::SIZE ] ?? null ;
@@ -141,8 +156,7 @@ trait MediaShareContentTrait
             $size = mediaLargestSize( $rules , $media )?->name ;
         }
 
-        $storages = $this->storages ?? throw new LogicException( 'A file is read with the storages.' ) ;
-        $capped   = $download && MediaShareLinks::maxDownloads( $link ) !== null ;
+        $capped = $download && MediaShareLinks::maxDownloads( $link ) !== null ;
 
         if ( $capped )
         {

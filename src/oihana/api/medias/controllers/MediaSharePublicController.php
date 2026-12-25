@@ -66,8 +66,8 @@ use function oihana\core\container\resolveDependency ;
  * (`private, no-cache`).
  *
  * **What is served** holds what the page of the visitor shows, and nothing more : a name, a type, a size, dimensions, the
- * copies of an image, the end of the link. Never the catalogue, the author, an account, the keywords, the place of a
- * photo, nor the path above the folder shared.
+ * copies of an image, the subtitles of a video, the end of the link. Never the catalogue, the author, an account, the
+ * keywords, the place of a photo, nor the path above the folder shared.
  *
  * **An image is read through its copies**, whose original may tell the place and the camera of the shot : without a size,
  * the largest one. Its `contentSize` is the size of this copy once it is made, null before. A catalogue that makes no copies

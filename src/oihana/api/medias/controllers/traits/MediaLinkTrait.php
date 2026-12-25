@@ -150,19 +150,21 @@ trait MediaLinkTrait
     protected int $publicMaxAge = self::PUBLIC_MAX_AGE_SECONDS ;
 
     /**
-     * Returns a file without a token : `GET /files/{id}`, with `?size=<name>` for a copy. The route reads no token : it
-     * opens with one of two keys, and answers `404` — without a reason — to anything else, so that an address read
-     * without a token tells nothing of a media it does not open.
+     * Returns a file without a token : `GET /files/{id}`, with `?size=<name>` for a copy, and `?subtitle=<language>` for the
+     * subtitles of a video ({@see subtitle()}). The route reads no token : it opens with one of two keys, and answers
+     * `404` — without a reason — to anything else, so that an address read without a token tells nothing of a media it
+     * does not open.
      *
      * 1. **The signed key** : the address carries `exp` and `sig`, the signature of its path and its query by the secret
      *    of the links ({@see MediaLinks::verify()}), not expired. It opens any media out of the trash whose catalogue is
      *    still declared, in the size the link names — or its original, when the link names none ({@see link()} makes
      *    that link only for a caller who reads the original). The file is kept privately until the link expires :
      *    `private, max-age=<seconds left>`. The link of a media of a closed folder is bound to that folder : one made
-     *    before the folder was closed, or once it is opened again, no longer opens.
+     *    before the folder was closed, or once it is opened again, no longer opens. The link of a video does not open its
+     *    subtitles : its signature holds its query.
      * 2. **The public key** : the media is read without a token by its publication ({@see mediaIsPublic()}). Its copies
-     *    are read, and its original only when it is not an image its catalogue makes copies of — as for a caller without
-     *    `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
+     *    are read, its subtitles too, and its original only when it is not an image its catalogue makes copies of — as for a
+     *    caller without `content.original`. The file is kept by a browser or a proxy : `public, max-age=<publicMaxAge>` — never
      *    `immutable`, so that a media unpublished stops being seen —, and no longer than its rights of use last
      *    (`expires`, {@see mediaRightsLeft()}) : once they have ended, the public key opens nothing.
      *
@@ -203,9 +205,10 @@ trait MediaLinkTrait
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $rules = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $query = $request?->getQueryParams() ?? [] ;
-        $size  = $query[ MediaQuery::SIZE ] ?? null ;
+        $rules    = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
+        $query    = $request?->getQueryParams() ?? [] ;
+        $size     = $query[ MediaQuery::SIZE     ] ?? null ;
+        $subtitle = $query[ MediaQuery::SUBTITLE ] ?? null ;
 
         if ( array_key_exists( SignedUrlField::SIGNATURE , $query ) )
         {
@@ -236,6 +239,11 @@ trait MediaLinkTrait
                 CacheDirective::PUBLIC  => true ,
                 CacheDirective::MAX_AGE => min( $this->publicMaxAge , mediaRightsLeft( $media->{ Schema::EXPIRES } ?? null ) ?? $this->publicMaxAge ) ,
             ]) ;
+        }
+
+        if ( $subtitle !== null )
+        {
+            return $this->subtitle( $request , $response , $storages , $media , $subtitle , $cacheControl ) ;
         }
 
         return $size === null

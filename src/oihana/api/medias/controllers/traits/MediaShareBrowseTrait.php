@@ -39,6 +39,7 @@ use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsShown ;
 use function oihana\api\medias\helpers\mediaLargestSize ;
 use function oihana\api\medias\helpers\mediaPicture ;
+use function oihana\api\medias\helpers\mediaSubtitles ;
 use function oihana\api\medias\helpers\mediaThumbnail ;
 use function oihana\masking\maskEmailPartially ;
 
@@ -383,7 +384,8 @@ trait MediaShareBrowseTrait
      * ({@see MediaCopier::bytesOf()}) ; never the size of an original that is not sent.
      *
      * `duration`, `numberOfPages` and `peaks` are what the sender told of the file ({@see MediaFacts}), null when nothing is
-     * known. The waveform is only served with a file the page plays.
+     * known. The waveform is only served with a file the page plays ; so are the `subtitles` of a video
+     * ({@see mediaSubtitles()}), an empty list without any.
      *
      * @param object $link  The link.
      * @param object $media The media, with the fields of {@see self::SHOWN_FIELDS}.
@@ -417,6 +419,7 @@ trait MediaShareBrowseTrait
             Schema::NUMBER_OF_PAGES       => $media->{ Schema::NUMBER_OF_PAGES } ?? null ,
             MediaProp::PEAKS              => $viewable ? $media->{ MediaProp::PEAKS } ?? null : null ,
             Schema::CONTENT_URL           => $contentUrl ,
+            MediaProp::SUBTITLES          => $viewable ? mediaSubtitles( $media , $contentUrl ) : [] ,
             Schema::THUMBNAIL             => array_values( array_filter( $thumbnail , fn( array $copy ) :bool => $this->refusalOf( $link , $media , $rules , false , $copy[ Schema::NAME ] ) === null ) ) ,
             MediaShareLinkField::VIEWABLE => $viewable ,
         ] ;
