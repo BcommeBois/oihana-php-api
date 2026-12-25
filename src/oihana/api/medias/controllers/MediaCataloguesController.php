@@ -228,6 +228,7 @@ class MediaCataloguesController extends DocumentsController
         Schema::DESCRIPTION             => AQLType::I18N   ,
         MediaCatalogue::ORDER           => AQLType::INT    ,
         MediaCatalogue::STORAGE         => AQLType::STRING ,
+        MediaCatalogue::AUTO_PUBLISH    => AQLType::BOOL   ,
         MediaCatalogue::CAPTURES        => AQLType::ARRAY  ,
         MediaCatalogue::COPIES          => AQLType::STRING ,
         MediaCatalogue::DUPLICATES      => AQLType::STRING ,
@@ -732,14 +733,16 @@ class MediaCataloguesController extends DocumentsController
         $security = is_string( $userId ) && $userId !== Char::EMPTY
             && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $this->capabilityObject . Char::SLASH . Char::COLON . Arango::ID . Char::SLASH . self::ROUTE_SECURITY , HttpMethod::PATCH ) ?? false ) ;
 
+        $publish = $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ;
+
         return
         [
             MediaCatalogueCan::ACCESS   => $access ,
             MediaCatalogueCan::ARCHIVE  => $archive ,
             MediaCatalogueCan::RESTORE  => $restore ,
-            MediaCatalogueCan::UPLOAD   => $catalogue->active && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
+            MediaCatalogueCan::UPLOAD   => $catalogue->active && ( $publish || !$catalogue->autoPublish ) && $this->holds( $request , $this->medias , mediaUploadCapability( $catalogue->key ) ) ,
             MediaCatalogueCan::MANAGE   => $manage ,
-            MediaCatalogueCan::PUBLISH  => $catalogue->public && $this->holds( $request , $this->medias , mediaPublishCapability( $catalogue->key ) ) ,
+            MediaCatalogueCan::PUBLISH  => $publish ,
             MediaCatalogueCan::UPDATE   => $update ,
             MediaCatalogueCan::RULES    => $update && !$catalogue->protected && $this->holds( $request , $this->capabilityObject , MediaCapability::RULES_UPDATE   , CapabilityAction::FIELDS ) ,
             MediaCatalogueCan::SECURITY => $security ,
@@ -842,9 +845,10 @@ class MediaCataloguesController extends DocumentsController
             $fields[ MediaCatalogue::PHOTO_DATA ] = $photoData ;
         }
 
-        $fields[ MediaCatalogue::CAPTURES ] = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
-        $fields[ MediaCatalogue::EMBEDS   ] = $catalogue->embeds ;
-        $fields[ MediaConfig::SECURITY    ] = $catalogue->security->toArray() ;
+        $fields[ MediaCatalogue::AUTO_PUBLISH ] = $catalogue->autoPublish ;
+        $fields[ MediaCatalogue::CAPTURES     ] = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $fields[ MediaCatalogue::EMBEDS       ] = $catalogue->embeds ;
+        $fields[ MediaConfig::SECURITY        ] = $catalogue->security->toArray() ;
 
         return new MediaCatalogue
         ([

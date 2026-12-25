@@ -81,7 +81,9 @@ class MediaFolderCan
     public const string UPDATE = 'update' ;
 
     /**
-     * Whether the caller may send a file in it : the capability `upload.<key>`, on an active catalogue.
+     * Whether the caller may send a file in it : the capability `upload.<key>`, on an active catalogue — and `publish.<key>`
+     * too, on a catalogue that publishes its files as soon as they enter (`autoPublish`), but in a closed folder, where
+     * nothing is published.
      */
     public const string UPLOAD = 'upload' ;
 }

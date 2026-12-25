@@ -544,4 +544,72 @@ final class MediaMoverTest extends TestCase
         $this->assertSame( [ '2' ] , $this->mover()->keys( 'chantiers' , [ 'video/*' ] ) ) ;
         $this->assertSame( []      , $this->mover()->keys( 'chantiers' , [ 'video/mp4' ] ) ) ;
     }
+
+    /**
+     * Moves the media `100042` to a catalogue that publishes its files at once, and returns what is written of its
+     * publication.
+     *
+     * @param array<string, mixed> $changes What differs from a photo that is not published.
+     *
+     * @return array{0: mixed, 1: mixed}
+     */
+    private function publishedAtOnce( array $changes = [] , ?string $account = 'u42' , ?string $folder = null ) :array
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'icons' , 'Icons' , [ 'image/*' ] , self::MEGA , public : true , maxPixels : self::PIXELS , photoData : [ 'location' => 'keep' ] , autoPublish : true ) ] ) ;
+
+        $this->model->records[ '100042' ] = [ ...$this->model->records[ '100042' ] , MediaProp::NATURE => MediaNature::HOSTED , Schema::DATE_PUBLISHED => null , MediaProp::PUBLISHED_BY => null , ...$changes ] ;
+
+        $this->mover()->move( '100042' , 'icons' , $folder , $account ) ;
+
+        return [ $this->model->records[ '100042' ][ Schema::DATE_PUBLISHED ] , $this->model->records[ '100042' ][ MediaProp::PUBLISHED_BY ] ] ;
+    }
+
+    public function testATargetThatPublishesAtOncePublishesTheMediaThatMoves() :void
+    {
+        [ $date , $account ] = $this->publishedAtOnce() ;
+
+        $this->assertIsString( $date ) ;
+        $this->assertSame( 'u42' , $account ) ;
+        $this->assertCount( 1 , $this->model->updates , 'written with the move' ) ;
+    }
+
+    public function testFromTheConsoleNobodyIsNamed() :void
+    {
+        [ $date , $account ] = $this->publishedAtOnce( account : null ) ;
+
+        $this->assertIsString( $date ) ;
+        $this->assertNull( $account ) ;
+    }
+
+    /**
+     * A person moves it, after having seen it.
+     */
+    public function testAFileReceivedByAShareLinkIsPublishedOnceSomeoneMovesIt() :void
+    {
+        $this->assertIsString( $this->publishedAtOnce( [ MediaProp::PROVENANCE => 'deposited' ] )[ 0 ] ) ;
+    }
+
+    public function testAMediaAlreadyPublishedKeepsItsDate() :void
+    {
+        $this->assertSame( [ '2026-01-02T10:00:00Z' , '73012' ] , $this->publishedAtOnce( [ Schema::DATE_PUBLISHED => '2026-01-02T10:00:00Z' , MediaProp::PUBLISHED_BY => '73012' ] ) ) ;
+    }
+
+    public function testAMediaWhoseRightsHaveEndedMovesUnpublished() :void
+    {
+        $this->assertSame( [ null , null ] , $this->publishedAtOnce( [ Schema::EXPIRES => '2001-01-01' ] ) ) ;
+    }
+
+    public function testAMediaThatGoesToAClosedFolderMovesUnpublished() :void
+    {
+        $folder = $this->folders->add( 'Prices' , 'icons' ) ;
+
+        $this->folders->update( [ 'value' => $folder , 'doc' => [ MediaProp::CLOSED_IN => $folder ] ] ) ;
+
+        $this->assertSame( [ null , null ] , $this->publishedAtOnce( folder : $folder ) ) ;
+    }
+
+    public function testAMediaThatLeavesAClosedFolderIsPublished() :void
+    {
+        $this->assertIsString( $this->publishedAtOnce( [ MediaProp::CLOSED_IN => '9001' ] )[ 0 ] ) ;
+    }
 }

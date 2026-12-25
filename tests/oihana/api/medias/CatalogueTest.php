@@ -269,6 +269,8 @@ final class CatalogueTest extends TestCase
             'a largest file of zero'  => [ [ ...$posters , MediaConfig::MAX_BYTES => 0 ] ] ,
             'a negative largest file' => [ [ ...$posters , MediaConfig::MAX_BYTES => -1 ] ] ,
             'a largest file as text'  => [ [ ...$posters , MediaConfig::MAX_BYTES => '10M' ] ] ,
+            'at once, as text'        => [ [ ...$posters , MediaCatalogue::AUTO_PUBLISH => 'yes' ] ] ,
+            'at once, not public'     => [ [ ...$posters , MediaCatalogue::AUTO_PUBLISH => true , MediaConfig::PUBLIC => false ] ] ,
             'public as text'          => [ [ ...$posters , MediaConfig::PUBLIC => 'yes' ] ] ,
             'a largest image of zero' => [ [ ...$posters , MediaConfig::MAX_PIXELS => 0 ] ] ,
             'a largest image as text' => [ [ ...$posters , MediaConfig::MAX_PIXELS => '40M' ] ] ,
@@ -421,5 +423,18 @@ final class CatalogueTest extends TestCase
         $this->assertTrue ( $catalogue->takes( $hosted( 'image/webp' ) ) ) ;
         $this->assertFalse( $catalogue->takes( $hosted( 'video/mp4' ) ) , 'a file brought in from a site is a file' ) ;
         $this->assertFalse( $catalogue->takes( $hosted( null ) ) ) ;
+    }
+
+    public function testItsFilesArePublishedAtOnceWhenItSaysSo() :void
+    {
+        $this->assertFalse( Catalogue::fromArray( self::posters() )->autoPublish , 'a public catalogue waits for someone to publish' ) ;
+        $this->assertTrue ( Catalogue::fromArray( [ ...self::posters() , MediaCatalogue::AUTO_PUBLISH => true ] )->autoPublish ) ;
+    }
+
+    public function testItsFilesArePublishedAtOnceOnlyWhenItIsPublic() :void
+    {
+        $this->expectExceptionMessage( 'The catalogue "posters" publishes its files as soon as they enter (autoPublish) : it must be public.' ) ;
+
+        new Catalogue( 'posters' , 'Posters' , [ 'application/pdf' ] , 1024 , autoPublish : true ) ;
     }
 }

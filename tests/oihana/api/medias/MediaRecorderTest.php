@@ -869,4 +869,66 @@ final class MediaRecorderTest extends TestCase
 
         $recorder->record( 'datasheets' , $this->directory . '/missing.pdf' , MediaProvenance::UPLOADED ) ;
     }
+
+    /**
+     * Lets a PDF in a catalogue that publishes its files at once, and returns what is written of its publication.
+     *
+     * @param array<string, mixed> $fields
+     *
+     * @return array{0: mixed, 1: mixed}
+     */
+    private function publishedAtOnce( string $provenance , array $fields = [] ) :array
+    {
+        $recorder = new MediaRecorder
+        (
+            new Catalogues( [ new Catalogue( 'leaflets' , 'Leaflets' , [ 'application/pdf' ] , 4096 , public : true , autoPublish : true ) ] ) ,
+            new Storages( [ 'disk' => new DiskStorage( $this->root ) ] ) ,
+            $this->model ,
+            fn() => self::NOW
+        ) ;
+
+        $media = $recorder->record( 'leaflets' , $this->pdf() , $provenance , $fields ) ;
+
+        $this->assertIsObject( $media ) ;
+
+        return [ $media->{ Schema::DATE_PUBLISHED } ?? null , $media->{ MediaProp::PUBLISHED_BY } ?? null ] ;
+    }
+
+    public function testAFileIsPublishedAsItEntersByItsAuthor() :void
+    {
+        $this->assertSame( [ self::NOW , '73012' ] , $this->publishedAtOnce( MediaProvenance::UPLOADED  , [ Schema::AUTHOR => '73012' ] ) ) ;
+        $this->assertSame( [ self::NOW , null    ] , $this->publishedAtOnce( MediaProvenance::HARVESTED ) , 'a service' ) ;
+    }
+
+    /**
+     * It comes from someone without an account : a person publishes it after having seen it.
+     */
+    public function testAFileReceivedByAShareLinkIsNeverPublishedAsItEnters() :void
+    {
+        $this->assertSame( [ null , null ] , $this->publishedAtOnce( MediaProvenance::DEPOSITED , [ Schema::AUTHOR => '73012' ] ) ) ;
+    }
+
+    public function testAFileThatCannotBePublishedEntersUnpublished() :void
+    {
+        $this->assertSame( [ null , null ] , $this->publishedAtOnce( MediaProvenance::UPLOADED , [ MediaProp::CLOSED_IN => '100'        ] ) , 'a closed folder' ) ;
+        $this->assertSame( [ null , null ] , $this->publishedAtOnce( MediaProvenance::UPLOADED , [ Schema::EXPIRES      => '2001-01-01' ] ) , 'its rights have ended' ) ;
+    }
+
+    public function testACallerNeverTellsThePublication() :void
+    {
+        foreach ( [ Schema::DATE_PUBLISHED , MediaProp::PUBLISHED_BY ] as $field )
+        {
+            try
+            {
+                $this->recorder()->record( 'datasheets' , $this->pdf() , MediaProvenance::UPLOADED , [ $field => self::NOW ] ) ;
+                $this->fail( $field ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                $this->assertStringContainsString( $field , $exception->getMessage() ) ;
+            }
+        }
+
+        $this->assertSame( [] , $this->model->records ) ;
+    }
 }

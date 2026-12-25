@@ -60,7 +60,8 @@ trait MediaMoveTrait
      *
      * The same record, the same key, the same file — which stays on its storage. The media must be out of the trash
      * and of a catalogue the caller manages ({@see mediaManageCapability()}) — else `404`, or `403` without the
-     * capability ; the caller must send into the target ({@see mediaUploadCapability()}) — else `403`. The target is
+     * capability ; the caller must send into the target ({@see mediaUploadCapability()}) — and publish there, when the
+     * target publishes its files as soon as they enter ({@see CatalogueRuleTrait::publishesInto()}) — else `403`. The target is
      * checked by {@see MediaMover} as a sending would check the file, and refuses with the status and the `reason` of
      * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `embedNotAllowed`, `tooLarge`, `tooManyPixels`,
      * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
@@ -115,11 +116,16 @@ trait MediaMoveTrait
             return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : 'Sending into the target folder is not allowed.' ) ;
         }
 
+        if ( !$this->publishesInto( $request , $catalogue , $this->folders?->closedInOf( $folder ) !== null ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) ) ;
+        }
+
         $key = $this->keyOf( $args ) ;
 
         try
         {
-            $mover->move( $key , $catalogue , $folder ) ;
+            $mover->move( $key , $catalogue , $folder , $this->account( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

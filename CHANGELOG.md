@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `mediaAssertSafeSvg()` refuses it.
 
   ⚠️ `MediaMover` reads the SVGs only when it is given its new argument, `storages` : add it to its definition.
+- **A SVG that is not safe is not published** (2026-12-25) — a SVG that entered before the way in looked into it could still
+  be published, and then read by anyone. `PATCH /medias/{id}` with `published` on `true` now reads it again, and answers `422`,
+  reason `unsafeSvg`, with its `threats`. Nothing of the body is written.
+  - A SVG already published stays so, and the diagnosis reports it : a rule that comes after never takes back what is there.
+  - `mediaAssertSafeRecord()` refuses a media of the library whose file is a SVG that is not safe. The move uses it too.
 - **The log no longer holds the address of who receives a mail** (2026-12-21) — `MailerService` wrote the whole address and
   the subject of every mail it sent, and a subject may name a person or a folder. The address is now partly hidden
   (`a•••@example.com`), and the subject is left out : a line still tells that a mail left, when and with which template.
@@ -81,6 +86,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A catalogue publishes its files as soon as they enter** (2026-12-25) — in a library of icons, each file had to be sent, then
+  published by a second request ; forget it, and the icon was shown to nobody without an account. The new rule `autoPublish`
+  of a catalogue does both at once : the record is written with `datePublished` and `publishedBy`, who sent it.
+  - It is `false` by default, and asks for a `public` catalogue : `422` without it. It is changed as the other rules, by
+    `PATCH /medias/catalogues/{id}` or by `command:medias:catalogues change icons --auto-publish true`. Turned on, it
+    publishes none of the media already there ; turned off, it takes none back.
+  - It holds for a file sent to `/medias` or through a property, and for a media moved from another catalogue.
+  - Whoever sends or moves must then hold `publish.<key>` beside `upload.<key>`, also in a folder shared with him : `403`
+    otherwise, and nothing is written. `can.upload` of the catalogue and of its folders says so beforehand.
+  - A file received by a share link is **never** published this way : it comes from someone without an account. A person
+    publishes it after having seen it.
+  - Nor is a media of a closed folder, a media of another site, or one whose rights of use have ended : they enter,
+    unpublished. In a closed folder, a share that lets send there is enough.
+  - From the console no right is checked : `move` warns, before it writes, that the target publishes at once.
+  - `mediaAutoPublication()` holds the rule. `MediaMover::move()` takes who moves the media, `$account`, optional.
+  - `MediaRecorder` refuses `datePublished` and `publishedBy` from its caller : it writes them itself.
+
+  ⚠️ It needs `oihana/php-schema` at `b6b8a808`.
 - **Any site may read the paths that are public** (2026-12-25) — a browser shows the subtitles of a video from another site,
   or gives a file to a script, only when the API allows that site. `Cors` had one list of origins for every path : each site
   that shows a published file had to be added to it.

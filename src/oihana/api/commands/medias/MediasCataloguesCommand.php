@@ -75,7 +75,8 @@ use function oihana\files\writeFileAtomic ;
  *   flags — an empty value empties a field that may be. A change of the rules that a property of media naming the
  *   catalogue would no longer hold is refused ; `--narrow-properties` narrows those properties instead
  *   ({@see MediaCatalogueProperties}), each one told and traced. `--public true` gives the capability that publishes,
- *   `--public false` takes it away ({@see MediaCatalogueRights::withdraw()}) ;
+ *   `--public false` takes it away ({@see MediaCatalogueRights::withdraw()}) ; `--auto-publish true` publishes each file as
+ *   soon as it enters a public catalogue ;
  * - `grant <key> [--policy <key>…]` writes the capabilities of a catalogue again — those missing —, and gives them to
  *   the superadmin and to the policies named ;
  * - `protect <key> <true|false>` and `system <key> <true|false>` set its flags ;
@@ -120,6 +121,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
  * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
  * bin/console.php command:medias:catalogues change posters --embeds youtube,vimeo
+ * bin/console.php command:medias:catalogues change posters --public true --auto-publish true
  * bin/console.php command:medias:catalogues import seed.toml --yes
  * bin/console.php command:medias:catalogues move drafts --to posters --types image/* --yes
  * bin/console.php command:medias:catalogues destroy drafts --now --yes
@@ -330,6 +332,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : its label.
      */
     public const string OPTION_ALTERNATE_NAME = 'alternate-name' ;
+
+    /**
+     * The option of the publication of a file as soon as it enters : `true` or `false`.
+     */
+    public const string OPTION_AUTO_PUBLISH = 'auto-publish' ;
 
     /**
      * The option : the file `destroy --now` writes its export in.
@@ -552,6 +559,15 @@ class MediasCataloguesCommand extends Kernel
     private const string LANGUAGE_SEPARATOR = '=' ;
 
     /**
+     * The fields of a rule that is true or false, by option.
+     */
+    private const array BOOLEANS =
+    [
+        self::OPTION_AUTO_PUBLISH => MediaCatalogue::AUTO_PUBLISH ,
+        self::OPTION_PUBLIC       => MediaCatalogue::PUBLIC       ,
+    ] ;
+
+    /**
      * The fields of a list, by option.
      */
     private const array LISTS =
@@ -669,6 +685,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_MAX_PIXELS      , null , InputOption::VALUE_REQUIRED , 'The largest image it takes, in pixels ; required when it takes images.' ) ;
         $this->addOption( self::OPTION_MAX_TOTAL_BYTES , null , InputOption::VALUE_REQUIRED , 'The room all its files may take, in bytes ; empty for no limit.' ) ;
         $this->addOption( self::OPTION_DUPLICATES      , null , InputOption::VALUE_REQUIRED , 'What it does with a file it holds already : allow, refuse, reuse.' ) ;
+        $this->addOption( self::OPTION_AUTO_PUBLISH    , null , InputOption::VALUE_REQUIRED , 'true when a file is published as soon as it enters ; only in a public catalogue.' ) ;
         $this->addOption( self::OPTION_PUBLIC          , null , InputOption::VALUE_REQUIRED , 'true when its media may be read without a token, once published.' ) ;
         $this->addOption( self::OPTION_TRASH_DAYS      , null , InputOption::VALUE_REQUIRED , 'How many days a media stays in its trash.' ) ;
         $this->addOption( self::OPTION_SIZE            , null , $many                       , 'A size of its copies : <name>:<width>[x<height>][:<fit>] ; empty for none.' ) ;
@@ -1117,16 +1134,21 @@ class MediasCataloguesCommand extends Kernel
             }
         }
 
-        $public = $input->getOption( self::OPTION_PUBLIC ) ;
-
-        if ( is_string( $public ) )
+        foreach ( self::BOOLEANS as $option => $field )
         {
-            if ( !array_key_exists( $public , self::FLAGS ) )
+            $value = $input->getOption( $option ) ;
+
+            if ( !is_string( $value ) )
             {
-                throw new InvalidArgumentException( sprintf( 'The option --%s is true or false, "%s" given.' , self::OPTION_PUBLIC , $public ) ) ;
+                continue ;
             }
 
-            $fields[ MediaCatalogue::PUBLIC ] = self::FLAGS[ $public ] ;
+            if ( !array_key_exists( $value , self::FLAGS ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The option --%s is true or false, "%s" given.' , $option , $value ) ) ;
+            }
+
+            $fields[ $field ] = self::FLAGS[ $value ] ;
         }
 
         $sizes = self::values( $input , self::OPTION_SIZE ) ;
@@ -1437,12 +1459,13 @@ class MediasCataloguesCommand extends Kernel
             $label = is_array( $label ) ? implode( ' / ' , $label ) : ( $label ?? $catalogue->name ) ;
             $state = array_keys( array_filter
             ([
-                'active'                  => $catalogue->active ,
-                'archived'                => !$catalogue->active ,
-                MediaCatalogue::SYSTEM    => $catalogue->system ,
-                MediaCatalogue::PROTECTED => $catalogue->protected ,
-                MediaCatalogue::PUBLIC    => $catalogue->public ,
-                self::NO_COPIES           => $catalogue->lacksSizes() ,
+                'active'                     => $catalogue->active ,
+                'archived'                   => !$catalogue->active ,
+                MediaCatalogue::SYSTEM       => $catalogue->system ,
+                MediaCatalogue::PROTECTED    => $catalogue->protected ,
+                MediaCatalogue::PUBLIC       => $catalogue->public ,
+                MediaCatalogue::AUTO_PUBLISH => $catalogue->autoPublish ,
+                self::NO_COPIES              => $catalogue->lacksSizes() ,
             ])) ;
 
             $rows[] =
@@ -1607,6 +1630,12 @@ class MediasCataloguesCommand extends Kernel
         if ( !$write )
         {
             $io->writeln( sprintf( '%d media of the catalogue "%s" would move to "%s" ; %d would be refused.' , $moved , $key , $to , count( $refused ) ) ) ;
+
+            if ( self::catalogue( $this->catalogues->find( $to ) , $to )?->autoPublish === true )
+            {
+                $io->warning( sprintf( 'The catalogue "%s" publishes its files as soon as they enter : the media moved would be read without a token.' , $to ) ) ;
+            }
+
             $io->note( 'Nothing is moved : run it again with --yes.' ) ;
             return true ;
         }

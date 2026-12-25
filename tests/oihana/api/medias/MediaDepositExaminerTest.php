@@ -77,6 +77,20 @@ final class MediaDepositExaminerTest extends TestCase
         $this->assertCount( 1 , $this->library->records ) ;
     }
 
+    /**
+     * A person publishes it, after having seen it.
+     */
+    public function testACatalogueThatPublishesAtOnceDoesNotPublishWhatALinkReceives() :void
+    {
+        $this->catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , public : true , maxPixels : 1000000 , security : new MediaSecurity( deposit : true ) , autoPublish : true ) ] ) ;
+
+        $this->examiner()->examine( $this->send() ) ;
+
+        $media = $this->library->records[ 0 ] ?? [] ;
+
+        $this->assertSame( [ 'deposited' , null , null ] , [ $media[ 'provenance' ] ?? null , $media[ 'datePublished' ] ?? null , $media[ 'publishedBy' ] ?? null ] ) ;
+    }
+
     public function testAClosedFolderClosesWhatEntersIt() :void
     {
         $this->tree->folders[] = [ '_key' => '220' , 'name' => 'Prices' , 'catalogue' => 'posters' , 'isPartOf' => '200' , 'ancestors' => [ '200' ] , 'closedIn' => '220' ] ;

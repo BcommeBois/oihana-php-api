@@ -161,7 +161,9 @@ trait MediaUploadTrait
      *    does a catalogue `$catalogues` does not name.
      * 2. The right : the capability {@see mediaUploadCapability()} of the catalogue. Without it, `403` — whether the
      *    catalogue exists or not. With `$readable`, a share that lets the caller send into the folder is enough
-     *    ({@see folderDenial()}) : `404` for a folder he does not read. The rules of the catalogue hold all the same.
+     *    ({@see folderDenial()}) : `404` for a folder he does not read. The rules of the catalogue hold all the same : one
+     *    that publishes its files as soon as they enter asks for the capability that publishes too, whatever lets the
+     *    caller send, but in a closed folder ({@see CatalogueRuleTrait::publishesInto()}) — else `403`.
      * 3. The folder, `isPartOf` : the key of a folder of the catalogue — else `422`. Absent or empty, the root of the
      *    catalogue. A closed folder asks for a share that lets the caller send into it, whatever his capability : `403`,
      *    or the answer of a folder that is not there when he does not enter it. A choice on the data of the photo that
@@ -320,6 +322,14 @@ trait MediaUploadTrait
             return null ;
         }
 
+        $closedIn = $folder === null ? null : $this->tree()->closedInOf( $folder ) ;
+
+        if ( !$this->publishesInto( $request , $catalogue , $closedIn !== null ) )
+        {
+            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) ) ;
+            return null ;
+        }
+
         if ( !is_array( $choices ) )
         {
             $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The choices on the data of the photo are given as "%s[<data>]".' , MediaUploadField::PHOTO_DATA ) ) ;
@@ -371,8 +381,7 @@ trait MediaUploadTrait
             }
         }
 
-        $account  = $this->account( $request ) ;
-        $closedIn = $folder === null ? null : $this->tree()->closedInOf( $folder ) ;
+        $account = $this->account( $request ) ;
 
         $fields =
         [

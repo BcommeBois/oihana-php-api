@@ -43,7 +43,8 @@ use function oihana\files\matchesMimeType ;
  * ```
  *
  * `public` is one of the three conditions of a read without a token : the media must also be published, by an
- * account allowed to publish.
+ * account allowed to publish. `autoPublish` publishes a file as soon as it enters the catalogue, which must be public
+ * ({@see \oihana\api\medias\helpers\mediaAutoPublication()}) : who sends it must then be allowed to publish too.
  *
  * `photoData` says what the catalogue keeps of the data a photo tells of itself ({@see MediaPhotoData}), a rule of
  * {@see MediaPhotoRule} by data : a data it does not name follows {@see self::PHOTO_DATA}, where every data is kept but
@@ -120,6 +121,8 @@ final readonly class Catalogue
      *                                     each type once ; none by default.
      * @param list<string>    $embeds    The names of the sites whose media it takes without their file, each once ; none by
      *                                   default.
+     * @param bool            $autoPublish Whether a file is published as soon as it enters ; only in a public catalogue, and
+     *                                     never by default.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -149,7 +152,8 @@ final readonly class Catalogue
         public ?string           $color         = null ,
         public MediaSecurity     $security      = new MediaSecurity() ,
         public array             $captures      = [] ,
-        public array             $embeds        = []
+        public array             $embeds        = [] ,
+        public bool              $autoPublish   = false
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -193,6 +197,11 @@ final readonly class Catalogue
         if ( $maxPixels === null && $this->takesImages() )
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" takes images : it must say the largest it takes, in pixels (maxPixels).' , $key ) ) ;
+        }
+
+        if ( $autoPublish && !$public )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" publishes its files as soon as they enter (autoPublish) : it must be public.' , $key ) ) ;
         }
 
         if ( !MediaDuplicates::includes( $duplicates , true ) )
@@ -337,6 +346,7 @@ final readonly class Catalogue
     [
         Schema::ACTIVE               ,
         Schema::ALTERNATE_NAME       ,
+        MediaCatalogue::AUTO_PUBLISH ,
         MediaCatalogue::CAPTURES     ,
         MediaCatalogue::COLOR        ,
         MediaConfig::COPIES          ,
@@ -394,8 +404,8 @@ final readonly class Catalogue
     /**
      * Creates a catalogue from one block of the configuration.
      *
-     * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
-     * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
+     * The name falls back on the key, `public` and `autoPublish` on `false`, `duplicates` on `allow`, `storage` on the
+     * only storage declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
      * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description`, `order` and
      * `color` on nothing, `captures` and `embeds` on none, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on
      * nothing — but it is required when the catalogue takes images ; every other key is required, and a key the
@@ -447,6 +457,7 @@ final readonly class Catalogue
         $security   = $definition[ MediaConfig::SECURITY        ] ?? [] ;
         $captures   = $definition[ MediaCatalogue::CAPTURES     ] ?? [] ;
         $embeds     = $definition[ MediaCatalogue::EMBEDS       ] ?? [] ;
+        $publishes  = $definition[ MediaCatalogue::AUTO_PUBLISH ] ?? false ;
 
         if ( !is_string( $name ) )
         {
@@ -466,6 +477,11 @@ final readonly class Catalogue
         if ( !is_bool( $public ) )
         {
             throw new InvalidArgumentException( sprintf( 'The "public" rule of the catalogue "%s" must be true or false.' , $key ) ) ;
+        }
+
+        if ( !is_bool( $publishes ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "%s" rule of the catalogue "%s" must be true or false.' , MediaCatalogue::AUTO_PUBLISH , $key ) ) ;
         }
 
         if ( $maxPixels !== null && !is_int( $maxPixels ) )
@@ -568,7 +584,7 @@ final readonly class Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
-            $color , MediaSecurity::fromArray( $security ) , $captures , $embeds
+            $color , MediaSecurity::fromArray( $security ) , $captures , $embeds , $publishes
         ) ;
     }
 

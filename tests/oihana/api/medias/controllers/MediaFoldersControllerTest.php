@@ -674,4 +674,32 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( 0 , $told( $this->receiving( self::MANAGER )->post( $request->withParsedBody( [ 'name' => 'Cedar' , 'catalogue' => 'posters' ] ) , new SlimResponse() ) , 201 ) ) ;
         $this->assertSame( 2 , $told( $this->receiving( self::MANAGER )->patch( $request->withParsedBody( [ 'name' => 'Terraces' ] ) , new SlimResponse() , [ 'id' => '100' ] ) , 200 ) ) ;
     }
+
+    /**
+     * In a closed folder nothing is published : a share is enough there.
+     */
+    public function testAFolderWhoseFilesArePublishedAtOnceAsksForTheRightToPublishToo() :void
+    {
+        $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , public : true , maxPixels : 1000000 , autoPublish : true ) ] ) ;
+
+        $upload = function( array $granted ) use ( $catalogues ) :mixed
+        {
+            $controller = $this->controller( $granted ) ;
+            $reflection = new ReflectionClass( MediaFoldersController::class ) ;
+
+            $reflection->getProperty( 'catalogues' )->setValue( $controller , $catalogues ) ;
+
+            $init    = [] ;
+            $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+            $result  = [ (object) [ Schema::_KEY => '20' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [] ] ] ;
+
+            $reflection->getMethod( 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$result ] ) ;
+
+            return $result[ 0 ]->can[ 'upload' ] ?? null ;
+        } ;
+
+        $this->assertFalse( $upload( [ 'catalogue.posters' , 'upload.posters' ] ) ) ;
+        $this->assertTrue ( $upload( [ 'catalogue.posters' , 'upload.posters' , 'publish.posters' ] ) ) ;
+        $this->assertFalse( $upload( [ 'catalogue.posters' , 'publish.posters' ] ) , 'publishing is not sending' ) ;
+    }
 }

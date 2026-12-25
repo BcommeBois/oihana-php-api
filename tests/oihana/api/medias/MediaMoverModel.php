@@ -43,7 +43,7 @@ final class MediaMoverModel implements ListModel , UpdateModel
     public array $updates = [] ;
 
     /**
-     * Reads what a move asks for.
+     * Reads what a move asks for : a record holds only the fields asked, as a model gives it.
      *
      * @param array<mixed> $init
      *
@@ -102,7 +102,10 @@ final class MediaMoverModel implements ListModel , UpdateModel
 
             if ( $found )
             {
-                return [ (object) [ Schema::_KEY => (string) $key , ...$record ] ] ;
+                $fields = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+                $record = [ Schema::_KEY => (string) $key , ...$record ] ;
+
+                return [ (object) ( $fields === [] ? $record : array_intersect_key( $record , $fields ) ) ] ;
             }
         }
 

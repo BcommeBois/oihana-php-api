@@ -40,6 +40,7 @@ use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaFacts ;
@@ -72,6 +73,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaAdmissionCondition ;
+use function oihana\api\medias\helpers\mediaAssertSafeRecord ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\api\medias\helpers\mediaInCatalogue ;
@@ -423,9 +425,10 @@ class MediasController extends DocumentsController
      *    A media of a closed folder is not published : `409`, `reason` = `closed`. Neither is one whose rights of use
      *    have ended : `409`, `reason` = `rightsEnded` — the end the same body gives counts, not the former one.
      *    A media its catalogue no longer takes ({@see Catalogue::takes()}) is not published for the first
-     *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Publishing writes `datePublished`
-     *    and `publishedBy` — a media already published keeps them —, unpublishing removes them. Neither is ever
-     *    written by hand ; the trash does not unpublish.
+     *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Neither is a SVG that does more than
+     *    draw ({@see mediaAssertSafeRecord()}) : `422`, `reason` = `unsafeSvg`, and what was found under `threats`.
+     *    Publishing writes `datePublished` and `publishedBy` — a media already published keeps them —, unpublishing
+     *    removes them. Neither is ever written by hand ; the trash does not unpublish.
      *
      * The answer is the record, changed.
      *
@@ -446,6 +449,7 @@ class MediasController extends DocumentsController
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws StorageException When the storage of a SVG cannot be read.
      * @throws ValidationException
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
@@ -637,6 +641,25 @@ class MediasController extends DocumentsController
                     'A media whose type its catalogue no longer takes is not published for the first time.' ,
                     [ Output::REASON => MediaRejection::NOT_ADMITTED ]
                 ) ;
+            }
+
+            if ( $published && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) === null && $this->storages !== null )
+            {
+                try
+                {
+                    mediaAssertSafeRecord( $catalogue , $media , $this->storages ) ;
+                }
+                catch ( MediaRejectedException $rejection )
+                {
+                    return $this->fail
+                    (
+                        $request ,
+                        $response ,
+                        self::REJECTION_STATUS[ $rejection->reason ] ,
+                        $rejection->getMessage() ,
+                        [ Output::REASON => $rejection->reason , ...$rejection->details ]
+                    ) ;
+                }
             }
 
             $fields = [ ...$fields , ...$this->publication( $request , $media , $published ) ] ;

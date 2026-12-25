@@ -71,7 +71,8 @@ class MediaCatalogueCan
     public const string UPDATE = 'update' ;
 
     /**
-     * Whether the caller may send files to it : the capability `upload.<key>`, on an active catalogue.
+     * Whether the caller may send files to it : the capability `upload.<key>`, on an active catalogue — and `publish.<key>`
+     * too, on a catalogue that publishes its files as soon as they enter (`autoPublish`).
      */
     public const string UPLOAD = MediaCapability::UPLOAD ;
 }

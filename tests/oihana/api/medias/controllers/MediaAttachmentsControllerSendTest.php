@@ -78,6 +78,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
             ...$this->catalogues->values() ,
             new Catalogue( 'docs'  , 'Docs'  , [ 'text/markdown' , 'text/plain' ] , 1048576 ) ,
             new Catalogue( 'films' , 'Films' , [ 'image/*' , 'video/*' ]          , 1048576 , maxPixels : 1000000 , embeds : [ YouTube::NAME ] ) ,
+            new Catalogue( 'icons' , 'Icons' , [ 'image/*' ]                      , 1048576 , public : true , maxPixels : 1000000 , autoPublish : true ) ,
         ]) ;
 
         $this->links = new MediaLinksModel() ;
@@ -90,6 +91,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $properties->create( [ 'resource' => 'shops' , 'name' => 'clips'  , 'catalogues' => [ 'films' ] , 'mimeTypes' => [ 'video/*' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'films'  , 'catalogues' => [ 'films' ] , 'minWidth' => 100 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'guides' , 'catalogues' => [ 'docs' ] ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'icon'   , 'catalogues' => [ 'icons' ] , 'max' => 1 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'notes'  , 'catalogues' => [ 'docs' ] , 'mimeTypes' => [ 'text/plain' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'sheets' , 'catalogues' => [ 'datasheets' , 'invoices' ] , 'max' => 6 ] ) ;
 
@@ -222,6 +224,21 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $this->assertIsString( $key ) ;
         $this->assertSame( [ '0:medias/' . $key ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    /**
+     * Whoever may change the shop does not publish for all that.
+     */
+    public function testAFileSentThroughAPropertyIsPublishedAtOnceByWhoMayPublish() :void
+    {
+        $sender = [ 'catalogue.icons' , 'upload.icons' ] ;
+
+        $this->assertSame( 403 , $this->send( 'icon' , $this->png() , granted : $sender )->getStatusCode() ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->records->records , $this->links->order( 'places/12' , 'icon' ) ] , 'neither recorded nor linked' ) ;
+
+        $this->assertSame( 201 , $this->send( 'icon' , $this->png() , granted : [ ...$sender , 'publish.icons' ] )->getStatusCode() ) ;
+        $this->assertIsString( $this->records->records[ 0 ][ Schema::DATE_PUBLISHED ] ?? null ) ;
+        $this->assertCount( 1 , $this->links->order( 'places/12' , 'icon' ) ) ;
     }
 
     public function testAFileSentThroughAPropertyBringsItsPicture() :void

@@ -1026,4 +1026,17 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( 200 , $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] )->getStatusCode() ) ;
         $this->assertCount( 1 , $this->mails , 'nothing left : nothing to tell' ) ;
     }
+
+    /**
+     * Nothing is published in it : sending there asks for no right to publish.
+     */
+    public function testAClosedFolderTakesFilesWhateverItsCataloguePublishesAtOnce() :void
+    {
+        $this->lets = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1048576 , public : true , maxPixels : 1000000 , autoPublish : true ) ] ) ;
+
+        $can = fn( bool $closed ) :mixed => self::json( $this->ask( 'patch' , '101' , [ 'closed' => $closed ] ) )[ 'result' ][ 'can' ][ 'upload' ] ?? null ;
+
+        $this->assertTrue ( $can( true  ) ) ;
+        $this->assertFalse( $can( false ) , 'opened again, its files would be published' ) ;
+    }
 }

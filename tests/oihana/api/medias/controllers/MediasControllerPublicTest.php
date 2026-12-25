@@ -9,6 +9,7 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\MediaCompanion ;
@@ -21,6 +22,8 @@ use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\files\enums\FileMimeType ;
+use oihana\files\enums\ImageMimeType ;
+use oihana\files\enums\SvgThreat ;
 use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
@@ -43,6 +46,11 @@ use function oihana\api\medias\helpers\mediaSubtitleVersion ;
 #[CoversClass( MediasController::class )]
 final class MediasControllerPublicTest extends MediasControllerTestCase
 {
+    /**
+     * The capabilities of who publishes the drawings.
+     */
+    private const array DRAWER = [ 'catalogue.drawings' , 'manage.drawings' , 'publish.drawings' ] ;
+
     /**
      * The capabilities of a caller who publishes in the public catalogues.
      */
@@ -596,5 +604,69 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
 
         $this->assertInstanceOf( Response::class , $response ) ;
         $this->assertSame( 404 , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Keeps a SVG in the public catalogue `drawings`, as if it had come in before the way in looked into it, and returns
+     * its key.
+     */
+    private function drawing( string $content , ?string $published = null ) :string
+    {
+        $file   = $this->work . '/drawing.svg' ;
+        $sha256 = hash( 'sha256' , $content ) ;
+
+        file_put_contents( $file , $content ) ;
+
+        $this->storages->get( 'disk' )?->put( $sha256 , $file ) ;
+
+        $this->records->records[] =
+        [
+            Schema::_KEY            => 'svg' ,
+            Schema::DATE_PUBLISHED  => $published ,
+            Schema::ENCODING_FORMAT => ImageMimeType::SVG ,
+            Schema::NAME            => 'Star' ,
+            Schema::SHA256          => $sha256 ,
+            MediaProp::CATALOGUE    => 'drawings' ,
+            MediaProp::NATURE       => MediaNature::HOSTED ,
+            MediaProp::STORAGE      => 'disk' ,
+        ] ;
+
+        $this->catalogues = new Catalogues( [ new Catalogue( 'drawings' , 'Drawings' , [ ImageMimeType::SVG ] , 1048576 , public : true ) ] ) ;
+
+        return 'svg' ;
+    }
+
+    public function testASvgThatRunsCodeIsNotPublished() :void
+    {
+        $key      = $this->drawing( '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script/></svg>' ) ;
+        $response = $this->patch( $key , [ 'published' => true , 'name' => 'Moon' ] , self::DRAWER ) ;
+        $json     = self::json( $response ) ;
+
+        $this->assertSame( 422 , $response->getStatusCode() ) ;
+        $this->assertSame( 'unsafeSvg' , $json[ Output::REASON ] ?? null ) ;
+        $this->assertSame( [ SvgThreat::EVENT , SvgThreat::SCRIPT ] , $json[ 'threats' ] ?? null ) ;
+        $this->assertSame( [ 'Star' , null ] , [ $this->stored( $key )[ Schema::NAME ] , $this->stored( $key )[ Schema::DATE_PUBLISHED ] ] , 'nothing is written' ) ;
+    }
+
+    public function testASvgThatOnlyDrawsIsPublished() :void
+    {
+        $key = $this->drawing( '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' ) ;
+
+        $this->assertSame( 200 , $this->patch( $key , [ 'published' => true ] , self::DRAWER )->getStatusCode() ) ;
+        $this->assertIsString( $this->stored( $key )[ Schema::DATE_PUBLISHED ] ) ;
+    }
+
+    /**
+     * The diagnosis tells it : a rule that comes after never takes back what is published.
+     */
+    public function testASvgAlreadyPublishedIsStillChangedAndWithdrawn() :void
+    {
+        $key = $this->drawing( '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>' , '2026-01-02T10:00:00Z' ) ;
+
+        $this->assertSame( 200 , $this->patch( $key , [ 'published' => true , 'name' => 'Moon' ] , self::DRAWER )->getStatusCode() ) ;
+        $this->assertSame( '2026-01-02T10:00:00Z' , $this->stored( $key )[ Schema::DATE_PUBLISHED ] ) ;
+
+        $this->assertSame( 200 , $this->patch( $key , [ 'published' => false ] , self::DRAWER )->getStatusCode() ) ;
+        $this->assertNull( $this->stored( $key )[ Schema::DATE_PUBLISHED ] ) ;
     }
 }

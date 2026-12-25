@@ -191,6 +191,7 @@ final readonly class MediaCatalogues
         MediaCatalogue::FORMATS         => Filter::DEFAULT ,
         MediaCatalogue::QUALITY         => Filter::DEFAULT ,
         MediaCatalogue::PUBLIC          => Filter::DEFAULT ,
+        MediaCatalogue::AUTO_PUBLISH    => Filter::DEFAULT ,
         MediaCatalogue::TRASH_DAYS      => Filter::DEFAULT ,
         MediaCatalogue::SYSTEM          => Filter::DEFAULT ,
         MediaCatalogue::PROTECTED       => Filter::DEFAULT ,
@@ -242,6 +243,7 @@ final readonly class MediaCatalogues
      */
     public const array RULES =
     [
+        MediaCatalogue::AUTO_PUBLISH    ,
         MediaCatalogue::CAPTURES        ,
         MediaCatalogue::COPIES          ,
         MediaCatalogue::DUPLICATES      ,
@@ -938,6 +940,7 @@ final readonly class MediaCatalogues
             MediaCatalogue::FORMATS         => $catalogue->formats       ,
             MediaCatalogue::QUALITY         => $catalogue->quality       ,
             MediaCatalogue::PUBLIC          => $catalogue->public        ,
+            MediaCatalogue::AUTO_PUBLISH    => $catalogue->autoPublish   ,
             MediaCatalogue::TRASH_DAYS      => $catalogue->trashDays     ,
             MediaCatalogue::SYSTEM          => $catalogue->system        ,
             MediaCatalogue::PROTECTED       => $catalogue->protected     ,

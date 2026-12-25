@@ -22,18 +22,17 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
-use oihana\files\enums\ImageMimeType ;
 use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\ListModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
-use function oihana\api\medias\helpers\mediaAssertSafeSvg ;
+use function oihana\api\medias\helpers\mediaAssertSafeRecord ;
+use function oihana\api\medias\helpers\mediaAutoPublication ;
 use function oihana\api\medias\helpers\mediaExisting ;
 use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
-use function oihana\api\medias\helpers\mediaSvgThreats ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
@@ -59,13 +58,14 @@ use function oihana\files\matchesMimeType ;
  * 6. the files of the target, its trash included, stay within its `maxTotalBytes` ;
  * 7. the folder given is one of the target — else an {@see InvalidArgumentException} ;
  * 8. every property the media is linked to takes the target — else the links, in `details.usages` ;
- * 9. a SVG does no more than draw ({@see mediaSvgThreats()}) — else what was found, in `details.threats` : it may have come in
- *    before the way in looked into it, and the target may be public.
+ * 9. a SVG does no more than draw ({@see mediaAssertSafeRecord()}) — else what was found, in `details.threats` : it may have
+ *    come in before the way in looked into it, and the target may be public.
  *
  * Then the record is written once : its catalogue ; its folder, the root of the target when none is given ; the data
  * of the photo the target drops (`contentLocation`, `dateCreated`, the author and the camera of `exifData`) — never
  * `caption` nor `keywords`, which a person may have written ; a data the target asks for (`ask`) stays, the question was
- * answered when the file came in ; its publication, ended when the target is not public.
+ * answered when the file came in ; its publication, ended when the target is not public, and begun when the target publishes
+ * its files as soon as they enter ({@see mediaAutoPublication()}).
  *
  * **The file does not move** : it stays on its storage, and the record keeps its `storage`. The copies are those of
  * the target, made when they are asked for ; the former ones go with the prune of the copies.
@@ -154,6 +154,7 @@ final readonly class MediaMover
         Schema::DATE_PUBLISHED   => Filter::DEFAULT ,
         Schema::ENCODING_FORMAT  => Filter::DEFAULT ,
         Schema::EXIF_DATA        => Filter::DEFAULT ,
+        Schema::EXPIRES          => Filter::DEFAULT ,
         Schema::HEIGHT           => Filter::NUMBER  ,
         Schema::IS_PART_OF       => Filter::DEFAULT ,
         Schema::SHA256           => Filter::DEFAULT ,
@@ -296,6 +297,8 @@ final readonly class MediaMover
      * @param string      $key       The key of the media.
      * @param string      $catalogue The key of the target.
      * @param string|null $folder    The key of a folder of the target ; null for its root.
+     * @param string|null $account   The key of the user who moves it, who publishes it when the target does so at once ;
+     *                               null for a service, or from the console.
      *
      * @return array<string, mixed> The fields written.
      *
@@ -305,7 +308,7 @@ final readonly class MediaMover
      * @throws MediaRejectedException   When the move is refused.
      * @throws StorageException         When the storage of a SVG cannot be read.
      */
-    public function move( string $key , string $catalogue , ?string $folder = null ) :array
+    public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null ) :array
     {
         $media    = $this->check( $key , $catalogue , $folder ) ;
         $rules    = $this->catalogues->get( $catalogue ) ;
@@ -329,6 +332,8 @@ final readonly class MediaMover
             $fields[ Schema::DATE_PUBLISHED   ] = null ;
             $fields[ MediaProp::PUBLISHED_BY ] = null ;
         }
+
+        $fields = [ ...$fields , ...mediaAutoPublication( $rules , [ ...get_object_vars( $media ) , MediaProp::CLOSED_IN => $closedIn ] , $account ) ] ;
 
         $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ;
 
@@ -534,16 +539,10 @@ final readonly class MediaMover
      */
     private function assertSvg( object $media , Catalogue $rules ) :void
     {
-        $hosted = ( $media->{ MediaProp::NATURE } ?? null ) === MediaNature::HOSTED ;
-
-        if ( $this->storages === null || !$hosted || self::text( $media->{ Schema::ENCODING_FORMAT } ?? null ) !== ImageMimeType::SVG )
+        if ( $this->storages !== null )
         {
-            return ;
+            mediaAssertSafeRecord( $rules->key , $media , $this->storages ) ;
         }
-
-        $storage = $this->storages->get( self::text( $media->{ MediaProp::STORAGE } ?? null ) ) ;
-
-        mediaAssertSafeSvg( $rules->key , mediaSvgThreats( $storage , self::text( $media->{ Schema::SHA256 } ?? null ) ) ) ;
     }
 
     /**

@@ -45,6 +45,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -121,6 +122,12 @@ trait CatalogueRuleTrait
      * The end of the name of the bind of the caller, for the media he owns, wrote or contributed to.
      */
     public const string BIND_SHARED_ME = 'Me' ;
+
+    /**
+     * What a sending answers in a catalogue that publishes its files as soon as they enter, to a caller who does not
+     * publish there.
+     */
+    public const string PUBLISHES_AT_ONCE = 'The catalogue "%s" publishes its files as soon as they enter : publishing there is not allowed.' ;
 
     /**
      * The register of the catalogues.
@@ -234,11 +241,12 @@ trait CatalogueRuleTrait
 
             $capabilities[ $catalogue ] ??=
             [
-                MediaCapability::MANAGE => $this->granted( $request , mediaManageCapability( $catalogue ) ) ,
-                MediaCapability::UPLOAD => $this->granted( $request , mediaUploadCapability( $catalogue ) ) ,
+                MediaCapability::MANAGE  => $this->granted( $request , mediaManageCapability( $catalogue ) ) ,
+                MediaCapability::PUBLISH => $this->publishesInto( $request , $catalogue ) ,
+                MediaCapability::UPLOAD  => $this->granted( $request , mediaUploadCapability( $catalogue ) ) ,
             ] ;
 
-            [ MediaCapability::MANAGE => $manages , MediaCapability::UPLOAD => $uploads ] = $capabilities[ $catalogue ] ;
+            [ MediaCapability::MANAGE => $manages , MediaCapability::PUBLISH => $publishes , MediaCapability::UPLOAD => $uploads ] = $capabilities[ $catalogue ] ;
 
             $user    ??= $this->account( $request ) ?? '' ;
             $access    = $this->accessOf( $request , $record , $type , $manages ) ;
@@ -254,7 +262,7 @@ trait CatalogueRuleTrait
 
                 $record->{ MediaProp::CAN } =
                 [
-                    MediaFolderCan::UPLOAD        => $sends ,
+                    MediaFolderCan::UPLOAD        => $sends && ( $publishes || $access->closed ) ,
                     MediaFolderCan::CREATE        => ( $manages && !$access->closed ) || $access->receives() ,
                     MediaFolderCan::CREATE_CLOSED => $closes && $security?->closedFolders !== false ,
                     MediaFolderCan::UPDATE        => $access->updates() ,
@@ -841,6 +849,26 @@ trait CatalogueRuleTrait
 
         return ( $open && in_array( $record->{ MediaProp::CATALOGUE } ?? null , $this->readableCatalogues( $request ) , true ) )
             || $this->accessOf( $request , $record , $type , false )->reads() ;
+    }
+
+    /**
+     * Whether a caller lets something in a catalogue, as far as publishing goes : one that publishes its files as soon as
+     * they enter (`autoPublish`) asks for the capability that publishes its media, whatever lets him send there. In a closed
+     * folder nothing is published, and nothing more is asked.
+     *
+     * @param Request|null $request   The current request.
+     * @param string       $catalogue The key of the catalogue.
+     * @param bool         $closed    Whether it goes to a closed folder.
+     *
+     * @return bool
+     *
+     * @throws CasbinException When the capability cannot be checked.
+     */
+    protected function publishesInto( ?Request $request , string $catalogue , bool $closed = false ) :bool
+    {
+        return $closed
+            || $this->catalogues->get( $catalogue )?->autoPublish !== true
+            || $this->granted( $request , mediaPublishCapability( $catalogue ) ) ;
     }
 
     /**

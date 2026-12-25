@@ -889,4 +889,40 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertStringContainsString( ' Vimeo vimeo no ' , $display ) ;
         $this->assertStringContainsString( '"elsewhere"' , $display , 'what the configuration could not give' ) ;
     }
+
+    public function testChangePublishesTheFilesAtOnceInAPublicCatalogueOnly() :void
+    {
+        $this->posters() ;
+
+        $change = fn( array $options ) :CommandTester => $this->command( [ 'action' => 'change' , 'key' => 'posters' , ...$options ] ) ;
+
+        $refused = $change( [ '--auto-publish' => 'true' ] ) ;
+
+        $this->assertSame( 1 , $refused->getStatusCode() ) ;
+        $this->assertStringContainsString( 'must be public' , $refused->getDisplay() ) ;
+
+        $this->assertSame( 0 , $change( [ '--auto-publish' => 'true' , '--public' => 'true' ] )->getStatusCode() ) ;
+        $this->assertTrue( $this->model->documents[ 'posters' ][ MediaCatalogue::AUTO_PUBLISH ] ) ;
+        $this->assertStringContainsString( MediaCatalogue::AUTO_PUBLISH , $this->command( [ 'action' => 'list' ] )->getDisplay() ) ;
+
+        $this->assertSame( 1 , $change( [ '--auto-publish' => 'yes' ] )->getStatusCode() , 'true or false' ) ;
+        $this->assertSame( 0 , $change( [ '--auto-publish' => 'false' ] )->getStatusCode() ) ;
+        $this->assertFalse( $this->model->documents[ 'posters' ][ MediaCatalogue::AUTO_PUBLISH ] ) ;
+    }
+
+    /**
+     * Nobody checks a right in the console : it says so before it writes.
+     */
+    public function testMoveWarnsThatTheTargetPublishesAtOnce() :void
+    {
+        $this->notes() ;
+        $this->catalogues->create( 'memos' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::PUBLIC => true , MediaCatalogue::AUTO_PUBLISH => true ] ) ;
+
+        $init = [ MediasCataloguesCommand::MOVER => new MediaMover( new Catalogues( [ new Catalogue( 'memos' , 'Memos' , [ 'text/plain' ] , 100 , public : true , autoPublish : true ) ] ) , new MediaMoverModel( $this->media ) ) ] ;
+
+        $tester = $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' ] , init : $init ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'would be read without a token' , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
+    }
 }

@@ -27,6 +27,7 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\api\medias\helpers\mediaAssertSafeSvg ;
 use function oihana\api\medias\helpers\mediaAssertStorageRoom ;
+use function oihana\api\medias\helpers\mediaAutoPublication ;
 use function oihana\api\medias\helpers\mediaExisting ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
@@ -75,6 +76,10 @@ use function oihana\files\matchesMimeType ;
  *    `contentLocation` and `exifData` ; the date of the shot, the caption and the keywords when the caller gives none
  *    —, and returned. What the sender tells of the file and the library does not measure is written with it, for the type
  *    of file it tells something of ({@see MediaFacts}) : no check above reads it.
+ *
+ * A catalogue that publishes its files as soon as they enter (`autoPublish`) has the record published at once, by its
+ * `author` ({@see mediaAutoPublication()}). A file received by a share link (`deposited`) never is : it comes from someone
+ * without an account, and a person publishes it after having seen it.
  *
  * The data of the photo are read in the file, never an error : a data the file does not give, or cannot be read, is
  * left out. The file stored keeps them all, as it came.
@@ -175,6 +180,7 @@ final class MediaRecorder
         Schema::CONTENT_LOCATION ,
         Schema::CONTENT_SIZE    ,
         Schema::CREATED         ,
+        Schema::DATE_PUBLISHED  ,
         Schema::DURATION        ,
         Schema::ENCODING_FORMAT ,
         Schema::EXIF_DATA       ,
@@ -189,6 +195,7 @@ final class MediaRecorder
         MediaProp::NATURE       ,
         MediaProp::PEAKS        ,
         MediaProp::PROVENANCE   ,
+        MediaProp::PUBLISHED_BY ,
         MediaProp::SOURCE       ,
         MediaProp::STORAGE      ,
     ] ;
@@ -395,6 +402,11 @@ final class MediaRecorder
         if ( $source !== null )
         {
             $record[ MediaProp::SOURCE ] = $source ;
+        }
+
+        if ( $provenance !== MediaProvenance::DEPOSITED )
+        {
+            $record = [ ...$record , ...mediaAutoPublication( $rules , $record , $fields[ Schema::AUTHOR ] ?? null , $now ) ] ;
         }
 
         return $this->model->insert( [ Arango::DOC => $record ] ) ;

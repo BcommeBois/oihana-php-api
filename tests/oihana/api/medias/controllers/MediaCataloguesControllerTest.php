@@ -825,4 +825,49 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertArrayNotHasKey( MediaCatalogue::MIME_TYPES , $refusal ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::EMBEDS => null ] )[ 0 ] , 'an empty list, not a null' ) ;
     }
+
+    // ------------------------------------------------------------------ the files published at once
+
+    public function testAPublicCataloguePublishesItsFilesAtOnceWhenItsRulesSaySo() :void
+    {
+        $rules = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' , 'PARAM:manage.notes' , 'FIELDS:rules.update' ] ;
+
+        $read = $this->ask( 'get' , $rules , 'posters' )[ 1 ] ;
+
+        $this->assertFalse( $read[ MediaCatalogue::AUTO_PUBLISH ] , 'told, even when nothing is stored' ) ;
+        $this->assertSame( [ Write::TYPE => 'bool' ] , $read[ MediaCatalogue::WRITES ][ 'patch' ][ MediaCatalogue::AUTO_PUBLISH ] ) ;
+
+        [ $status , $posters ] = $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::AUTO_PUBLISH => true ] ) ;
+
+        $this->assertSame( 200 , $status ) ;
+        $this->assertTrue( $posters[ MediaCatalogue::AUTO_PUBLISH ] ) ;
+        $this->assertTrue( $this->catalogue( 'posters' )->autoPublish ) ;
+
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::PUBLIC => false ] )[ 0 ] , 'no longer public : both are ended together' ) ;
+        $this->assertTrue( $this->catalogue( 'posters' )->public ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::PUBLIC => false , MediaCatalogue::AUTO_PUBLISH => false ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'notes'   , [ MediaCatalogue::AUTO_PUBLISH => true ] )[ 0 ] , 'not public' ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::AUTO_PUBLISH => null ] )[ 0 ] , 'true or false' ) ;
+    }
+
+    public function testItIsARuleOfTheCatalogue() :void
+    {
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::AUTO_PUBLISH => true ] )[ 0 ] ) ;
+        $this->assertFalse( $this->catalogue( 'posters' )->autoPublish ) ;
+    }
+
+    public function testSendingThereAsksForTheRightToPublishToo() :void
+    {
+        $upload = [ ...self::READ_ALL , 'PARAM:upload.posters' ] ;
+
+        $this->assertTrue( $this->ask( 'get' , $upload , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] ) ;
+
+        $this->catalogues->change( 'posters' , [ MediaCatalogue::AUTO_PUBLISH => true ] ) ;
+
+        $this->assertFalse( $this->ask( 'get' , $upload , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] ) ;
+        $this->assertTrue ( $this->ask( 'get' , [ ...$upload , 'PARAM:publish.posters' ] , 'posters' )[ 1 ][ MediaCatalogue::CAN ][ 'upload' ] ) ;
+    }
 }
