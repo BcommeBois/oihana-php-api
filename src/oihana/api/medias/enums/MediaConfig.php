@@ -5,7 +5,7 @@ namespace oihana\api\medias\enums ;
 use oihana\reflect\traits\ConstantsTrait ;
 
 /**
- * The keys of the configuration of the media library : the `[medias]` section, its `[medias.links]` and
+ * The keys of the configuration of the media library : the `[medias]` section, its `[medias.embeds]`, `[medias.links]` and
  * `[medias.public]` sections, each of its `[[medias.storages]]` blocks, each of its `[[medias.catalogues]]` blocks and
  * each size of a catalogue.
  *
@@ -16,6 +16,9 @@ use oihana\reflect\traits\ConstantsTrait ;
  * chown          = "deploy:www-data" # its owner and its group
  * minFreeBytes   = 10737418240       # 10 GiB : no file enters below
  * pruneAfterDays = 7
+ *
+ * [medias.embeds]
+ * services = [ "youtube" , "vimeo" ] # the sites whose media a catalogue may take without their file
  *
  * [medias.links]
  * secret = "…"    # signs the links ; empty, no link is made and none opens
@@ -121,6 +124,11 @@ class MediaConfig
      * What a catalogue does with a file it already holds, one of {@see MediaDuplicates}.
      */
     public const string DUPLICATES = 'duplicates' ;
+
+    /**
+     * The section of the sites whose media enter without their file, `[medias.embeds]` : {@see self::SERVICES}.
+     */
+    public const string EMBEDS = 'embeds' ;
 
     /**
      * The days a share link lasts when who makes it does not say, in the table of the shares.
@@ -270,6 +278,12 @@ class MediaConfig
      * The security of a catalogue ({@see MediaSecurityField}).
      */
     public const string SECURITY = 'security' ;
+
+    /**
+     * The names of the sites an instance keeps, in the section of the embeds ({@see \oihana\api\medias\embeds\MediaEmbeds}).
+     * Every site the media library reads when absent.
+     */
+    public const string SERVICES = 'services' ;
 
     /**
      * The table of the shares.

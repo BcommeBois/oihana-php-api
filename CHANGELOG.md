@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The address of a video or of a sound of another site is read** (2026-12-25) — a video published on YouTube cannot enter the
+  media library : it takes files only. This is the first step : no route uses it yet.
+  - `oihana\api\medias\embeds\MediaEmbeds` reads an address pasted by someone and gives a `MediaEmbed` : the site, the
+    identifier of the media there, the address of its page written again. Null for an address of another site, a playlist, a
+    channel, a profile or an album. It reads three sites, each by its class : `YouTube`, `Vimeo`, `SoundCloud`.
+  - `[medias.embeds] services` keeps some of them (`MediaConfig::EMBEDS`, `MediaConfig::SERVICES`), all when absent. A name
+    that is not known is left out and said in `issues` ; a value that is not a list keeps none.
+  - `MediaEmbedReader` asks the site the title, the author and the length of the media (`MediaEmbedFacts`), by oEmbed, without
+    a key or an account. The texts are cleaned and cut at 200 characters ; the HTML, the description and the picture the site
+    gives are not read. A media the site does not have, or does not let be played elsewhere, throws
+    `MediaEmbedNotFoundException` ; a site that does not answer tells nothing, and a line is written in the log.
+
+  The address pasted is never called : only the oEmbed address of the site is, a constant of its class. No redirection is
+  followed, a call lasts 5 seconds at most, an answer is cut at 256 KiB. The page of a media that is not listed holds its key :
+  it goes neither in the log nor in the message of the exception.
 - **A folder tells how many files sent by share links wait for it** (2026-12-25) — to know which folders have some, an
   application had to read the deposits of each folder.
   - `MediaFoldersController` takes the option `DEPOSITS`, a `MediaDeposits`. A folder whose `can.deposits` is true then gets
