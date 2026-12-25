@@ -64,10 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     True for a zip that uses another method than the two all the tools use, one that cannot be opened or contradicts itself,
     a RAR, a 7z, and a zip that holds one of them, at any depth. The Office and OpenDocument files are zips too. In doubt,
     true : past five archives in one another, 10,000 files, or 100 MiB of archives once unfolded.
-  - `MediaDepositDoctor` gives the examiner a fourth file, a virus after 27 MiB of zeros in a small archive. ClamAV cuts a file
+  - `MediaDepositDoctor` gives the examiner a fourth file : a small zip that holds a tar of 27 MiB, whose last file is the test
+    virus. The virus is a file of its own, because ClamAV knows EICAR at the very start of a file only : placed after a filling
+    in the same file, it was called clean by a ClamAV well set, and the check always failed. ClamAV cuts a file
     it unfolds at `MaxFileSize`, 25 MiB as Debian installs it, and calls the rest clean, even with `AlertExceedsMax yes` :
     ⚠️ `MaxFileSize` must be above `MaxScanSize` in `clamd.conf`, `200M` and `100M`.
-  - `mediaZipEntry()` takes `deflated`, to write a small archive that holds a large file.
+  - `mediaZipEntry()` takes `deflated`, to write a small archive that holds a large file, and `mediaTar()` writes a tar in memory.
   - `ext-zip` and `ext-zlib` are now required by name.
 - **The task that examines the files sent does not alert each time** (2026-12-25) — `MediasDepositsExamineCommand`, run every
   few minutes, ended on a failure at each run while the examiner was stopped.

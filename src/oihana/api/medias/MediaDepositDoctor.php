@@ -10,6 +10,7 @@ use oihana\api\medias\exceptions\MediaScannerUnavailableException ;
 use oihana\enums\Char ;
 use oihana\files\exceptions\FileException ;
 
+use function oihana\api\medias\helpers\mediaTar ;
 use function oihana\api\medias\helpers\mediaZipEntry ;
 
 /**
@@ -23,10 +24,11 @@ use function oihana\api\medias\helpers\mediaZipEntry ;
  * | the test file all the antivirus know (EICAR)                  | infected                                    | it knows no virus                         |
  * | an archive whose content is encrypted                         | not examined (ClamAV : `AlertEncrypted`)    | it calls clean what it cannot open        |
  * | an archive in an archive, {@see self::DEPTH} times            | not examined (ClamAV : `AlertExceedsMax`)   | it calls clean what it gave up on         |
- * | EICAR after {@see self::PADDING} zeros, in an archive         | infected, or not examined (ClamAV : `MaxFileSize` above `MaxScanSize`) | it calls clean a file it cut |
+ * | EICAR after {@see self::PADDING} bytes, in a tar in a zip     | infected, or not examined (ClamAV : `MaxFileSize` above `MaxScanSize`) | it calls clean a file it cut |
  *
  * The fourth tells what `MaxFileSize` of ClamAV hides : it cuts a file it unfolds from an archive at this size, examines the start,
- * and says nothing of the rest. It must be above `MaxScanSize`, which is told.
+ * and says nothing of the rest. It must be above `MaxScanSize`, which is told. The tar is the large file, and EICAR a file of its own
+ * at its end : ClamAV knows EICAR at the very start of a file only.
  *
  * It also tells the files that have waited for it for too long.
  *
@@ -64,7 +66,7 @@ final readonly class MediaDepositDoctor
     private const array EICAR = [ 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' , 'ANTIVIRUS-TEST-FILE!$H+H*' ] ;
 
     /**
-     * The zeros before the test virus, in the archive that holds a large file : 27 MiB, more than the 25 MiB where ClamAV cuts a
+     * The bytes before the test virus, in the archive that holds a large file : 27 MiB, more than the 25 MiB where ClamAV cuts a
      * file as Debian installs it.
      */
     public const int PADDING = 27 * 1024 ** 2 ;
@@ -123,7 +125,8 @@ final readonly class MediaDepositDoctor
         }
 
         $eicar   = implode( Char::EMPTY , self::EICAR ) ;
-        $large   = mediaZipEntry( 'large.txt' , str_repeat( "\0" , self::PADDING ) . $eicar , deflated : true ) ;
+        $half    = str_repeat( '0' , intdiv( self::PADDING , 2 ) ) ; // Two files, each below the size where ClamAV cuts : only the tar is above.
+        $large   = mediaZipEntry( 'archive.tar' , mediaTar( [ 'first.txt' => $half , 'second.txt' => $half , 'eicar.txt' => $eicar ] ) , deflated : true ) ;
         $alerts  = [] ;
         $samples =
         [

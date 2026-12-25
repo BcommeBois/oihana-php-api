@@ -90,6 +90,7 @@
             "src/oihana/api/medias/helpers/mediaRightsLeft.php" ,
             "src/oihana/api/medias/helpers/mediaShareLinkStateCondition.php" ,
             "src/oihana/api/medias/helpers/mediaShareLinkStateExpression.php" ,
+            "src/oihana/api/medias/helpers/mediaTar.php" ,
             "src/oihana/api/medias/helpers/mediaTextType.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnails.php" ,

@@ -10,6 +10,8 @@ use oihana\api\medias\MediaScan ;
 use oihana\api\medias\MediaScanner ;
 use oihana\api\medias\Storages ;
 
+use PharData ;
+
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
@@ -86,8 +88,29 @@ final class MediaDepositDoctorTest extends TestCase
         $this->assertSame( 120 , substr_count( $this->scanner->files[ 2 ] , "PK\x05\x06" ) ) ;
         $this->assertLessThan( 100000 , strlen( $this->scanner->files[ 3 ] ) , 'sent small' ) ;
         $this->assertStringStartsWith( "PK\x03\x04" , $this->scanner->files[ 3 ] ) ;
-        $this->assertSame( pack( 'V' , MediaDepositDoctor::PADDING + 68 ) , substr( $this->scanner->files[ 3 ] , 22 , 4 ) , 'large once unfolded' ) ;
         $this->assertSame( $before , glob( sys_get_temp_dir() . '/media-scan-*' ) , 'nothing is left' ) ;
+    }
+
+    public function testTheVirusOfTheLargeFileIsAFileOfItsOwnAtItsEnd() :void
+    {
+        $this->doctor()->alerts() ;
+
+        $zip = $this->files . '/large.zip' ;
+        $tar = $this->files . '/archive.tar' ;
+
+        file_put_contents( $zip , $this->scanner->files[ 3 ] ) ;
+        file_put_contents( $tar , (string) file_get_contents( 'zip://' . $zip . '#archive.tar' ) ) ;
+
+        $sizes = [] ;
+
+        foreach ( new PharData( $tar ) as $file )
+        {
+            $sizes[ $file->getFilename() ] = $file->getSize() ;
+        }
+
+        $this->assertSame( [ 'eicar.txt' => 68 , 'first.txt' => 14155776 , 'second.txt' => 14155776 ] , $sizes ) ;
+        $this->assertSame( $this->scanner->files[ 0 ] , file_get_contents( 'phar://' . $tar . '/eicar.txt' ) , 'known at the start of a file only' ) ;
+        $this->assertGreaterThan( 25 * 1024 ** 2 , strpos( (string) file_get_contents( $tar ) , $this->scanner->files[ 0 ] ) , 'after the size where the file is cut' ) ;
     }
 
     public function testALargeFileGivenUpOnIsNotTold() :void
