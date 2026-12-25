@@ -188,8 +188,8 @@ final class MediasControllerEmbedTest extends MediasControllerTestCase
     {
         $address = [ MediaUploadField::EMBED_URL => self::ADDRESS ] ;
 
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( $address , files : [ MediaUploadField::FILE      => $this->mp4() ] )->getStatusCode() ) ;
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( $address , files : [ MediaUploadField::THUMBNAIL => $this->png() ] )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( $address , files : [ MediaUploadField::FILE => $this->mp4() ] )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( [] , files : [ MediaUploadField::THUMBNAIL => $this->png() ] )->getStatusCode() , 'a picture alone' ) ;
         $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( [ MediaUploadField::EMBED_URL => ' ' ] )->getStatusCode() , 'an empty address is none' ) ;
         $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->send( [ MediaUploadField::EMBED_URL => [ self::ADDRESS ] ] )->getStatusCode() , 'one address' ) ;
         $this->assertSame( [] , $this->records->records ) ;

@@ -34,7 +34,8 @@ use function oihana\core\strings\key ;
  *
  * A file is stored under its hash ({@see MediaRecorder}) : two records may hold the same file — two catalogues on the
  * same storage, or a catalogue that allows duplicates. The file is erased only once the last record that holds it is
- * gone, whether that record is in the trash or not. The files kept with the media ({@see MediaCompanion}) go the same way.
+ * gone, whether that record is in the trash or not. The files kept with the media ({@see MediaCompanion}) go the same way,
+ * those of a media of another site too.
  *
  * The links of the media to the resources go first ({@see MediaAttacher::detachMedia()}), when the way out has them ;
  * the record second, the file last : a failure between them leaves a file without a record, which a diagnosis finds
@@ -223,12 +224,12 @@ final class MediaPurger
 
         $this->model->delete( [ Arango::VALUE => $key ] ) ;
 
-        if ( $text( MediaProp::NATURE ) !== MediaNature::HOSTED || $sha256 === null || $storageKey === null )
+        if ( $storageKey === null )
         {
             return false ;
         }
 
-        $erased = $this->release( $storageKey , $sha256 ) ;
+        $erased = $sha256 !== null && $text( MediaProp::NATURE ) === MediaNature::HOSTED && $this->release( $storageKey , $sha256 ) ;
 
         foreach ( MediaCompanion::of( $media ) as $companion )
         {

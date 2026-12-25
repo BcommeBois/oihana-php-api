@@ -279,6 +279,20 @@ final class MediaStorageMoverTest extends TestCase
         $this->assertTrue( $this->source->has( $pdf ) ) ;
     }
 
+    public function testAMediaOfAnotherSiteGoesWithItsPicture() :void
+    {
+        $this->record( 'v1' , 'posters' , '' , nature : MediaNature::EMBEDDED ) ;
+
+        $picture = $this->picture( 'v1' , 'an image of the film' ) ;
+
+        $done = $this->mover()->move( 'disk' , 'archive' ) ;
+
+        $this->assertSame( [ 1 , 1 , 1 , 1 ] , [ $done->files , $done->moved , $done->changed , $done->erased ] ) ;
+        $this->assertSame( 'archive' , $this->model->records[ 'v1' ][ MediaProp::STORAGE ] ) ;
+        $this->assertTrue ( $this->target->has( $picture ) ) ;
+        $this->assertFalse( $this->source->has( $picture ) ) ;
+    }
+
     public function testAFileARecordNamesTwiceCountsOnce() :void
     {
         $this->hosted( 'p1' , 'posters' , 'one' ) ;

@@ -500,6 +500,27 @@ final class MediaCopierTest extends TestCase
         $this->assertCount( 2 , $copier->prune() , 'the picture gone, its copies are not expected any more' ) ;
     }
 
+    public function testAMediaOfAnotherSiteIsCopiedFromThePictureKeptWithIt() :void
+    {
+        $this->model->records[] =
+        [
+            Schema::_KEY          => '1' ,
+            MediaProp::CATALOGUE  => 'photos' ,
+            MediaProp::NATURE     => MediaNature::EMBEDDED ,
+            MediaProp::STORAGE    => 'disk' ,
+            MediaProp::COMPANIONS =>
+            [
+                [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $this->storeImage( 1280 , 720 , format : 'webp' ) , Schema::ENCODING_FORMAT => ImageMimeType::WEBP ] ,
+            ] ,
+        ] ;
+
+        $copier = $this->copier( self::photos( MediaCopies::UPLOAD ) ) ;
+
+        $this->assertEquals( new MediaCopiesRun( made : 2 ) , $copier->makeAll() ) ;
+        $this->assertSame( [] , $copier->prune() , 'its copies are expected' ) ;
+        $this->assertSame( [ 'doc.storage != null' ] , $this->model->streams[ 0 ][ Arango::CONDITIONS ] ?? null ) ;
+    }
+
     /**
      * Asserts that a call refuses, for a reason.
      */

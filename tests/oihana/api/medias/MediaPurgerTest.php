@@ -266,6 +266,33 @@ final class MediaPurgerTest extends TestCase
         $this->assertSame( [] , $this->model->records ) ;
     }
 
+    public function testAFileTheMediaDoesNotKeepHereIsNeverErased() :void
+    {
+        $path = $this->hosted( '1' , 'posters' , 'a' ) ;
+
+        $this->model->records[ 0 ][ MediaProp::NATURE ] = MediaNature::REMOTE ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) ) ;
+        $this->assertFileExists( $path ) ;
+    }
+
+    public function testThePictureOfAMediaOfAnotherSiteGoesWithIt() :void
+    {
+        $this->model->records[] =
+        [
+            Schema::_KEY         => '1' ,
+            MediaProp::CATALOGUE => 'posters' ,
+            MediaProp::NATURE    => MediaNature::EMBEDDED ,
+            MediaProp::STORAGE   => 'disk' ,
+        ] ;
+
+        $picture = $this->picture( 0 , 'an image of the film' ) ;
+
+        $this->assertFalse( $this->purger()->purge( (object) $this->model->records[ 0 ] ) , 'the media had no file here' ) ;
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertFileDoesNotExist( $picture ) ;
+    }
+
     public function testARecordWithoutKeyIsLeftAlone() :void
     {
         $this->hosted( '1' , 'posters' , 'a' ) ;

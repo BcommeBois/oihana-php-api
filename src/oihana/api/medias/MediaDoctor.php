@@ -29,10 +29,10 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaHolderConditions ;
 use function oihana\api\medias\helpers\mediaPropertyIssues ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
-use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
@@ -55,7 +55,7 @@ use function oihana\files\formatFileSize ;
  * With {@see MediaDepositDoctor}, it also checks that the files sent by the share links are examined : what is wrong is an alert.
  *
  * The files kept with a media ({@see MediaCompanion}) are checked as its own, and told apart : without one, the media
- * loses its picture, not its content.
+ * loses its picture, not its content. Those of a media of another site are checked too, though it has no file here.
  *
  * A file several records hold is checked once. Only a storage that lists itself ({@see StorageInventory}) is searched
  * for the files no record holds, and measured.
@@ -141,11 +141,6 @@ final class MediaDoctor
     public const float ALERT_RATIO = 0.9 ;
 
     /**
-     * The bind variable of the nature of the records read.
-     */
-    public const string BIND_NATURE = 'mediaDoctorNature' ;
-
-    /**
      * The bind variable of the hash of a file, when its holders are counted.
      */
     public const string BIND_SHA256 = 'mediaDoctorSha256' ;
@@ -180,6 +175,7 @@ final class MediaDoctor
         Schema::SHA256        => Filter::DEFAULT ,
         MediaProp::CATALOGUE  => Filter::DEFAULT ,
         MediaProp::COMPANIONS => Filter::DEFAULT ,
+        MediaProp::NATURE     => Filter::DEFAULT ,
         MediaProp::STORAGE    => Filter::DEFAULT ,
     ] ;
 
@@ -661,8 +657,8 @@ final class MediaDoctor
     }
 
     /**
-     * Reads the files of the hosted records, one at a time, with what the checks need : the file of a record, then those
-     * kept with it.
+     * Reads the files of the records that name a storage, one at a time, with what the checks need : the file of a record,
+     * then those kept with it. A media the API does not keep has no file of its own, and may have a picture.
      *
      * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int, 5: ?string}> key, catalogue, storage,
      *         hash, size, role — null for the file of the record itself.
@@ -671,12 +667,9 @@ final class MediaDoctor
      */
     private function records() :iterable
     {
-        $binds = [] ;
-
         $records = $this->model->stream
         ([
-            Arango::CONDITIONS   => [ equal( key( MediaProp::NATURE , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ] ,
-            Arango::BINDS        => $binds ,
+            Arango::CONDITIONS   => [ notEqual( key( MediaProp::STORAGE , AQL::DOC ) , AQL::NULL ) ] ,
             Arango::QUERY_FIELDS => self::FIELDS ,
         ]) ;
 
@@ -692,7 +685,7 @@ final class MediaDoctor
             $sha256     = $text( Schema::SHA256     ) ;
             $storageKey = $text( MediaProp::STORAGE ) ;
 
-            if ( $sha256 === '' || $storageKey === '' )
+            if ( $storageKey === '' )
             {
                 continue ;
             }
@@ -702,7 +695,10 @@ final class MediaDoctor
             $key       = $text( Schema::_KEY         ) ;
             $catalogue = $text( MediaProp::CATALOGUE ) ;
 
-            yield [ $key , $catalogue , $storageKey , $sha256 , is_int( $size ) ? $size : null , null ] ;
+            if ( $sha256 !== '' && $text( MediaProp::NATURE ) === MediaNature::HOSTED )
+            {
+                yield [ $key , $catalogue , $storageKey , $sha256 , is_int( $size ) ? $size : null , null ] ;
+            }
 
             foreach ( MediaCompanion::of( $record ) as $companion )
             {

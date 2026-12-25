@@ -14,8 +14,8 @@ use oihana\models\interfaces\StreamModel ;
 use org\schema\constants\Schema ;
 
 /**
- * The model of the records, in memory, as the diagnosis reads it : the hosted records one at a time, the room of the
- * catalogues grouped by catalogue and trash, and the holders of a file.
+ * The model of the records, in memory, as the diagnosis reads it : the records that name a storage one at a time, the
+ * room of the catalogues grouped by catalogue and trash, and the holders of a file.
  */
 final class MediaDoctorModel implements CountModel , ListModel , StreamModel
 {
@@ -97,7 +97,7 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
     }
 
     /**
-     * The records of the nature bound, one at a time, with the fields asked only — the keys of `QUERY_FIELDS`, each
+     * The records that name a storage, one at a time, with the fields asked only — the keys of `QUERY_FIELDS`, each
      * with its filter, as the model reads them.
      *
      * @param array<mixed> $init
@@ -106,12 +106,11 @@ final class MediaDoctorModel implements CountModel , ListModel , StreamModel
     {
         $this->streams[] = $init ;
 
-        $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
         $fields = array_filter( array_keys( (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) , is_string( ... ) ) ;
 
         foreach ( $this->records as $record )
         {
-            if ( ( $record[ MediaProp::NATURE ] ?? null ) !== ( $binds[ MediaDoctor::BIND_NATURE ] ?? null ) )
+            if ( ( $record[ MediaProp::STORAGE ] ?? null ) === null )
             {
                 continue ;
             }

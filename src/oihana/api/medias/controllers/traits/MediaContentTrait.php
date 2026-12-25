@@ -88,7 +88,8 @@ trait MediaContentTrait
      * Returns the file of a media : `GET /medias/{id}/content`.
      *
      * 1. The record is read under the rule of reading : a media that does not exist, of a catalogue the caller cannot
-     *    read, or whose file the API does not keep (`nature` other than `hosted`) answers `404` — the same answer.
+     *    read, or whose file the API does not keep (`nature` other than `hosted`) answers `404` — the same answer. A media
+     *    of another site gives the copies of the picture kept with it, by `?size=`, and nothing else.
      * 2. Its `ETag` is its SHA-256 hash : an `If-None-Match` that holds it answers `304`.
      * 3. The file is sent by {@see RangeTrait::rangeFileResponse()} — `200`, `206` for a `Range`, `416` — with the
      *    recorded type, `Cache-Control: private, no-cache` (so {@see ConditionalRequest} does not read the file to
@@ -148,13 +149,15 @@ trait MediaContentTrait
 
         $media = $this->model->get( $modelInit ) ;
 
-        if ( !is_object( $media ) || ( $media->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
+        $size   = $request?->getQueryParams()[ MediaQuery::SIZE ] ?? null ;
+        $nature = is_object( $media ) ? self::text( $media , MediaProp::NATURE ) : null ;
+
+        if ( !is_object( $media ) || !( $nature === MediaNature::HOSTED || ( $nature === MediaNature::EMBEDDED && $size !== null ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
         $rules = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;
-        $size  = $request?->getQueryParams()[ MediaQuery::SIZE ] ?? null ;
 
         if ( $size !== null )
         {

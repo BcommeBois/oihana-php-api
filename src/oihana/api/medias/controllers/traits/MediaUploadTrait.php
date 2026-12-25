@@ -169,7 +169,7 @@ trait MediaUploadTrait
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
      *    So does the picture that shows a file that is not an image, optional, under `thumbnail`. In place of the file,
      *    the address of a video or of a sound of another site, under `embedUrl` ({@see MediaEmbedRecorder}) : with a file
-     *    or a picture beside it, `422`. The choices on the data of the photo are then left aside.
+     *    beside it, `422` ; with a picture, the picture shows it. The choices on the data of the photo are then left aside.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
      *    name the client gives it, which tells the type of a text and is not kept, the types `$mimeTypes` of the
      *    property, the rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who
@@ -344,9 +344,9 @@ trait MediaUploadTrait
         $file      = self::uploadedFile( $request , MediaUploadField::FILE      ) ;
         $thumbnail = self::uploadedFile( $request , MediaUploadField::THUMBNAIL ) ;
 
-        if ( $address !== null && ( $file !== null || $thumbnail !== null ) )
+        if ( $address !== null && $file !== null )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form holds an address under "%s" : it takes no file beside it.' , MediaUploadField::EMBED_URL ) ) ;
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form holds an address under "%s" : it takes no file under "%s".' , MediaUploadField::EMBED_URL , MediaUploadField::FILE ) ) ;
             return null ;
         }
 
@@ -390,6 +390,20 @@ trait MediaUploadTrait
 
         try
         {
+            if ( $file !== null )
+            {
+                $temporary = self::temporaryFile() ;
+
+                $file->moveTo( $temporary ) ;
+            }
+
+            if ( $thumbnail !== null )
+            {
+                $picture = self::temporaryFile() ;
+
+                $thumbnail->moveTo( $picture ) ;
+            }
+
             if ( $embedRecorder !== null && $address !== null )
             {
                 $media = $embedRecorder->record
@@ -400,22 +414,12 @@ trait MediaUploadTrait
                     fields     : $fields ,
                     reused     : $reused ,
                     reusable   : $capable ? null : $readable ,
-                    facts      : $facts
+                    facts      : $facts ,
+                    thumbnail  : $picture
                 ) ;
             }
-            elseif ( $file !== null )
+            elseif ( $file !== null && $temporary !== null )
             {
-                $temporary = self::temporaryFile() ;
-
-                $file->moveTo( $temporary ) ;
-
-                if ( $thumbnail !== null )
-                {
-                    $picture = self::temporaryFile() ;
-
-                    $thumbnail->moveTo( $picture ) ;
-                }
-
                 $media = $recorder->record
                 (
                     catalogue  : $catalogue ,

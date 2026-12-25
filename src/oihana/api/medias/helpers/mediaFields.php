@@ -7,6 +7,7 @@ use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
+use oihana\arango\models\enums\filters\FilterLogic ;
 use oihana\controllers\enums\Skin ;
 
 use org\schema\constants\Schema ;
@@ -50,11 +51,12 @@ use org\schema\constants\Schema ;
  * `contentLocation` only for a caller who may read the position (`FIELDS:location.read`).
  *
  * `contentUrl` is computed when the media is read, never stored, for a file the API keeps (`nature` = `hosted`) : the
- * `url` of the media followed by {@see MediaPath::CONTENT} — `https://api.example.org/medias/42/content`. Any other
- * media keeps the address it stores (a remote one), or none.
+ * `url` of the media followed by {@see MediaPath::CONTENT} — `https://api.example.org/medias/42/content`. A remote media
+ * keeps the address it stores.
  *
  * `companions`, the files kept with the media ({@see \oihana\api\medias\MediaCompanion}), is read to give the media its
- * copies and never served : {@see mediaThumbnails()} takes it out of the record.
+ * copies and never served : {@see mediaThumbnails()} takes it out of the record. So does it with the `contentUrl` of a media
+ * of another site (`nature` = `embedded`), computed the same way for the address of its copies : it has no file here.
  *
  * @param string $path The path of the media route, from which the `url` of a media is built.
  *
@@ -99,7 +101,7 @@ function mediaFields( string $path ) :array
             Field::FILTER => Filter::URL ,
             Field::PATH   => $path ,
             Field::SUFFIX => MediaPath::CONTENT ,
-            Field::WHEN   => [ MediaProp::NATURE , MediaNature::HOSTED ] ,
+            Field::WHEN   => [ FilterLogic::OR , [ MediaProp::NATURE , MediaNature::HOSTED ] , [ MediaProp::NATURE , MediaNature::EMBEDDED ] ] ,
             Field::ELSE   => [ Field::PROPERTY => Schema::CONTENT_URL ] ,
         ] ,
         Schema::EMBED_URL        => Filter::DEFAULT ,

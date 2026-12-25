@@ -165,13 +165,44 @@ final class MediaDoctorTest extends TestCase
         $this->assertFalse( $diagnosis->verified ) ;
     }
 
-    public function testOnlyTheHostedRecordsAreReadWithTheFieldsTheChecksNeed() :void
+    public function testOnlyTheRecordsThatNameAStorageAreReadWithTheFieldsTheChecksNeed() :void
     {
         $this->record( '1' , 'posters' , hash( 'sha256' , 'far away' ) , 8 , nature : MediaNature::REMOTE ) ;
+        $this->record( '2' , 'posters' , '' , 8 ) ;
 
-        $this->assertTrue( $this->doctor()->diagnose()->agrees() , 'a remote media has no file here' ) ;
+        $this->assertTrue( $this->doctor()->diagnose()->agrees() , 'a remote media has no file here, nor has a record without a hash' ) ;
         $this->assertSame( MediaDoctor::FIELDS , $this->model->streams[ 0 ][ Arango::QUERY_FIELDS ] ) ;
-        $this->assertSame( [ MediaDoctor::BIND_NATURE => MediaNature::HOSTED ] , $this->model->streams[ 0 ][ Arango::BINDS ] ) ;
+        $this->assertSame( [ 'doc.storage != null' ] , $this->model->streams[ 0 ][ Arango::CONDITIONS ] ) ;
+    }
+
+    public function testThePictureOfAMediaOfAnotherSiteIsCheckedAndNeverPruned() :void
+    {
+        $picture = $this->store( 'its picture' ) ;
+        $lost    = hash( 'sha256' , 'lost picture' ) ;
+
+        touch( $this->directory . '/storage/' . hashPath( $picture ) , self::NOW - 8 * 86400 ) ;
+
+        foreach ( [ '1' => $picture , '2' => $lost ] as $key => $sha256 )
+        {
+            $this->model->records[] =
+            [
+                Schema::_KEY          => (string) $key ,
+                MediaProp::CATALOGUE  => 'posters' ,
+                MediaProp::COMPANIONS => [ [ MediaCompanion::ROLE => MediaCompanionRole::THUMBNAIL , Schema::SHA256 => $sha256 , Schema::CONTENT_SIZE => 11 ] ] ,
+                MediaProp::NATURE     => MediaNature::EMBEDDED ,
+                MediaProp::STORAGE    => 'disk' ,
+            ] ;
+        }
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertSame( [] , $diagnosis->orphans ) ;
+        $this->assertEquals( [ new FileIssue( '2' , 'posters' , 'disk' , $lost , companion : MediaCompanionRole::THUMBNAIL ) ] , $diagnosis->missing , 'it has no file of its own' ) ;
+
+        $doctor->prune( $diagnosis , apply : true ) ;
+
+        $this->assertTrue( $this->storage->has( $picture ) ) ;
     }
 
     public function testARecordWithoutItsFileIsALoss() :void

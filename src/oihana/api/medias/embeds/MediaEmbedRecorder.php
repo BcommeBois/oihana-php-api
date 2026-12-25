@@ -3,12 +3,15 @@
 namespace oihana\api\medias\embeds ;
 
 use Closure ;
+use ImagickException ;
 use InvalidArgumentException ;
+use LogicException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\MediaThumbnailer ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
@@ -19,6 +22,8 @@ use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\exceptions\BindException ;
+use oihana\files\exceptions\FileException ;
+use oihana\files\exceptions\StorageException ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 
@@ -34,7 +39,7 @@ use function oihana\core\strings\key ;
 
 /**
  * The only way in of a media of another site : a video of YouTube, a sound of SoundCloud. Its record is one of the media
- * library as any other — a name, a folder, rights — ; the media stays on its site, and no file is kept here.
+ * library as any other — a name, a folder, rights — ; the media stays on its site, and no file of it is kept here.
  *
  * The checks go in this order, and the first that fails refuses the media with a {@see MediaRejectedException} :
  *
@@ -44,12 +49,14 @@ use function oihana\core\strings\key ;
  * 3. the catalogue takes the media of this site (`embeds`) ;
  * 4. the `duplicates` rule of the catalogue : the same media, whatever the address that led to it, has the same `source` ;
  * 5. the site is asked its title, its author and its length, once ({@see MediaEmbedReader}). A media it does not have, or
- *    does not let another site play, is refused ; a site that does not answer refuses nothing.
+ *    does not let another site play, is refused ; a site that does not answer refuses nothing ;
+ * 6. the picture sent with it, if any, can be kept ({@see MediaThumbnailer}). It goes last : a media refused leaves no file.
  *
  * The record tells what the site told : its title in `name`, unless the caller gives one — the site and its identifier when
  * nobody tells it —, its author in `creditText`, its length in `duration`. A title changed later on the site does not
  * change the record. `embedUrl` is the address of its page, written again, not the one of a player ; `source` holds the
- * name of the site and the identifier of the media there. It has no type of file, no size and no hash.
+ * name of the site and the identifier of the media there. It has no type of file, no size and no hash. With a picture, the
+ * record names it in `companions`, and its storage — the one of the catalogue — in `storage` ; without one, neither.
  *
  * ```php
  * $media = $recorder->record
@@ -72,19 +79,21 @@ final class MediaEmbedRecorder
     /**
      * Creates the way in.
      *
-     * @param Catalogues             $catalogues The catalogues.
-     * @param InsertModel&ListModel  $model      The model of the collection of the records.
-     * @param MediaEmbeds            $embeds     The sites the instance keeps.
-     * @param MediaEmbedReader       $reader     Asks a site what it tells of a media.
-     * @param callable():string|null $clock      Returns the current date, as `now()` writes it ; `now()` when null.
+     * @param Catalogues             $catalogues  The catalogues.
+     * @param InsertModel&ListModel  $model       The model of the collection of the records.
+     * @param MediaEmbeds            $embeds      The sites the instance keeps.
+     * @param MediaEmbedReader       $reader      Asks a site what it tells of a media.
+     * @param callable():string|null $clock       Returns the current date, as `now()` writes it ; `now()` when null.
+     * @param MediaThumbnailer|null  $thumbnailer Keeps the picture sent with an address ; null : none may be sent.
      */
     public function __construct
     (
-        private readonly Catalogues            $catalogues ,
-        private readonly InsertModel&ListModel $model      ,
-        private readonly MediaEmbeds           $embeds     = new MediaEmbeds() ,
-        private readonly MediaEmbedReader      $reader     = new MediaEmbedReader() ,
-        ?callable                              $clock      = null
+        private readonly Catalogues            $catalogues  ,
+        private readonly InsertModel&ListModel $model       ,
+        private readonly MediaEmbeds           $embeds      = new MediaEmbeds() ,
+        private readonly MediaEmbedReader      $reader      = new MediaEmbedReader() ,
+        ?callable                              $clock       = null ,
+        private readonly ?MediaThumbnailer     $thumbnailer = null
     )
     {
         $this->clock = $clock ;
@@ -132,12 +141,17 @@ final class MediaEmbedRecorder
      * @param bool                      $reused     Set to `true` when the rule `reuse` returns the record of the media, to `false` when a record is written.
      * @param Closure(string):bool|null $reusable   Whether the rule `reuse` may return the record of a key ; null for any.
      * @param MediaFacts|null           $facts      What the sender tells of the media : it goes before what the site tells.
+     * @param string|null               $thumbnail  The path of the picture that shows it, neither moved nor removed ; null for none.
      *
      * @return mixed The record written — or, with the rule `reuse`, the one of the media.
      *
      * @throws BindException
-     * @throws InvalidArgumentException When the provenance or the fields cannot be read.
-     * @throws MediaRejectedException   When the media breaks a rule of its catalogue, or its site does not have it : no record is written.
+     * @throws FileException            When the picture does not exist, or cannot be written again.
+     * @throws ImagickException         When the picture cannot be written again.
+     * @throws InvalidArgumentException When the provenance or the fields cannot be read, or a picture is sent and the catalogue has no storage.
+     * @throws LogicException           When a picture is sent and nothing keeps it, or no temporary file can be made.
+     * @throws MediaRejectedException   When the media breaks a rule of its catalogue, its site does not have it, or its picture cannot be used : no record is written.
+     * @throws StorageException         When the picture cannot be stored.
      */
     public function record
     (
@@ -147,7 +161,8 @@ final class MediaEmbedRecorder
         array       $fields     = [] ,
         bool        &$reused    = false ,
         ?Closure    $reusable   = null ,
-        ?MediaFacts $facts      = null
+        ?MediaFacts $facts      = null ,
+        ?string     $thumbnail  = null
     )
     :mixed
     {
@@ -189,7 +204,8 @@ final class MediaEmbedRecorder
             throw new MediaRejectedException( MediaRejection::EMBED_NOT_FOUND , $catalogue , $exception->getMessage() , $exception ) ;
         }
 
-        $kind = [ Schema::ADDITIONAL_TYPE => $embed->service->additionalType ] ;
+        $kind  = [ Schema::ADDITIONAL_TYPE => $embed->service->additionalType ] ;
+        $shown = $thumbnail === null ? [] : $this->keep( $rules , $thumbnail ) ;
 
         return $this->model->insert
         ([
@@ -201,6 +217,7 @@ final class MediaEmbedRecorder
                 ...$fields ,
                 ...( $facts?->of( mediaFormat( (object) $kind ) ) ?? [] ) ,
                 ...$kind ,
+                ...$shown ,
                 MediaProp::CATALOGUE  => $catalogue ,
                 MediaProp::NATURE     => MediaNature::EMBEDDED ,
                 MediaProp::PROVENANCE => $provenance ,
@@ -292,5 +309,33 @@ final class MediaEmbedRecorder
         ] ;
 
         return mediaExisting( $this->model , $conditions , $binds , $reusable ) ;
+    }
+
+    /**
+     * Keeps the picture of a media in the storage of its catalogue, and returns what its record tells of it.
+     *
+     * @param Catalogue $rules     The catalogue.
+     * @param string    $thumbnail The path of the picture.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws FileException
+     * @throws ImagickException
+     * @throws InvalidArgumentException When the catalogue has no storage.
+     * @throws LogicException           When nothing keeps the pictures.
+     * @throws MediaRejectedException   When the picture cannot be used.
+     * @throws StorageException
+     */
+    private function keep( Catalogue $rules , string $thumbnail ) :array
+    {
+        $thumbnailer = $this->thumbnailer ?? throw new LogicException( 'The way in of the media of the other sites needs the keeper of the pictures to take a thumbnail.' ) ;
+
+        $storage = $thumbnailer->storageOf( $rules ) ;
+
+        return
+        [
+            MediaProp::COMPANIONS => [ $thumbnailer->keep( $rules->key , $storage , $thumbnail )->toArray() ] ,
+            MediaProp::STORAGE    => $storage ,
+        ] ;
     }
 }

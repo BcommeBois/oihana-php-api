@@ -3,6 +3,7 @@
 namespace oihana\api\medias\controllers\traits ;
 
 use ImagickException ;
+use InvalidArgumentException ;
 use LogicException ;
 
 use Casbin\Exceptions\CasbinException ;
@@ -19,6 +20,7 @@ use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\enums\Arango ;
+use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
@@ -99,7 +101,7 @@ trait MediaThumbnailTrait
 
         if ( MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) !== [] )
         {
-            $this->writeThumbnail( $media , $this->keyOf( $args ) , null ) ;
+            $this->writeThumbnail( $media , $this->keyOf( $args ) , null , self::text( $media , MediaProp::STORAGE ) ) ;
         }
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $this->readMedia( $request , $this->keyOf( $args ) ) ;
@@ -111,8 +113,9 @@ trait MediaThumbnailTrait
      *
      * 1. The record : one that does not exist, is in the trash, or that the caller cannot read answers `404` ; one he may
      *    not change ({@see MediaAccess::updates()}), `403`.
-     * 2. An image made of pixels shows itself, and a file the API does not keep has no copies : `422`, `reason` =
-     *    `thumbnail`.
+     * 2. An image made of pixels shows itself, and a file kept elsewhere has no copies : `422`, `reason` = `thumbnail`. A
+     *    media of another site — a video, a sound — takes a picture : it is kept in the storage of its catalogue, which its
+     *    record names as long as it has one.
      * 3. The picture : none answers `422` ; one larger than what PHP takes, `413` ; one that cannot be used, `422`, `reason`
      *    = `thumbnail` ({@see MediaThumbnailer}). The media then keeps the one it had.
      *
@@ -126,12 +129,13 @@ trait MediaThumbnailTrait
      *
      * @return mixed The response, or the record without a response.
      *
-     * @throws BindException    If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException  When the capability cannot be checked.
-     * @throws FileException    When the picture sent cannot be read.
-     * @throws ImagickException When the picture cannot be written again.
-     * @throws LogicException   When the controller has no keeper of the pictures, or no temporary file can be made.
-     * @throws StorageException When the picture cannot be stored, or the former one erased.
+     * @throws BindException            If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException          When the capability cannot be checked.
+     * @throws FileException            When the picture sent cannot be read.
+     * @throws ImagickException         When the picture cannot be written again.
+     * @throws InvalidArgumentException When the media is of another site, and its catalogue has no storage.
+     * @throws LogicException           When the controller has no keeper of the pictures, or no temporary file can be made.
+     * @throws StorageException         When the picture cannot be stored, or the former one erased.
      */
     public function postThumbnail( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -144,7 +148,9 @@ trait MediaThumbnailTrait
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        if ( self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED || mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) )
+        $nature = self::text( $media , MediaProp::NATURE ) ;
+
+        if ( ( $nature !== MediaNature::HOSTED && $nature !== MediaNature::EMBEDDED ) || mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) )
         {
             return $this->refuseThumbnail( $request , $response , MediaRejection::THUMBNAIL , 'An image shows itself, and a file kept elsewhere has no copies : neither takes a thumbnail.' ) ;
         }
@@ -161,13 +167,22 @@ trait MediaThumbnailTrait
             return $this->refuseUpload( $request , $response , $picture->getError() ) ;
         }
 
+        $catalogue = self::text( $media , MediaProp::CATALOGUE ) ;
+        $rules     = $this->catalogues->get( $catalogue ) ;
+        $storage   = self::text( $media , MediaProp::STORAGE ) ;
+
+        if ( $storage === Char::EMPTY && $rules !== null )
+        {
+            $storage = $thumbnailer->storageOf( $rules ) ;
+        }
+
         $temporary = self::temporaryFile() ;
 
         try
         {
             $picture->moveTo( $temporary ) ;
 
-            $companion = $thumbnailer->keep( self::text( $media , MediaProp::CATALOGUE ) , self::text( $media , MediaProp::STORAGE ) , $temporary ) ;
+            $companion = $thumbnailer->keep( $catalogue , $storage , $temporary ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -183,7 +198,7 @@ trait MediaThumbnailTrait
 
         $key = $this->keyOf( $args ) ;
 
-        $this->writeThumbnail( $media , $key , $companion ) ;
+        $this->writeThumbnail( $media , $key , $companion , $storage ) ;
 
         return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
     }
@@ -225,18 +240,20 @@ trait MediaThumbnailTrait
 
     /**
      * Writes the picture of a media in its record, then erases the former ones no record holds any more. The other files
-     * kept with the media stay as they are.
+     * kept with the media stay as they are. The record of a media of another site names a storage only while it has a file
+     * there.
      *
      * @param object              $media     The record, read with {@see self::MANAGED_FIELDS}.
      * @param string              $key       Its key.
      * @param MediaCompanion|null $companion The picture ; null for none.
+     * @param string              $storage   The key of the storage of the picture.
      *
      * @return void
      *
      * @throws BindException
      * @throws StorageException When a former picture cannot be erased.
      */
-    private function writeThumbnail( object $media , string $key , ?MediaCompanion $companion ) :void
+    private function writeThumbnail( object $media , string $key , ?MediaCompanion $companion , string $storage ) :void
     {
         $companions = MediaCompanion::without( $media , MediaCompanionRole::THUMBNAIL ) ;
 
@@ -245,11 +262,18 @@ trait MediaThumbnailTrait
             $companions[] = $companion->toArray() ;
         }
 
-        $this->model->update( [ Arango::DOC => [ MediaProp::COMPANIONS => $companions ] , Arango::VALUE => $key ] ) ;
+        $changes = [ MediaProp::COMPANIONS => $companions ] ;
+
+        if ( self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
+        {
+            $changes[ MediaProp::STORAGE ] = $companions === [] ? null : $storage ;
+        }
+
+        $this->model->update( [ Arango::DOC => $changes , Arango::VALUE => $key ] ) ;
 
         foreach ( MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) as $former )
         {
-            $this->purger?->release( self::text( $media , MediaProp::STORAGE ) , $former->sha256 ) ;
+            $this->purger?->release( $storage , $former->sha256 ) ;
         }
     }
 }

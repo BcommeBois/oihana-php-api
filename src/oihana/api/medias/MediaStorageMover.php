@@ -36,7 +36,8 @@ use function oihana\core\strings\key ;
  * removes them ; they are made again in the cache of the target when they are asked for.
  *
  * A record goes with every file it names, its own and those kept with it ({@see MediaCompanion}) : it names the target
- * only once the target holds them all.
+ * only once the target holds them all. A media of another site has no file of its own : its picture goes, and its record
+ * with it.
  *
  * The move works file by file, so that one stopped anywhere is taken up again by running it again : a record already
  * moved no longer names the source, a file already copied is not copied again. Stopped between the change of the
@@ -414,12 +415,7 @@ final readonly class MediaStorageMover
             $sha256    = self::text( $record->{ Schema::SHA256       } ?? null ) ;
             $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
 
-            if ( $key === '' || $sha256 === '' || self::text( $record->{ MediaProp::NATURE } ?? null ) !== MediaNature::HOSTED )
-            {
-                continue ;
-            }
-
-            $files = [ $sha256 ] ;
+            $files     = $sha256 !== '' && self::text( $record->{ MediaProp::NATURE } ?? null ) === MediaNature::HOSTED ? [ $sha256 ] : [] ;
 
             foreach ( MediaCompanion::of( $record ) as $companion )
             {
@@ -427,6 +423,11 @@ final readonly class MediaStorageMover
                 {
                     $files[] = $companion->sha256 ;
                 }
+            }
+
+            if ( $key === '' || $files === [] )
+            {
+                continue ;
             }
 
             $isChosen = $catalogues === [] || in_array( $catalogue , $catalogues , true ) ;

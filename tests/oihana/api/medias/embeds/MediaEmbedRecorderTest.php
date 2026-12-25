@@ -346,7 +346,7 @@ final class MediaEmbedRecorderTest extends TestCase
 
     public function testTheCallerNeverWritesWhatTheWayInWrites() :void
     {
-        foreach ( [ Schema::EMBED_URL , Schema::ADDITIONAL_TYPE , MediaProp::SOURCE , MediaProp::NATURE ] as $field )
+        foreach ( [ Schema::EMBED_URL , Schema::ADDITIONAL_TYPE , MediaProp::COMPANIONS , MediaProp::NATURE , MediaProp::SOURCE , MediaProp::STORAGE ] as $field )
         {
             try
             {

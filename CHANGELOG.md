@@ -57,13 +57,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A video or a sound of another site takes a picture** (2026-12-25) — the last step for the videos and the sounds of YouTube,
+  Vimeo and SoundCloud : a list showed the same icon for all of them. The picture is sent by the person or the application ;
+  no site is asked for one.
+  - `POST /medias`, and the sending through a property, take `thumbnail` beside `embedUrl` ; `POST /medias/{id}/thumbnail`
+    gives one later, or another one, and `DELETE` takes it away. A picture that cannot be used refuses the whole sending,
+    `422`, reason `thumbnail`. The rules on its weight and its size are those of the picture of a PDF.
+  - The record gives its copies under `thumbnail`, at the sizes of its catalogue. `GET /medias/{id}/content?size=…` reads
+    them ; without a size, `404` : the media has no file here, and its record gives no `contentUrl`. No public address and no
+    signed link opens them.
+  - The picture is kept in the storage of the catalogue, and the record names that storage as long as it has one.
+  - The diagnosis checks the picture and never prunes it, the purge erases it with its media, a change of storage moves it, and
+    its copies are made and kept as those of a photo : `MediaDoctor`, `MediaPurger`, `MediaStorageMover` and `MediaCopier`
+    read every record that names a storage, no longer the hosted ones only. `MediaDoctor::BIND_NATURE` and
+    `MediaCopier::BIND_NATURE` are gone with the condition they served.
+  - `MediaThumbnailer::storageOf()` tells the storage of a media without a file.
+
+  An application gives its `MediaThumbnailer` to `MediaEmbedRecorder` (`thumbnailer`) : without it, a picture sent beside an
+  address is a failure of the server.
 - **A video or a sound of another site enters the media library by its address** (2026-12-25) — the third step for the
   videos and the sounds of YouTube, Vimeo and SoundCloud. No file is kept here : the media stays on its site.
   - `MediaEmbedRecorder` is their only way in, as `MediaRecorder` is the one of the files. The checks come first, the call
     to the site last, once. The title goes in `name`, the author in `creditText`, the length in `duration` ; what the caller
     gives goes first. `embedUrl` is the address of the page, written again, and `source` the site and its identifier there.
   - `POST /medias`, and the sending through a property of a resource, take `embedUrl` in place of `file` : both, or none,
-    answer `422`, as a `thumbnail` beside an address. The rights are those of a file. New reasons : `unreadableEmbed`,
+    answer `422`. The rights are those of a file. New reasons : `unreadableEmbed`,
     `embedNotAllowed` and `embedNotFound`, all `422`.
   - A site that does not answer refuses nothing : the record is named by the caller, or `YouTube jNQXAC9IVRw`.
   - The rule `duplicates` knows the same media by its `source`, whatever the address that led to it.

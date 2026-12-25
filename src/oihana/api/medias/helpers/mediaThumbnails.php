@@ -13,10 +13,11 @@ use org\schema\constants\Schema ;
 /**
  * Adds to media records their copies, `thumbnail` ({@see mediaThumbnail()}) : for a hosted image of a catalogue that
  * makes copies, read with its address, its dimensions and the hash of its original (the version of each copy). A media
- * that is not an image gets those of the picture kept with it, when it has one ({@see mediaPicture()}). Nothing is read on
- * the disk ; anything else is left as it is.
+ * that is not an image, or that is one of another site, gets those of the picture kept with it, when it has one
+ * ({@see mediaPicture()}). Nothing is read on the disk ; anything else is left as it is.
  *
- * `companions`, the files kept with a media, is taken out of every record : it tells the copies, and is not served.
+ * `companions`, the files kept with a media, is taken out of every record : it tells the copies, and is not served. So is
+ * the `contentUrl` of a media of another site : its copies are read there, and it has no file.
  *
  * With `$publicUrl` — the absolute address of the route that reads a file without a token —, a media read without a
  * token by its publication ({@see mediaIsPublic()}) gets the public addresses : its copies are read at
@@ -63,16 +64,21 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
 
     $media = is_object( $result ) ? get_object_vars( $result ) : $result ;
 
-    if ( is_array( $result ) )
+    $nature = $media[ MediaProp::NATURE ] ?? null ;
+
+    foreach ( $nature === MediaNature::EMBEDDED ? [ MediaProp::COMPANIONS , Schema::CONTENT_URL ] : [ MediaProp::COMPANIONS ] as $hidden )
     {
-        unset( $result[ MediaProp::COMPANIONS ] ) ;
-    }
-    else
-    {
-        unset( $result->{ MediaProp::COMPANIONS } ) ;
+        if ( is_array( $result ) )
+        {
+            unset( $result[ $hidden ] ) ;
+        }
+        else
+        {
+            unset( $result->{ $hidden } ) ;
+        }
     }
 
-    if ( ( $media[ MediaProp::NATURE ] ?? null ) !== MediaNature::HOSTED )
+    if ( $nature !== MediaNature::HOSTED && $nature !== MediaNature::EMBEDDED )
     {
         return ;
     }

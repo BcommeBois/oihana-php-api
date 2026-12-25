@@ -203,6 +203,30 @@ final class MediaThumbnailsTest extends TestCase
         }
     }
 
+    public function testAMediaOfAnotherSiteGetsTheCopiesOfItsPictureAndNoAddressOfAFile() :void
+    {
+        $film = [ ...self::sheet() , 'nature' => 'embedded' , 'datePublished' => '2026-01-02T10:00:00+00:00' ] ;
+
+        unset( $film[ 'encodingFormat' ] , $film[ 'sha256' ] ) ;
+
+        foreach ( [ $film , (object) $film ] as $media )
+        {
+            $served = self::servedOf( $media ) ;
+            $copy   = array_column( (array) ( $served[ 'thumbnail' ] ?? [] ) , 'contentUrl' )[ 0 ] ?? null ;
+
+            $this->assertIsString( $copy ) ;
+            $this->assertStringStartsWith( 'https://api.example.org/medias/7/content?size=thumb&v=' , $copy , 'never public' ) ;
+            $this->assertArrayNotHasKey( 'contentUrl' , $served ) ;
+        }
+
+        $film[ 'companions' ] = [] ;
+
+        $served = self::servedOf( $film ) ;
+
+        $this->assertArrayNotHasKey( 'thumbnail'  , $served ) ;
+        $this->assertArrayNotHasKey( 'contentUrl' , $served ) ;
+    }
+
     public function testAPublishedDocumentGetsPublicCopiesAndItsPublicAddress() :void
     {
         $served = self::servedOf( [ ...self::sheet() , 'datePublished' => '2026-01-02T10:00:00+00:00' ] ) ;

@@ -10,7 +10,6 @@ use Throwable ;
 
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\enums\MediaCopies ;
-use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -32,8 +31,7 @@ use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaPicture ;
-use function oihana\arango\db\binds\aqlBind ;
-use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\images\fitImage ;
@@ -65,8 +63,8 @@ use function oihana\http\helpers\negotiation\negotiate ;
  * $copy->path ;   // '/srv/library/copies/3f/a2/3fa2…'
  * ```
  *
- * A media that is not an image has copies too when a picture is kept with it ({@see mediaPicture()}) : they are made from
- * that picture, whose hash and type are given in place of those of the media.
+ * A media that is not an image — a PDF, a video, a media of another site — has copies too when a picture is kept with it
+ * ({@see mediaPicture()}) : they are made from that picture, whose hash and type are given in place of those of the media.
  *
  * The room of the copies is guarded as the room of the originals, by the `minFreeBytes` of their storage
  * ({@see Storages::minFreeBytes()}) ; it does not count in the room of a catalogue (`maxTotalBytes`) : a copy is made
@@ -127,11 +125,6 @@ final class MediaCopier
      * The type a reader who sends no `Accept` takes : anything.
      */
     public const string ANY_TYPE = '*/*' ;
-
-    /**
-     * The bind variable of the nature, when the records are read.
-     */
-    public const string BIND_NATURE = 'mediaCopierNature' ;
 
     /**
      * The format of a copy for a reader who accepts none of the catalogue, when the image has no transparency.
@@ -583,8 +576,8 @@ final class MediaCopier
     }
 
     /**
-     * Reads the hosted records that have an image to make copies from ({@see mediaPicture()}), one at a time, with what
-     * the copies need — the trash included.
+     * Reads the records that have an image to make copies from ({@see mediaPicture()}) in a storage, one at a time, with
+     * what the copies need — the trash included.
      *
      * @return iterable<array{0: string, 1: string, 2: string, 3: string}> key, catalogue, storage, hash of the image.
      *
@@ -592,12 +585,9 @@ final class MediaCopier
      */
     private function records() :iterable
     {
-        $binds = [] ;
-
         $records = $this->model->stream
         ([
-            Arango::CONDITIONS   => [ equal( key( MediaProp::NATURE , AQL::DOC ) , aqlBind( MediaNature::HOSTED , $binds , self::BIND_NATURE ) ) ] ,
-            Arango::BINDS        => $binds ,
+            Arango::CONDITIONS   => [ notEqual( key( MediaProp::STORAGE , AQL::DOC ) , AQL::NULL ) ] ,
             Arango::QUERY_FIELDS => self::FIELDS ,
         ]) ;
 

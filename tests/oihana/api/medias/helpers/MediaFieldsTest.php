@@ -7,6 +7,7 @@ use oihana\api\medias\enums\MediaPath ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
+use oihana\arango\models\enums\filters\FilterLogic ;
 use oihana\controllers\enums\Skin ;
 
 use org\schema\constants\Schema ;
@@ -74,7 +75,7 @@ final class MediaFieldsTest extends TestCase
                 Field::FILTER => Filter::URL ,
                 Field::PATH   => '/library/files' ,
                 Field::SUFFIX => MediaPath::CONTENT ,
-                Field::WHEN   => [ MediaProp::NATURE , MediaNature::HOSTED ] ,
+                Field::WHEN   => [ FilterLogic::OR , [ MediaProp::NATURE , MediaNature::HOSTED ] , [ MediaProp::NATURE , MediaNature::EMBEDDED ] ] ,
                 Field::ELSE   => [ Field::PROPERTY => Schema::CONTENT_URL ] ,
             ] ,
             mediaFields( '/library/files' )[ Schema::CONTENT_URL ]
@@ -88,7 +89,7 @@ final class MediaFieldsTest extends TestCase
         $this->assertIsString( $aql ) ;
         $this->assertStringContainsString
         (
-            "contentUrl:doc.nature == 'hosted' ? CONCAT('/medias','/',doc._key,'/content') : doc.contentUrl" ,
+            "contentUrl:(doc.nature == 'hosted' || doc.nature == 'embedded') ? CONCAT('/medias','/',doc._key,'/content') : doc.contentUrl" ,
             $aql
         ) ;
     }

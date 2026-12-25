@@ -4,6 +4,7 @@ namespace oihana\api\medias ;
 
 use Imagick ;
 use ImagickException ;
+use InvalidArgumentException ;
 use LogicException ;
 
 use oihana\api\medias\enums\MediaCompanionRole ;
@@ -29,17 +30,20 @@ use function oihana\files\images\writeImage ;
 use function oihana\files\normalizeMimeType ;
 
 /**
- * Keeps the picture sent to show a media that is not an image : the first page of a PDF, an image of a video.
+ * Keeps the picture sent to show a media that is not an image : the first page of a PDF, an image of a video, here or on
+ * another site.
  *
- * The API opens neither a PDF nor a video : the sender draws the picture. It is never kept as it came : it is turned
- * upright, made smaller to fit in {@see self::MAX_SIDE} pixels, and written again without the data it tells of itself —
- * the camera, the position. The copies of the media are made from it, as from an image ({@see MediaCopier}).
+ * The API opens neither a PDF nor a video, and asks no other site for a picture : the sender gives it. It is never kept as
+ * it came : it is turned upright, made smaller to fit in {@see self::MAX_SIDE} pixels, and written again without the data it
+ * tells of itself — the camera, the position. The copies of the media are made from it, as from an image
+ * ({@see MediaCopier}).
  *
  * A picture that cannot be used is refused with one reason, {@see MediaRejection::THUMBNAIL}, whatever is wrong with it —
  * its message says what : a sender knows then that the file itself is not at fault.
  *
- * It is stored by its hash, in the storage of the media. Its weight does not count in the room of the catalogue, as that
- * of the copies ; the storage keeps its `minFreeBytes` free ({@see mediaAssertStorageRoom()}).
+ * It is stored by its hash, in the storage of the media — the one of its catalogue for a media of another site, which has
+ * none ({@see storageOf()}). Its weight does not count in the room of the catalogue, as that of the copies ; the storage
+ * keeps its `minFreeBytes` free ({@see mediaAssertStorageRoom()}).
  *
  * ```php
  * $companion = $thumbnailer->keep( 'files' , 'disk' , '/tmp/upload-7f3a' ) ;
@@ -154,6 +158,20 @@ final readonly class MediaThumbnailer
                 unlink( $temporary ) ;
             }
         }
+    }
+
+    /**
+     * Returns the key of the storage that takes the picture of a media without a file here : the one of its catalogue.
+     *
+     * @param Catalogue $catalogue The catalogue of the media.
+     *
+     * @return string
+     *
+     * @throws InvalidArgumentException When the catalogue has no storage ({@see Storages::keyOf()}).
+     */
+    public function storageOf( Catalogue $catalogue ) :string
+    {
+        return $this->storages->keyOf( $catalogue ) ;
     }
 
     /**

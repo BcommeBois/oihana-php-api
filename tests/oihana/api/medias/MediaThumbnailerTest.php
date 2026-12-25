@@ -4,8 +4,10 @@ namespace tests\oihana\api\medias ;
 
 use Imagick ;
 use ImagickPixel ;
+use InvalidArgumentException ;
 
 use oihana\api\enums\Config ;
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaRoomAlerter ;
@@ -271,6 +273,18 @@ final class MediaThumbnailerTest extends TestCase
         $this->assertCount( 1 , $mailer->subjects ) ;
         $this->assertSame( [] , $this->kept() ) ;
         $this->assertSame( $before , self::temporaries() ) ;
+    }
+
+    public function testTheStorageOfACatalogueTakesThePicturesOfTheMediaWithoutAFile() :void
+    {
+        $storages    = new Storages( [ 'disk' => new DiskStorage( $this->directory ) , 'archive' => new DiskStorage( $this->directory ) ] ) ;
+        $thumbnailer = new MediaThumbnailer( $storages ) ;
+
+        $this->assertSame( 'archive' , $thumbnailer->storageOf( new Catalogue( 'videos' , 'Videos' , [ 'video/*' ] , 1024 , storage : 'archive' ) ) ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $thumbnailer->storageOf( new Catalogue( 'sounds' , 'Sounds' , [ 'audio/*' ] , 1024 ) ) ;
     }
 
     public function testAStorageThatIsNotThereIsAFailure() :void
