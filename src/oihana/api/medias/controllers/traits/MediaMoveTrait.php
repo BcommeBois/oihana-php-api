@@ -66,7 +66,8 @@ trait MediaMoveTrait
      * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `embedNotAllowed`, `tooLarge`, `tooManyPixels`,
      * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
      * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
-     * A folder that is not one of the target : `422`, as for a sending.
+     * A folder that is not one of the target : `422`, as for a sending. A media the resources use, that would lose its
+     * publication or go to a closed folder : `409 used`, confirmed by `?force=true`, or `409 requiredProperty`.
      *
      * The record lies in the folder given, or at the root of the target ; it loses the data of the photo the target
      * drops, and its publication when the target is not public.
@@ -125,7 +126,7 @@ trait MediaMoveTrait
 
         try
         {
-            $mover->move( $key , $catalogue , $folder , $this->account( $request ) ) ;
+            $mover->move( $key , $catalogue , $folder , $this->account( $request ) , $this->confirms( $request ) ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

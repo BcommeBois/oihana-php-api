@@ -58,6 +58,8 @@ final readonly class MediaProperty
      * @param array<string, string> $photoData  What it keeps of the data of a photo sent through it : a rule of
      *                                          {@see MediaPhotoRule} by data of {@see MediaPhotoData}.
      * @param bool                  $active     Whether it takes new media.
+     * @param bool                  $required   Whether it needs its media : one it holds is not taken away from it
+     *                                          ({@see MediaAttacher::assertReleasable()}).
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -72,7 +74,8 @@ final readonly class MediaProperty
         public ?int   $minWidth  = null ,
         public ?int   $minHeight = null ,
         public array  $photoData = [] ,
-        public bool   $active    = true
+        public bool   $active    = true ,
+        public bool   $required  = false
     )
     {
         if ( preg_match( Catalogue::KEY_PATTERN , $resource ) !== 1 )
@@ -157,6 +160,7 @@ final readonly class MediaProperty
         MediaPropertyField::MIN_HEIGHT ,
         MediaPropertyField::PHOTO_DATA ,
         MediaPropertyField::ACTIVE     ,
+        MediaPropertyField::REQUIRED   ,
     ] ;
 
     /**
@@ -224,7 +228,7 @@ final readonly class MediaProperty
      * Creates a property from a document or a body : the fields of {@see self::RULES} ; any other is left aside.
      *
      * `max` falls back on 1, `mimeTypes` on none, `maxBytes`, `minWidth` and `minHeight` on null, `photoData` on none,
-     * `active` on true ; `resource`, `name` and `catalogues` are required.
+     * `active` on true, `required` on false ; `resource`, `name` and `catalogues` are required.
      *
      * @param array<mixed>|object $document The document.
      *
@@ -245,6 +249,7 @@ final readonly class MediaProperty
         $minHeight  = $document[ MediaPropertyField::MIN_HEIGHT ] ?? null ;
         $photoData  = $document[ MediaPropertyField::PHOTO_DATA ] ?? [] ;
         $active     = $document[ MediaPropertyField::ACTIVE     ] ?? true ;
+        $required   = $document[ MediaPropertyField::REQUIRED   ] ?? false ;
 
         if ( !is_string( $resource ) || !is_string( $name ) )
         {
@@ -286,9 +291,12 @@ final readonly class MediaProperty
             throw new InvalidArgumentException( sprintf( 'The "photoData" of the property "%s" must give a rule, as a string, by data.' , $label ) ) ;
         }
 
-        if ( !is_bool( $active ) )
+        foreach ( [ MediaPropertyField::ACTIVE => $active , MediaPropertyField::REQUIRED => $required ] as $field => $value )
         {
-            throw new InvalidArgumentException( sprintf( 'The "active" of the property "%s" must be true or false.' , $label ) ) ;
+            if ( !is_bool( $value ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The "%s" of the property "%s" must be true or false.' , $field , $label ) ) ;
+            }
         }
 
         /**
@@ -298,8 +306,10 @@ final readonly class MediaProperty
          * @var int|null              $minWidth
          * @var int|null              $minHeight
          * @var array<string, string> $photoData
+         * @var bool                  $active
+         * @var bool                  $required
          */
-        return new MediaProperty( $resource , $name , $max , $catalogues , $mimeTypes , $maxBytes , $minWidth , $minHeight , $photoData , $active ) ;
+        return new MediaProperty( $resource , $name , $max , $catalogues , $mimeTypes , $maxBytes , $minWidth , $minHeight , $photoData , $active , $required ) ;
     }
 
     /**
@@ -375,7 +385,8 @@ final readonly class MediaProperty
             $images ? $this->minWidth  : null ,
             $images ? $this->minHeight : null ,
             $this->photoData ,
-            $this->active
+            $this->active ,
+            $this->required
         ) ;
     }
 
@@ -454,6 +465,7 @@ final readonly class MediaProperty
             MediaPropertyField::MIN_HEIGHT => $this->minHeight  ,
             MediaPropertyField::PHOTO_DATA => $this->photoData  ,
             MediaPropertyField::ACTIVE     => $this->active     ,
+            MediaPropertyField::REQUIRED   => $this->required   ,
         ] ;
     }
 

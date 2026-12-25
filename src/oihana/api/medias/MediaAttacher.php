@@ -13,6 +13,7 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\Char ;
+use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
@@ -26,7 +27,10 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
 use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\functions\document ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\in ;
+use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\strings\key ;
 
 /**
@@ -36,6 +40,8 @@ use function oihana\core\strings\key ;
  * - {@see attach()} links a media, {@see replace()} replaces the media of a property of one media ;
  * - {@see move()} changes the place of a link, {@see detach()} removes it — the media stays in the media library ;
  * - {@see links()} reads the links of a resource, {@see usages()} those of a media, {@see count()} those of a property ;
+ * - {@see uses()} reads the links of several media to the resources still there, {@see assertReleasable()} refuses to take
+ *   away media a resource uses ;
  * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged ;
  * - {@see broken()} reads the links whose resource or media is gone, {@see detachBroken()} removes them.
  *
@@ -93,6 +99,11 @@ final readonly class MediaAttacher
     public const string BIND_FROM = 'mediaLinksFrom' ;
 
     /**
+     * The bind variable of the ends of the edges, when several media are read at once.
+     */
+    public const string BIND_MEDIAS = 'mediaLinksMedias' ;
+
+    /**
      * The bind variable of the name of a property.
      */
     public const string BIND_PROPERTY = 'mediaLinksProperty' ;
@@ -142,6 +153,86 @@ final readonly class MediaAttacher
         MediaProp::SOURCE       => Filter::DEFAULT  ,
         MediaProp::TRASHED      => Filter::DATETIME ,
     ] ;
+
+    /**
+     * The fields of a link that tell a use ({@see uses()}).
+     */
+    public const array USE_FIELDS =
+    [
+        Schema::_KEY             => Filter::DEFAULT ,
+        Schema::_FROM            => Filter::DEFAULT ,
+        Schema::_TO              => Filter::DEFAULT ,
+        Schema::ADDITIONAL_TYPE  => Filter::DEFAULT ,
+        MediaLinkField::PROPERTY => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * Refuses to take away media the resources use ({@see uses()}) : what puts them in the trash, or stops them from being
+     * shown, asks it first.
+     *
+     * - A media in a property that needs it ({@see MediaProperty::$required}) is never taken away :
+     *   {@see MediaRejection::REQUIRED_PROPERTY}, whether the caller confirms or not.
+     * - Any other media used is taken away when the caller confirms it : else {@see MediaRejection::USED}.
+     *
+     * Each refusal tells how many links it comes from, in the detail `count` : those of the properties that need their
+     * media, or all of them.
+     *
+     * ```php
+     * $attacher->assertReleasable( [ '1048576' ] ) ;                    // throws : used, count 2
+     * $attacher->assertReleasable( [ '1048576' ] , confirmed : true ) ; // nothing, unless a property needs it
+     * ```
+     *
+     * @param list<string> $medias    The keys of the media.
+     * @param bool         $confirmed Whether the caller confirms it.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the document of a property cannot be read.
+     * @throws MediaRejectedException   When a media is used, or needed.
+     */
+    public function assertReleasable( array $medias , bool $confirmed = false ) :void
+    {
+        $uses     = $this->uses( $medias ) ;
+        $needed   = [] ;
+        $required = [] ;
+
+        foreach ( $uses as $use )
+        {
+            $type = self::text( $use->{ Schema::ADDITIONAL_TYPE  } ?? null ) ;
+            $name = self::text( $use->{ MediaLinkField::PROPERTY } ?? null ) ;
+            $key  = $type . MediaProperty::SEPARATOR . $name ;
+
+            $required[ $key ] ??= $this->properties->get( $type , $name )?->required === true ;
+
+            if ( $required[ $key ] )
+            {
+                $needed[] = $use ;
+            }
+        }
+
+        if ( $needed !== [] )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::REQUIRED_PROPERTY ,
+                Char::EMPTY ,
+                sprintf( 'Used %d time(s) by a property that needs its media (%s) : replace it there first.' , count( $needed ) , implode( ', ' , array_keys( array_filter( $required ) ) ) ) ,
+                details : [ Output::COUNT => count( $needed ) ]
+            ) ;
+        }
+
+        if ( $uses !== [] && !$confirmed )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::USED ,
+                Char::EMPTY ,
+                sprintf( 'Used %d time(s), and no longer shown there : confirm it with ?force=true.' , count( $uses ) ) ,
+                details : [ Output::COUNT => count( $uses ) ]
+            ) ;
+        }
+    }
 
     /**
      * Links a media to a property of a resource.
@@ -585,6 +676,51 @@ final readonly class MediaAttacher
         ) ;
 
         return $links ;
+    }
+
+    /**
+     * Returns how many of several media the resources use ({@see uses()}).
+     *
+     * @param list<string> $medias The keys of the media.
+     *
+     * @return int
+     *
+     * @throws BindException
+     */
+    public function used( array $medias ) :int
+    {
+        return count( array_unique( array_map( static fn( object $use ) :string => self::text( $use->{ Schema::_TO } ?? null ) , $this->uses( $medias ) ) ) ) ;
+    }
+
+    /**
+     * Returns the links of several media to the resources still there, in one reading. A link whose resource is gone is no
+     * use : nothing shows the media there ({@see broken()} reads it).
+     *
+     * @param list<string> $medias The keys of the media.
+     *
+     * @return list<object> The links, with the fields of {@see self::USE_FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function uses( array $medias ) :array
+    {
+        if ( $medias === [] )
+        {
+            return [] ;
+        }
+
+        $binds = [] ;
+
+        return $this->read
+        ([
+            Arango::CONDITIONS   =>
+            [
+                in( key( Schema::_TO , AQL::DOC ) , aqlBind( array_map( $this->to( ... ) , $medias ) , $binds , self::BIND_MEDIAS ) ) ,
+                notEqual( document( key( Schema::_FROM , AQL::DOC ) ) , AQL::NULL ) ,
+            ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::USE_FIELDS ,
+        ]) ;
     }
 
     /**

@@ -92,6 +92,13 @@ class MediaRejection
     public const string PROPERTY_FULL = 'propertyFull' ;
 
     /**
+     * The media is in a property that needs it ({@see MediaPropertyField::REQUIRED}) : it neither goes to the trash nor
+     * stops being shown, even when the caller confirms it. It is replaced first. The refusal tells how many times, under
+     * `count`.
+     */
+    public const string REQUIRED_PROPERTY = 'requiredProperty' ;
+
+    /**
      * The rights of use of the media have ended (`expires`) : it is not published.
      */
     public const string RIGHTS_ENDED = 'rightsEnded' ;
@@ -176,4 +183,10 @@ class MediaRejection
      * {@see \oihana\api\medias\MediaRecorder::THREATS}.
      */
     public const string UNSAFE_SVG = 'unsafeSvg' ;
+
+    /**
+     * The media is used by a resource, which would no longer show it : the caller confirms it ({@see MediaQuery::FORCE}).
+     * The refusal tells how many times, under `count`.
+     */
+    public const string USED = 'used' ;
 }

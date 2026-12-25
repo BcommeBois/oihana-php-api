@@ -8,7 +8,9 @@ use Casbin\Exceptions\CasbinException ;
 
 use DI\Container ;
 
+use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaUsageField ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -16,6 +18,7 @@ use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
+use oihana\enums\http\HttpParamStrategy ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\exceptions\BindException ;
@@ -28,11 +31,13 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\controllers\helpers\getParamBool ;
 use function oihana\core\container\resolveDependency ;
 
 /**
  * Where a media is used : {@see usages()}, `GET /medias/{id}/usages` — the resources it is linked to
- * ({@see MediaAttacher}), named as their type says ({@see MediaResources}).
+ * ({@see MediaAttacher}), named as their type says ({@see MediaResources}) — and what refuses to take it away from them,
+ * {@see useRefusal()}.
  *
  * The class that uses it uses {@see CatalogueRuleTrait}, and calls {@see initializeUsages()} from its constructor.
  *
@@ -111,6 +116,19 @@ trait MediaUsagesTrait
     }
 
     /**
+     * Whether the caller confirms that the resources that use a media no longer show it : `?force=true`, in the address
+     * only — never in a body, which holds the properties of the media.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool
+     */
+    protected function confirms( ?Request $request ) :bool
+    {
+        return getParamBool( $request , MediaQuery::FORCE , [] , false , HttpParamStrategy::QUERY ) === true ;
+    }
+
+    /**
      * Reads the links between the media and the resources, and the types of resource, from the options of the
      * controller : {@see self::ATTACHER} and {@see self::RESOURCES}.
      *
@@ -131,6 +149,31 @@ trait MediaUsagesTrait
         $this->resources = $resources instanceof MediaResources ? $resources : null ;
 
         return $this ;
+    }
+
+    /**
+     * Why a media is not taken away from the resources that use it ({@see MediaAttacher::assertReleasable()}), whatever the
+     * caller confirms. Asked once the caller is known to have the right : the refusal tells how many times it is used.
+     *
+     * @param Request|null $request The request.
+     * @param string       $key     The key of the media.
+     *
+     * @return MediaRejectedException|null Null when it may be taken away, or when the controller has no links.
+     *
+     * @throws BindException
+     */
+    protected function useRefusal( ?Request $request , string $key ) :?MediaRejectedException
+    {
+        try
+        {
+            $this->attacher?->assertReleasable( [ $key ] , $this->confirms( $request ) ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $rejection ;
+        }
+
+        return null ;
     }
 
     /**

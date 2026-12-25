@@ -80,8 +80,9 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
      * Asks a method of the controller about a media, and returns its response.
      *
      * @param list<string> $granted The capabilities of the caller.
+     * @param bool         $force   Whether he confirms it, with `?force=true`.
      */
-    private function ask( string $method , array $granted , string $key ) :Response
+    private function ask( string $method , array $granted , string $key , bool $force = false ) :Response
     {
         $controller = $this->controller( $granted ) ;
         $reflection = new ReflectionClass( MediasController::class ) ;
@@ -89,7 +90,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $reflection->getProperty( 'attacher' )->setValue( $controller , $this->attacher ) ;
         $reflection->getProperty( 'purger'   )->setValue( $controller , new MediaPurger( $this->catalogues , $this->storages , $this->records , attacher : $this->attacher ) ) ;
 
-        $response = $controller->{ $method }( $this->request( 'GET' , '/medias/' . $key ) , $this->response() , [ 'id' => $key ] ) ;
+        $response = $controller->{ $method }( $this->request( 'GET' , '/medias/' . $key )->withQueryParams( $force ? [ 'force' => 'true' ] : [] ) , $this->response() , [ 'id' => $key ] ) ;
 
         $this->assertInstanceOf( Response::class , $response ) ;
 
@@ -222,7 +223,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $key = $this->record() ;
 
         $this->attacher->attach( $this->shops , '12' , 'photos' , $key ) ;
-        $this->ask( 'delete' , self::MANAGER , $key ) ;
+        $this->ask( 'delete' , self::MANAGER , $key , force : true ) ;
 
         $this->assertSame( 403 , $this->ask( 'usages' , [ 'catalogue.posters' ] , $key )->getStatusCode() ) ;
         $this->assertSame( 200 , $this->ask( 'usages' , self::MANAGER , $key )->getStatusCode() ) ;
@@ -235,7 +236,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
 
         $this->attacher->attach( $this->shops , '12' , 'photos' , $key ) ;
         $this->attacher->attach( $this->shops , '12' , 'photos' , $other ) ;
-        $this->ask( 'delete' , self::MANAGER , $key ) ;
+        $this->ask( 'delete' , self::MANAGER , $key , force : true ) ;
 
         $this->assertSame( 204 , $this->ask( 'purge' , self::MANAGER , $key )->getStatusCode() ) ;
         $this->assertSame( [] , $this->attacher->usages( $key ) ) ;

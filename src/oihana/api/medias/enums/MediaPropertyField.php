@@ -18,6 +18,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     "minWidth"   : 800 ,
  *     "photoData"  : { "location" : "drop" } ,
  *     "active"     : true ,
+ *     "required"   : false ,
  *     "issues"     : []
  * }
  * ```
@@ -90,6 +91,12 @@ class MediaPropertyField
      * {@see MediaPhotoData}, the stricter of its rule and the one of the catalogue applying.
      */
     public const string PHOTO_DATA = 'photoData' ;
+
+    /**
+     * Whether the property needs its media : one it holds neither goes to the trash nor stops being shown, even when the
+     * caller confirms it ({@see MediaRejection::REQUIRED_PROPERTY}). False by default.
+     */
+    public const string REQUIRED = 'required' ;
 
     /**
      * The type of resource of the property, its identity with the name : it never changes.

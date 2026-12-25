@@ -9,6 +9,8 @@ use LogicException ;
 use oihana\api\medias\enums\MediaClosedField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
 
 use org\schema\constants\Schema ;
@@ -41,13 +43,16 @@ final readonly class MediaClosedFolders
      * @param MediaShares          $shares     The shares.
      * @param Catalogues           $catalogues The register of the catalogues.
      * @param MediaShareLinks|null $links      The share links, to count those that open each folder ; null counts none.
+     * @param MediaAttacher|null   $attacher   The links between the media and the resources : a folder that holds a media a
+     *                                         property needs is not emptied ; null checks none.
      */
     public function __construct
     (
         private MediaFolders     $folders ,
         private MediaShares      $shares ,
         private Catalogues       $catalogues ,
-        private ?MediaShareLinks $links = null
+        private ?MediaShareLinks $links    = null ,
+        private ?MediaAttacher   $attacher = null
     )
     {
     }
@@ -169,7 +174,8 @@ final readonly class MediaClosedFolders
 
     /**
      * Puts in the trash all the media a closed folder holds ({@see MediaFolders::sweep()}), for the days their catalogue
-     * keeps them : a user of the folder may still restore them.
+     * keeps them : a user of the folder may still restore them. None goes when a property needs one of them
+     * ({@see MediaAttacher::assertReleasable()}).
      *
      * @param string $key  The key of the folder.
      * @param string $user The key of the user who empties it.
@@ -180,9 +186,19 @@ final readonly class MediaClosedFolders
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      * @throws LogicException               When the tree has no model of the media, or no transaction.
+     * @throws MediaRejectedException       When a property needs one of the media.
      */
     public function sweep( string $key , string $user ) :int
     {
+        if ( $this->attacher !== null )
+        {
+            [ $medias ] = $this->folders->enclosed( $key , $key , [ MediaProp::TRASHED => Filter::DEFAULT ] ) ;
+
+            $kept = array_filter( $medias , static fn( object $media ) :bool => ( $media->{ MediaProp::TRASHED } ?? null ) === null ) ;
+
+            $this->attacher->assertReleasable( array_values( array_map( MediaShareRights::keyOf( ... ) , $kept ) ) , confirmed : true ) ;
+        }
+
         $folder    = $this->folders->find( $key ) ;
         $catalogue = $folder === null ? null : ( $folder->{ MediaProp::CATALOGUE } ?? null ) ;
         $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;

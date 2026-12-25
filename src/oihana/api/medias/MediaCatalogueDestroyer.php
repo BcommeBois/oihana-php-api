@@ -10,6 +10,7 @@ use JsonException ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -45,7 +46,8 @@ use function oihana\files\writeFileAtomic ;
  *   file when no other record holds it ({@see MediaPurger::purge()}) —, then destroys the catalogue.
  *
  * A system or a protected catalogue is neither emptied nor destroyed while its flag is set, and a catalogue a property
- * of media names is not destroyed.
+ * of media names is not destroyed. One that holds, out of the trash, a media a property needs is neither emptied nor
+ * destroyed ({@see MediaAttacher::assertReleasable()}) ; {@see used()} tells how many of its media the resources use.
  *
  * ```php
  * $destroyer->trash( 'posters' ) ;                     // 128 : what would go to the trash
@@ -70,6 +72,8 @@ final readonly class MediaCatalogueDestroyer
      * @param MediaCatalogueProperties|null       $properties The properties of media : a catalogue one names is not
      *                                                        destroyed ; null leaves them aside.
      * @param MediaPurger|null                    $purger     The purge of a record, for {@see destroyNow()}.
+     * @param MediaAttacher|null                  $attacher   The links between the media and the resources ; null checks
+     *                                                        none.
      */
     public function __construct
     (
@@ -79,7 +83,8 @@ final readonly class MediaCatalogueDestroyer
         private DeleteModel&ListModel            $folders    ,
         private MediaCatalogueRights             $rights     ,
         private ?MediaCatalogueProperties        $properties = null ,
-        private ?MediaPurger                     $purger     = null
+        private ?MediaPurger                     $purger     = null ,
+        private ?MediaAttacher                   $attacher   = null
     )
     {
     }
@@ -187,7 +192,7 @@ final readonly class MediaCatalogueDestroyer
      * @throws InvalidArgumentException       When no purge is given.
      * @throws JsonException                  When the export cannot be written as JSON.
      * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue, or a property of
-     *                                        media names it.
+     *                                        media names it or needs one of its media.
      * @throws StorageException               When a file cannot be erased.
      */
     public function destroyNow( string $key , string $file ) :?array
@@ -201,6 +206,8 @@ final readonly class MediaCatalogueDestroyer
         {
             return null ;
         }
+
+        $this->assertReleasable( $key , $this->keys( $key ) ) ;
 
         $records = [] ;
 
@@ -244,7 +251,8 @@ final readonly class MediaCatalogueDestroyer
      *
      * @return int|null How many records go to the trash ; null when no catalogue has the key.
      *
-     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue.
+     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue, or a property needs
+     *                                        one of its media — told without writing too.
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      */
@@ -255,17 +263,9 @@ final readonly class MediaCatalogueDestroyer
             return null ;
         }
 
-        $keys = [] ;
+        $keys = $this->keys( $key ) ;
 
-        foreach ( $this->medias->list( $this->records( $key , fields : [ Schema::_KEY => Filter::DEFAULT ] ) ) as $record )
-        {
-            $recordKey = self::keyOf( $record ) ;
-
-            if ( $recordKey !== null )
-            {
-                $keys[] = $recordKey ;
-            }
-        }
+        $this->assertReleasable( $key , $keys ) ;
 
         if ( !$apply )
         {
@@ -289,6 +289,19 @@ final readonly class MediaCatalogueDestroyer
         $this->catalogues->archive( $key ) ;
 
         return count( $keys ) ;
+    }
+
+    /**
+     * Returns how many media of a catalogue, out of the trash, the resources use : what {@see trash()} would take away from
+     * them.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return int 0 without the links.
+     */
+    public function used( string $key ) :int
+    {
+        return $this->attacher?->used( $this->keys( $key ) ) ?? 0 ;
     }
 
     /**
@@ -333,6 +346,56 @@ final readonly class MediaCatalogueDestroyer
         }
 
         return true ;
+    }
+
+    /**
+     * Refuses a catalogue that holds a media a property needs.
+     *
+     * @param string       $key    The key of the catalogue.
+     * @param list<string> $medias The keys of its media.
+     *
+     * @throws MediaCatalogueRefusedException
+     */
+    private function assertReleasable( string $key , array $medias ) :void
+    {
+        try
+        {
+            $this->attacher?->assertReleasable( $medias , confirmed : true ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::REQUIRED_PROPERTY ,
+                $key ,
+                sprintf( 'The catalogue "%s" holds media a property needs. %s' , $key , $rejection->getMessage() ) ,
+                $rejection
+            ) ;
+        }
+    }
+
+    /**
+     * Returns the keys of the media of a catalogue out of the trash.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return list<string>
+     */
+    private function keys( string $key ) :array
+    {
+        $keys = [] ;
+
+        foreach ( $this->medias->list( $this->records( $key , fields : [ Schema::_KEY => Filter::DEFAULT ] ) ) as $record )
+        {
+            $recordKey = self::keyOf( $record ) ;
+
+            if ( $recordKey !== null )
+            {
+                $keys[] = $recordKey ;
+            }
+        }
+
+        return $keys ;
     }
 
     /**

@@ -15,10 +15,13 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\medias\MediaAttachment ;
 
 use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
+use function oihana\arango\db\functions\document ;
+use function oihana\arango\db\operators\notEqual ;
 
 /**
  * The model of the links, in memory : it reads the edges whose start, end, type or property the binds name, the way
- * the links ask for them — and, when the condition of the broken links is given, only those whose start or end is gone.
+ * the links ask for them — and, when the condition of the broken links is given, only those whose start or end is gone ;
+ * with that of the uses, only those whose start is there.
  */
 final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
 {
@@ -111,6 +114,8 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
     {
         $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
         $broken = in_array( mediaBrokenLinkCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+        $kept   = in_array( notEqual( document( 'doc._from' ) , 'null' ) , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+        $medias = $binds[ MediaAttacher::BIND_MEDIAS ] ?? null ;
         $gone   = $this->gone ;
         $match  =
         [
@@ -123,8 +128,13 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
         $edges = array_filter
         (
             $this->edges ,
-            static function( array $edge ) use ( $binds , $match , $broken , $gone ) :bool
+            static function( array $edge ) use ( $binds , $match , $broken , $gone , $kept , $medias ) :bool
             {
+                if ( ( $kept && in_array( $edge[ Schema::_FROM ] ?? null , $gone , true ) ) || ( is_array( $medias ) && !in_array( $edge[ Schema::_TO ] ?? null , $medias , true ) ) )
+                {
+                    return false ;
+                }
+
                 if ( $broken && !in_array( $edge[ Schema::_FROM ] ?? null , $gone , true ) && !in_array( $edge[ Schema::_TO ] ?? null , $gone , true ) )
                 {
                     return false ;

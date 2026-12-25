@@ -9,7 +9,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  * to who may close it.
  *
  * ```json
- * "closing" : { "links" : 1 , "medias" : 12 , "others" : 3 , "published" : 1 , "shares" : 2 }
+ * "closing" : { "links" : 1 , "medias" : 12 , "others" : 3 , "published" : 1 , "shares" : 2 , "used" : 4 }
  * ```
  *
  * @author  Marc Alcaraz
@@ -44,4 +44,9 @@ class MediaClosing
      * How many shares would be paused : those of what it holds, and those made on it to a role.
      */
     public const string SHARES = 'shares' ;
+
+    /**
+     * How many of its media a resource uses : it would no longer show them.
+     */
+    public const string USED = 'used' ;
 }

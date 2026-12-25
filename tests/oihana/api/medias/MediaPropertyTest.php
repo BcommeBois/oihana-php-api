@@ -68,6 +68,7 @@ final class MediaPropertyTest extends TestCase
         $this->assertNull( $property->minHeight ) ;
         $this->assertSame( [] , $property->photoData ) ;
         $this->assertTrue( $property->active ) ;
+        $this->assertFalse( $property->required ) ;
     }
 
     public function testAPropertyOfMoreThanOneMediaIsAList() :void
@@ -106,6 +107,7 @@ final class MediaPropertyTest extends TestCase
                 'minHeight'  => null ,
                 'photoData'  => [ 'location' => 'drop' ] ,
                 'active'     => false ,
+                'required'   => true ,
             ] ,
             self::property
             ([
@@ -114,6 +116,7 @@ final class MediaPropertyTest extends TestCase
                 MediaPropertyField::MIN_WIDTH  => 800 ,
                 MediaPropertyField::PHOTO_DATA => [ 'location' => 'drop' ] ,
                 MediaPropertyField::ACTIVE     => false ,
+                MediaPropertyField::REQUIRED   => true ,
             ])->toArray()
         ) ;
     }
@@ -125,6 +128,7 @@ final class MediaPropertyTest extends TestCase
     {
         return
         [
+            'a text for required'      => [ [ MediaPropertyField::REQUIRED => 'yes' ] ] ,
             'no type'                  => [ [ MediaPropertyField::RESOURCE => null ] ] ,
             'a type in uppercase'      => [ [ MediaPropertyField::RESOURCE => 'Shops' ] ] ,
             'no name'                  => [ [ MediaPropertyField::NAME => null ] ] ,
@@ -240,5 +244,10 @@ final class MediaPropertyTest extends TestCase
         }
 
         $this->assertNull( self::property()->refusal( 'posters' , 'video/mp4' , 1024 , 9999 , 9999 ) , 'no smallest size asked' ) ;
+    }
+
+    public function testNarrowedAPropertyStillNeedsItsMedia() :void
+    {
+        $this->assertTrue( self::property( [ MediaPropertyField::REQUIRED => true ] )->narrowed( self::catalogues() )?->required ) ;
     }
 }

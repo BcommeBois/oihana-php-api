@@ -10,11 +10,17 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaLinks ;
 use oihana\api\medias\MediaMover ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -24,7 +30,9 @@ use Psr\Http\Message\ResponseInterface as Response ;
 
 use Slim\Psr7\UploadedFile ;
 
+use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaMoverModel ;
+use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
@@ -283,6 +291,42 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
 
         $this->ask( 'move' , $key , $body ) ;
         $this->assertSame( '100' , $this->records->find( $key )[ MediaProp::CLOSED_IN ] ?? null ) ;
+    }
+
+    public function testAMediaUsedGoesIntoAClosedFolderOnceConfirmed() :void
+    {
+        $key        = $this->photo( '102' ) ;
+        $links      = new MediaLinksModel() ;
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) , $this->catalogues ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        $links->edges[ 'e1' ] = [ Schema::_KEY => 'e1' , Schema::_FROM => 'places/7' , Schema::_TO => 'medias/' . $key , Schema::ADDITIONAL_TYPE => 'shops' , 'property' => 'photos' ] ;
+
+        $file = function( ?string $folder , bool $force = false ) use ( $key , $links , $properties ) :array
+        {
+            $controller = $this->closed() ;
+
+            new ReflectionProperty( MediasController::class , 'attacher' )->setValue( $controller , new MediaAttacher( $links , $this->createStub( GetModel::class ) , $properties , 'medias' ) ) ;
+
+            $request  = $this->request( 'PATCH' , '/medias/' . $key )->withQueryParams( $force ? [ 'force' => 'true' ] : [] )->withParsedBody( [ Schema::IS_PART_OF => $folder ] ) ;
+            $response = $controller->patch( $request , $this->response() , [ 'id' => $key ] ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+
+            return [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ;
+        } ;
+
+        $this->assertSame( [ 422 , null ] , $file( '101' ) , 'a folder he does not enter : not told that the media is used' ) ;
+
+        $this->enter( 'contribute' ) ;
+
+        $this->assertSame( [ 409 , MediaRejection::USED ] , $file( '101' ) ) ;
+        $this->assertSame( '102' , $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
+        $this->assertSame( [ 200 , null ] , $file( '101' , force : true ) ) ;
+        $this->assertSame( '100' , $this->records->find( $key )[ MediaProp::CLOSED_IN ] ?? null ) ;
+        $this->assertSame( [ 200 , null ] , $file( '100' ) , 'already hidden : nothing more to take away' ) ;
+        $this->assertSame( [ 200 , null ] , $file( null ) , 'out of it, it is shown again' ) ;
     }
 
     // ------------------------------------------------------------------ what no longer lets it out

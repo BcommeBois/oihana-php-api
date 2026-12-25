@@ -75,6 +75,7 @@ final readonly class MediaProperties
         MediaPropertyField::MIN_HEIGHT     ,
         MediaPropertyField::MIN_WIDTH      ,
         MediaPropertyField::PHOTO_DATA     ,
+        MediaPropertyField::REQUIRED       ,
     ] ;
 
     /**
@@ -105,6 +106,7 @@ final readonly class MediaProperties
         MediaPropertyField::MIN_HEIGHT     => Filter::DEFAULT ,
         MediaPropertyField::PHOTO_DATA     => Filter::DEFAULT ,
         MediaPropertyField::ACTIVE         => Filter::DEFAULT ,
+        MediaPropertyField::REQUIRED       => Filter::DEFAULT ,
     ] ;
 
     /**

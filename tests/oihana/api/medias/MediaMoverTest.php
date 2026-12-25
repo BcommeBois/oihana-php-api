@@ -612,4 +612,54 @@ final class MediaMoverTest extends TestCase
     {
         $this->assertIsString( $this->publishedAtOnce( [ MediaProp::CLOSED_IN => '9001' ] )[ 0 ] ) ;
     }
+
+    public function testAMoveThatEndsThePublicationOfAMediaUsedIsConfirmed() :void
+    {
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'covers' , 'catalogues' => [ 'chantiers' , 'twins' ] ] ) ;
+        $this->link( 'covers' ) ;
+
+        $rejection = $this->refused( 'twins' ) ;
+
+        $this->assertSame( MediaRejection::USED , $rejection->reason ) ;
+        $this->assertSame( [ 'count' => 1 ] , $rejection->details ) ;
+
+        $this->mover()->move( '100042' , 'twins' , confirmed : true ) ;
+
+        $this->assertSame( 'twins' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] ) ;
+        $this->assertCount( 1 , $this->links->edges , 'the link stays' ) ;
+    }
+
+    public function testAMoveThatKeepsAMediaShownIsNotConfirmed() :void
+    {
+        $this->link( 'photos' ) ;
+
+        $this->mover()->move( '100042' , 'library' ) ;
+
+        $this->assertSame( 'library' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] , 'a public target keeps its publication' ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'catalogues' => [ 'library' , 'twins' ] ] ) ;
+
+        $this->model->records[ '100042' ][ Schema::DATE_PUBLISHED ] = null ;
+
+        $this->mover()->move( '100042' , 'twins' ) ;
+
+        $this->assertSame( 'twins' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] , 'it was not published' ) ;
+    }
+
+    public function testAMoveIntoAClosedFolderHidesAMediaUsed() :void
+    {
+        $folder = $this->folders->add( 'Contracts' , 'library' ) ;
+
+        $this->folders->update( [ 'value' => $folder , 'doc' => [ MediaProp::CLOSED => true , MediaProp::CLOSED_IN => $folder ] ] ) ;
+
+        $this->link( 'photos' ) ;
+
+        $this->assertSame( MediaRejection::USED , $this->refused( 'library' , $folder )->reason ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'required' => true ] ) ;
+
+        $this->expectExceptionObject( new MediaRejectedException( MediaRejection::REQUIRED_PROPERTY , '' , 'Used 1 time(s) by a property that needs its media (shops.photos) : replace it there first.' ) ) ;
+
+        $this->mover()->move( '100042' , 'library' , $folder , confirmed : true ) ;
+    }
 }

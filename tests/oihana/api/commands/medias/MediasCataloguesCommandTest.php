@@ -13,11 +13,13 @@ use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaMover ;
+use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -31,6 +33,7 @@ use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
 use oihana\exceptions\http\Error409 ;
 use oihana\files\storage\DiskStorage ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -42,6 +45,7 @@ use Symfony\Component\Console\Tester\CommandTester ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
+use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaMoverModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
@@ -587,7 +591,7 @@ final class MediasCataloguesCommandTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function destroying() :array
+    private function destroying( ?MediaAttacher $attacher = null ) :array
     {
         $rights = new MediaCatalogueRights
         (
@@ -611,7 +615,8 @@ final class MediasCataloguesCommandTest extends TestCase
                 $this->folders ,
                 $rights ,
                 null ,
-                new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->media )
+                new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->media ) ,
+                $attacher
             ) ,
         ] ;
     }
@@ -924,5 +929,65 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
         $this->assertStringContainsString( 'would be read without a token' , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
+    }
+
+    /**
+     * The links between the media and the shops : the first media is a logo.
+     */
+    private function attacher( bool $required = false ) :MediaAttacher
+    {
+        $links      = new MediaLinksModel() ;
+        $catalogues = new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 100 ) , new Catalogue( 'memos' , 'Memos' , [ 'text/plain' ] , 100 ) ] ) ;
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) , $catalogues ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'notes' , 'memos' ] , 'required' => $required ] ) ;
+
+        $links->edges[ 'e1' ] = [ Schema::_KEY => 'e1' , Schema::_FROM => 'places/7' , Schema::_TO => 'medias/m1' , Schema::ADDITIONAL_TYPE => 'shops' , 'property' => 'logo' ] ;
+
+        return new MediaAttacher( $links , $this->createStub( GetModel::class ) , $properties , 'medias' ) ;
+    }
+
+    /**
+     * What a command displays, on one line.
+     */
+    private static function display( CommandTester $tester ) :string
+    {
+        return (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ;
+    }
+
+    public function testTrashTellsHowManyMediaAreUsed() :void
+    {
+        $this->notes() ;
+
+        $tester = $this->command( [ 'action' => 'trash' , 'key' => 'notes' ] , init : $this->destroying( $this->attacher() ) ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '1 of them are used' , self::display( $tester ) ) ;
+
+        $tester = $this->command( [ 'action' => 'trash' , 'key' => 'notes' ] , init : $this->destroying( $this->attacher( required : true ) ) ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'shops.logo' , self::display( $tester ) , 'the property that needs it' ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'trash' , 'key' => 'notes' , '--yes' => true ] , [ 'notes' ] , init : $this->destroying( $this->attacher() ) )->getStatusCode() , '--yes confirms' ) ;
+        $this->assertNotNull( $this->media->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
+    }
+
+    public function testMoveTellsHowManyMediaWouldNoLongerBeShown() :void
+    {
+        $this->notes() ;
+
+        $this->media->records[ 0 ] += [ Schema::ENCODING_FORMAT => 'text/plain' , Schema::CONTENT_SIZE => 10 , Schema::SHA256 => 'a1' , Schema::DATE_PUBLISHED => '2027-03-04T10:00:00Z' ] ;
+
+        $catalogues = new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 100 , public : true ) , new Catalogue( 'memos' , 'Memos' , [ 'text/plain' ] , 100 ) ] ) ;
+
+        $init   = [ MediasCataloguesCommand::MOVER => new MediaMover( $catalogues , new MediaMoverModel( $this->media ) , attacher : $this->attacher() ) ] ;
+        $tester = $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' ] , init : $init ) ;
+
+        $this->assertStringContainsString( '1 media of the catalogue "notes" would move to "memos" ; 0 would be refused.' , self::display( $tester ) ) ;
+        $this->assertStringContainsString( '1 of them are used' , self::display( $tester ) ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'move' , 'key' => 'notes' , '--to' => 'memos' , '--yes' => true ] , init : $init )->getStatusCode() , '--yes confirms' ) ;
+        $this->assertSame( 'memos' , $this->media->find( 'm1' )[ MediaProp::CATALOGUE ] ?? null ) ;
     }
 }

@@ -22,6 +22,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaSecurityField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaSecurity ;
@@ -130,9 +131,11 @@ class MediaFoldersController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the folders needs the tree of the folders, as an instance or a service of the container.' ) ;
         }
 
+        $attacher = resolveDependency( $init[ self::ATTACHER ] ?? null , $container ) ;
         $deposits = resolveDependency( $init[ self::DEPOSITS ] ?? null , $container ) ;
         $links    = resolveDependency( $init[ self::LINKS    ] ?? null , $container ) ;
 
+        $this->attacher = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->deposits = $deposits instanceof MediaDeposits ? $deposits : null ;
         $this->folders  = $folders ;
         $this->links    = $links instanceof MediaShareLinks ? $links : null ;
@@ -140,6 +143,12 @@ class MediaFoldersController extends DocumentsController
 
     use CatalogueRuleTrait ,
         MediaAccountTrait ;
+
+    /**
+     * The option of the links between the media and the resources : a {@see MediaAttacher} instance, or its service in the
+     * container. Without them, {@see self::CLOSING} counts no media used.
+     */
+    public const string ATTACHER = 'attacher' ;
 
     /**
      * The name of the bind variable that holds the catalogues the caller may read.
@@ -210,6 +219,11 @@ class MediaFoldersController extends DocumentsController
         Schema::IS_PART_OF  ,
         Schema::NAME        ,
     ] ;
+
+    /**
+     * The links between the media and the resources ; null counts none.
+     */
+    protected ?MediaAttacher $attacher = null ;
 
     /**
      * The files sent by share links ; null counts none.
@@ -648,7 +662,7 @@ class MediaFoldersController extends DocumentsController
 
     /**
      * Returns what closing a folder would do ({@see MediaClosing}) : the media it would hide, those of them the caller
-     * does not own, those that are published, the shares and the share links it would pause.
+     * does not own, those that are published, those the resources use, the shares and the share links it would pause.
      *
      * @param Request|null $request The request.
      * @param object       $folder  The folder, as served.
@@ -684,6 +698,7 @@ class MediaFoldersController extends DocumentsController
             MediaClosing::OTHERS    => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::OWNER          } ?? null ) !== $account ) ) ,
             MediaClosing::PUBLISHED => count( array_filter( $kept , static fn( object $media ) :bool => ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null     ) ) ,
             MediaClosing::SHARES    => $this->readShares?->countPaused( $key , $folders , $medias ) ?? 0 ,
+            MediaClosing::USED      => $this->attacher?->used( array_values( array_map( MediaShareRights::keyOf( ... ) , $kept ) ) ) ?? 0 ,
         ] ;
     }
 

@@ -429,6 +429,10 @@ class MediasController extends DocumentsController
      *    draw ({@see mediaAssertSafeRecord()}) : `422`, `reason` = `unsafeSvg`, and what was found under `threats`.
      *    Publishing writes `datePublished` and `publishedBy` — a media already published keeps them —, unpublishing
      *    removes them. Neither is ever written by hand ; the trash does not unpublish.
+     * 6. The resources that use the media : to unpublish it, or to file it in a closed folder, takes it away from them :
+     *    `409`, `reason` = `used`, and `count`, how many times — `?force=true` confirms it. When a property needs the
+     *    media, `409`, `reason` = `requiredProperty`, confirmed or not ({@see MediaUsagesTrait::useRefusal()}). The end of
+     *    the rights of use is written without asking.
      *
      * The answer is the record, changed.
      *
@@ -697,6 +701,15 @@ class MediasController extends DocumentsController
 
         $key    = $this->keyOf( $args ) ;
         $fields = [ ...$fields , ...$accounts , ...$facts->values ] ;
+
+        $unpublished = $published === false && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null ;
+        $hidden      = $closedIn !== null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null ;
+        $refusal     = $unpublished || $hidden ? $this->useRefusal( $request , $key ) : null ;
+
+        if ( $refusal !== null )
+        {
+            return $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
+        }
 
         if ( $fields !== [] )
         {

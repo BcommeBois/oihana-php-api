@@ -45,6 +45,12 @@ class MediaCatalogueRefusal
     public const string PROTECTED = 'protected' ;
 
     /**
+     * Media of the catalogue are in properties that need them ({@see MediaPropertyField::REQUIRED}) : it is neither emptied
+     * nor destroyed. Its message names the properties.
+     */
+    public const string REQUIRED_PROPERTY = 'requiredProperty' ;
+
+    /**
      * The key is reserved ({@see \oihana\api\medias\MediaCatalogues}) : no new catalogue takes it — a client uses it
      * for a page of its own. A route answers `422`.
      */

@@ -20,6 +20,7 @@ use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaClosedField ;
 use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\arango\controllers\DocumentsController ;
@@ -155,7 +156,8 @@ class MediaClosedFoldersController extends DocumentsController
      * day of purge. The folder, the folders it holds and its shares stay ; a closed folder under it is not touched, nor
      * what the trash already holds. All the media, or none.
      *
-     * Without the name, or with another, nothing is written : `422`, `reason` = `confirm`. The answer is the folder
+     * Without the name, or with another, nothing is written : `422`, `reason` = `confirm`. Nor is it when a property needs one
+     * of the media : `409`, `reason` = `requiredProperty`, and `count`, how many times. The answer is the folder
      * ({@see get()}), with `emptied`, the number of media put in the trash. Those who manage it are told by mail.
      *
      * @param Request|null        $request  The request.
@@ -204,7 +206,22 @@ class MediaClosedFoldersController extends DocumentsController
         }
 
         $managers = $this->closed->managersOf( $key ) ;
-        $emptied  = $this->closed->sweep( $key , $account ) ;
+
+        try
+        {
+            $emptied = $this->closed->sweep( $key , $account ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                MediasController::REJECTION_STATUS[ $rejection->reason ] ,
+                $rejection->getMessage() ,
+                [ Output::REASON => $rejection->reason , ...$rejection->details ]
+            ) ;
+        }
 
         if ( $emptied > 0 )
         {

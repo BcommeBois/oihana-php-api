@@ -86,6 +86,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media in use is no longer taken away without a word** (2026-12-25) — whoever threw away a picture was not told that
+  three shops show it : their pages were left with a hole. What takes a media away from the resources that use it now answers
+  `409`, reason `used`, with `count`, how many times it is used. The same request with `?force=true` does it.
+  - It holds for a media thrown away, unpublished, filed in a closed folder, and moved to a catalogue that ends its
+    publication or to a closed folder. Where it is used is read on `GET /medias/{id}/usages`.
+  - A property may be `required` (`false` by default) : a media it holds is never taken away, confirmed or not. The answer is
+    `409`, reason `requiredProperty` ; the media is replaced there first.
+  - The caller is checked first : who may not do it is not told that the media is used.
+  - The end of the rights of use takes a media away without asking : it is owed.
+  - A link whose resource is gone is no use. The links stay : a media restored is shown again.
+  - Closing a folder is not refused : `closing`, what it would do, tells how many of its media are `used`.
+  - `command:medias:catalogues` : `trash` and `move` tell how many media are used, and `--yes` confirms them. A catalogue that
+    holds a media a property needs is neither emptied nor destroyed with `--now`, and a closed folder is not emptied.
+  - `MediaAttacher` holds the rule : `uses()`, `used()`, `assertReleasable()`.
+
+  ⚠️ `MediaClosedFolders` and `MediaCatalogueDestroyer` check it only when they are given their new argument, `attacher`, and
+  `MediaFoldersController` counts the media used only with its new option of the same name : add them to their definitions.
+  Without them, nothing changes there.
 - **A catalogue publishes its files as soon as they enter** (2026-12-25) — in a library of icons, each file had to be sent, then
   published by a second request ; forget it, and the icon was shown to nobody without an account. The new rule `autoPublish`
   of a catalogue does both at once : the record is written with `datePublished` and `publishedBy`, who sent it.

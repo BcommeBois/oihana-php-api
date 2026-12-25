@@ -16,6 +16,7 @@ use oihana\api\medias\MediaPurger ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\StorageException ;
 
@@ -35,7 +36,8 @@ use function oihana\core\date\now ;
  * The trash of the media library : {@see delete()} puts a media in it, {@see trash()} lists it, {@see restore()} takes a
  * media out of it and {@see purge()} removes it for good ({@see MediaPurger}).
  *
- * The class that uses it uses {@see CatalogueRuleTrait}, and calls {@see initializeTrash()} from its constructor.
+ * The class that uses it uses {@see CatalogueRuleTrait}, {@see MediaFileTrait} and {@see MediaUsagesTrait}, and calls
+ * {@see initializeTrash()} from its constructor.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
@@ -76,6 +78,10 @@ trait MediaTrashTrait
      * trash. A media that does not exist, that is already in the trash, or that the caller cannot read answers `404` ;
      * one he may not take from its place ({@see MediaAccess::leaves()}), `403`.
      *
+     * A media the resources use answers `409`, `reason` = `used`, and `count`, how many times : `?force=true` confirms it. One
+     * a property needs answers `409`, `reason` = `requiredProperty`, confirmed or not ({@see MediaUsagesTrait::useRefusal()}).
+     * The links stay : a media restored is shown again.
+     *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
      * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
@@ -95,6 +101,13 @@ trait MediaTrashTrait
         if ( $media === null )
         {
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $refusal = $this->useRefusal( $request , $this->keyOf( $args ) ) ;
+
+        if ( $refusal !== null )
+        {
+            return $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
         }
 
         $now       = now() ;

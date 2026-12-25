@@ -21,6 +21,7 @@ use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
@@ -1570,7 +1571,8 @@ class MediasCataloguesCommand extends Kernel
     /**
      * Moves the media of a catalogue to another one, one by one, each checked as {@see MediaMover} checks a move.
      * Without `--yes`, tells how many would move and which would be refused, and why ; a media refused stays where it
-     * is. Each media moved leaves its trace in the audit.
+     * is. Each media moved leaves its trace in the audit. `--yes` confirms the media the resources use, which would no longer
+     * be shown there : they are counted before.
      *
      * @throws BindException            If a bind variable is already bound to another value.
      * @throws InvalidArgumentException When the command moves no media, or the target is not given.
@@ -1598,6 +1600,7 @@ class MediasCataloguesCommand extends Kernel
         $write   = (bool) $input->getOption( self::OPTION_YES ) ;
         $moved   = 0 ;
         $refused = [] ;
+        $used    = 0 ;
 
         foreach ( $mover->keys( $key , self::values( $input , self::OPTION_TYPES ) ?? [] ) as $media )
         {
@@ -1610,7 +1613,7 @@ class MediasCataloguesCommand extends Kernel
                     continue ;
                 }
 
-                $fields = $mover->move( $media , $to , $folder ) ;
+                $fields = $mover->move( $media , $to , $folder , confirmed : true ) ;
 
                 $this->trace( self::ACTION_MOVE , AuditActionType::UPDATE , $media , (object) [ MediaProp::CATALOGUE => $key ] , (object) $fields ) ;
 
@@ -1618,6 +1621,13 @@ class MediasCataloguesCommand extends Kernel
             }
             catch ( MediaRejectedException $rejection )
             {
+                if ( $rejection->reason === MediaRejection::USED )
+                {
+                    $moved++ ;
+                    $used++ ;
+                    continue ;
+                }
+
                 $refused[] = [ $media , $rejection->reason , $rejection->getMessage() ] ;
             }
         }
@@ -1634,6 +1644,11 @@ class MediasCataloguesCommand extends Kernel
             if ( self::catalogue( $this->catalogues->find( $to ) , $to )?->autoPublish === true )
             {
                 $io->warning( sprintf( 'The catalogue "%s" publishes its files as soon as they enter : the media moved would be read without a token.' , $to ) ) ;
+            }
+
+            if ( $used > 0 )
+            {
+                $io->warning( sprintf( '%d of them are used : the resources would no longer show them.' , $used ) ) ;
             }
 
             $io->note( 'Nothing is moved : run it again with --yes.' ) ;
@@ -1857,10 +1872,12 @@ class MediasCataloguesCommand extends Kernel
     }
 
     /**
-     * Sends every media of a catalogue to the trash, then archives it. Without `--yes`, tells how many.
+     * Sends every media of a catalogue to the trash, then archives it. Without `--yes`, tells how many, and how many the
+     * resources use : `--yes` confirms them.
      *
      * @throws InvalidArgumentException       When the command cannot empty a catalogue.
-     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue.
+     * @throws MediaCatalogueRefusedException When the catalogue is a system or a protected catalogue, or a property needs
+     *                                        one of its media.
      */
     private function trash( SymfonyStyle $io , string $key , InputInterface $input ) :bool
     {
@@ -1879,6 +1896,13 @@ class MediasCataloguesCommand extends Kernel
         if ( !$input->getOption( self::OPTION_YES ) )
         {
             $io->writeln( sprintf( '%d media of the catalogue "%s" would go to the trash, then the catalogue would be archived.' , $count , $key ) ) ;
+            $used = $destroyer->used( $key ) ;
+
+            if ( $used > 0 )
+            {
+                $io->warning( sprintf( '%d of them are used : the resources would no longer show them.' , $used ) ) ;
+            }
+
             $io->note( 'Nothing is sent : run it again with --yes.' ) ;
             return true ;
         }

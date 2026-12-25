@@ -15,6 +15,12 @@ class MediaQuery
     use ConstantsTrait ;
 
     /**
+     * Whether the caller confirms what would take a media away from the resources that use it :
+     * `DELETE /medias/{id}?force=true` ({@see MediaRejection::USED}).
+     */
+    public const string FORCE = 'force' ;
+
+    /**
      * What is searched in the media : `GET /medias?search=deck`.
      */
     public const string SEARCH = 'search' ;

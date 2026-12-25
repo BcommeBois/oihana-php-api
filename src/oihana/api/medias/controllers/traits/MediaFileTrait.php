@@ -94,6 +94,7 @@ trait MediaFileTrait
         MediaRejection::NOT_HOSTED         => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::REQUIRED_PROPERTY  => HttpStatusCode::CONFLICT               ,
         MediaRejection::RIGHTS_ENDED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::SAME_CATALOGUE     => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
@@ -108,6 +109,7 @@ trait MediaFileTrait
         MediaRejection::UNREADABLE_EMBED   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_IMAGE   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNSAFE_SVG         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::USED               => HttpStatusCode::CONFLICT               ,
     ] ;
 
     /**

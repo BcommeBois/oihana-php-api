@@ -365,4 +365,61 @@ final class MediaAttacherTest extends TestCase
         $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->attach( $this->shops , '12' , 'sounds' , '20' ) ) ;
         $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->attach( $this->shops , '12' , 'films'  , '21' ) ) ;
     }
+
+    /**
+     * The reason and the count of the refusal to take media away ; null when they may be.
+     *
+     * @param list<string> $medias
+     *
+     * @return array{string, mixed}|null
+     */
+    private function held( array $medias , bool $confirmed = false ) :?array
+    {
+        try
+        {
+            $this->attacher->assertReleasable( $medias , $confirmed ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return [ $rejection->reason , $rejection->details[ 'count' ] ?? null ] ;
+        }
+
+        return null ;
+    }
+
+    public function testAMediaUsedIsTakenAwayOnceConfirmed() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+
+        $this->assertSame( [ MediaRejection::USED , 2 ] , $this->held( [ '1' ] ) ) ;
+        $this->assertSame( [ MediaRejection::USED , 3 ] , $this->held( [ '1' , '2' ] ) , 'several media, in one reading' ) ;
+        $this->assertNull( $this->held( [ '1' , '2' ] , confirmed : true ) ) ;
+        $this->assertNull( $this->held( [ '3' ] ) , 'used nowhere' ) ;
+        $this->assertNull( $this->held( [] ) , 'no media, not all of them' ) ;
+        $this->assertSame( 2 , $this->attacher->used( [ '1' , '2' , '3' ] ) , 'the media used, not the uses' ) ;
+    }
+
+    public function testAMediaAPropertyNeedsIsNeverTakenAway() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+
+        $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;
+
+        $this->assertSame( [ MediaRejection::REQUIRED_PROPERTY , 1 ] , $this->held( [ '1' ] ) , 'the uses of the properties that need it' ) ;
+        $this->assertSame( [ MediaRejection::REQUIRED_PROPERTY , 1 ] , $this->held( [ '1' ] , confirmed : true ) ) ;
+    }
+
+    public function testALinkWhoseResourceIsGoneIsNoUse() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+
+        $this->links->gone = [ 'places/12' ] ;
+
+        $this->assertNull( $this->held( [ '1' ] ) ) ;
+        $this->assertSame( 0 , $this->attacher->used( [ '1' ] ) ) ;
+        $this->assertCount( 1 , $this->attacher->usages( '1' ) , 'it is still told' ) ;
+    }
 }

@@ -7,10 +7,12 @@ use InvalidArgumentException ;
 use oihana\api\enums\RoleName ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCatalogueProperties ;
 use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -21,6 +23,7 @@ use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\arango\models\Edges ;
 use oihana\files\storage\DiskStorage ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -59,6 +62,8 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
     private MediaRecordsModel $folders ;
 
+    private MediaLinksModel $links ;
+
     private MediaPropertiesModel $model ;
 
     private MediaRightsModel $permissions ;
@@ -75,6 +80,7 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
         mkdir( $this->directory , 0777 , true ) ;
 
+        $this->links       = new MediaLinksModel() ;
         $this->model       = new MediaPropertiesModel( MediaCatalogue::class ) ;
         $this->properties  = new MediaPropertiesModel() ;
         $this->permissions = new MediaRightsModel() ;
@@ -141,6 +147,8 @@ final class MediaCatalogueDestroyerTest extends TestCase
 
     private function destroyer( bool $purger = true ) :MediaCatalogueDestroyer
     {
+        $resources = new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ;
+
         return new MediaCatalogueDestroyer
         (
             $this->catalogues ,
@@ -148,8 +156,9 @@ final class MediaCatalogueDestroyerTest extends TestCase
             $this->records ,
             $this->folders ,
             $this->rights ,
-            new MediaCatalogueProperties( $this->properties , new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ) ,
-            $purger ? new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->records ) : null
+            new MediaCatalogueProperties( $this->properties , $resources ) ,
+            $purger ? new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->records ) : null ,
+            new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , new MediaProperties( $this->properties , $resources , new Catalogues( [] ) ) , 'medias' )
         ) ;
     }
 
@@ -285,5 +294,52 @@ final class MediaCatalogueDestroyerTest extends TestCase
         $this->assertNull( $this->destroyer()->destroy( 'invoices' ) ) ;
         $this->assertNull( $this->destroyer()->destroyNow( 'invoices' , $this->directory . '/invoices.json' ) ) ;
         $this->assertFileDoesNotExist( $this->directory . '/invoices.json' ) ;
+    }
+
+    /**
+     * Links a media to the logo of a shop.
+     */
+    private function link( string $media ) :void
+    {
+        $this->links->edges[ 'e-' . $media ] =
+        [
+            Schema::_KEY            => 'e-' . $media ,
+            Schema::_FROM           => 'places/7' ,
+            Schema::_TO             => 'medias/' . $media ,
+            Schema::ADDITIONAL_TYPE => 'shops' ,
+            'property'              => 'logo' ,
+        ] ;
+    }
+
+    public function testTheMediaUsedAreCountedAndDoNotKeepTheCatalogue() :void
+    {
+        $this->link( 'm1' ) ;
+        $this->link( 'm2' ) ;
+        $this->link( 'm3' ) ;
+
+        $this->assertSame( 1 , $this->destroyer()->used( 'notes' ) , 'neither the trash nor another catalogue' ) ;
+        $this->assertSame( 0 , $this->destroyer()->used( 'drafts' ) ) ;
+        $this->assertSame( 1 , $this->destroyer()->trash( 'notes' , apply : true ) ) ;
+        $this->assertCount( 3 , $this->links->edges , 'the links stay' ) ;
+    }
+
+    public function testACatalogueThatHoldsAMediaAPropertyNeedsStays() :void
+    {
+        $this->properties->documents[ 'shops.logo' ][ MediaPropertyField::REQUIRED ] = true ;
+
+        $file = $this->directory . '/notes.json' ;
+
+        $this->link( 'm2' ) ;
+
+        $this->assertSame( 1 , $this->destroyer()->trash( 'notes' ) , 'the media of the trash is already taken away' ) ;
+
+        $this->link( 'm1' ) ;
+
+        $this->assertSame( MediaCatalogueRefusal::REQUIRED_PROPERTY , $this->refusal( fn() => $this->destroyer()->trash( 'notes' ) ) , 'told before writing' ) ;
+        $this->assertSame( MediaCatalogueRefusal::REQUIRED_PROPERTY , $this->refusal( fn() => $this->destroyer()->trash( 'notes' , apply : true ) ) ) ;
+        $this->assertSame( MediaCatalogueRefusal::REQUIRED_PROPERTY , $this->refusal( fn() => $this->destroyer()->destroyNow( 'notes' , $file ) ) ) ;
+        $this->assertNull( $this->records->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
+        $this->assertFileDoesNotExist( $file ) ;
     }
 }

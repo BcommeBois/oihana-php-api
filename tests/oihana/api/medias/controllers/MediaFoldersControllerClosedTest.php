@@ -14,15 +14,20 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaClosedFoldersController ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaResource ;
+use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\DocumentsModel ;
+use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -38,6 +43,8 @@ use Symfony\Component\Mime\RawMessage ;
 use Twig\Environment ;
 use Twig\Loader\ArrayLoader ;
 
+use tests\oihana\api\medias\MediaLinksModel ;
+use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
@@ -89,12 +96,22 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
      */
     private array $mails = [] ;
 
+    /**
+     * The properties of the shops, once a test links a media.
+     */
+    private ?MediaProperties $properties = null ;
+
     private MediaShares $shares ;
 
     /**
      * The number of transactions.
      */
     private int $transactions = 0 ;
+
+    /**
+     * The links between the media and the shops.
+     */
+    private ?MediaLinksModel $uses = null ;
 
     protected function setUp() :void
     {
@@ -186,7 +203,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->assertInstanceOf( Catalogues::class , $catalogues ) ;
 
-        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues , $this->links ) ) ;
+        new ReflectionProperty( MediaClosedFoldersController::class , 'closed'   )->setValue( $controller , new MediaClosedFolders( $tree , $this->shares , $catalogues , $this->links , $this->attacher() ) ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'model'    )->setValue( $controller , $this->createStub( DocumentsModel::class ) ) ;
         new ReflectionProperty( MediaClosedFoldersController::class , 'notifier' )->setValue( $controller , $this->notifier() ) ;
 
@@ -263,9 +280,10 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             return $work() ;
         } ;
 
-        new ReflectionProperty( MediaFoldersController::class , 'links'   )->setValue( $controller , $this->links ) ;
-        new ReflectionProperty( MediaFoldersController::class , 'model'   )->setValue( $controller , $model ) ;
-        new ReflectionProperty( MediaFoldersController::class , 'folders' )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records , $atomic ) ) ;
+        new ReflectionProperty( MediaFoldersController::class , 'attacher' )->setValue( $controller , $this->attacher() ) ;
+        new ReflectionProperty( MediaFoldersController::class , 'links'    )->setValue( $controller , $this->links ) ;
+        new ReflectionProperty( MediaFoldersController::class , 'model'    )->setValue( $controller , $model ) ;
+        new ReflectionProperty( MediaFoldersController::class , 'folders'  )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records , $atomic ) ) ;
 
         return $controller ;
     }
@@ -449,6 +467,10 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->give( '101' , 'roles/sellers' , [ 'role' => 'view' ] ) ;
         $this->give( '101' , 'users/' . self::OTHER_USER , [ 'role' => 'view' ] ) ;
 
+        $this->link( '2' , '12' ) ;
+        $this->link( '2' , '13' ) ;
+        $this->link( '3' , '12' ) ;
+
         $read = function( array $granted , array $query = [ 'closing' => 'true' ] , bool $typed = false ) :object
         {
             $init    = [] ;
@@ -461,7 +483,7 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
             return $folder ;
         } ;
 
-        $this->assertSame( [ 'links' => 0 , 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 ] , $read( self::MANAGER )->closing ?? null ) ;
+        $this->assertSame( [ 'links' => 0 , 'medias' => 2 , 'others' => 1 , 'published' => 1 , 'shares' => 2 , 'used' => 1 ] , $read( self::MANAGER )->closing ?? null ) ;
         $this->assertEquals( $read( self::MANAGER )->closing ?? null , json_decode( (string) json_encode( $read( self::MANAGER , typed : true ) ) , true )[ 'closing' ] ?? null , 'a folder of its class' ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( self::MANAGER , [] ) , 'on request only' ) ;
         $this->assertObjectNotHasProperty( 'closing' , $read( [ 'catalogue.posters' ] ) , 'to who may close it only' ) ;
@@ -1038,5 +1060,62 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 
         $this->assertTrue ( $can( true  ) ) ;
         $this->assertFalse( $can( false ) , 'opened again, its files would be published' ) ;
+    }
+
+    /**
+     * The links between the media and the shops, whose property `photos` may need its media.
+     */
+    private function attacher() :MediaAttacher
+    {
+        $this->properties ??= new MediaProperties
+        (
+            new MediaPropertiesModel() ,
+            new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ] ) ,
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'application/pdf' ] , 1024 ) ] )
+        ) ;
+
+        if ( $this->properties->find( 'shops.photos' ) === null )
+        {
+            $this->properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 6 ] ) ;
+        }
+
+        return new MediaAttacher( $this->uses ??= new MediaLinksModel() , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ;
+    }
+
+    /**
+     * Links a media to the photos of a shop.
+     */
+    private function link( string $media , string $shop ) :void
+    {
+        $this->attacher() ;
+
+        $key = 'e-' . $media . '-' . $shop ;
+
+        $this->uses->edges[ $key ] = [ Schema::_KEY => $key , Schema::_FROM => 'places/' . $shop , Schema::_TO => 'medias/' . $media , Schema::ADDITIONAL_TYPE => 'shops' , 'property' => 'photos' ] ;
+    }
+
+    public function testAClosedFolderThatHoldsAMediaAPropertyNeedsIsNotEmptied() :void
+    {
+        $this->close( '101' ) ;
+
+        $this->records->records =
+        [
+            [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' ] ,
+            [ Schema::_KEY => '2' , MediaProp::CATALOGUE => 'posters' , MediaProp::ANCESTORS => [ '100' , '101' ] , MediaProp::CLOSED_IN => '101' ] ,
+        ] ;
+
+        $this->link( '2' , '12' ) ;
+        $this->properties?->change( 'shops.photos' , [ 'required' => true ] ) ;
+
+        $response = $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] ) ;
+        $body     = self::json( $response ) ;
+
+        $this->assertSame( [ 409 , 'requiredProperty' , 1 ] , [ $response->getStatusCode() , $body[ 'reason' ] ?? null , $body[ 'count' ] ?? null ] ) ;
+        $this->assertSame( [] , array_filter( array_column( $this->records->records , MediaProp::TRASHED ) ) , 'none goes' ) ;
+
+        $this->properties?->change( 'shops.photos' , [ 'required' => false ] ) ;
+
+        $this->assertSame( 200 , $this->askClosed( 'empty' , '101' , [ 'name' => 'Contracts' ] )->getStatusCode() , 'the name copied confirms the others' ) ;
+        $this->assertCount( 2 , array_filter( array_column( $this->records->records , MediaProp::TRASHED ) ) ) ;
     }
 }

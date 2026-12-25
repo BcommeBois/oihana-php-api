@@ -59,7 +59,9 @@ use function oihana\files\matchesMimeType ;
  * 7. the folder given is one of the target — else an {@see InvalidArgumentException} ;
  * 8. every property the media is linked to takes the target — else the links, in `details.usages` ;
  * 9. a SVG does no more than draw ({@see mediaAssertSafeRecord()}) — else what was found, in `details.threats` : it may have
- *    come in before the way in looked into it, and the target may be public.
+ *    come in before the way in looked into it, and the target may be public ;
+ * 10. a media the resources use stays shown there : a move that ends its publication, or puts it in a closed folder, is
+ *     confirmed first, and refused when a property needs the media ({@see MediaAttacher::assertReleasable()}).
  *
  * Then the record is written once : its catalogue ; its folder, the root of the target when none is given ; the data
  * of the photo the target drops (`contentLocation`, `dateCreated`, the author and the camera of `exifData`) — never
@@ -200,6 +202,7 @@ final readonly class MediaMover
      * @param string      $key       The key of the media.
      * @param string      $catalogue The key of the target.
      * @param string|null $folder    The key of a folder of the target ; null for its root.
+     * @param bool        $confirmed Whether the caller confirms that the resources that use the media no longer show it.
      *
      * @return object The record, with the fields of {@see self::FIELDS}.
      *
@@ -209,7 +212,7 @@ final readonly class MediaMover
      * @throws MediaRejectedException   When the move is refused.
      * @throws StorageException         When the storage of a SVG cannot be read.
      */
-    public function check( string $key , string $catalogue , ?string $folder = null ) :object
+    public function check( string $key , string $catalogue , ?string $folder = null , bool $confirmed = false ) :object
     {
         $media = $this->read( $key ) ?? throw new MediaRejectedException
         (
@@ -234,7 +237,9 @@ final readonly class MediaMover
             $this->assertFile( $media , $rules ) ;
         }
 
-        $this->assertNoDuplicate( $media , $rules , $this->folders?->closedInOf( $folder ) ) ;
+        $closedIn = $this->folders?->closedInOf( $folder ) ;
+
+        $this->assertNoDuplicate( $media , $rules , $closedIn ) ;
         $this->assertRoom( $media , $rules ) ;
 
         if ( $folder !== null && $this->folders?->belongsTo( $folder , $catalogue ) !== true )
@@ -244,6 +249,14 @@ final readonly class MediaMover
 
         $this->assertLinks( $key , $catalogue ) ;
         $this->assertSvg( $media , $rules ) ;
+
+        $unpublished = !$rules->public && ( $media->{ Schema::DATE_PUBLISHED } ?? null ) !== null ;
+        $hidden      = $closedIn !== null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null ;
+
+        if ( $unpublished || $hidden )
+        {
+            $this->attacher?->assertReleasable( [ $key ] , $confirmed ) ;
+        }
 
         return $media ;
     }
@@ -299,6 +312,7 @@ final readonly class MediaMover
      * @param string|null $folder    The key of a folder of the target ; null for its root.
      * @param string|null $account   The key of the user who moves it, who publishes it when the target does so at once ;
      *                               null for a service, or from the console.
+     * @param bool        $confirmed Whether the caller confirms that the resources that use the media no longer show it.
      *
      * @return array<string, mixed> The fields written.
      *
@@ -308,9 +322,9 @@ final readonly class MediaMover
      * @throws MediaRejectedException   When the move is refused.
      * @throws StorageException         When the storage of a SVG cannot be read.
      */
-    public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null ) :array
+    public function move( string $key , string $catalogue , ?string $folder = null , ?string $account = null , bool $confirmed = false ) :array
     {
-        $media    = $this->check( $key , $catalogue , $folder ) ;
+        $media    = $this->check( $key , $catalogue , $folder , $confirmed ) ;
         $rules    = $this->catalogues->get( $catalogue ) ;
         $closedIn = $this->folders?->closedInOf( $folder ) ;
 
