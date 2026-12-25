@@ -14,6 +14,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\MediaFacts ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
 use oihana\api\medias\enums\MediaShareObject ;
@@ -34,12 +35,14 @@ use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\container\resolveDependency ;
 
 /**
- * The sending of a file into the media library, shared by the controllers that receive one : `POST /medias`, and the
- * sending through a property of a resource.
+ * The sending of a file, or of the address of a media of another site, into the media library, shared by the controllers
+ * that receive one : `POST /medias`, and the sending through a property of a resource.
  *
  * {@see receive()} reads a `multipart/form-data` form — the catalogue, the properties of the record, the folder, the
- * choices on the data of the photo, the file, the picture that shows it —, checks the right to send into the catalogue, then gives the file to the
- * way in ({@see MediaRecorder}). The record is the answer of the way in ; the refusal, an answer of the controller.
+ * choices on the data of the photo, the file, the picture that shows it —, checks the right to send into the catalogue,
+ * then gives the file to the way in ({@see MediaRecorder}) — or the address of a video or of a sound of another site,
+ * `embedUrl`, to its own ({@see MediaEmbedRecorder}), when the controller has one. The record is the answer of the way in ;
+ * the refusal, an answer of the controller.
  *
  * The record names who sent it ({@see MediaAccountTrait}) : `owner` and `author`, the user who calls ; `service`, the
  * service (M2M) that calls — a service is neither the owner nor the author of a file. The class calls
@@ -55,6 +58,11 @@ trait MediaUploadTrait
 {
     use MediaAccountTrait ,
         MediaReceiveTrait ;
+
+    /**
+     * The way in of a media of another site ; without it, the form takes no address.
+     */
+    protected ?MediaEmbedRecorder $embedRecorder = null ;
 
     /**
      * The tree of the folders, needed to put a media in a folder.
@@ -94,25 +102,29 @@ trait MediaUploadTrait
     }
 
     /**
-     * Sets the way in and the tree of the folders from the options of the controller.
+     * Sets the ways in and the tree of the folders from the options of the controller.
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of the controller.
      * @param string              $recorder  The option that holds the way in : an instance, or its service.
      * @param string              $folders   The option that holds the tree of the folders : an instance, or its service.
+     * @param string              $embeds    The option that holds the way in of a media of another site : an instance, or its
+     *                                       service.
      *
      * @return void
      *
      * @throws DependencyException
      * @throws NotFoundException
      */
-    protected function initializeUpload( Container $container , array $init , string $recorder , string $folders ) :void
+    protected function initializeUpload( Container $container , array $init , string $recorder , string $folders , string $embeds ) :void
     {
-        $theRecorder = resolveDependency( $init[ $recorder ] ?? null , $container ) ;
+        $theEmbeds   = resolveDependency( $init[ $embeds   ] ?? null , $container ) ;
         $theFolders  = resolveDependency( $init[ $folders  ] ?? null , $container ) ;
+        $theRecorder = resolveDependency( $init[ $recorder ] ?? null , $container ) ;
 
-        $this->folders  = $theFolders  instanceof MediaFolders  ? $theFolders  : null ;
-        $this->recorder = $theRecorder instanceof MediaRecorder ? $theRecorder : null ;
+        $this->embedRecorder = $theEmbeds   instanceof MediaEmbedRecorder ? $theEmbeds   : null ;
+        $this->folders       = $theFolders  instanceof MediaFolders       ? $theFolders  : null ;
+        $this->recorder      = $theRecorder instanceof MediaRecorder      ? $theRecorder : null ;
     }
 
     /**
@@ -138,7 +150,8 @@ trait MediaUploadTrait
     }
 
     /**
-     * Receives a file sent by a `multipart/form-data` form, and returns the record the way in answers.
+     * Receives a file sent by a `multipart/form-data` form — or the address of a media of another site —, and returns the
+     * record the way in answers.
      *
      * 1. The form : the key of the catalogue under `catalogue` — it may be left out when `$catalogues` names one only —,
      *    and only the properties of {@see MediaUploadField::RECORD_FIELDS} and `isPartOf`, as text, and the choices on
@@ -154,7 +167,9 @@ trait MediaUploadTrait
      *    or the answer of a folder that is not there when he does not enter it. A choice on the data of the photo that
      *    names a data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`.
-     *    So does the picture that shows a file that is not an image, optional, under `thumbnail`.
+     *    So does the picture that shows a file that is not an image, optional, under `thumbnail`. In place of the file,
+     *    the address of a video or of a sound of another site, under `embedUrl` ({@see MediaEmbedRecorder}) : with a file
+     *    or a picture beside it, `422`. The choices on the data of the photo are then left aside.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded` — with the
      *    name the client gives it, which tells the type of a text and is not kept, the types `$mimeTypes` of the
      *    property, the rules `$photoRules` on the data of the photo, who sends it : `owner` and `author` the user who
@@ -221,7 +236,16 @@ trait MediaUploadTrait
             return null ;
         }
 
-        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , [ ...MediaUploadField::RECORD_FIELDS , ...MediaUploadField::FACT_FIELDS , Schema::IS_PART_OF ] ) ;
+        $embedRecorder = $this->embedRecorder ;
+
+        $known = [ ...MediaUploadField::RECORD_FIELDS , ...MediaUploadField::FACT_FIELDS , Schema::IS_PART_OF ] ;
+
+        if ( $embedRecorder !== null )
+        {
+            $known[] = MediaUploadField::EMBED_URL ;
+        }
+
+        $unknown = array_diff( array_map( strval( ... ) , array_keys( $form ) ) , $known ) ;
 
         if ( $unknown !== [] )
         {
@@ -246,6 +270,10 @@ trait MediaUploadTrait
                 $fields[ (string) $field ] = $value ;
             }
         }
+
+        $address = $fields[ MediaUploadField::EMBED_URL ] ?? null ;
+
+        unset( $fields[ MediaUploadField::EMBED_URL ] ) ;
 
         $told = array_flip( MediaUploadField::FACT_FIELDS ) ;
 
@@ -316,9 +344,19 @@ trait MediaUploadTrait
         $file      = self::uploadedFile( $request , MediaUploadField::FILE      ) ;
         $thumbnail = self::uploadedFile( $request , MediaUploadField::THUMBNAIL ) ;
 
-        if ( $file === null )
+        if ( $address !== null && ( $file !== null || $thumbnail !== null ) )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form must hold one file under "%s".' , MediaUploadField::FILE ) ) ;
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The form holds an address under "%s" : it takes no file beside it.' , MediaUploadField::EMBED_URL ) ) ;
+            return null ;
+        }
+
+        if ( $address === null && $file === null )
+        {
+            $expected = $embedRecorder === null
+                      ? sprintf( 'The form must hold one file under "%s".' , MediaUploadField::FILE )
+                      : sprintf( 'The form must hold one file under "%s", or one address under "%s".' , MediaUploadField::FILE , MediaUploadField::EMBED_URL ) ;
+
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $expected ) ;
             return null ;
         }
 
@@ -346,35 +384,54 @@ trait MediaUploadTrait
             ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
         ] ;
 
-        $temporary = self::temporaryFile() ;
+        $media     = null ;
         $picture   = null ;
+        $temporary = null ;
 
         try
         {
-            $file->moveTo( $temporary ) ;
-
-            if ( $thumbnail !== null )
+            if ( $embedRecorder !== null && $address !== null )
             {
-                $picture = self::temporaryFile() ;
-
-                $thumbnail->moveTo( $picture ) ;
+                $media = $embedRecorder->record
+                (
+                    catalogue  : $catalogue ,
+                    address    : $address ,
+                    provenance : MediaProvenance::UPLOADED ,
+                    fields     : $fields ,
+                    reused     : $reused ,
+                    reusable   : $capable ? null : $readable ,
+                    facts      : $facts
+                ) ;
             }
+            elseif ( $file !== null )
+            {
+                $temporary = self::temporaryFile() ;
 
-            $media = $recorder->record
-            (
-                catalogue  : $catalogue ,
-                file       : $temporary ,
-                provenance : MediaProvenance::UPLOADED ,
-                fields     : $fields ,
-                reused     : $reused ,
-                photoData  : $choices ,
-                photoRules : $photoRules ,
-                reusable   : $capable ? null : $readable ,
-                filename   : $file->getClientFilename() ,
-                mimeTypes  : $mimeTypes ,
-                facts      : $facts ,
-                thumbnail  : $picture
-            ) ;
+                $file->moveTo( $temporary ) ;
+
+                if ( $thumbnail !== null )
+                {
+                    $picture = self::temporaryFile() ;
+
+                    $thumbnail->moveTo( $picture ) ;
+                }
+
+                $media = $recorder->record
+                (
+                    catalogue  : $catalogue ,
+                    file       : $temporary ,
+                    provenance : MediaProvenance::UPLOADED ,
+                    fields     : $fields ,
+                    reused     : $reused ,
+                    photoData  : $choices ,
+                    photoRules : $photoRules ,
+                    reusable   : $capable ? null : $readable ,
+                    filename   : $file->getClientFilename() ,
+                    mimeTypes  : $mimeTypes ,
+                    facts      : $facts ,
+                    thumbnail  : $picture
+                ) ;
+            }
         }
         catch ( MediaRejectedException $rejection )
         {

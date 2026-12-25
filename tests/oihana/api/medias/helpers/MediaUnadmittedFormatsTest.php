@@ -3,9 +3,13 @@
 namespace tests\oihana\api\medias\helpers ;
 
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaCatalogues ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\ListModel ;
 
@@ -13,6 +17,9 @@ use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\TestCase ;
 
+use xyz\oihana\schema\medias\MediaCatalogue ;
+
+use function oihana\api\medias\helpers\mediaFormatExpression ;
 use function oihana\api\medias\helpers\mediaUnadmittedFormats ;
 
 /**
@@ -30,7 +37,7 @@ final class MediaUnadmittedFormatsTest extends TestCase
     {
         return Catalogues::fromDocuments
         ([
-            [ Schema::_KEY => 'posters' , MediaConfig::MIME_TYPES => [ 'image/*' ] , MediaConfig::MAX_BYTES => 1024 , MediaConfig::MAX_PIXELS => 100 ] ,
+            [ Schema::_KEY => 'posters' , MediaConfig::MIME_TYPES => [ 'image/*' ] , MediaConfig::MAX_BYTES => 1024 , MediaConfig::MAX_PIXELS => 100 , MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] ,
             [ Schema::_KEY => 'sheets'  , MediaConfig::MIME_TYPES => [ 'application/pdf' ] , MediaConfig::MAX_BYTES => 1024 ] ,
         ]) ;
     }
@@ -38,8 +45,9 @@ final class MediaUnadmittedFormatsTest extends TestCase
     /**
      * Returns a model that answers the rows given, and keeps the query it received.
      *
-     * @param list<array{0: string|null, 1: string|null, 2: bool, 3: int}> $rows Each row : the catalogue, the type, in
-     *                                                                         the trash, the count.
+     * @param list<array{0: string|null, 1: string|null, 2: bool, 3: int, 4?: string}> $rows Each row : the catalogue, the
+     *                                                                         type or the site, in the trash, the count, the
+     *                                                                         nature — `hosted` when it is not given.
      */
     private static function model( array $rows ) :ListModel
     {
@@ -53,7 +61,7 @@ final class MediaUnadmittedFormatsTest extends TestCase
             public array $query = [] ;
 
             /**
-             * @param list<array{0: string|null, 1: string|null, 2: bool, 3: int}> $rows
+             * @param list<array{0: string|null, 1: string|null, 2: bool, 3: int, 4?: string}> $rows
              */
             public function __construct( private readonly array $rows )
             {
@@ -73,6 +81,7 @@ final class MediaUnadmittedFormatsTest extends TestCase
                     static fn( array $row ) :object => (object)
                     [
                         MediaProp::CATALOGUE    => $row[ 0 ] ,
+                        MediaProp::NATURE       => $row[ 4 ] ?? MediaNature::HOSTED ,
                         Schema::ENCODING_FORMAT => $row[ 1 ] ,
                         MediaProp::TRASHED      => $row[ 2 ] ,
                         MediaCatalogues::COUNT  => $row[ 3 ] ,
@@ -135,5 +144,26 @@ final class MediaUnadmittedFormatsTest extends TestCase
         $model = self::model( [ [ 'posters' , null , false , 1 ] ] ) ;
 
         $this->assertSame( [ 'posters' => [ '' => 1 ] ] , mediaUnadmittedFormats( $model , self::catalogues() ) ) ;
+    }
+
+    /**
+     * A media of another site has no type of file : it counts only when its catalogue no longer takes its site.
+     */
+    public function testAMediaOfAnotherSiteCountsUnderItsSite() :void
+    {
+        $model = self::model
+        ([
+            [ 'posters' , YouTube::NAME , false , 7 , MediaNature::EMBEDDED ] ,
+            [ 'posters' , Vimeo::NAME   , false , 2 , MediaNature::EMBEDDED ] ,
+            [ 'sheets'  , YouTube::NAME , false , 1 , MediaNature::EMBEDDED ] ,
+        ]) ;
+
+        $this->assertSame( [ 'posters' => [ Vimeo::NAME => 2 ] , 'sheets' => [ YouTube::NAME => 1 ] ] , mediaUnadmittedFormats( $model , self::catalogues() ) ) ;
+
+        $asked = $model->query[ Arango::COLLECT ][ AQL::ASSIGN ] ?? null ;
+
+        $this->assertIsArray( $asked ) ;
+        $this->assertSame( mediaFormatExpression() , $asked[ Schema::ENCODING_FORMAT ] ?? null ) ;
+        $this->assertSame( 'doc.nature' , $asked[ MediaProp::NATURE ] ?? null ) ;
     }
 }

@@ -6,17 +6,26 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\GetModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
+
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\medias\VideoObject ;
 
 /**
  * Tests of {@see MediaAttacher} : link a media to a property of a resource, move it, remove it, replace it ; the links
@@ -54,6 +63,7 @@ final class MediaAttacherTest extends TestCase
         ([
             new Catalogue( 'posters' , 'Posters' , [ 'image/*' ]         , 2097152 , maxPixels : 4000000 ) ,
             new Catalogue( 'sheets'  , 'Sheets'  , [ 'application/pdf' ] , 2097152 ) ,
+            new Catalogue( 'videos'  , 'Videos'  , [ 'video/*' , 'audio/*' ] , 2097152 , embeds : [ YouTube::NAME ] ) ,
         ]) ;
 
         $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ $this->shops ] ) , $this->catalogues ) ;
@@ -62,8 +72,22 @@ final class MediaAttacherTest extends TestCase
         $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 3 , 'minWidth' => 400 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'notice' , 'catalogues' => [ 'sheets' ] , 'active' => false ] ) ;
 
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'films'  , 'catalogues' => [ 'videos' ] , 'max' => 3 , 'mimeTypes' => [ 'video/*' ] ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'sounds' , 'catalogues' => [ 'videos' ] , 'mimeTypes' => [ 'audio/*' ] ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'any'    , 'catalogues' => [ 'videos' ] ] ) ;
+
+        $embedded = static fn( string $site ) :array =>
+        [
+            Schema::ADDITIONAL_TYPE => VideoObject::getSchemaType() ,
+            MediaProp::CATALOGUE    => 'videos' ,
+            MediaProp::NATURE       => MediaNature::EMBEDDED ,
+            MediaProp::SOURCE       => [ MediaSource::NAME => $site , MediaSource::IDENTIFIER => '76979871' ] ,
+        ] ;
+
         $records =
         [
+            '20' => $embedded( YouTube::NAME ) ,
+            '21' => $embedded( Vimeo::NAME ) ,
             '1' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
             '2' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
             '3' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
@@ -324,5 +348,21 @@ final class MediaAttacherTest extends TestCase
     {
         $this->refused( MediaRejection::CLOSED , fn() => $this->attacher->attach( $this->shops , '1' , 'photos' , '8' ) ) ;
         $this->refused( MediaRejection::CLOSED , fn() => $this->attacher->replace( $this->shops , '1' , 'logo' , '8' ) ) ;
+    }
+
+    /**
+     * A property that takes the videos takes one of another site ; one that takes the sounds does not.
+     */
+    public function testAVideoOfAnotherSiteIsLinkedWhereTheVideosAre() :void
+    {
+        $attacher = new MediaAttacher( $this->links , $this->medias , $this->properties , 'medias' , $this->catalogues ) ;
+
+        foreach ( [ 'films' , 'any' ] as $property )
+        {
+            $this->assertSame( 'medias/20' , self::field( $attacher->attach( $this->shops , '12' , $property , '20' ) , Schema::_TO ) ) ;
+        }
+
+        $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->attach( $this->shops , '12' , 'sounds' , '20' ) ) ;
+        $this->refused( MediaRejection::NOT_ADMITTED , fn() => $attacher->attach( $this->shops , '12' , 'films'  , '21' ) ) ;
     }
 }

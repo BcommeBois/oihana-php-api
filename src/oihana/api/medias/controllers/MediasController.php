@@ -31,6 +31,7 @@ use oihana\api\medias\controllers\traits\MediaTrashTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
 use oihana\api\medias\controllers\traits\MediaUsagesTrait ;
 use oihana\api\medias\enums\MediaCapability ;
+use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
@@ -68,6 +69,7 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaAdmissionCondition ;
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\api\medias\helpers\mediaInCatalogue ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
@@ -105,7 +107,7 @@ use function oihana\core\date\parseDateTime ;
  *
  * A media in the trash is out of every reading but the trash : the rule adds `FILTER doc.trashed == null`.
  *
- * A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) stays in it, read and linked as before ;
+ * A media its catalogue no longer takes ({@see Catalogue::takes()}) stays in it, read and linked as before ;
  * a list or a count finds them with `?admitted=false` — the others with `?admitted=true` ({@see self::ADMITTED}). It
  * is not published for the first time, nor linked again.
  *
@@ -123,7 +125,8 @@ use function oihana\core\date\parseDateTime ;
  *
  * - {@see post()} sends a file into a catalogue — a `multipart/form-data` form, the capability
  *   {@see mediaUploadCapability()} of the catalogue, or a share that lets the caller send into the folder, then the way in ({@see MediaRecorder}), which keeps what the photo
- *   tells of itself as the catalogue and the form say (`photoData`) ;
+ *   tells of itself as the catalogue and the form say (`photoData`) ; or, in place of the file, the address of a video or of
+ *   a sound of another site, `embedUrl` ({@see \oihana\api\medias\embeds\MediaEmbedRecorder}) ;
  * - {@see content()} returns the file of a media, under the rule of reading, with its recorded type, the partial
  *   reading (`Range`) and its `ETag` — its SHA-256 hash —, or one of its copies ({@see MediaCopier}) ;
  * - {@see patch()} changes the properties of a record — by the capability {@see mediaManageCapability()} of its
@@ -159,6 +162,7 @@ use function oihana\core\date\parseDateTime ;
  *         Arango::MODEL                 => 'medias' ,
  *         MediasController::CATALOGUES  => Catalogues::class ,
  *         MediasController::COPIER      => MediaCopier::class ,
+ *         MediasController::EMBEDS      => MediaEmbedRecorder::class ,
  *         MediasController::FOLDERS     => MediaFolders::class ,
  *         MediasController::LINKS       => MediaLinks::class ,
  *         MediasController::MOVER       => MediaMover::class ,
@@ -212,7 +216,7 @@ class MediasController extends DocumentsController
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
         $this->initializeThumbnail( $container , $init ) ;
         $this->initializeTrash( $container , $init ) ;
-        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
+        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS , self::EMBEDS ) ;
         $this->initializeUsages( $container , $init ) ;
 
         $copier   = resolveDependency( $init[ self::COPIER   ] ?? null , $container ) ;
@@ -243,7 +247,7 @@ class MediasController extends DocumentsController
 
     /**
      * The parameter of a list or a count that keeps the media their catalogue no longer takes (`?admitted=false`), or
-     * only those it takes (`?admitted=true`) — {@see Catalogue::admits()}.
+     * only those it takes (`?admitted=true`) — {@see Catalogue::takes()}.
      */
     public const string ADMITTED = 'admitted' ;
 
@@ -274,6 +278,12 @@ class MediasController extends DocumentsController
     public const string COPIER = 'copier' ;
 
     /**
+     * The option of the way in of a media of another site : a {@see \oihana\api\medias\embeds\MediaEmbedRecorder} instance,
+     * or its service in the container ; without it, a sending takes no address.
+     */
+    public const string EMBEDS = 'embeds' ;
+
+    /**
      * What a folder that is not one of the catalogue answers, when a media is filed. A closed folder the caller does not
      * enter answers the same.
      */
@@ -291,6 +301,7 @@ class MediasController extends DocumentsController
     public const array MANAGED_FIELDS =
     [
         ...MediaPurger::FIELDS ,
+        Schema::ADDITIONAL_TYPE => Filter::DEFAULT ,
         Schema::AUTHOR          => Filter::DEFAULT ,
         Schema::CONTRIBUTOR     => Filter::DEFAULT ,
         Schema::DATE_PUBLISHED  => Filter::DEFAULT ,
@@ -390,9 +401,10 @@ class MediasController extends DocumentsController
      *    else `422`, `reason` = `notPublic`. To unpublish in a catalogue that is not public, the capability that
      *    manages it is enough : such a catalogue holds no capability that publishes
      *    ({@see \oihana\api\medias\MediaCatalogueRights::withdraw()}), and its media published stay so until then.
+     *    A media of another site has no file to publish : `409`, `reason` = `notHosted`.
      *    A media of a closed folder is not published : `409`, `reason` = `closed`. Neither is one whose rights of use
      *    have ended : `409`, `reason` = `rightsEnded` — the end the same body gives counts, not the former one.
-     *    A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) is not published for the first
+     *    A media its catalogue no longer takes ({@see Catalogue::takes()}) is not published for the first
      *    time — `409`, `reason` = `notAdmitted` — ; one already published stays so. Publishing writes `datePublished`
      *    and `publishedBy` — a media already published keeps them —, unpublishing removes them. Neither is ever
      *    written by hand ; the trash does not unpublish.
@@ -521,7 +533,7 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
         }
 
-        $foreign = $facts->foreignTo( self::text( $media , Schema::ENCODING_FORMAT ) ) ;
+        $foreign = $facts->foreignTo( mediaFormat( $media ) ) ;
 
         if ( $foreign !== [] )
         {
@@ -557,6 +569,18 @@ class MediasController extends DocumentsController
                     self::REJECTION_STATUS[ MediaRejection::NOT_PUBLIC ] ,
                     'The media of a catalogue that is not public cannot be published.' ,
                     [ Output::REASON => MediaRejection::NOT_PUBLIC ]
+                ) ;
+            }
+
+            if ( $published && self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    self::REJECTION_STATUS[ MediaRejection::NOT_HOSTED ] ,
+                    'A media that lives on another site has no file to publish here.' ,
+                    [ Output::REASON => MediaRejection::NOT_HOSTED ]
                 ) ;
             }
 
@@ -663,6 +687,8 @@ class MediasController extends DocumentsController
      *    data the media library does not know, or is neither `keep` nor `drop`, answers `422` too.
      * 4. The file, one only, under `file` : none answers `422` ; one larger than what PHP takes answers `413`. With it, for
      *    a file that is not an image, the picture that shows it, optional, under `thumbnail` ({@see MediaThumbnailTrait}).
+     *    In place of the file, the address of a video or of a sound of another site, under `embedUrl` : its record tells
+     *    what the site tells of it, and it never changes. Both answer `422`.
      * 5. The file is moved to a temporary file, given to the way in ({@see MediaRecorder}) as `uploaded`, then
      *    removed, whatever happens.
      * 6. A refusal of the way in answers with the status of {@see self::REJECTION_STATUS}, and its reason under

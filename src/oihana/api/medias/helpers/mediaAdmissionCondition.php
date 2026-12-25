@@ -6,8 +6,6 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\db\enums\AQL ;
 use oihana\enums\Char ;
 
-use org\schema\constants\Schema ;
-
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\notIn ;
@@ -16,23 +14,24 @@ use function oihana\core\strings\key ;
 
 /**
  * Returns the AQL condition that keeps the media their catalogue no longer takes — or only those it takes —, from the
- * types {@see mediaUnadmittedFormats()} found : each pair of a catalogue and a type, in one bind variable.
+ * types and the sites {@see mediaUnadmittedFormats()} found : each pair of a catalogue and a type, or a site, in one bind
+ * variable ({@see mediaFormatExpression()}).
  *
  * ```php
  * $binds = [] ;
  *
  * echo mediaAdmissionCondition( [ 'posters' => [ 'image/gif' => 3 ] ] , $binds , false , 'unadmitted' ) ;
- * // [doc.catalogue, doc.encodingFormat] IN @unadmitted
+ * // [doc.catalogue, (doc.nature == 'embedded' ? doc.source.name : doc.encodingFormat)] IN @unadmitted
  * // $binds : [ 'unadmitted' => [ [ 'posters' , 'image/gif' ] ] ]
  *
  * echo mediaAdmissionCondition( [ 'posters' => [ 'image/gif' => 3 ] ] , $binds , true , 'admitted' ) ;
- * // [doc.catalogue, doc.encodingFormat] NOT IN @admitted
+ * // [doc.catalogue, (doc.nature == 'embedded' ? doc.source.name : doc.encodingFormat)] NOT IN @admitted
  * ```
  *
  * Without a type no longer taken, the list is empty : no media is kept out of the taken ones, every one out of the
  * others.
  *
- * @param array<string, array<string, int>> $unadmitted The types no longer taken, by key of catalogue.
+ * @param array<string, array<string, int>> $unadmitted The types and the sites no longer taken, by key of catalogue.
  * @param array<mixed>                      $binds      The bind variables of the query (by reference).
  * @param bool                              $admitted   True to keep the media their catalogue takes, false for the
  *                                                      others.
@@ -57,7 +56,7 @@ function mediaAdmissionCondition( array $unadmitted , array &$binds , bool $admi
 
     $record = betweenBrackets
     (
-        [ key( MediaProp::CATALOGUE , AQL::DOC ) , key( Schema::ENCODING_FORMAT , AQL::DOC ) ] ,
+        [ key( MediaProp::CATALOGUE , AQL::DOC ) , mediaFormatExpression() ] ,
         separator : Char::COMMA . Char::SPACE
     ) ;
 

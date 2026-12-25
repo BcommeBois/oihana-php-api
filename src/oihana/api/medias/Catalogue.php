@@ -7,8 +7,11 @@ use InvalidArgumentException ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaCopies ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\files\enums\ImageFormat ;
 use oihana\files\enums\ImageMimeType ;
 use oihana\files\enums\WriteImageOption ;
@@ -654,6 +657,33 @@ final readonly class Catalogue
     public function size( string $name ) :?MediaSize
     {
         return array_find( $this->sizes , static fn( MediaSize $size ) :bool => $size->name === $name ) ;
+    }
+
+    /**
+     * Tells whether the catalogue takes a media, by its rules : the type of its file ({@see self::admits()}), or, for a
+     * media of another site, the site (`embeds`). A media it no longer takes stays in it, but is not linked again.
+     *
+     * ```php
+     * $videos->takes( $film  ) ; // true  : a file of the type video/mp4
+     * $videos->takes( $video ) ; // false : a video of a site it does not name
+     * ```
+     *
+     * @param object $media The record of the media : its `nature`, its `encodingFormat` and its `source`.
+     *
+     * @return bool
+     */
+    public function takes( object $media ) :bool
+    {
+        if ( ( $media->{ MediaProp::NATURE } ?? null ) === MediaNature::EMBEDDED )
+        {
+            $source = (array) ( $media->{ MediaProp::SOURCE } ?? [] ) ;
+
+            return in_array( $source[ MediaSource::NAME ] ?? null , $this->embeds , true ) ;
+        }
+
+        $format = $media->{ Schema::ENCODING_FORMAT } ?? null ;
+
+        return $this->admits( is_string( $format ) ? $format : '' ) ;
     }
 
     /**

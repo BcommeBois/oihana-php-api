@@ -5,8 +5,13 @@ namespace tests\oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaDuplicates ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaSource ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -397,5 +402,24 @@ final class CatalogueTest extends TestCase
     {
         $this->assertSame( [] , Catalogue::fromArray( self::posters() )->embeds ) ;
         $this->assertSame( [ 'vimeo' , 'youtube' ] , Catalogue::fromArray( [ ...self::posters() , MediaCatalogue::EMBEDS => [ 'vimeo' , 'youtube' ] ] )->embeds ) ;
+    }
+
+    /**
+     * A media of another site is judged by its site, any other by the type of its file.
+     */
+    public function testItTakesAMediaByItsSiteOrByTheTypeOfItsFile() :void
+    {
+        $catalogue = Catalogue::fromArray( [ ...self::posters() , MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] ) ;
+
+        $embedded = static fn( mixed $source ) :object => (object) [ MediaProp::NATURE => MediaNature::EMBEDDED , MediaProp::SOURCE => $source ] ;
+        $hosted   = static fn( ?string $format ) :object => (object) [ MediaProp::NATURE => MediaNature::HOSTED , MediaProp::SOURCE => [ MediaSource::NAME => YouTube::NAME ] , Schema::ENCODING_FORMAT => $format ] ;
+
+        $this->assertTrue ( $catalogue->takes( $embedded( [ MediaSource::NAME => YouTube::NAME ] ) ) ) ;
+        $this->assertTrue ( $catalogue->takes( $embedded( (object) [ MediaSource::NAME => YouTube::NAME ] ) ) , 'as the model reads it' ) ;
+        $this->assertFalse( $catalogue->takes( $embedded( [ MediaSource::NAME => Vimeo::NAME ] ) ) ) ;
+        $this->assertFalse( $catalogue->takes( $embedded( null ) ) ) ;
+        $this->assertTrue ( $catalogue->takes( $hosted( 'image/webp' ) ) ) ;
+        $this->assertFalse( $catalogue->takes( $hosted( 'video/mp4' ) ) , 'a file brought in from a site is a file' ) ;
+        $this->assertFalse( $catalogue->takes( $hosted( null ) ) ) ;
     }
 }

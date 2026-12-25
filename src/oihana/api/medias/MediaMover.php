@@ -4,14 +4,18 @@ namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
+use oihana\api\medias\embeds\MediaEmbeds ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaExifData ;
 use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
@@ -22,6 +26,8 @@ use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\medias\helpers\mediaExisting ;
+use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
@@ -41,9 +47,10 @@ use function oihana\files\matchesMimeType ;
  * 2. the target exists, and takes new media — the catalogue it leaves may be archived ;
  * 3. the target is not the catalogue it is in ;
  * 4. its type, its weight and its pixels are ones the target takes — and its type one the media library takes
- *    ({@see MediaTypes}), as when a file comes in ;
+ *    ({@see MediaTypes}), as when a file comes in ; for a media of another site, that has no file, the target takes the
+ *    media of this site, and so does the media library ({@see MediaEmbeds}) ;
  * 5. the `duplicates` rule of the target : `allow` lets it in ; `refuse` and `reuse` refuse it, naming the record that
- *    already holds the file (`details.media`) — two records are never merged ;
+ *    already holds the file, or the media of another site (`details.media`) — two records are never merged ;
  * 6. the files of the target, its trash included, stay within its `maxTotalBytes` ;
  * 7. the folder given is one of the target — else an {@see InvalidArgumentException} ;
  * 8. every property the media is linked to takes the target — else the links, in `details.usages`.
@@ -82,6 +89,8 @@ final readonly class MediaMover
      *                                          removed ; null removes none.
      * @param MediaShareLinks|null  $links      The share links : those of a media that moves are removed ; null removes
      *                                          none.
+     * @param MediaEmbeds           $embeds     The sites whose media the instance takes : a media of any other does not
+     *                                          move, whatever the target says.
      */
     public function __construct
     (
@@ -92,7 +101,8 @@ final readonly class MediaMover
         private ?MediaProperties      $properties = null ,
         private MediaTypes            $types      = new MediaTypes() ,
         private ?MediaShares          $shares     = null ,
-        private ?MediaShareLinks      $links      = null
+        private ?MediaShareLinks      $links      = null ,
+        private MediaEmbeds           $embeds     = new MediaEmbeds()
     )
     {
     }
@@ -128,6 +138,7 @@ final readonly class MediaMover
     public const array FIELDS =
     [
         Schema::_KEY             => Filter::DEFAULT ,
+        Schema::ADDITIONAL_TYPE  => Filter::DEFAULT ,
         Schema::CONTENT_LOCATION => Filter::DEFAULT ,
         Schema::CONTENT_SIZE     => Filter::NUMBER  ,
         Schema::DATE_CREATED     => Filter::DEFAULT ,
@@ -140,6 +151,8 @@ final readonly class MediaMover
         Schema::WIDTH            => Filter::NUMBER  ,
         MediaProp::CATALOGUE     => Filter::DEFAULT ,
         MediaProp::CLOSED_IN     => Filter::DEFAULT ,
+        MediaProp::NATURE        => Filter::DEFAULT ,
+        MediaProp::SOURCE        => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -192,24 +205,22 @@ final readonly class MediaMover
             sprintf( 'No media "%s" out of the trash can be moved.' , $key )
         ) ;
 
-        $rules = $this->catalogues->get( $catalogue ) ?? throw new MediaRejectedException
-        (
-            MediaRejection::UNKNOWN_CATALOGUE ,
-            $catalogue ,
-            sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
-        ) ;
-
-        if ( !$rules->active )
-        {
-            throw new MediaRejectedException( MediaRejection::ARCHIVED_CATALOGUE , $catalogue , sprintf( 'The catalogue "%s" is archived : it takes no new media.' , $catalogue ) ) ;
-        }
+        $rules = $this->catalogues->open( $catalogue ) ;
 
         if ( self::text( $media->{ MediaProp::CATALOGUE } ?? null ) === $catalogue )
         {
             throw new MediaRejectedException( MediaRejection::SAME_CATALOGUE , $catalogue , sprintf( 'The media "%s" is already in the catalogue "%s".' , $key , $catalogue ) ) ;
         }
 
-        $this->assertFile( $media , $rules ) ;
+        if ( self::isEmbedded( $media ) )
+        {
+            $this->assertEmbed( $media , $rules ) ;
+        }
+        else
+        {
+            $this->assertFile( $media , $rules ) ;
+        }
+
         $this->assertNoDuplicate( $media , $rules , $this->folders?->closedInOf( $folder ) ) ;
         $this->assertRoom( $media , $rules ) ;
 
@@ -224,7 +235,8 @@ final readonly class MediaMover
     }
 
     /**
-     * Returns the keys of the media of a catalogue out of the trash, of the types given — all when none is.
+     * Returns the keys of the media of a catalogue out of the trash, of the types given — all when none is. `video/*` takes
+     * the videos of another site too, `audio/*` its sounds ({@see mediaFormat()}).
      *
      * @param string       $catalogue The key of the catalogue.
      * @param list<string> $mimeTypes The types : `image/png`, `image/*`… ; empty for all.
@@ -245,7 +257,7 @@ final readonly class MediaMover
                 mediaTrashCondition() ,
             ] ,
             Arango::BINDS        => $binds ,
-            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::ENCODING_FORMAT => Filter::DEFAULT ] ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::ADDITIONAL_TYPE => Filter::DEFAULT , Schema::ENCODING_FORMAT => Filter::DEFAULT ] ,
         ]) ;
 
         $keys = [] ;
@@ -254,7 +266,7 @@ final readonly class MediaMover
         {
             $key = is_object( $record ) ? self::text( $record->{ Schema::_KEY } ?? null ) : '' ;
 
-            if ( $key !== '' && ( $mimeTypes === [] || matchesMimeType( self::text( $record->{ Schema::ENCODING_FORMAT } ?? null ) , $mimeTypes ) ) )
+            if ( is_object( $record ) && $key !== '' && ( $mimeTypes === [] || matchesMimeType( mediaFormat( $record ) , $mimeTypes ) ) )
             {
                 $keys[] = $key ;
             }
@@ -311,6 +323,26 @@ final readonly class MediaMover
         $this->links?->removeOf( MediaShareObject::MEDIA , $key ) ;
 
         return $fields ;
+    }
+
+    /**
+     * Refuses a media of another site the target does not take, or the media library no longer does.
+     *
+     * @throws MediaRejectedException
+     */
+    private function assertEmbed( object $media , Catalogue $rules ) :void
+    {
+        [ $site ] = self::sourceOf( $media ) ;
+
+        if ( !$rules->takes( $media ) )
+        {
+            throw new MediaRejectedException( MediaRejection::EMBED_NOT_ALLOWED , $rules->key , sprintf( 'The catalogue "%s" does not take the media of the site "%s".' , $rules->key , $site ) ) ;
+        }
+
+        if ( !$this->embeds->knows( $site ) )
+        {
+            throw new MediaRejectedException( MediaRejection::EMBED_NOT_ALLOWED , $rules->key , sprintf( 'The media library does not take the media of the site "%s".' , $site ) ) ;
+        }
     }
 
     /**
@@ -395,7 +427,7 @@ final readonly class MediaMover
     }
 
     /**
-     * Refuses a file the target already holds, unless it allows duplicates. A closed folder counts apart : its records
+     * Refuses a media the target already holds, unless it allows duplicates. A closed folder counts apart : its records
      * for a media that goes there, none of them for any other.
      *
      * @throws BindException
@@ -403,30 +435,24 @@ final readonly class MediaMover
      */
     private function assertNoDuplicate( object $media , Catalogue $rules , ?string $closedIn ) :void
     {
-        $sha256 = self::text( $media->{ Schema::SHA256 } ?? null ) ;
+        $binds    = [] ;
+        $identity = self::identity( $media , $binds ) ;
 
-        if ( $rules->duplicates === MediaDuplicates::ALLOW || $sha256 === '' )
+        if ( $rules->duplicates === MediaDuplicates::ALLOW || $identity === [] )
         {
             return ;
         }
 
-        $binds = [] ;
+        $conditions =
+        [
+            equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $rules->key , $binds , self::BIND_CATALOGUE ) ) ,
+            ...$identity ,
+            equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
+        ] ;
 
-        $existing = $this->model->list
-        ([
-            Arango::CONDITIONS =>
-            [
-                equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $rules->key , $binds , self::BIND_CATALOGUE ) ) ,
-                equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256     , $binds , self::BIND_SHA256    ) ) ,
-                equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
-                mediaTrashCondition() ,
-            ] ,
-            Arango::BINDS        => $binds ,
-            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
-            Arango::LIMIT        => 1 ,
-        ])[ 0 ] ?? null ;
+        $existing = mediaExisting( $this->model , $conditions , $binds , fields : [ Schema::_KEY => Filter::DEFAULT ] ) ;
 
-        if ( is_object( $existing ) )
+        if ( $existing !== null )
         {
             $other = self::text( $existing->{ Schema::_KEY } ?? null ) ;
 
@@ -434,7 +460,7 @@ final readonly class MediaMover
             (
                 MediaRejection::DUPLICATE ,
                 $rules->key ,
-                sprintf( 'The catalogue "%s" already holds this file, in the media "%s".' , $rules->key , $other ) ,
+                sprintf( 'The catalogue "%s" already holds this %s, in the media "%s".' , $rules->key , self::isEmbedded( $media ) ? 'media of another site' : 'file' , $other ) ,
                 details : [ self::MEDIA => $other ]
             ) ;
         }
@@ -442,14 +468,14 @@ final readonly class MediaMover
 
     /**
      * Refuses a file the target has no room for : its files, its trash included, within its `maxTotalBytes`. The file
-     * does not move, its storage takes nothing more.
+     * does not move, its storage takes nothing more. A media of another site takes no room.
      *
      * @throws BindException
      * @throws MediaRejectedException
      */
     private function assertRoom( object $media , Catalogue $rules ) :void
     {
-        if ( $rules->maxTotalBytes === null )
+        if ( $rules->maxTotalBytes === null || self::isEmbedded( $media ) )
         {
             return ;
         }
@@ -538,6 +564,39 @@ final readonly class MediaMover
     }
 
     /**
+     * Returns the conditions of the records of the same media : the same file, or the same media of another site. Empty when
+     * nothing tells it.
+     *
+     * @param object       $media The record.
+     * @param array<mixed> $binds The bind variables of the query, by reference.
+     *
+     * @return list<string>
+     *
+     * @throws BindException
+     */
+    private static function identity( object $media , array &$binds ) :array
+    {
+        if ( self::isEmbedded( $media ) )
+        {
+            [ $site , $identifier ] = self::sourceOf( $media ) ;
+
+            return MediaEmbedRecorder::conditions( $site , $identifier , $binds ) ;
+        }
+
+        $sha256 = self::text( $media->{ Schema::SHA256 } ?? null ) ;
+
+        return $sha256 === '' ? [] : [ equal( key( Schema::SHA256 , AQL::DOC ) , aqlBind( $sha256 , $binds , self::BIND_SHA256 ) ) ] ;
+    }
+
+    /**
+     * Whether the media lives on another site, without a file here.
+     */
+    private static function isEmbedded( object $media ) :bool
+    {
+        return ( $media->{ MediaProp::NATURE } ?? null ) === MediaNature::EMBEDDED ;
+    }
+
+    /**
      * A number read on a record ; 0 when it is none.
      */
     private static function number( mixed $value ) :int
@@ -567,6 +626,18 @@ final readonly class MediaMover
         ])[ 0 ] ?? null ;
 
         return is_object( $record ) ? $record : null ;
+    }
+
+    /**
+     * The name of the site of a media, and its identifier there.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function sourceOf( object $media ) :array
+    {
+        $source = (array) ( $media->{ MediaProp::SOURCE } ?? [] ) ;
+
+        return [ self::text( $source[ MediaSource::NAME ] ?? null ) , self::text( $source[ MediaSource::IDENTIFIER ] ?? null ) ] ;
     }
 
     /**

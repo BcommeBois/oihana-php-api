@@ -31,12 +31,14 @@ use Psr\Log\LoggerInterface ;
  * | The site answers                            | Then                                                       |
  * | :--                                         | :--                                                        |
  * | `200` and a JSON                            | what it tells ({@see MediaEmbedFacts})                     |
- * | `400`, `401`, `403`, `404`                  | {@see MediaEmbedNotFoundException}                         |
+ * | `400`, `401`, `403`, `404`                  | {@see MediaEmbedNotFoundException}, and a line in the log  |
  * | nothing in time, another status, no JSON    | nothing is known, a line is written in the log             |
  *
  * 🚨 The only address called is the one its class gives ({@see MediaEmbedService::$endpoint}), a constant ; the page of the
  * media is a parameter of it, encoded. No redirection is followed, the whole call is short, and the answer is cut at
  * {@see self::MAX_BYTES} as it comes.
+ *
+ * A site that keeps this server away answers as if it did not have the media : many lines of `403` in a row tell it.
  *
  * 🚨 The log names the site and the identifier of the media, never its page, that may hold its key ; so the message of the
  * HTTP client, that repeats the address called, is left out.
@@ -52,7 +54,7 @@ final readonly class MediaEmbedReader
      * Creates the reader.
      *
      * @param ClientInterface      $client         The HTTP client.
-     * @param LoggerInterface|null $logger         Where a site that does not answer is told.
+     * @param LoggerInterface|null $logger         Where a site that does not answer, or does not have a media, is told.
      * @param float                $timeout        The longest a call lasts, in seconds, the connection included.
      * @param float                $connectTimeout The longest the connection lasts, in seconds.
      *
@@ -151,7 +153,11 @@ final readonly class MediaEmbedReader
 
         if ( in_array( $status , self::NOT_FOUND , true ) )
         {
-            throw new MediaEmbedNotFoundException( sprintf( '%s has no media %s, or does not let it be played elsewhere : it answers %d.' , $embed->service->label , $embed->identifier , $status ) ) ;
+            $message = sprintf( '%s has no media %s, or does not let it be played elsewhere : it answers %d.' , $embed->service->label , $embed->identifier , $status ) ;
+
+            $this->logger?->notice( $message ) ;
+
+            throw new MediaEmbedNotFoundException( $message ) ;
         }
 
         if ( $status !== HttpStatusCode::OK )

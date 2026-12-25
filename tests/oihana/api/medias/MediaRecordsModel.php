@@ -8,7 +8,9 @@ use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
@@ -211,7 +213,8 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     }
 
     /**
-     * Finds the record of a catalogue that holds a hash — out of the trash when the list asks for it.
+     * Finds the record of a catalogue that holds a hash, or a media of another site — out of the trash when the list asks
+     * for it.
      *
      * @param array<mixed> $init
      *
@@ -281,13 +284,21 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         $found = [] ;
         $limit = $init[ Arango::LIMIT ] ?? null ;
 
+        $embedded  = array_key_exists( MediaEmbedRecorder::BIND_IDENTIFIER , $binds ) ;
+        $catalogue = $binds[ $embedded ? MediaEmbedRecorder::BIND_CATALOGUE : MediaRecorder::BIND_CATALOGUE ] ?? null ;
+        $closedIn  = $binds[ $embedded ? MediaEmbedRecorder::BIND_CLOSED_IN : MediaRecorder::BIND_CLOSED_IN ] ?? null ;
+
         foreach ( $this->records as $record )
         {
+            $same = $embedded
+                  ? ( $record[ MediaProp::SOURCE ] ?? null ) === [ MediaSource::NAME => $binds[ MediaEmbedRecorder::BIND_SITE ] ?? null , MediaSource::IDENTIFIER => $binds[ MediaEmbedRecorder::BIND_IDENTIFIER ] ]
+                  : array_key_exists( Schema::SHA256 , $record ) && $record[ Schema::SHA256 ] === ( $binds[ MediaRecorder::BIND_SHA256 ] ?? null ) ;
+
             if
             (
-                $record[ MediaProp::CATALOGUE ] === ( $binds[ MediaRecorder::BIND_CATALOGUE ] ?? null )
-                && $record[ Schema::SHA256 ] === ( $binds[ MediaRecorder::BIND_SHA256 ] ?? null )
-                && ( $record[ MediaProp::CLOSED_IN ] ?? null ) === ( $binds[ MediaRecorder::BIND_CLOSED_IN ] ?? null )
+                $record[ MediaProp::CATALOGUE ] === $catalogue
+                && $same
+                && ( $record[ MediaProp::CLOSED_IN ] ?? null ) === $closedIn
                 && !( $outOfTrash && ( $record[ MediaProp::TRASHED ] ?? null ) !== null )
             )
             {

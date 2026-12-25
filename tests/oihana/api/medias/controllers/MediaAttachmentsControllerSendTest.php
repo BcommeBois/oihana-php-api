@@ -2,6 +2,11 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use GuzzleHttp\Client ;
+use GuzzleHttp\Handler\MockHandler ;
+use GuzzleHttp\HandlerStack ;
+use GuzzleHttp\Psr7\Response as SiteResponse ;
+
 use ReflectionClass ;
 
 use oihana\api\medias\Catalogue ;
@@ -12,9 +17,17 @@ use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\controllers\MediaAttachmentsController ;
+use oihana\api\medias\embeds\MediaEmbedReader ;
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
+use oihana\api\medias\embeds\YouTube ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\enums\MediaUploadField ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
+use oihana\enums\http\GuzzleOption ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
 use oihana\models\interfaces\DocumentsModel ;
 use oihana\models\interfaces\ExistModel ;
 use oihana\models\interfaces\GetModel ;
@@ -64,7 +77,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         ([
             ...$this->catalogues->values() ,
             new Catalogue( 'docs'  , 'Docs'  , [ 'text/markdown' , 'text/plain' ] , 1048576 ) ,
-            new Catalogue( 'films' , 'Films' , [ 'image/*' , 'video/*' ]          , 1048576 , maxPixels : 1000000 ) ,
+            new Catalogue( 'films' , 'Films' , [ 'image/*' , 'video/*' ]          , 1048576 , maxPixels : 1000000 , embeds : [ YouTube::NAME ] ) ,
         ]) ;
 
         $this->links = new MediaLinksModel() ;
@@ -74,6 +87,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 6 , 'minWidth' => 10 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'banner' , 'catalogues' => [ 'posters' ] , 'minWidth' => 100 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'clips'  , 'catalogues' => [ 'films' ] , 'mimeTypes' => [ 'video/*' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'films'  , 'catalogues' => [ 'films' ] , 'minWidth' => 100 ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'guides' , 'catalogues' => [ 'docs' ] ] ) ;
         $properties->create( [ 'resource' => 'shops' , 'name' => 'notes'  , 'catalogues' => [ 'docs' ] , 'mimeTypes' => [ 'text/plain' ] ] ) ;
@@ -90,6 +104,13 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
                 return $record === null ? null : (object) $record ;
             }
+        ) ;
+
+        $this->embedRecorder = new MediaEmbedRecorder
+        (
+            $this->catalogues ,
+            $this->records ,
+            reader : new MediaEmbedReader( new Client( [ GuzzleOption::HANDLER => HandlerStack::create( new MockHandler( [ new SiteResponse( HttpStatusCode::OK , [] , '{"title":"Me at the zoo"}' ) ] ) ) ] ) )
         ) ;
 
         $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
@@ -151,6 +172,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
         $reflection->getProperty( 'container'          )->setValue( $controller , ControllerContainer::create( [ 'models:shops' => $shops ] ) ) ;
+        $reflection->getProperty( 'embedRecorder'      )->setValue( $controller , $this->embedRecorder ) ;
         $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
@@ -166,7 +188,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
      * @param array<string, mixed> $form
      * @param list<string>         $granted
      */
-    private function send( string $property , string $file , array $form = [] , array $granted = self::SENDER , string $id = '12' , ?string $thumbnail = null ) :Response
+    private function send( string $property , ?string $file , array $form = [] , array $granted = self::SENDER , string $id = '12' , ?string $thumbnail = null ) :Response
     {
         $files = array_map
         (
@@ -291,6 +313,27 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
     public function testThePositionOfAFileSentIsAWholeNumber() :void
     {
         $this->assertSame( 422 , $this->send( 'photos' , $this->png() , [ 'position' => 'first' ] )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    /**
+     * The address of a video goes the way of a file : it enters, then is linked ; refused by the property, it leaves.
+     */
+    public function testTheAddressOfAVideoIsSentThroughAProperty() :void
+    {
+        $form    = [ MediaUploadField::EMBED_URL => 'https://youtu.be/jNQXAC9IVRw' ] ;
+        $granted = [ 'catalogue.films' , 'upload.films' ] ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $this->send( 'clips' , null , $form , $granted )->getStatusCode() ) ;
+        $this->assertSame( 'Me at the zoo' , $this->records->records[ 0 ][ Schema::NAME ] ?? null ) ;
+        $this->assertCount( 1 , $this->links->edges ) ;
+    }
+
+    public function testTheAddressOfAVideoThePropertyRefusesLeavesTheMediaLibrary() :void
+    {
+        $response = $this->send( 'films' , null , [ MediaUploadField::EMBED_URL => 'https://youtu.be/jNQXAC9IVRw' ] , [ 'catalogue.films' , 'upload.films' ] ) ;
+
+        $this->assertSame( [ HttpStatusCode::UNPROCESSABLE_ENTITY , MediaRejection::NOT_ADMITTED ] , [ $response->getStatusCode() , self::json( $response )[ Output::REASON ] ?? null ] , 'its images are 100 pixels wide at least' ) ;
         $this->assertSame( [] , $this->records->records ) ;
     }
 }

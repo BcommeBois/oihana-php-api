@@ -41,6 +41,17 @@ class MediaRejection
     public const string DUPLICATE = 'duplicate' ;
 
     /**
+     * The catalogue does not take the media of the site ({@see \oihana\api\medias\Catalogue::takes()}), or the media library
+     * no longer does.
+     */
+    public const string EMBED_NOT_ALLOWED = 'embedNotAllowed' ;
+
+    /**
+     * The site says that it has no such media, or that it does not let another site play it.
+     */
+    public const string EMBED_NOT_FOUND = 'embedNotFound' ;
+
+    /**
      * The file holds nothing.
      */
     public const string EMPTY = 'empty' ;
@@ -59,6 +70,11 @@ class MediaRejection
      * The link was set by a source — a connector —, not by hand : it is changed at the source.
      */
     public const string MANAGED_BY_SOURCE = 'managedBySource' ;
+
+    /**
+     * The media library does not keep the file of the media, that lives on another site : there is nothing to publish.
+     */
+    public const string NOT_HOSTED = 'notHosted' ;
 
     /**
      * A media of a catalogue that is not public cannot be published.
@@ -136,6 +152,12 @@ class MediaRejection
      * that is not an image the API can open.
      */
     public const string UNKNOWN_SIZE = 'unknownSize' ;
+
+    /**
+     * The address is not the one of a single media of a site the media library takes
+     * ({@see \oihana\api\medias\embeds\MediaEmbeds::read()}).
+     */
+    public const string UNREADABLE_EMBED = 'unreadableEmbed' ;
 
     /**
      * The content says an image, but its dimensions cannot be read.

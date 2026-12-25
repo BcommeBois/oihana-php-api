@@ -2,7 +2,9 @@
 
 namespace tests\oihana\api\medias ;
 
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\MediaMover ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\ListModel ;
@@ -64,7 +66,9 @@ final class MediaMoverModel implements ListModel , UpdateModel
             return [ (object) [ MediaMover::BYTES => $bytes ] ] ;
         }
 
-        if ( !array_key_exists( MediaMover::BIND_KEY , $binds ) && !array_key_exists( MediaMover::BIND_SHA256 , $binds ) )
+        $embedded = array_key_exists( MediaEmbedRecorder::BIND_IDENTIFIER , $binds ) ;
+
+        if ( !$embedded && !array_key_exists( MediaMover::BIND_KEY , $binds ) && !array_key_exists( MediaMover::BIND_SHA256 , $binds ) )
         {
             $found = [] ;
 
@@ -86,9 +90,15 @@ final class MediaMoverModel implements ListModel , UpdateModel
                 continue ;
             }
 
-            $found = array_key_exists( MediaMover::BIND_KEY , $binds )
-                ? (string) $key === $binds[ MediaMover::BIND_KEY ]
-                : ( $record[ MediaProp::CATALOGUE ] ?? null ) === $catalogue && ( $record[ Schema::SHA256 ] ?? null ) === ( $binds[ MediaMover::BIND_SHA256 ] ?? null ) ;
+            $source = [ MediaSource::NAME => $binds[ MediaEmbedRecorder::BIND_SITE ] ?? null , MediaSource::IDENTIFIER => $binds[ MediaEmbedRecorder::BIND_IDENTIFIER ] ?? null ] ;
+
+            $found = match ( true )
+            {
+                array_key_exists( MediaMover::BIND_KEY , $binds )            => (string) $key === $binds[ MediaMover::BIND_KEY ] ,
+                ( $record[ MediaProp::CATALOGUE ] ?? null ) !== $catalogue   => false ,
+                $embedded                                                    => ( $record[ MediaProp::SOURCE ] ?? null ) === $source ,
+                default                                                      => ( $record[ Schema::SHA256 ] ?? null ) === ( $binds[ MediaMover::BIND_SHA256 ] ?? null ) ,
+            } ;
 
             if ( $found )
             {

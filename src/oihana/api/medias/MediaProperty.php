@@ -393,7 +393,8 @@ final readonly class MediaProperty
      * ```
      *
      * @param string   $catalogue The key of the catalogue of the media.
-     * @param string   $mimeType  The type of its file.
+     * @param string   $mimeType  The type of its file, or for a media of another site the wildcard of its kind
+     *                            ({@see \oihana\api\medias\helpers\mediaFormat()}).
      * @param int|null $bytes     The weight of its file, in bytes.
      * @param int|null $width     Its width, in pixels.
      * @param int|null $height    Its height, in pixels.

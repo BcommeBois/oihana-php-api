@@ -57,6 +57,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A video or a sound of another site enters the media library by its address** (2026-12-25) — the third step for the
+  videos and the sounds of YouTube, Vimeo and SoundCloud. No file is kept here : the media stays on its site.
+  - `MediaEmbedRecorder` is their only way in, as `MediaRecorder` is the one of the files. The checks come first, the call
+    to the site last, once. The title goes in `name`, the author in `creditText`, the length in `duration` ; what the caller
+    gives goes first. `embedUrl` is the address of the page, written again, and `source` the site and its identifier there.
+  - `POST /medias`, and the sending through a property of a resource, take `embedUrl` in place of `file` : both, or none,
+    answer `422`, as a `thumbnail` beside an address. The rights are those of a file. New reasons : `unreadableEmbed`,
+    `embedNotAllowed` and `embedNotFound`, all `422`.
+  - A site that does not answer refuses nothing : the record is named by the caller, or `YouTube jNQXAC9IVRw`.
+  - The rule `duplicates` knows the same media by its `source`, whatever the address that led to it.
+  - It moves to a catalogue that takes its site, whatever its `maxTotalBytes`, and is linked by a property that takes
+    `video/*` or `audio/*` (`mediaFormat()`).
+  - Its length may be corrected, its address never. It is not published : `409`, reason `notHosted`.
+  - The media a catalogue no longer takes (`?admitted=false`, `mediaUnadmittedFormats()`) are judged by their site
+    (`Catalogue::takes()`), and counted under its name.
+  - The media of a resource tell `embedUrl`.
+  - `MediaEmbedReader` writes a line in the log when a site refuses a media, with its status : a site that keeps the server
+    away is seen.
+
+  An application gives the way in to `MediasController` and `MediaAttachmentsController` (`EMBEDS`), and the same
+  `MediaEmbeds` to `MediaMover`. Without the way in, the form takes no address, as before.
 - **A catalogue names the sites whose media it takes** (2026-12-25) — the second step for the videos and the sounds of YouTube,
   Vimeo and SoundCloud. No media is made from an address yet.
   - `embeds` is a rule of a catalogue, a list of names (`[ 'youtube' , 'vimeo' ]`) : none by default, so nothing opens with the

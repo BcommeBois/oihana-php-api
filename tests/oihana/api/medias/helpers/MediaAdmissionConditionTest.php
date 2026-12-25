@@ -26,7 +26,7 @@ final class MediaAdmissionConditionTest extends TestCase
             'unadmitted'
         ) ;
 
-        $this->assertSame( '[doc.catalogue, doc.encodingFormat] IN @unadmitted' , $condition ) ;
+        $this->assertSame( '[doc.catalogue, (doc.nature == \'embedded\' ? doc.source.name : doc.encodingFormat)] IN @unadmitted' , $condition ) ;
         $this->assertSame
         (
             [ 'unadmitted' => [ [ 'posters' , 'image/gif' ] , [ 'posters' , 'image/bmp' ] , [ 'sheets' , 'text/plain' ] ] ] ,
@@ -40,7 +40,7 @@ final class MediaAdmissionConditionTest extends TestCase
 
         $condition = mediaAdmissionCondition( [ 'posters' => [ 'image/gif' => 3 ] ] , $binds , true , 'admitted' ) ;
 
-        $this->assertSame( '[doc.catalogue, doc.encodingFormat] NOT IN @admitted' , $condition ) ;
+        $this->assertSame( '[doc.catalogue, (doc.nature == \'embedded\' ? doc.source.name : doc.encodingFormat)] NOT IN @admitted' , $condition ) ;
         $this->assertSame( [ 'admitted' => [ [ 'posters' , 'image/gif' ] ] ] , $binds ) ;
     }
 
@@ -48,7 +48,7 @@ final class MediaAdmissionConditionTest extends TestCase
     {
         $binds = [ 'other' => 1 ] ;
 
-        $this->assertSame( '[doc.catalogue, doc.encodingFormat] IN @unadmitted' , mediaAdmissionCondition( [] , $binds , false , 'unadmitted' ) ) ;
+        $this->assertSame( '[doc.catalogue, (doc.nature == \'embedded\' ? doc.source.name : doc.encodingFormat)] IN @unadmitted' , mediaAdmissionCondition( [] , $binds , false , 'unadmitted' ) ) ;
         $this->assertSame( [ 'other' => 1 , 'unadmitted' => [] ] , $binds ) ;
     }
 }

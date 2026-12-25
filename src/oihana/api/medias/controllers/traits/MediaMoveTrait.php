@@ -61,7 +61,7 @@ trait MediaMoveTrait
      * and of a catalogue the caller manages ({@see mediaManageCapability()}) — else `404`, or `403` without the
      * capability ; the caller must send into the target ({@see mediaUploadCapability()}) — else `403`. The target is
      * checked by {@see MediaMover} as a sending would check the file, and refuses with the status and the `reason` of
-     * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `tooLarge`, `tooManyPixels`,
+     * a sending ({@see self::REJECTION_STATUS}) : `sameCatalogue`, `typeNotAllowed`, `embedNotAllowed`, `tooLarge`, `tooManyPixels`,
      * `duplicate` (the record that holds the file in `media`), `catalogueFull`, `archivedCatalogue`, `unknownCatalogue`
      * — and `409 notAdmitted` when a property the media is linked to does not take the target, its links in `usages`.
      * A folder that is not one of the target : `422`, as for a sending.

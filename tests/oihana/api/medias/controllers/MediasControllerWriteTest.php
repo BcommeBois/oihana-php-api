@@ -2,12 +2,27 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use GuzzleHttp\Client ;
+use GuzzleHttp\Handler\MockHandler ;
+use GuzzleHttp\HandlerStack ;
+use GuzzleHttp\Psr7\Response as SiteResponse ;
+
 use ReflectionProperty ;
 
+use oihana\api\medias\Catalogue ;
+use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\embeds\MediaEmbedReader ;
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
+use oihana\api\medias\embeds\YouTube ;
+use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\MediaShares ;
 use oihana\arango\enums\Arango ;
+use oihana\enums\http\GuzzleOption ;
+use oihana\enums\http\HttpStatusCode ;
 
 use org\schema\constants\Schema ;
 
@@ -202,6 +217,32 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $response->getStatusCode() ) ;
         $this->assertSame( $hidden->_key , self::served( $response )[ '_key' ] ?? null ) ;
+    }
+
+    /**
+     * The same rule for a media of another site : nothing is told of the record he does not read.
+     */
+    public function testAVideoHeldByARecordHeDoesNotReadGetsANewOne() :void
+    {
+        $answer = static fn() :SiteResponse => new SiteResponse( HttpStatusCode::OK , [] , '{"title":"Me at the zoo"}' ) ;
+        $page   = 'https://www.youtube.com/watch?v=jNQXAC9IVRw' ;
+
+        $this->embedRecorder = new MediaEmbedRecorder
+        (
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'video/*' ] , 1048576 , duplicates : MediaDuplicates::REUSE , embeds : [ YouTube::NAME ] ) ] ) ,
+            $this->records ,
+            reader : new MediaEmbedReader( new Client( [ GuzzleOption::HANDLER => HandlerStack::create( new MockHandler( [ $answer() , $answer() ] ) ) ] ) )
+        ) ;
+
+        $hidden = $this->embedRecorder->record( 'posters' , $page , MediaProvenance::UPLOADED , [ Schema::IS_PART_OF => '100' , MediaProp::ANCESTORS => [ '100' ] , Schema::OWNER => self::OTHER_USER ] ) ;
+
+        $this->assertIsObject( $hidden ) ;
+
+        $form = [ MediaUploadField::CATALOGUE => 'posters' , Schema::IS_PART_OF => '102' , MediaUploadField::EMBED_URL => $page ] ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $this->ask( 'post' , body : $form )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::OK      , $this->ask( 'post' , body : $form )->getStatusCode() , 'the one he reads is reused' ) ;
+        $this->assertCount( 2 , $this->records->records ) ;
     }
 
     /**

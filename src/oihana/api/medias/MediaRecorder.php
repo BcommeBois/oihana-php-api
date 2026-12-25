@@ -25,11 +25,11 @@ use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaAdditionalType ;
 use function oihana\api\medias\helpers\mediaAssertStorageRoom ;
+use function oihana\api\medias\helpers\mediaExisting ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaKeptPhotoData ;
 use function oihana\api\medias\helpers\mediaMimeType ;
 use function oihana\api\medias\helpers\mediaPhotoFields ;
-use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\numerics\sum ;
 use function oihana\arango\db\operators\equal ;
@@ -44,7 +44,8 @@ use function oihana\files\images\readImageData ;
 use function oihana\files\matchesMimeType ;
 
 /**
- * The only way in of a hosted media : every file, wherever it comes from, enters the media library here.
+ * The only way in of a hosted media : every file, wherever it comes from, enters the media library here. A media of another
+ * site, that has no file here, has its own ({@see \oihana\api\medias\embeds\MediaEmbedRecorder}).
  *
  * A file sent by an account, made by the API or fetched from another source goes through the same checks, in
  * this order, and the first that fails refuses it with a {@see MediaRejectedException} :
@@ -260,36 +261,11 @@ final class MediaRecorder
     {
         $reused = false ;
 
-        if ( !MediaProvenance::includes( $provenance , true ) )
-        {
-            throw new InvalidArgumentException( sprintf( 'The provenance "%s" is not one the media library knows.' , $provenance ) ) ;
-        }
-
-        $forbidden = array_intersect( array_map( strval( ... ) , array_keys( $fields ) ) , self::COMPUTED ) ;
-
-        if ( $forbidden !== [] )
-        {
-            throw new InvalidArgumentException( sprintf( 'The media library writes these properties itself : %s.' , implode( ', ' , $forbidden ) ) ) ;
-        }
+        self::assertEntry( $provenance , $fields ) ;
 
         $source = $source === null ? null : $this->source( $source ) ;
 
-        $rules = $this->catalogues->get( $catalogue ) ?? throw new MediaRejectedException
-        (
-            MediaRejection::UNKNOWN_CATALOGUE ,
-            $catalogue ,
-            sprintf( 'No catalogue is declared under the key "%s".' , $catalogue )
-        ) ;
-
-        if ( !$rules->active )
-        {
-            throw new MediaRejectedException
-            (
-                MediaRejection::ARCHIVED_CATALOGUE ,
-                $catalogue ,
-                sprintf( 'The catalogue "%s" is archived : it takes no new media.' , $catalogue )
-            ) ;
-        }
+        $rules = $this->catalogues->open( $catalogue ) ;
 
         $kept = mediaKeptPhotoData( $rules , $photoData , $photoRules ) ;
 
@@ -407,6 +383,33 @@ final class MediaRecorder
         }
 
         return $this->model->insert( [ Arango::DOC => $record ] ) ;
+    }
+
+    /**
+     * Checks what comes with a media, whatever it is : how it came, and that the properties given are not ones a way in
+     * writes itself.
+     *
+     * @param string               $provenance How the media came, one of {@see MediaProvenance}.
+     * @param array<string, mixed> $fields     The properties the caller gives.
+     * @param list<string>         $computed   The properties the way in writes itself.
+     *
+     * @return void
+     *
+     * @throws InvalidArgumentException When the provenance or the fields cannot be read.
+     */
+    public static function assertEntry( string $provenance , array $fields , array $computed = self::COMPUTED ) :void
+    {
+        if ( !MediaProvenance::includes( $provenance , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The provenance "%s" is not one the media library knows.' , $provenance ) ) ;
+        }
+
+        $forbidden = array_intersect( array_map( strval( ... ) , array_keys( $fields ) ) , $computed ) ;
+
+        if ( $forbidden !== [] )
+        {
+            throw new InvalidArgumentException( sprintf( 'The media library writes these properties itself : %s.' , implode( ', ' , $forbidden ) ) ) ;
+        }
     }
 
     /**
@@ -553,47 +556,26 @@ final class MediaRecorder
     }
 
     /**
-     * Returns the record of the catalogue that already holds a file, or null. A record in the trash is not one : a
-     * file sent again after it was thrown away gets a new record. Neither is a record of a closed folder : a file sent
-     * elsewhere says nothing of it ; in a closed folder, only its own records count.
+     * Returns the record of the catalogue that already holds a file, or null ({@see mediaExisting()}). A record of a closed
+     * folder is not one : a file sent elsewhere says nothing of it ; in a closed folder, only its own records count.
      *
      * @param string                    $catalogue The key of the catalogue.
      * @param string                    $sha256    The hash of the file.
      * @param mixed                     $closedIn  The key of the closed folder the file enters ; null for none.
      * @param Closure(string):bool|null $reusable  Whether the record of a key may be returned ; null for any.
      */
-    private function existing( string $catalogue , string $sha256 , mixed $closedIn = null , ?Closure $reusable = null ) :mixed
+    private function existing( string $catalogue , string $sha256 , mixed $closedIn = null , ?Closure $reusable = null ) :?object
     {
         $binds = [] ;
 
-        $init =
+        $conditions =
         [
-            Arango::CONDITIONS =>
-            [
-                equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
-                equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256    , $binds , self::BIND_SHA256    ) ) ,
-                equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
-                mediaTrashCondition() ,
-            ] ,
-            Arango::BINDS => $binds ,
+            equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
+            equal( key( Schema::SHA256       , AQL::DOC ) , aqlBind( $sha256    , $binds , self::BIND_SHA256    ) ) ,
+            equal( key( MediaProp::CLOSED_IN , AQL::DOC ) , $closedIn === null ? AQL::NULL : aqlBind( $closedIn , $binds , self::BIND_CLOSED_IN ) ) ,
         ] ;
 
-        if ( $reusable === null )
-        {
-            return $this->model->list( [ ...$init , Arango::LIMIT => 1 ] )[ 0 ] ?? null ;
-        }
-
-        foreach ( $this->model->list( $init ) as $record )
-        {
-            $key = is_object( $record ) ? ( $record->{ Schema::_KEY } ?? null ) : null ;
-
-            if ( is_string( $key ) && $reusable( $key ) )
-            {
-                return $record ;
-            }
-        }
-
-        return null ;
+        return mediaExisting( $this->model , $conditions , $binds , $reusable ) ;
     }
 
     /**

@@ -6,6 +6,9 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\embeds\MediaEmbeds ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
@@ -21,11 +24,15 @@ use oihana\api\medias\MediaShareLinkSigner ;
 use oihana\api\medias\MediaShares ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaSource ;
 use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\TestCase ;
+
+use xyz\oihana\schema\medias\VideoObject ;
 
 /**
  * Tests of {@see MediaMover}.
@@ -373,5 +380,93 @@ final class MediaMoverTest extends TestCase
         $mover->move( '100042' , 'library' ) ;
 
         $this->assertSame( [ '9002' , '9003' ] , array_map( strval( ... ) , array_keys( $records->links ) ) , 'those of a folder and of another media stay' ) ;
+    }
+
+    /**
+     * Records a video of YouTube in `chantiers`, and returns the mover.
+     */
+    private function moverOfAVideo( MediaEmbeds $embeds = new MediaEmbeds() ) :MediaMover
+    {
+        $this->model->records[ '100042' ] = self::video( 'chantiers' ) ;
+
+        $catalogues = new Catalogues
+        ([
+            ...$this->catalogues->values() ,
+            new Catalogue( 'videos' , 'Videos' , [ 'video/*' ] , self::MEGA , duplicates : MediaDuplicates::REFUSE , maxTotalBytes : self::MEGA , embeds : [ YouTube::NAME ] ) ,
+        ]) ;
+
+        return new MediaMover( $catalogues , $this->model , new MediaFolders( $this->folders ) , embeds : $embeds ) ;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function video( string $catalogue ) :array
+    {
+        return
+        [
+            Schema::ADDITIONAL_TYPE => VideoObject::getSchemaType() ,
+            MediaProp::CATALOGUE    => $catalogue ,
+            MediaProp::NATURE       => MediaNature::EMBEDDED ,
+            MediaProp::SOURCE       => [ MediaSource::NAME => YouTube::NAME , MediaSource::IDENTIFIER => 'jNQXAC9IVRw' ] ,
+            MediaProp::TRASHED      => null ,
+        ] ;
+    }
+
+    /**
+     * A catalogue full of files takes a media of another site : it weighs nothing here.
+     */
+    public function testAMediaOfAnotherSiteMovesWhereItsSiteIsTaken() :void
+    {
+        $mover = $this->moverOfAVideo() ;
+
+        $this->model->records[ '5' ] = [ MediaProp::CATALOGUE => 'videos' , Schema::CONTENT_SIZE => 2 * self::MEGA , MediaProp::TRASHED => null ] ;
+
+        $mover->move( '100042' , 'videos' ) ;
+
+        $this->assertSame( 'videos' , $this->model->records[ '100042' ][ MediaProp::CATALOGUE ] ) ;
+    }
+
+    public function testAMediaOfAnotherSiteIsRefusedWhereItsSiteIsNot() :void
+    {
+        foreach ( [ 'library' => new MediaEmbeds() , 'videos' => new MediaEmbeds( [ Vimeo::NAME ] ) ] as $target => $embeds )
+        {
+            try
+            {
+                $this->moverOfAVideo( $embeds )->move( '100042' , $target ) ;
+                $this->fail( $target ) ;
+            }
+            catch ( MediaRejectedException $rejection )
+            {
+                $this->assertSame( MediaRejection::EMBED_NOT_ALLOWED , $rejection->reason , $target ) ;
+            }
+        }
+
+        $this->assertSame( [] , $this->model->updates ) ;
+    }
+
+    public function testATargetThatHoldsTheSameVideoRefusesItAndNamesItsRecord() :void
+    {
+        $mover = $this->moverOfAVideo() ;
+
+        $this->model->records[ '8' ] = self::video( 'videos' ) ;
+
+        try
+        {
+            $mover->move( '100042' , 'videos' ) ;
+            $this->fail( 'The video is there already.' ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            $this->assertSame( [ MediaRejection::DUPLICATE , [ MediaMover::MEDIA => '8' ] ] , [ $rejection->reason , $rejection->details ] ) ;
+        }
+    }
+
+    public function testTheKeysOfTheVideosNameThoseOfAnotherSite() :void
+    {
+        $this->model->records[ '2' ] = self::video( 'chantiers' ) ;
+
+        $this->assertSame( [ '2' ] , $this->mover()->keys( 'chantiers' , [ 'video/*' ] ) ) ;
+        $this->assertSame( []      , $this->mover()->keys( 'chantiers' , [ 'video/mp4' ] ) ) ;
     }
 }

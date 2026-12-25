@@ -83,8 +83,11 @@ trait MediaFileTrait
         MediaRejection::CATALOGUE_FULL     => HttpStatusCode::INSUFFICIENT_STORAGE   ,
         MediaRejection::CLOSED             => HttpStatusCode::CONFLICT               ,
         MediaRejection::DUPLICATE          => HttpStatusCode::CONFLICT               ,
+        MediaRejection::EMBED_NOT_ALLOWED  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::EMBED_NOT_FOUND    => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::LINK_FULL          => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_ADMITTED       => HttpStatusCode::CONFLICT               ,
+        MediaRejection::NOT_HOSTED         => HttpStatusCode::CONFLICT               ,
         MediaRejection::NOT_PUBLIC         => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::EMPTY              => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::RIGHTS_ENDED       => HttpStatusCode::CONFLICT               ,
@@ -97,6 +100,7 @@ trait MediaFileTrait
         MediaRejection::TYPE_NOT_ALLOWED   => HttpStatusCode::UNSUPPORTED_MEDIA_TYPE ,
         MediaRejection::UNKNOWN_CATALOGUE  => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNKNOWN_SIZE       => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
+        MediaRejection::UNREADABLE_EMBED   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::UNREADABLE_IMAGE   => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
     ] ;
 

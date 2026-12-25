@@ -24,6 +24,7 @@ use oihana\models\interfaces\UpdateModel ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
+use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
@@ -53,7 +54,7 @@ use function oihana\core\strings\key ;
  * {@see MediaRejection::INACTIVE_PROPERTY}, {@see MediaRejection::UNKNOWN_MEDIA}, {@see MediaRejection::NOT_ADMITTED},
  * {@see MediaRejection::ALREADY_ATTACHED}, {@see MediaRejection::PROPERTY_FULL}, {@see MediaRejection::MANAGED_BY_SOURCE}.
  *
- * A media whose type its catalogue no longer takes ({@see Catalogue::admits()}) keeps the links it has, but is not linked
+ * A media its catalogue no longer takes ({@see Catalogue::takes()}) keeps the links it has, but is not linked
  * again : {@see MediaRejection::NOT_ADMITTED}, before the rules of the property.
  *
  * Whether the resource exists, and whether the caller may read the media, are asked before : a link holds only keys.
@@ -130,12 +131,15 @@ final readonly class MediaAttacher
     public const array MEDIA_FIELDS =
     [
         Schema::_KEY            => Filter::DEFAULT  ,
+        Schema::ADDITIONAL_TYPE => Filter::DEFAULT  ,
         Schema::CONTENT_SIZE    => Filter::NUMBER   ,
         Schema::ENCODING_FORMAT => Filter::DEFAULT  ,
         Schema::HEIGHT          => Filter::NUMBER   ,
         Schema::WIDTH           => Filter::NUMBER   ,
         MediaProp::CATALOGUE    => Filter::DEFAULT  ,
         MediaProp::CLOSED_IN    => Filter::DEFAULT  ,
+        MediaProp::NATURE       => Filter::DEFAULT  ,
+        MediaProp::SOURCE       => Filter::DEFAULT  ,
         MediaProp::TRASHED      => Filter::DATETIME ,
     ] ;
 
@@ -611,15 +615,15 @@ final readonly class MediaAttacher
             throw self::reject( MediaRejection::CLOSED , sprintf( 'The media "%s" lies in a closed folder : it is not linked to a resource.' , $media ) ) ;
         }
 
-        $catalogue = self::text( $record->{ MediaProp::CATALOGUE       } ?? null ) ;
-        $mimeType  = self::text( $record->{ Schema::ENCODING_FORMAT } ?? null ) ;
+        $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
+        $mimeType  = mediaFormat( $record ) ;
 
-        if ( $this->catalogues?->get( $catalogue )?->admits( $mimeType ) === false )
+        if ( $this->catalogues?->get( $catalogue )?->takes( $record ) === false )
         {
             throw self::reject
             (
                 MediaRejection::NOT_ADMITTED ,
-                sprintf( 'The catalogue "%s" no longer takes the type "%s" : its media is not linked again.' , $catalogue , $mimeType ) ,
+                sprintf( 'The catalogue "%s" no longer takes the media "%s", of the type "%s" : it is not linked again.' , $catalogue , $media , $mimeType ) ,
                 $catalogue
             ) ;
         }

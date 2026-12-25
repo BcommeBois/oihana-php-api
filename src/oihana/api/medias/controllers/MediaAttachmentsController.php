@@ -106,7 +106,8 @@ class MediaAttachmentsController extends DocumentsController
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::ATTACHER},
      *                                       {@see self::CATALOGUES}, {@see self::RESOURCE} and {@see self::RESOURCES} ;
      *                                       {@see self::RECORDER}, {@see self::FOLDERS} and {@see self::PURGER} to send
-     *                                       a file through a property.
+     *                                       a file through a property, and {@see self::EMBEDS} the address of a media of
+     *                                       another site.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -122,7 +123,7 @@ class MediaAttachmentsController extends DocumentsController
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
-        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS ) ;
+        $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS , self::EMBEDS ) ;
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
         $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
@@ -172,6 +173,12 @@ class MediaAttachmentsController extends DocumentsController
      * The option of the register of the catalogues : an instance, or its service in the container.
      */
     public const string CATALOGUES = 'catalogues' ;
+
+    /**
+     * The option of the way in of a media of another site : a {@see \oihana\api\medias\embeds\MediaEmbedRecorder} instance,
+     * or its service in the container — to receive an address in place of a file.
+     */
+    public const string EMBEDS = 'embeds' ;
 
     /**
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container — to put
@@ -392,6 +399,9 @@ class MediaAttachmentsController extends DocumentsController
      *   the property has one only, and must be one of the property ; the rules of the property on the data of the photo
      *   narrow those of the catalogue. A file the property then refuses — its type, its weight, its dimensions — is
      *   removed from the media library, unless the rule `reuse` returned a record that was already there.
+     * - The same form with the address of a video or of a sound of another site, under `embedUrl`, in place of the file. A
+     *   property that takes `video/*` takes a video of another site, `audio/*` a sound
+     *   ({@see \oihana\api\medias\helpers\mediaFormat()}).
      *
      * The answer is the link and its media : `201`.
      *
@@ -435,7 +445,9 @@ class MediaAttachmentsController extends DocumentsController
 
         $property = self::argument( $args , self::PROPERTY ) ;
 
-        if ( isset( $request?->getUploadedFiles()[ MediaUploadField::FILE ] ) )
+        $sent = $this->embedRecorder !== null && isset( $body[ MediaUploadField::EMBED_URL ] ) ;
+
+        if ( $sent || isset( $request?->getUploadedFiles()[ MediaUploadField::FILE ] ) )
         {
             return $this->send( $request , $response , $id , $property , $position ) ;
         }

@@ -5,6 +5,8 @@ namespace oihana\api\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 
 use org\schema\constants\Schema ;
 
@@ -260,6 +262,37 @@ final readonly class Catalogues
     public function keys() :array
     {
         return array_keys( $this->catalogues ) ;
+    }
+
+    /**
+     * Returns a catalogue that takes new media : what every way in asks first.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return Catalogue
+     *
+     * @throws MediaRejectedException When no catalogue is declared under the key, or when it is archived.
+     */
+    public function open( string $key ) :Catalogue
+    {
+        $catalogue = $this->get( $key ) ?? throw new MediaRejectedException
+        (
+            MediaRejection::UNKNOWN_CATALOGUE ,
+            $key ,
+            sprintf( 'No catalogue is declared under the key "%s".' , $key )
+        ) ;
+
+        if ( !$catalogue->active )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::ARCHIVED_CATALOGUE ,
+                $key ,
+                sprintf( 'The catalogue "%s" is archived : it takes no new media.' , $key )
+            ) ;
+        }
+
+        return $catalogue ;
     }
 
     /**

@@ -7,6 +7,8 @@ use InvalidArgumentException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaRejection ;
+use oihana\api\medias\exceptions\MediaRejectedException ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -185,5 +187,29 @@ final class CataloguesTest extends TestCase
 
         $this->assertSame( [ 'posters' , 'datasheets' ] , $catalogues->keys() ) ;
         $this->assertSame( [] , $catalogues->unreadable() ) ;
+    }
+
+    public function testOnlyACatalogueThatTakesNewMediaOpens() :void
+    {
+        $catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters' , 'Posters' , [ 'image/png' ] , 1024 , maxPixels : 100 ) ,
+            new Catalogue( 'drafts'  , 'Drafts'  , [ 'image/png' ] , 1024 , maxPixels : 100 , active : false ) ,
+        ]) ;
+
+        $this->assertSame( $catalogues->get( 'posters' ) , $catalogues->open( 'posters' ) ) ;
+
+        foreach ( [ 'drafts' => MediaRejection::ARCHIVED_CATALOGUE , 'elsewhere' => MediaRejection::UNKNOWN_CATALOGUE ] as $key => $reason )
+        {
+            try
+            {
+                $catalogues->open( $key ) ;
+                $this->fail( $key ) ;
+            }
+            catch ( MediaRejectedException $rejection )
+            {
+                $this->assertSame( [ $reason , $key ] , [ $rejection->reason , $rejection->catalogue ] ) ;
+            }
+        }
     }
 }

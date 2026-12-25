@@ -68,7 +68,7 @@ final class MediasControllerAdmittedTest extends MediasControllerTestCase
         {
             $init = $this->prepare( $operation , [ MediasController::ADMITTED => 'false' ] ) ;
 
-            $this->assertContains( '[doc.catalogue, doc.encodingFormat] IN @mediasAdmission' , (array) $init[ Arango::CONDITIONS ] ) ;
+            $this->assertContains( '[doc.catalogue, (doc.nature == \'embedded\' ? doc.source.name : doc.encodingFormat)] IN @mediasAdmission' , (array) $init[ Arango::CONDITIONS ] ) ;
             $this->assertSame
             (
                 [ [ 'posters' , 'image/svg+xml' ] , [ 'datasheets' , 'text/plain' ] ] ,
@@ -82,7 +82,7 @@ final class MediasControllerAdmittedTest extends MediasControllerTestCase
     {
         $init = $this->prepare( ModelOperation::LIST , [ MediasController::ADMITTED => 'true' ] ) ;
 
-        $this->assertContains( '[doc.catalogue, doc.encodingFormat] NOT IN @mediasAdmission' , (array) $init[ Arango::CONDITIONS ] ) ;
+        $this->assertContains( '[doc.catalogue, (doc.nature == \'embedded\' ? doc.source.name : doc.encodingFormat)] NOT IN @mediasAdmission' , (array) $init[ Arango::CONDITIONS ] ) ;
     }
 
     public function testOnlyAListOrACountAsksIt() :void

@@ -149,6 +149,7 @@ final class MediaEmbedReaderTest extends TestCase
             $this->assertStringContainsString( 'Vimeo has no media 76979871' , $exception->getMessage() ) ;
             $this->assertStringContainsString( (string) $status , $exception->getMessage() ) ;
             $this->assertStringNotContainsString( self::KEY , $exception->getMessage() ) ;
+            $this->assertSame( [ 'notice ' . $exception->getMessage() ] , $this->lines , 'a site that keeps the server away is seen in the log' ) ;
         }
     }
 

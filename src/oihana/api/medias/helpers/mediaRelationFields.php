@@ -52,6 +52,7 @@ function mediaRelationFields( string $path ) :array
         Schema::WIDTH           => $fields[ Schema::WIDTH           ] ,
         Schema::HEIGHT          => $fields[ Schema::HEIGHT          ] ,
         Schema::CONTENT_URL     => $fields[ Schema::CONTENT_URL     ] ,
+        Schema::EMBED_URL       => $fields[ Schema::EMBED_URL       ] ,
         Schema::EXPIRES         => $fields[ Schema::EXPIRES         ] ,
         Schema::DATE_PUBLISHED  => $fields[ Schema::DATE_PUBLISHED  ] ,
         MediaLinkField::POSITION =>

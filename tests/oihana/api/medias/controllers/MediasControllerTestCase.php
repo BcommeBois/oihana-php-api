@@ -9,6 +9,7 @@ use ReflectionClass ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaFolders ;
@@ -55,6 +56,11 @@ abstract class MediasControllerTestCase extends TestCase
      * The catalogues.
      */
     protected Catalogues $catalogues ;
+
+    /**
+     * The way in of a media of another site, when a test gives one.
+     */
+    protected ?MediaEmbedRecorder $embedRecorder = null ;
 
     /**
      * The folders, in memory.
@@ -133,6 +139,7 @@ abstract class MediasControllerTestCase extends TestCase
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
         $reflection->getProperty( 'capabilityObject'   )->setValue( $controller , '/medias' ) ;
         $reflection->getProperty( 'catalogues'         )->setValue( $controller , $this->catalogues ) ;
+        $reflection->getProperty( 'embedRecorder'      )->setValue( $controller , $this->embedRecorder ) ;
         $reflection->getProperty( 'folders'            )->setValue( $controller , new MediaFolders( $this->folderRecords , $this->records ) ) ;
         $reflection->getProperty( 'model'              )->setValue( $controller , $this->model() ) ;
         $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;

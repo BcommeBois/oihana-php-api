@@ -11,6 +11,7 @@ use org\schema\constants\Schema ;
  *
  * ```
  * file        the file, one only
+ * embedUrl    in place of the file, the address of a video or of a sound of another site
  * catalogue   the key of the catalogue it enters
  * name, alternateName, description, caption, keywords, inLanguage   the properties of the record, all optional
  * duration, width, height, peaks, numberOfPages   what the sender tells of the file, all optional ({@see MediaFacts})
@@ -35,6 +36,11 @@ final class MediaUploadField
      * The key of the catalogue the file enters.
      */
     public const string CATALOGUE = 'catalogue' ;
+
+    /**
+     * The address of a media of another site, in place of the file ({@see \oihana\api\medias\embeds\MediaEmbedRecorder}).
+     */
+    public const string EMBED_URL = Schema::EMBED_URL ;
 
     /**
      * What the sender may tell of the file, that the media library does not measure ({@see MediaFacts}).
