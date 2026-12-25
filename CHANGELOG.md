@@ -69,9 +69,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A language has one spelling, `pt-br` is kept as `pt-BR`, and gives the subtitles their name when the form has none :
     `Français`, `Português (Brasil)`.
   - The right to change the video is the one asked, as for its picture.
+  - The record gives them under `subtitles`, one `MediaObject` of schema.org for each language, in the order of their codes :
+    `name`, `inLanguage`, `encodingFormat` and `contentUrl`. A video without subtitles has no such field.
+  - `GET /medias/{id}/content?subtitle=fr` reads them, for whoever reads the video ; a language it does not have answers `404`.
+    The address of the record carries the version of the file, `&v=…`, and is kept for good by the reader. The journal of the
+    shares writes nothing of it : the video was not opened.
+  - `mediaSubtitlesCondition()` is the filter `subtitles` of a list, for the `AQL::FILTERS` of the model : the media with
+    subtitles in a language (`"val":"fr"`), in one of several (`"op":"in"`), or without any (`"val":null`), and their
+    opposites, `ne` and `nin`.
 
-  ⚠️ The controller needs its new option `MediasController::SUBTITLER`, and the two routes are declared by the application.
-  The record does not give the subtitles yet, and no address reads them.
+  ⚠️ The controller needs its new option `MediasController::SUBTITLER`, and the two routes and the filter are declared by the
+  application. The public address of a published video and the share links do not give the subtitles yet.
 - **A video or a sound of another site takes a picture** (2026-12-25) — the last step for the videos and the sounds of YouTube,
   Vimeo and SoundCloud : a list showed the same icon for all of them. The picture is sent by the person or the application ;
   no site is asked for one.

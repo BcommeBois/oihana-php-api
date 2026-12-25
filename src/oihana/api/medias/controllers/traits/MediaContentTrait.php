@@ -104,6 +104,9 @@ trait MediaContentTrait
      * catalogue the reader accepts (`Accept`), made when it is missing —, its key as `ETag`, with `Vary: Accept`. A size
      * the catalogue does not declare, or a media that has no copies, answers `422`, `reason` = `unknownSize`.
      *
+     * With `?subtitle=<language>`, the subtitles of a video in this language are returned instead ({@see subtitle()}), and
+     * the size is left aside ; a language it does not have answers `404`. Who may read the video reads them.
+     *
      * A record whose file is missing in its storage answers `500`, logged : it is a failure, not an absence ; so does a
      * copy that cannot be made.
      *
@@ -111,9 +114,9 @@ trait MediaContentTrait
      * opens in a closed folder, or reads through the shares alone ({@see CatalogueRuleTrait::readJournaled()}) : its
      * original, or the copy of an image that is a reading of it ({@see mediaReadSize()}), sent whole or from its first
      * byte : the largest one, the largest size declared when several are as large ; none in a catalogue of one size. The
-     * other copies — the thumbnails of a grid, those of the picture of a PDF —, a `304` and a piece further in the file write nothing. The line holds the
-     * user, the media, its folder, the address the call came from and the bytes of the whole file ; a journal that cannot
-     * be written stops nothing.
+     * other copies — the thumbnails of a grid, those of the picture of a PDF —, the subtitles, a `304` and a piece further in
+     * the file write nothing. The line holds the user, the media, its folder, the address the call came from and the bytes of
+     * the whole file ; a journal that cannot be written stops nothing.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -149,12 +152,19 @@ trait MediaContentTrait
 
         $media = $this->model->get( $modelInit ) ;
 
-        $size   = $request?->getQueryParams()[ MediaQuery::SIZE ] ?? null ;
-        $nature = is_object( $media ) ? self::text( $media , MediaProp::NATURE ) : null ;
+        $query    = $request?->getQueryParams() ?? [] ;
+        $size     = $query[ MediaQuery::SIZE     ] ?? null ;
+        $subtitle = $query[ MediaQuery::SUBTITLE ] ?? null ;
+        $nature   = is_object( $media ) ? self::text( $media , MediaProp::NATURE ) : null ;
 
         if ( !is_object( $media ) || !( $nature === MediaNature::HOSTED || ( $nature === MediaNature::EMBEDDED && $size !== null ) ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( $subtitle !== null )
+        {
+            return $this->subtitle( $request , $response , $storages , $media , $subtitle ) ;
         }
 
         $rules = $this->catalogues->get( self::text( $media , MediaProp::CATALOGUE ) ) ;

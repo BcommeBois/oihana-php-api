@@ -30,8 +30,14 @@ class MediaQuery
     public const string SORT = 'sort' ;
 
     /**
+     * The language of the subtitles to read, on the file of a video : `GET /medias/{id}/content?subtitle=fr`.
+     */
+    public const string SUBTITLE = 'subtitle' ;
+
+    /**
      * The version of a copy, on the file of a media : `GET /medias/{id}/content?size=thumb&v=3f9a1c2e5b7d4a60` — what
-     * makes the copy, so that its address changes with it ({@see \oihana\api\medias\helpers\mediaCopyVersion()}).
+     * makes the copy, so that its address changes with it ({@see \oihana\api\medias\helpers\mediaCopyVersion()}) ; or that
+     * of subtitles ({@see \oihana\api\medias\helpers\mediaSubtitleVersion()}).
      */
     public const string VERSION = 'v' ;
 }

@@ -15,10 +15,12 @@ use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\Output ;
+use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\files\enums\FileMimeType ;
@@ -33,7 +35,7 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\UploadedFile ;
 
 /**
- * Tests of the subtitles kept with a video, in {@see MediasController} : given in a language, replaced, taken away.
+ * Tests of the subtitles kept with a video, in {@see MediasController} : given in a language, read, replaced, taken away.
  *
  * @package tests\oihana\api\medias\controllers
  * @author  Marc Alcaraz
@@ -93,6 +95,24 @@ final class MediasControllerSubtitleTest extends MediasControllerTestCase
         $this->assertInstanceOf( Response::class , $response ) ;
 
         return $response ;
+    }
+
+    /**
+     * Asks the file of a video, or its subtitles.
+     *
+     * @param array<mixed> $query
+     * @param list<string> $granted
+     */
+    private function content( string $key , array $query , array $granted = self::MANAGER , ?string $etag = null ) :Response
+    {
+        $request = $this->request( HttpMethod::GET , '/medias/' . $key . '/content' )->withQueryParams( $query ) ;
+
+        if ( $etag !== null )
+        {
+            $request = $request->withHeader( HttpHeader::IF_NONE_MATCH , $etag ) ;
+        }
+
+        return $this->answered( $this->complete( $granted )->content( $request , $this->response() , [ Schema::ID => $key ] ) ) ;
     }
 
     /**
@@ -296,14 +316,32 @@ final class MediasControllerSubtitleTest extends MediasControllerTestCase
         $this->assertSame( $before , self::temporaries() ) ;
     }
 
-    public function testTheAnswerIsTheRecordWithoutTheFilesKeptWithIt() :void
+    public function testTheAnswerIsTheRecordWithItsSubtitles() :void
     {
-        $key    = $this->sent( $this->mp4() ) ;
-        $result = self::json( $this->give( $key , $this->vtt() ) )[ Output::RESULT ] ?? null ;
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ Schema::CONTENT_URL => 'https://api.example.org/medias/' . $key . '/content' ] ] ) ;
+
+        $result    = self::json( $this->give( $key , $this->vtt() ) )[ Output::RESULT ] ?? null ;
+        $subtitles = is_array( $result ) ? $result[ MediaProp::SUBTITLES ] ?? null : null ;
 
         $this->assertIsArray( $result ) ;
+        $this->assertIsArray( $subtitles ) ;
         $this->assertSame( $key , $result[ Schema::_KEY ] ?? null ) ;
         $this->assertArrayNotHasKey( MediaProp::COMPANIONS , $result ) ;
+        $this->assertSame( [ 'Français' => self::FRENCH ] , array_column( $subtitles , Schema::IN_LANGUAGE , Schema::NAME ) ) ;
+
+        // The address it gives opens the file, and is kept for good.
+        $address = array_column( $subtitles , Schema::CONTENT_URL )[ 0 ] ?? null ;
+
+        $this->assertIsString( $address ) ;
+
+        parse_str( (string) parse_url( $address , PHP_URL_QUERY ) , $query ) ;
+
+        $response = $this->content( $key , $query ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( 'private, max-age=31536000, immutable' , $response->getHeaderLine( HttpHeader::CACHE_CONTROL ) ) ;
     }
 
     public function testALanguageIsReplacedAndTheOthersStay() :void
@@ -386,6 +424,79 @@ final class MediasControllerSubtitleTest extends MediasControllerTestCase
 
         $this->assertSame( [ MediaCompanionRole::THUMBNAIL , MediaCompanionRole::SUBTITLE ] , $roles ) ;
         $this->assertCount( 3 , $this->files() ) ;
+    }
+
+    // ------------------------------------------------------------------ read
+
+    public function testTheSubtitlesOfALanguageAreRead() :void
+    {
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ Schema::NAME => 'visite.mp4' ] ] ) ;
+        $this->give( $key , $this->vtt() ) ;
+        $this->give( $key , $this->vtt( 'Olá' ) , [ Schema::IN_LANGUAGE => self::PORTUGUESE ] ) ;
+
+        $french     = $this->content( $key , [ MediaQuery::SUBTITLE => self::FRENCH ] , self::READER ) ;
+        $portuguese = $this->content( $key , [ MediaQuery::SUBTITLE => 'pt-br' ] ) ;
+
+        $this->assertSame( [ HttpStatusCode::OK , FileMimeType::VTT ] , [ $french->getStatusCode() , $french->getHeaderLine( HttpHeader::CONTENT_TYPE ) ] , 'who reads the video reads them' ) ;
+        $this->assertStringContainsString( 'Bonjour' , (string) $french->getBody() ) ;
+        $this->assertStringContainsString( 'filename="visite.fr.vtt"' , $french->getHeaderLine( HttpHeader::CONTENT_DISPOSITION ) ) ;
+        $this->assertSame( '"' . $this->languages( $key )[ self::FRENCH ] . '"' , $french->getHeaderLine( HttpHeader::ETAG ) ) ;
+        $this->assertSame( 'private, no-cache' , $french->getHeaderLine( HttpHeader::CACHE_CONTROL ) , 'without its version' ) ;
+        $this->assertStringContainsString( 'Olá' , (string) $portuguese->getBody() ) ;
+        $this->assertSame( FileMimeType::MP4 , $this->content( $key , [] )->getHeaderLine( HttpHeader::CONTENT_TYPE ) , 'the video stays itself' ) ;
+    }
+
+    public function testAnotherVersionStillSendsTheFileAndIsCheckedAgain() :void
+    {
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->give( $key , $this->vtt() ) ;
+
+        foreach ( [ '0000000000000000' , [ '0' ] ] as $version )
+        {
+            $response = $this->content( $key , [ MediaQuery::SUBTITLE => self::FRENCH , MediaQuery::VERSION => $version ] ) ;
+
+            $this->assertSame( [ HttpStatusCode::OK , 'private, no-cache' ] , [ $response->getStatusCode() , $response->getHeaderLine( HttpHeader::CACHE_CONTROL ) ] ) ;
+        }
+    }
+
+    public function testTheHashTheReaderHoldsAnswersNotModified() :void
+    {
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->give( $key , $this->vtt() ) ;
+
+        $response = $this->content( $key , [ MediaQuery::SUBTITLE => self::FRENCH ] , etag : '"' . $this->languages( $key )[ self::FRENCH ] . '"' ) ;
+
+        $this->assertSame( [ HttpStatusCode::NOT_MODIFIED , '' ] , [ $response->getStatusCode() , (string) $response->getBody() ] ) ;
+    }
+
+    public function testALanguageTheVideoDoesNotHaveIsNotFound() :void
+    {
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->give( $key , $this->vtt() ) ;
+
+        foreach ( [ self::ENGLISH , 'french' , '' , [ self::FRENCH ] ] as $language )
+        {
+            $this->assertSame( HttpStatusCode::NOT_FOUND , $this->content( $key , [ MediaQuery::SUBTITLE => $language ] )->getStatusCode() ) ;
+        }
+
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->content( $key , [ MediaQuery::SUBTITLE => self::FRENCH ] , [] )->getStatusCode() , 'who does not read the video' ) ;
+    }
+
+    public function testSubtitlesMissingInTheStorageAreAFailure() :void
+    {
+        $key = $this->sent( $this->mp4() ) ;
+
+        $this->give( $key , $this->vtt() ) ;
+
+        new DiskStorage( $this->root )->delete( $this->languages( $key )[ self::FRENCH ] ) ;
+
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->content( $key , [ MediaQuery::SUBTITLE => self::FRENCH ] )->getStatusCode() ) ;
+        $this->assertSame( HttpStatusCode::OK , $this->content( $key , [] )->getStatusCode() , 'the video is not at fault' ) ;
     }
 
     // ------------------------------------------------------------------ at the same instant

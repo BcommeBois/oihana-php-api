@@ -6,7 +6,14 @@ use stdClass ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaSize ;
+use oihana\api\medias\enums\MediaCompanionRole ;
+use oihana\api\medias\enums\MediaNature ;
+use oihana\api\medias\enums\MediaProp ;
+use oihana\files\enums\FileMimeType ;
+
+use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversFunction ;
 use PHPUnit\Framework\TestCase ;
@@ -225,6 +232,49 @@ final class MediaThumbnailsTest extends TestCase
 
         $this->assertArrayNotHasKey( 'thumbnail'  , $served ) ;
         $this->assertArrayNotHasKey( 'contentUrl' , $served ) ;
+    }
+
+    public function testAVideoGetsItsSubtitlesWithOrWithoutSizes() :void
+    {
+        $video = static fn( string $catalogue , string $nature = MediaNature::HOSTED ) :array =>
+        [
+            ...self::sheet( $catalogue ) ,
+            Schema::ENCODING_FORMAT => FileMimeType::MP4 ,
+            MediaProp::NATURE       => $nature ,
+            MediaProp::COMPANIONS   => [ new MediaCompanion( MediaCompanionRole::SUBTITLE , str_repeat( 'c3' , 32 ) , FileMimeType::VTT , inLanguage : 'fr' , name : 'Français' )->toArray() ] ,
+        ] ;
+
+        $address = 'https://api.example.org/medias/7/content?subtitle=fr&v=' . str_repeat( 'c3' , 8 ) ;
+
+        foreach ( [ 'sheets' , 'files' ] as $catalogue )
+        {
+            $array  = $video( $catalogue ) ;
+            $object = (object) $array ;
+
+            mediaThumbnails( self::catalogues() , $array ) ;
+            mediaThumbnails( self::catalogues() , $object ) ;
+
+            foreach ( [ $array , get_object_vars( $object ) ] as $media )
+            {
+                $this->assertSame( [ $address ] , array_column( (array) ( $media[ MediaProp::SUBTITLES ] ?? [] ) , Schema::CONTENT_URL ) ) ;
+                $this->assertArrayNotHasKey( MediaProp::COMPANIONS , $media ) ;
+            }
+        }
+
+        $embedded = $video( 'files' , MediaNature::EMBEDDED ) ;
+
+        mediaThumbnails( self::catalogues() , $embedded ) ;
+
+        $this->assertArrayNotHasKey( MediaProp::SUBTITLES , $embedded ) ;
+    }
+
+    public function testAMediaWithoutSubtitlesHasNoSuchField() :void
+    {
+        $media = self::sheet() ;
+
+        mediaThumbnails( self::catalogues() , $media ) ;
+
+        $this->assertArrayNotHasKey( MediaProp::SUBTITLES , $media ) ;
     }
 
     public function testAPublishedDocumentGetsPublicCopiesAndItsPublicAddress() :void

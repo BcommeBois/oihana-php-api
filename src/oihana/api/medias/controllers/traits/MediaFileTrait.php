@@ -9,11 +9,14 @@ use LogicException ;
 use Casbin\Exceptions\CasbinException ;
 
 use oihana\api\medias\Catalogue ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
+use oihana\api\medias\MediaSubtitler ;
 use oihana\api\medias\Storages ;
 use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\enums\Filter ;
@@ -36,6 +39,7 @@ use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaCopyName ;
 use function oihana\api\medias\helpers\mediaCopyVersion ;
 use function oihana\api\medias\helpers\mediaPicture ;
+use function oihana\api\medias\helpers\mediaSubtitleVersion ;
 use function oihana\middleware\helpers\cache\buildCacheControl ;
 use function oihana\middleware\helpers\cache\isNotModified ;
 use function oihana\middleware\helpers\cache\respondNotModified ;
@@ -244,6 +248,16 @@ trait MediaFileTrait
             return ConditionalRequest::CACHE_CONTROL_READ ;
         }
 
+        return self::keptForGood() ;
+    }
+
+    /**
+     * The `Cache-Control` of a file whose address carries its version : its reader keeps it for good, privately.
+     *
+     * @return string
+     */
+    private static function keptForGood() :string
+    {
         return buildCacheControl
         ([
             CacheDirective::PRIVATE   => true ,
@@ -253,9 +267,8 @@ trait MediaFileTrait
     }
 
     /**
-     * Returns the file of a media itself : the part of {@see content()} and {@see file()} that sends the original —
-     * its `ETag` (its SHA-256 hash), `304`, the partial reading, its name ; `503` while the document of its storage
-     * cannot be read ({@see Storages::isUnreadable()}).
+     * Returns the file of a media itself : the part of {@see content()} and {@see file()} that sends the original
+     * ({@see stored()}).
      *
      * @param Request|null $request      The request.
      * @param Response     $response     The response.
@@ -280,13 +293,57 @@ trait MediaFileTrait
     )
     :?Response
     {
-        $key        = self::text( $media , Schema::_KEY            ) ;
-        $mimeType   = self::text( $media , Schema::ENCODING_FORMAT ) ;
-        $name       = self::text( $media , Schema::NAME            ) ;
-        $sha256     = self::text( $media , Schema::SHA256          ) ;
-        $storageKey = self::text( $media , MediaProp::STORAGE      ) ;
+        return $this->stored
+        (
+            $request ,
+            $response ,
+            $storages ,
+            $media ,
+            self::text( $media , Schema::SHA256          ) ,
+            self::text( $media , Schema::ENCODING_FORMAT ) ,
+            self::text( $media , Schema::NAME            ) ,
+            $cacheControl ,
+            $attachment
+        ) ;
+    }
 
-        $etag = '"' . $sha256 . '"' ;
+    /**
+     * Returns a file the storage of a media holds, its own or one kept with it : its `ETag` (its SHA-256 hash), `304`, the
+     * partial reading, its name ; `503` while the document of its storage cannot be read
+     * ({@see Storages::isUnreadable()}), `500` when the file is missing.
+     *
+     * @param Request|null $request      The request.
+     * @param Response     $response     The response.
+     * @param Storages     $storages     The storages.
+     * @param object       $media        The record, read with {@see self::CONTENT_FIELDS}.
+     * @param string       $sha256       The SHA-256 hash of the file.
+     * @param string       $mimeType     Its type.
+     * @param string       $name         Its name, with or without its extension.
+     * @param string       $cacheControl Its `Cache-Control`.
+     * @param bool         $attachment   True to have the browser save the file, whatever its type.
+     *
+     * @return Response|null
+     *
+     * @throws FileException            When the file cannot be read.
+     * @throws InvalidArgumentException When the hash is not a SHA-256 hash.
+     */
+    private function stored
+    (
+        ?Request $request ,
+        Response $response ,
+        Storages $storages ,
+        object   $media ,
+        string   $sha256 ,
+        string   $mimeType ,
+        string   $name ,
+        string   $cacheControl ,
+        bool     $attachment = false
+    )
+    :?Response
+    {
+        $key        = self::text( $media , Schema::_KEY       ) ;
+        $storageKey = self::text( $media , MediaProp::STORAGE ) ;
+        $etag       = '"' . $sha256 . '"' ;
 
         if ( $request !== null && isNotModified( $request , $etag ) )
         {
@@ -313,7 +370,7 @@ trait MediaFileTrait
                 $request ,
                 $response ,
                 HttpStatusCode::INTERNAL_SERVER_ERROR ,
-                sprintf( 'The file of the media "%s" is missing in the storage "%s".' , $key , $storageKey )
+                sprintf( 'A file of the media "%s" is missing in the storage "%s".' , $key , $storageKey )
             ) ;
         }
 
@@ -328,6 +385,54 @@ trait MediaFileTrait
                 FileResponseOption::USE_CONTENT_DISPOSITION => true ,
                 FileResponseOption::CONTENT_DISPOSITION     => mediaContentDisposition( $mimeType , $name , $key , $attachment ) ,
             ]
+        ) ;
+    }
+
+    /**
+     * Returns the subtitles of a video in a language : the part of {@see content()} that reads `?subtitle=`. A language the
+     * video does not have, and what is not a language, answer `404`.
+     *
+     * The address the record gives carries the version of the file ({@see mediaSubtitleVersion()}) : the reader keeps it for
+     * good. Without it, or with another one, the file is still sent, and checked again on every reading.
+     *
+     * @param Request|null $request  The request.
+     * @param Response     $response The response.
+     * @param Storages     $storages The storages.
+     * @param object       $media    The record, read with {@see self::CONTENT_FIELDS}.
+     * @param mixed        $language The language asked for.
+     *
+     * @return Response|null
+     *
+     * @throws FileException            When the file cannot be read.
+     * @throws InvalidArgumentException When the hash of the file is not a SHA-256 hash.
+     */
+    protected function subtitle( ?Request $request , Response $response , Storages $storages , object $media , mixed $language ) :?Response
+    {
+        $code      = is_string( $language ) ? MediaSubtitler::languageOf( $language ) : null ;
+        $companion = $code === null ? null : array_find
+        (
+            MediaCompanion::of( $media , MediaCompanionRole::SUBTITLE ) ,
+            static fn( MediaCompanion $companion ) :bool => $companion->inLanguage === $code
+        ) ;
+
+        if ( $companion === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        $version = $request?->getQueryParams()[ MediaQuery::VERSION ] ?? null ;
+        $video   = mediaCopyName( self::text( $media , Schema::NAME ) , self::text( $media , Schema::ENCODING_FORMAT ) ) ;
+
+        return $this->stored
+        (
+            $request ,
+            $response ,
+            $storages ,
+            $media ,
+            $companion->sha256 ,
+            $companion->encodingFormat ,
+            ( $video === Char::EMPTY ? self::text( $media , Schema::_KEY ) : $video ) . Char::DOT . $code ,
+            is_string( $version ) && hash_equals( mediaSubtitleVersion( $companion->sha256 ) , $version ) ? self::keptForGood() : ConditionalRequest::CACHE_CONTROL_READ
         ) ;
     }
 

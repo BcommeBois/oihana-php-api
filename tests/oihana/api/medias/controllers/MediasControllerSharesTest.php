@@ -10,7 +10,10 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\controllers\MediasController ;
+use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaLinks ;
 use oihana\api\medias\MediaShareEvents ;
@@ -18,6 +21,7 @@ use oihana\api\medias\MediaShares ;
 use oihana\api\medias\MediaSize ;
 use oihana\api\medias\Storages ;
 use oihana\arango\enums\Arango ;
+use oihana\files\enums\FileMimeType ;
 use oihana\files\enums\ImageFit ;
 use oihana\files\enums\ImageFormat ;
 use oihana\files\storage\DiskStorage ;
@@ -120,9 +124,9 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
      * @param array<string, string> $headers
      * @param list<string>          $granted
      */
-    private function read( string $key , array $headers = [] , array $granted = self::READER , ?string $size = null ) :Response
+    private function read( string $key , array $headers = [] , array $granted = self::READER , ?string $size = null , ?string $subtitle = null ) :Response
     {
-        $request = $this->request( 'GET' , '/medias/' . $key . '/content' )->withQueryParams( $size === null ? [] : [ 'size' => $size ] ) ;
+        $request = $this->request( 'GET' , '/medias/' . $key . '/content' )->withQueryParams( array_filter( [ MediaQuery::SIZE => $size , MediaQuery::SUBTITLE => $subtitle ] , is_string( ... ) ) ) ;
 
         foreach ( $headers as $name => $value )
         {
@@ -466,6 +470,25 @@ final class MediasControllerSharesTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $this->read( $key )->getStatusCode() ) ;
         $this->assertSame( [ 'fileRead' ] , array_column( array_values( $this->journal->lines ) , 'additionalType' ) , 'its owner too' ) ;
+    }
+
+    public function testTheSubtitlesOfAVideoAreNotAReadingOfIt() :void
+    {
+        $key       = $this->photo() ;
+        $file      = $this->work . '/french.vtt' ;
+        $subtitles = "WEBVTT\n\n00:01.000 --> 00:04.000\nBonjour\n" ;
+        $sha256    = hash( 'sha256' , $subtitles ) ;
+
+        file_put_contents( $file , $subtitles ) ;
+
+        new DiskStorage( $this->root )->put( $sha256 , $file ) ;
+
+        $companion = new MediaCompanion( MediaCompanionRole::SUBTITLE , $sha256 , FileMimeType::VTT , inLanguage : 'fr' , name : 'Français' ) ;
+
+        $this->records->update( [ Arango::VALUE => $key , Arango::DOC => [ MediaProp::COMPANIONS => [ $companion->toArray() ] ] ] ) ;
+
+        $this->assertSame( $subtitles , (string) $this->read( $key , subtitle : 'fr' )->getBody() , 'who reads the video through a share reads them' ) ;
+        $this->assertCount( 0 , $this->journal->lines ) ;
     }
 
     public function testACatalogueOfOneSizeKeepsNoCopy() :void

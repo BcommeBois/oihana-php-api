@@ -5,7 +5,6 @@ namespace oihana\api\medias\helpers ;
 use oihana\arango\exceptions\RequestValidationException ;
 use oihana\arango\models\enums\filters\FilterComparator ;
 use oihana\arango\models\enums\filters\FilterParam ;
-use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
 
 use function oihana\arango\db\binds\aqlBind ;
@@ -26,8 +25,8 @@ use function oihana\core\strings\betweenParentheses ;
  * // (doc.status == @…) , the value bound
  * ```
  *
- * It takes `eq` (the default) and `ne` with a value, `in` and `nin` with a list. Anything else — another operator,
- * another value, another parameter — is refused : a filter read by half would answer another question.
+ * It takes `eq` (the default) and `ne` with a value, `in` and `nin` with a list ({@see mediaFilterOperator()}). Another
+ * value is refused.
  *
  * @param string       $name       The key of the filter, for the refusals.
  * @param list<string> $known      The values it takes.
@@ -45,23 +44,8 @@ use function oihana\core\strings\betweenParentheses ;
  */
 function mediaValueCondition( string $name , array $known , string $expression , array $init , array &$binds ) :string
 {
-    $unknown = array_diff( array_keys( $init ) , [ FilterParam::KEY , FilterParam::OP , FilterParam::VAL ] ) ;
-
-    if ( $unknown !== [] )
-    {
-        throw new RequestValidationException( sprintf( 'The filter "%s" does not take "%s".' , $name , implode( '", "' , $unknown ) ) ) ;
-    }
-
-    $operator = $init[ FilterParam::OP ] ?? null ;
-    $operator = $operator === null || $operator === Char::EMPTY ? FilterComparator::EQ : $operator ;
-
-    $single = in_array( $operator , [ FilterComparator::EQ , FilterComparator::NE ] , true ) ;
-    $listed = in_array( $operator , [ FilterComparator::IN , FilterComparator::NIN ] , true ) ;
-
-    if ( !is_string( $operator ) || ( !$single && !$listed ) )
-    {
-        throw new RequestValidationException( sprintf( 'The filter "%s" takes the operators eq, ne, in and nin.' , $name ) ) ;
-    }
+    $operator = mediaFilterOperator( $name , $init ) ;
+    $single   = $operator === FilterComparator::EQ || $operator === FilterComparator::NE ;
 
     $value  = $init[ FilterParam::VAL ] ?? null ;
     $values = $single ? [ $value ] : $value ;

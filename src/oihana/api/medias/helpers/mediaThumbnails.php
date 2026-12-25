@@ -16,6 +16,9 @@ use org\schema\constants\Schema ;
  * that is not an image, or that is one of another site, gets those of the picture kept with it, when it has one
  * ({@see mediaPicture()}). Nothing is read on the disk ; anything else is left as it is.
  *
+ * A video whose file is kept here gets its subtitles too, `subtitles` ({@see mediaSubtitles()}), read at its address with a
+ * token, whether its catalogue makes copies or not ; without subtitles, the field is left out.
+ *
  * `companions`, the files kept with a media, is taken out of every record : it tells the copies, and is not served. So is
  * the `contentUrl` of a media of another site : its copies are read there, and it has no file.
  *
@@ -113,6 +116,13 @@ function mediaThumbnails( Catalogues $catalogues , mixed &$result , ?string $pub
     if ( $rules !== null && $copies && is_string( $contentUrl ) && $picture?->width > 0 && $picture->height > 0 )
     {
         $fields[ Schema::THUMBNAIL ] = mediaThumbnail( $rules , $public ?? $contentUrl , $picture->width , $picture->height , $picture->sha256 ) ;
+    }
+
+    $subtitles = $nature === MediaNature::HOSTED && is_string( $contentUrl ) ? mediaSubtitles( (object) $media , $contentUrl ) : [] ;
+
+    if ( $subtitles !== [] )
+    {
+        $fields[ MediaProp::SUBTITLES ] = $subtitles ;
     }
 
     foreach ( $fields as $field => $value )

@@ -56,8 +56,9 @@ use org\schema\constants\Schema ;
  * keeps the address it stores.
  *
  * `companions`, the files kept with the media ({@see \oihana\api\medias\MediaCompanion}), is read to give the media its
- * copies and never served : {@see mediaThumbnails()} takes it out of the record. So does it with the `contentUrl` of a media
- * of another site (`nature` = `embedded`), computed the same way for the address of its copies : it has no file here.
+ * copies and its `subtitles`, and never served : {@see mediaThumbnails()} takes it out of the record. So does it with the
+ * `contentUrl` of a media of another site (`nature` = `embedded`), computed the same way for the address of its copies : it
+ * has no file here.
  *
  * @param string $path The path of the media route, from which the `url` of a media is built.
  *
