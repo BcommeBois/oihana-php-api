@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A folder tells how many files sent by share links wait for it** (2026-12-25) — to know which folders have some, an
+  application had to read the deposits of each folder.
+  - `MediaFoldersController` takes the option `DEPOSITS`, a `MediaDeposits`. A folder whose `can.deposits` is true then gets
+    `pendingDeposits` : the files not examined yet, and those held until someone decides ; zero when there is none. One
+    refused is not counted, nor one sent to a folder it holds. Nobody else gets the field. It is told by the reading of a
+    folder, by the list, and by the answer of a folder made or changed.
+  - `MediaDeposits::waiting()` counts them for several folders in one reading : a page costs one query more, or none when the
+    caller manages none of its folders.
+
+  It needs the `pendingDeposits` of `MediaFolder` of `oihana/php-schema`. Without the option, nothing changes.
 - **An archive the antivirus may not have read is held** (2026-12-25) — ClamAV answers `OK` for a zip compressed by a method it
   does not know : a file sent by a share link would have entered its folder unread. No setting of ClamAV changes it.
   - `isOpaqueArchive()`, of `oihana/php-files`, tells such a file, and `MediaDepositExaminer` asks it once the examiner has

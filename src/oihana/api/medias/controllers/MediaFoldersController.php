@@ -22,6 +22,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaSecurityField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
+use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinks ;
@@ -69,6 +70,9 @@ use function oihana\core\date\now ;
  * changed only by the users it is shared with itself ({@see MediaAccess}). Its reading with `?closing=true` tells who
  * closes it what that would hide ({@see self::CLOSING}).
  *
+ * Who may read the files sent for a folder by share links ({@see MediaFolderCan::DEPOSITS}) is told how many wait for it,
+ * under {@see MediaProp::PENDING_DEPOSITS}, zero included ; the others are told nothing.
+ *
  * All three ask for the capability {@see mediaManageCapability()} of the catalogue, or for a share that covers the folder
  * and lets the caller do it ({@see MediaAccess}). The folder shared itself is renamed through its share, never moved nor
  * removed ; the root of a catalogue takes the capability. Two folders of the same parent
@@ -100,8 +104,9 @@ class MediaFoldersController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES} and
-     *                                       {@see self::FOLDERS} ; {@see self::LINKS} to count the share links that
-     *                                       closing a folder would pause.
+     *                                       {@see self::FOLDERS} ; {@see self::DEPOSITS} to count the files that wait for
+     *                                       a folder ; {@see self::LINKS} to count the share links that closing a folder
+     *                                       would pause.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -125,10 +130,12 @@ class MediaFoldersController extends DocumentsController
             throw new InvalidArgumentException( 'The controller of the folders needs the tree of the folders, as an instance or a service of the container.' ) ;
         }
 
-        $links = resolveDependency( $init[ self::LINKS ] ?? null , $container ) ;
+        $deposits = resolveDependency( $init[ self::DEPOSITS ] ?? null , $container ) ;
+        $links    = resolveDependency( $init[ self::LINKS    ] ?? null , $container ) ;
 
-        $this->folders = $folders ;
-        $this->links   = $links instanceof MediaShareLinks ? $links : null ;
+        $this->deposits = $deposits instanceof MediaDeposits ? $deposits : null ;
+        $this->folders  = $folders ;
+        $this->links    = $links instanceof MediaShareLinks ? $links : null ;
     }
 
     use CatalogueRuleTrait ,
@@ -158,6 +165,12 @@ class MediaFoldersController extends DocumentsController
         MediaProp::CATALOGUE ,
         ...self::UPDATE_FIELDS ,
     ] ;
+
+    /**
+     * The option of the files sent by share links : a {@see MediaDeposits} instance, or its service in the container. Without
+     * them, no folder tells how many wait for it.
+     */
+    public const string DEPOSITS = 'deposits' ;
 
     /**
      * The option of the tree of the folders : a {@see MediaFolders} instance, or its service in the container.
@@ -197,6 +210,11 @@ class MediaFoldersController extends DocumentsController
         Schema::IS_PART_OF  ,
         Schema::NAME        ,
     ] ;
+
+    /**
+     * The files sent by share links ; null counts none.
+     */
+    protected ?MediaDeposits $deposits = null ;
 
     /**
      * The tree of the folders.
@@ -480,8 +498,8 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Cuts the path of the folders read through the shares only ({@see cutAncestors()}), and tells what the caller may
-     * do with each ({@see addCan()}).
+     * Cuts the path of the folders read through the shares only ({@see cutAncestors()}), tells what the caller may do with
+     * each ({@see addCan()}), and how many files wait for it ({@see addPendingDeposits()}).
      *
      * @param Request|null        $request The current request.
      * @param array<mixed>        $init    The init array given to the model (by reference).
@@ -498,6 +516,7 @@ class MediaFoldersController extends DocumentsController
 
         $this->cutAncestors( $request , $result ) ;
         $this->addCan( $request , $result , MediaShareObject::FOLDER ) ;
+        $this->addPendingDeposits( $result ) ;
 
         $can = is_object( $result ) ? ( $result->{ MediaProp::CAN } ?? null ) : null ;
 
@@ -550,6 +569,44 @@ class MediaFoldersController extends DocumentsController
     protected function takesDeposits() :bool
     {
         return $this->links?->takesDeposits() === true ;
+    }
+
+    /**
+     * Tells how many files wait for each folder whose deposits the caller may read ({@see MediaFolderCan::DEPOSITS}), under
+     * {@see MediaProp::PENDING_DEPOSITS} : one reading for them all, and none when there is no such folder. Comes after
+     * {@see addCan()}, which says who may.
+     *
+     * @param mixed $result The folder, or the list of the folders.
+     *
+     * @return void
+     *
+     * @throws BindException
+     */
+    private function addPendingDeposits( mixed $result ) :void
+    {
+        if ( $this->deposits === null )
+        {
+            return ;
+        }
+
+        $folders = [] ;
+
+        foreach ( is_array( $result ) ? $result : [ $result ] as $folder )
+        {
+            $can = is_object( $folder ) ? ( $folder->{ MediaProp::CAN } ?? null ) : null ;
+
+            if ( is_object( $folder ) && is_array( $can ) && ( $can[ MediaFolderCan::DEPOSITS ] ?? false ) === true )
+            {
+                $folders[] = $folder ;
+            }
+        }
+
+        $counts = $this->deposits->waiting( array_map( MediaShareRights::keyOf( ... ) , $folders ) ) ;
+
+        foreach ( $folders as $folder )
+        {
+            $folder->{ MediaProp::PENDING_DEPOSITS } = $counts[ MediaShareRights::keyOf( $folder ) ] ?? 0 ;
+        }
     }
 
     /**
@@ -824,7 +881,7 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Reads a folder, as the caller reads it : its path cut, and what he may do with it.
+     * Reads a folder, as the caller reads it : its path cut, what he may do with it, and how many files wait for it.
      *
      * @param Request|null $request The request.
      * @param string       $key     The key of the folder.
@@ -848,6 +905,7 @@ class MediaFoldersController extends DocumentsController
 
         $this->cutAncestors( $request , $folder ) ;
         $this->addCan( $request , $folder , MediaShareObject::FOLDER ) ;
+        $this->addPendingDeposits( $folder ) ;
 
         return $folder ;
     }

@@ -3,11 +3,13 @@
 namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
+use ReflectionMethod ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaFoldersController ;
 use oihana\api\medias\MediaDepositLimits ;
+use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaSecurity ;
 use oihana\api\medias\MediaShareLinks ;
@@ -18,6 +20,7 @@ use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
+use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\DocumentsModel ;
 
 use org\schema\constants\Schema ;
@@ -30,12 +33,16 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use tests\oihana\api\medias\MediaDepositsModel ;
 use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
+use tests\oihana\api\medias\RoomStorage ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+
+use xyz\oihana\schema\medias\MediaFolder ;
 
 /**
  * Tests of {@see MediaFoldersController} : make a folder, change it, move it, remove it — under the rights of its
@@ -60,6 +67,8 @@ final class MediaFoldersControllerTest extends TestCase
     private MediaFoldersModel $folders ;
 
     private MediaRecordsModel $records ;
+
+    private MediaDepositsModel $waiting ;
 
     protected function setUp() :void
     {
@@ -561,5 +570,108 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertFalse( $can( [ 'catalogue.posters' , 'upload.posters' ] , $limits , right : 'deposits' ) , 'who sends into it does not read them' ) ;
         $this->assertFalse( $can( $sender , null , right : 'deposits' ) , 'the library takes no file by a link' ) ;
         $this->assertFalse( $can( $sender , $limits , closedIn : '100' , right : 'deposits' ) ) ;
+    }
+
+    /**
+     * The controller of a library that takes files by share links, in `posters` : one waits and one is held for « Decks »
+     * (100), beside one refused ; one waits for « Pine » (101), and one for « Paid » (104).
+     *
+     * @param list<string> $granted
+     */
+    private function receiving( array $granted , bool $room = true , ?MediaDepositLimits $limits = new MediaDepositLimits() ) :MediaFoldersController
+    {
+        $catalogues = new Catalogues
+        ([
+            new Catalogue( 'posters'  , 'Posters'  , [ 'image/*' ]         , 1048576 , maxPixels : 1000000 , security : new MediaSecurity( deposit : true ) ) ,
+            new Catalogue( 'invoices' , 'Invoices' , [ 'application/pdf' ] , 1048576 ) ,
+        ]) ;
+
+        $controller = $this->controller( $granted ) ;
+        $reflection = new ReflectionClass( MediaFoldersController::class ) ;
+        $ends       = new MediaShareEndsModel() ;
+        $shares     = new MediaShares( new MediaSharesModel() , [ 'folder' => $ends , 'media' => $ends , 'user' => $ends , 'role' => $ends ] , [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] , $ends ) ;
+        $links      = new MediaShareLinks( new MediaShareLinksModel() , $shares , $catalogues , new MediaShareLinkSigner( 'a-secret-of-the-tests' , 'https://app.example.org/l/{token}' ) , deposits : $limits ) ;
+
+        $this->waiting = new MediaDepositsModel() ;
+
+        foreach ( [ [ '100' , 'pending' ] , [ '100' , 'held' ] , [ '100' , 'refused' ] , [ '101' , 'pending' ] , [ '104' , 'held' ] ] as $i => [ $folder , $status ] )
+        {
+            $this->waiting->deposits[ 'd' . $i ] = [ '_key' => 'd' . $i , 'isPartOf' => $folder , 'status' => $status ] ;
+        }
+
+        $reflection->getProperty( 'catalogues' )->setValue( $controller , $catalogues ) ;
+        $reflection->getProperty( 'links'      )->setValue( $controller , $links ) ;
+        $reflection->getProperty( 'deposits'   )->setValue( $controller , $room ? new MediaDeposits( $this->waiting , new RoomStorage( new DiskStorage( sys_get_temp_dir() ) , 1 ) , $links , $catalogues ) : null ) ;
+
+        return $controller ;
+    }
+
+    /**
+     * What a reading tells of the files that wait for each folder, by key ; `none` when it tells nothing.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function pending( MediaFoldersController $controller , mixed $result ) :array
+    {
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $init    = [] ;
+
+        new ReflectionMethod( MediaFoldersController::class , 'afterModelCall' )->invokeArgs( $controller , [ $request , &$init , &$result ] ) ;
+
+        $told = [] ;
+
+        foreach ( is_array( $result ) ? $result : [ $result ] as $folder )
+        {
+            $folder = (array) $folder ;
+
+            $told[ is_string( $folder[ '_key' ] ?? null ) ? $folder[ '_key' ] : '' ] = array_key_exists( 'pendingDeposits' , $folder ) ? $folder[ 'pendingDeposits' ] : 'none' ;
+        }
+
+        return $told ;
+    }
+
+    public function testWhoManagesAFolderIsToldHowManyFilesWaitForIt() :void
+    {
+        $folder = static fn( string $key , string $catalogue = 'posters' , ?string $closedIn = null ) :MediaFolder => new MediaFolder( [ '_key' => $key , 'catalogue' => $catalogue , 'closedIn' => $closedIn ] ) ;
+
+        $controller = $this->receiving( self::MANAGER ) ;
+
+        $this->assertSame( [ 100 => 2 ] , $this->pending( $controller , $folder( '100' ) ) , 'the one refused, and what waits for the folder it holds, are not counted' ) ;
+
+        $this->waiting->lists = [] ;
+
+        $page = [ $folder( '100' ) , $folder( '101' ) , $folder( '103' ) , $folder( '104' , 'invoices' ) , $folder( '105' , closedIn : '105' ) ] ;
+
+        $this->assertSame( [ 100 => 2 , 101 => 1 , 103 => 0 , 104 => 'none' , 105 => 'none' ] , $this->pending( $controller , $page ) , 'neither the catalogue nor the closed folder he does not manage' ) ;
+        $this->assertCount( 1 , $this->waiting->lists , 'one reading for the page' ) ;
+        $this->assertSame( [ [ '100' , '101' , '103' ] ] , array_column( array_column( $this->waiting->lists , Arango::BINDS ) , MediaDeposits::BIND_FOLDERS ) , 'and for his folders only' ) ;
+    }
+
+    public function testNobodyElseIsToldWhatWaits() :void
+    {
+        $folder = static fn() :MediaFolder => new MediaFolder( [ '_key' => '100' , 'catalogue' => 'posters' ] ) ;
+
+        $this->assertSame( [ 100 => 'none' ] , $this->pending( $this->receiving( [ 'catalogue.posters' , 'upload.posters' ] ) , $folder() ) , 'who sends into it does not read them' ) ;
+        $this->assertSame( [] , $this->waiting->lists , 'the base is not asked' ) ;
+        $this->assertSame( [ 100 => 'none' ] , $this->pending( $this->receiving( self::MANAGER , limits : null ) , $folder() ) , 'the library takes no file by a link' ) ;
+        $this->assertSame( [ 100 => 'none' ] , $this->pending( $this->receiving( self::MANAGER , room : false ) , $folder() ) , 'no waiting room is given' ) ;
+        $this->assertSame( [] , $this->pending( $this->receiving( self::MANAGER ) , [] ) , 'an empty page' ) ;
+    }
+
+    public function testAFolderMadeOrChangedTellsWhatWaitsForIt() :void
+    {
+        $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/medias/folders' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $told    = function( mixed $response , int $status ) :mixed
+        {
+            $this->assertInstanceOf( Response::class , $response ) ;
+            $this->assertSame( $status , $response->getStatusCode() ) ;
+
+            $body = json_decode( (string) $response->getBody() , true ) ;
+
+            return is_array( $body ) && is_array( $body[ 'result' ] ?? null ) ? ( $body[ 'result' ][ 'pendingDeposits' ] ?? null ) : null ;
+        } ;
+
+        $this->assertSame( 0 , $told( $this->receiving( self::MANAGER )->post( $request->withParsedBody( [ 'name' => 'Cedar' , 'catalogue' => 'posters' ] ) , new SlimResponse() ) , 201 ) ) ;
+        $this->assertSame( 2 , $told( $this->receiving( self::MANAGER )->patch( $request->withParsedBody( [ 'name' => 'Terraces' ] ) , new SlimResponse() , [ 'id' => '100' ] ) , 200 ) ) ;
     }
 }

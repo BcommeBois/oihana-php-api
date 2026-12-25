@@ -338,6 +338,24 @@ final class MediaDepositsTest extends TestCase
         $this->assertSame( [ 'refused.png' , 'held.png' , 'waits.png' ] , array_map( static fn( object $deposit ) :mixed => $deposit->name ?? null , $this->room()->ofFolder( '200' ) ) ) ;
     }
 
+    public function testWhatWaitsIsCountedByFolderInOneReading() :void
+    {
+        $this->send( name : 'waits.png' ) ;
+
+        foreach ( [ [ '200' , 'held' ] , [ '200' , 'refused' ] , [ '200' , 'admitted' ] , [ '210' , 'pending' ] , [ '220' , 'refused' ] , [ '230' , 'held' ] ] as $i => [ $folder , $status ] )
+        {
+            $this->waiting->deposits[ 'd' . $i ] = [ '_key' => 'd' . $i , 'isPartOf' => $folder , 'status' => $status ] ;
+        }
+
+        $this->waiting->lists = [] ;
+
+        $this->assertSame( [ 200 => 2 , 210 => 1 ] , $this->room()->waiting( [ '200' , '210' , '220' , '999' ] ) , 'one refused, or let in, waits no more ; 230 was not asked' ) ;
+        $this->assertCount( 1 , $this->waiting->lists ) ;
+
+        $this->assertSame( [] , $this->room()->waiting( [] ) ) ;
+        $this->assertCount( 1 , $this->waiting->lists , 'no folder asks nothing of the base' ) ;
+    }
+
     public function testADepositHeldIsTakenByOneOnly() :void
     {
         $this->send() ;

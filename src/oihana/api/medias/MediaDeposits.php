@@ -45,6 +45,7 @@ use function oihana\arango\db\operators\logicalAnd ;
 use function oihana\arango\db\operators\logicalOr ;
 use function oihana\core\date\formatDate ;
 use function oihana\core\date\parseDateTime ;
+use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 use function oihana\files\assertFile ;
@@ -61,6 +62,7 @@ use function oihana\files\matchesMimeType ;
  *
  * - {@see receive()} checks a file, counts it on its link and keeps it ;
  * - {@see due()} reads those to examine, {@see claim()} takes one, {@see write()} says what became of it ;
+ * - {@see ofFolder()} reads what is not in a folder, {@see waiting()} counts what waits for several ;
  * - {@see expired()} reads those whose day of purge is over, {@see strays()} the files no deposit holds.
  *
  * The key of a deposit is made of its link and of the hash of its file, and names its file in the directory. The same file
@@ -132,6 +134,11 @@ final readonly class MediaDeposits
      * The bind variable of the folder the deposits wait for.
      */
     public const string BIND_FOLDER = 'mediaDepositsFolder' ;
+
+    /**
+     * The bind variable of the folders whose deposits are counted.
+     */
+    public const string BIND_FOLDERS = 'mediaDepositsFolders' ;
 
     /**
      * The bind variable of the current moment, when the expired deposits are read.
@@ -222,6 +229,16 @@ final readonly class MediaDeposits
      * The seconds a file no deposit holds is left alone : one that is being received has none yet.
      */
     public const int STRAY_SECONDS = 86400 ;
+
+    /**
+     * The states of a file something is still to happen to : its examination, or the decision of someone.
+     */
+    public const array WAITING = [ MediaDepositStatus::HELD , MediaDepositStatus::PENDING ] ;
+
+    /**
+     * The name of the count, in the rows of {@see waiting()}.
+     */
+    private const string COUNT = 'count' ;
 
     /**
      * Takes a deposit to examine it, or to decide what becomes of it. Of two that ask for it at the same instant, one gets
@@ -657,6 +674,59 @@ final readonly class MediaDeposits
     public function untold() :array
     {
         return $this->read( [ equal( key( MediaDepositField::NOTIFIED , AQL::DOC ) , AQL::NULL ) ] , [] ) ;
+    }
+
+    /**
+     * Returns how many files wait for each folder, in one reading, by key : those not examined yet, and those held until
+     * someone decides ({@see self::WAITING}). A folder none waits for is not named ; what is sent for the folders it holds is
+     * left out, as {@see ofFolder()} does.
+     *
+     * ```php
+     * $room->waiting( [ '200' , '210' ] ) ; // [ 200 => 2 ]
+     * ```
+     *
+     * @param list<string> $folders The keys of the folders ; none asks nothing of the base.
+     *
+     * @return array<int> By key of folder.
+     *
+     * @throws BindException
+     */
+    public function waiting( array $folders ) :array
+    {
+        if ( $folders === [] )
+        {
+            return [] ;
+        }
+
+        $binds  = [] ;
+        $folder = key( Schema::IS_PART_OF , AQL::DOC ) ;
+
+        $rows = $this->model->list
+        ([
+            Arango::CONDITIONS =>
+            [
+                in( $folder , aqlBind( $folders , $binds , self::BIND_FOLDERS ) ) ,
+                in( key( MediaDepositField::STATUS , AQL::DOC ) , aqlBind( self::WAITING , $binds , self::BIND_STATUSES ) ) ,
+            ] ,
+            Arango::BINDS   => $binds ,
+            Arango::COLLECT => [ AQL::ASSIGN => [ Schema::IS_PART_OF => $folder ] , AQL::WITH_COUNT => self::COUNT ] ,
+        ]) ;
+
+        $counts = [] ;
+
+        foreach ( $rows as $row )
+        {
+            $row   = is_object( $row ) || is_array( $row ) ? toAssociativeArray( $row ) : [] ;
+            $key   = $row[ Schema::IS_PART_OF ] ?? null ;
+            $count = $row[ self::COUNT ] ?? null ;
+
+            if ( is_string( $key ) && is_int( $count ) )
+            {
+                $counts[ $key ] = $count ;
+            }
+        }
+
+        return $counts ;
     }
 
     /**

@@ -7,6 +7,7 @@ use RuntimeException ;
 
 use oihana\api\medias\enums\MediaDepositField ;
 use oihana\api\medias\MediaDeposits ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
@@ -28,6 +29,11 @@ use xyz\oihana\schema\medias\MediaDeposit ;
 final class MediaDepositsModel implements DeleteModel , GetModel , InsertModel , ListModel , UpdateModel
 {
     use ReadsDocuments ;
+
+    /**
+     * The files counted by folder.
+     */
+    private const array BY_FOLDER = [ AQL::ASSIGN => [ 'isPartOf' => 'doc.isPartOf' ] , AQL::WITH_COUNT => 'count' ] ;
 
     /**
      * What the deposits to examine hold.
@@ -54,6 +60,13 @@ final class MediaDepositsModel implements DeleteModel , GetModel , InsertModel ,
      * @var array<array-key, array<string, mixed>>
      */
     public array $deposits = [] ;
+
+    /**
+     * The lists asked, one init array each.
+     *
+     * @var list<array<string, mixed>>
+     */
+    public array $lists = [] ;
 
     /**
      * Whether the base refuses to write.
@@ -137,8 +150,18 @@ final class MediaDepositsModel implements DeleteModel , GetModel , InsertModel ,
      */
     public function list( array $init = [] ) :array
     {
+        $this->lists[] = $init ;
+
         $limit = $init[ Arango::LIMIT ] ?? null ;
         $found = array_values( array_filter( $this->deposits , fn( array $deposit ) :bool => self::holds( $deposit , $init ) ) ) ;
+
+        if ( ( $init[ Arango::COLLECT ] ?? null ) === self::BY_FOLDER )
+        {
+            $counts = array_count_values( array_filter( array_column( $found , Schema::IS_PART_OF ) , is_string( ... ) ) ) ;
+
+            return array_map( static fn( int|string $folder , int $count ) :object => (object) [ 'isPartOf' => (string) $folder , 'count' => $count ] , array_keys( $counts ) , $counts ) ;
+        }
+
         $found = array_map( $this->document( ... ) , $found ) ;
 
         return is_int( $limit ) ? array_slice( $found , 0 , $limit ) : $found ;
@@ -183,6 +206,7 @@ final class MediaDepositsModel implements DeleteModel , GetModel , InsertModel ,
                 'doc.status == @mediaDepositsStatus'     => ( $deposit[ MediaDepositField::STATUS ] ?? null ) === $binds[ MediaDeposits::BIND_STATUS ] ,
                 'doc.status IN @mediaDepositsStatuses'   => in_array( $deposit[ MediaDepositField::STATUS ] ?? null , (array) $binds[ MediaDeposits::BIND_STATUSES ] , true ) ,
                 'doc.isPartOf == @mediaDepositsFolder'   => ( $deposit[ Schema::IS_PART_OF ] ?? null ) === $binds[ MediaDeposits::BIND_FOLDER ] ,
+                'doc.isPartOf IN @mediaDepositsFolders'  => in_array( $deposit[ Schema::IS_PART_OF ] ?? null , (array) $binds[ MediaDeposits::BIND_FOLDERS ] , true ) ,
                 'doc.notified == null'                   => ( $deposit[ MediaDepositField::NOTIFIED ] ?? null ) === null ,
                 'doc.examined == null'                   => $examined === null ,
                 'doc.examined == @mediaDepositsExamined' => $examined === $binds[ MediaDeposits::BIND_EXAMINED ] ,
