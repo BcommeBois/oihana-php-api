@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A catalogue names the sites whose media it takes** (2026-12-25) — the second step for the videos and the sounds of YouTube,
+  Vimeo and SoundCloud. No media is made from an address yet.
+  - `embeds` is a rule of a catalogue, a list of names (`[ 'youtube' , 'vimeo' ]`) : none by default, so nothing opens with the
+    update. It changes with the right of the rules, by the routes or by the command (`change posters --embeds youtube,vimeo`,
+    empty for none), is exported and imported, and is served as an empty list when there is none. A catalogue shared with
+    someone who does not read it tells it too, with the types it takes.
+  - A name the instance does not keep is refused, `422` with the reason `embeds` (`MediaCatalogueRefusal::EMBEDS`) and the
+    names. Only what a change sends is checked : a site no longer kept does not block the change of another field.
+  - `MediaEmbedsController` lists the sites of the instance, `GET /medias/embeds` : their `name`, their `alternateName` and
+    the `additionalType` of their media.
+  - `command:medias:catalogues types` shows the sites too, and `list` those of each catalogue.
+  - `MediaDoctor` tells what `[medias.embeds]` could not give, and the catalogues that name a site no longer kept.
+
+  An application gives the same `MediaEmbeds` to `MediaCatalogues`, `MediaDoctor`, the controller and the command. Without it,
+  they keep the three sites. It needs the `embeds` of `MediaCatalogue` of `oihana/php-schema`.
 - **The address of a video or of a sound of another site is read** (2026-12-25) — a video published on YouTube cannot enter the
   media library : it takes files only. This is the first step : no route uses it yet.
   - `oihana\api\medias\embeds\MediaEmbeds` reads an address pasted by someone and gives a `MediaEmbed` : the site, the

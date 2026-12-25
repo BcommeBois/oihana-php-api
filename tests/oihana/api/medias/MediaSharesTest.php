@@ -5,6 +5,8 @@ namespace tests\oihana\api\medias ;
 use Closure ;
 use InvalidArgumentException ;
 
+use oihana\api\medias\embeds\YouTube ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
 use oihana\api\medias\MediaCatalogues ;
@@ -426,13 +428,14 @@ final class MediaSharesTest extends TestCase
 
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
-        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'embeds' => [] ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
 
-        $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'location' => 'drop' , 'camera' => 'drop' ] , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' ] ] ] , rules : true ) ;
+        $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'location' => 'drop' , 'camera' => 'drop' ] , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' ] ] , MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] , rules : true ) ;
 
         $this->assertSame( [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' , 'maxDuration' => 300 ] ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'captures' ] ?? null ) ;
+        $this->assertSame( [ YouTube::NAME ] , $shares->present( [ $toSellers ] )[ 0 ][ MediaProp::CATALOGUE ][ MediaCatalogue::EMBEDS ] ?? null , 'whoever sends into it reads its sites' ) ;
 
         $this->assertSame( [ 'location' => 'drop' ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'photoData' ] ?? null , 'its own rule, and that of the position only' ) ;
     }

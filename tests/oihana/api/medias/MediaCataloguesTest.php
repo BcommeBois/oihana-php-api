@@ -9,6 +9,9 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaTypes ;
 use oihana\api\medias\Storages ;
+use oihana\api\medias\embeds\MediaEmbeds ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
@@ -335,7 +338,7 @@ final class MediaCataloguesTest extends TestCase
     /**
      * Returns the refusal of a writing of the catalogues for types of file, or fails.
      */
-    private function typesRefusal( callable $write ) :MediaCatalogueRefusedException
+    private function typesRefusal( callable $write , string $reason = MediaCatalogueRefusal::MIME_TYPES ) :MediaCatalogueRefusedException
     {
         try
         {
@@ -343,11 +346,11 @@ final class MediaCataloguesTest extends TestCase
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
-            $this->assertSame( MediaCatalogueRefusal::MIME_TYPES , $exception->reason ) ;
+            $this->assertSame( $reason , $exception->reason ) ;
             return $exception ;
         }
 
-        $this->fail( 'the writing names types of file the media library does not take' ) ;
+        $this->fail( 'the writing is refused' ) ;
     }
 
     public function testACatalogueNamesOnlyTheTypesTheMediaLibraryTakes() :void
@@ -895,5 +898,70 @@ final class MediaCataloguesTest extends TestCase
         $catalogues->update( 'posters' , [ MediaCatalogue::CAPTURES => [] ] , true ) ;
 
         $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::CAPTURES ] ) ;
+    }
+
+    /**
+     * 🔑 A catalogue written before `embeds` reads as one that takes the media of no site.
+     */
+    public function testTheSitesAreARuleAndNothingIsKeptWhenThereIsNone() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters() ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] , 'nothing to say, nothing kept' ) ;
+
+        $exported = $catalogues->all() ;
+
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+
+        $this->assertSame( [ 'posters' => MediaCatalogueChange::UNCHANGED ] , $catalogues->import( $exported ) ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::EMBEDS => [ Vimeo::NAME , YouTube::NAME ] ] , rules : true ) ;
+
+        $this->assertSame( [ Vimeo::NAME , YouTube::NAME ] , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+
+        $exported = $catalogues->all() ;
+
+        $catalogues->change( 'posters' , [ MediaCatalogue::EMBEDS => [] ] ) ;
+
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+        $this->assertSame( [ 'posters' => MediaCatalogueChange::UPDATED ] , $catalogues->import( $exported , apply : true ) ) ;
+        $this->assertSame( [ Vimeo::NAME , YouTube::NAME ] , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] , 'carried from one instance to another' ) ;
+
+        $refusal = $this->typesRefusal( fn() => $catalogues->update( 'posters' , [ MediaCatalogue::EMBEDS => [] ] ) , MediaCatalogueRefusal::RULES ) ;
+
+        $this->assertSame( [] , $refusal->embeds , 'the right of the rules is asked' ) ;
+    }
+
+    public function testASiteTheInstanceDoesNotKeepIsRefusedOnlyWhenItIsSent() :void
+    {
+        $catalogues = new MediaCatalogues
+        (
+            $this->model ,
+            $this->records ,
+            new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) ,
+            embeds : new MediaEmbeds( [ YouTube::NAME ] )
+        ) ;
+
+        $sites = [ YouTube::NAME , Vimeo::NAME , 'elsewhere' ] ;
+
+        $refusal = $this->typesRefusal( fn() => $catalogues->create( 'posters' , [ ...self::posters() , MediaCatalogue::EMBEDS => $sites ] ) , MediaCatalogueRefusal::EMBEDS ) ;
+
+        $this->assertSame( [ Vimeo::NAME , 'elsewhere' ] , $refusal->embeds ) ;
+        $this->assertSame( [] , $refusal->mimeTypes ) ;
+        $this->assertNull( $catalogues->find( 'posters' ) , 'nothing is written' ) ;
+
+        $catalogues->create( 'posters' , [ ...self::posters() , MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] ) ;
+
+        $this->typesRefusal( fn() => $catalogues->change( 'posters' , [ MediaCatalogue::EMBEDS => $sites ] ) , MediaCatalogueRefusal::EMBEDS ) ;
+        $this->typesRefusal( fn() => $catalogues->update( 'posters' , [ MediaCatalogue::EMBEDS => $sites ] , rules : true ) , MediaCatalogueRefusal::EMBEDS ) ;
+        $this->typesRefusal( fn() => $catalogues->import( [ [ Schema::_KEY => 'posters' , ...self::posters() , MediaCatalogue::EMBEDS => $sites ] ] ) , MediaCatalogueRefusal::EMBEDS ) ;
+
+        $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] = [ Vimeo::NAME ] ;
+
+        $catalogues->update( 'posters' , [ Schema::NAME => 'Posters' ] ) ;
+
+        $this->assertSame( [ Vimeo::NAME ] , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] , 'a change that sends no site is not held to the list' ) ;
     }
 }

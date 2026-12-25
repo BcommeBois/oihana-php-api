@@ -20,6 +20,9 @@ use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\embeds\MediaEmbeds ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaNature ;
@@ -580,5 +583,27 @@ final class MediaDoctorTest extends TestCase
         $this->assertSame( [ '1' ] , array_column( $diagnosis->misplaced ?? [] , Schema::_KEY ) ) ;
         $this->assertSame( [ '1 media or folder(s) whose mark of a closed folder is wrong.' ] , $doctor->alerts( $diagnosis ) ) ;
         $this->assertNull( $this->doctor()->diagnose()->misplaced , 'without the folders, not looked for' ) ;
+    }
+
+    public function testTheSitesTheInstanceDoesNotKeepAreAlerts() :void
+    {
+        $doctor = new MediaDoctor
+        (
+            new Catalogues
+            ([
+                new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 50 , embeds : [ YouTube::NAME ] ) ,
+                new Catalogue( 'notes'   , 'Notes'   , [ 'text/plain' ] , 50 , embeds : [ YouTube::NAME , Vimeo::NAME ] ) ,
+            ]) ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            clock  : fn() :int => self::NOW ,
+            embeds : MediaEmbeds::fromConfig( [ MediaConfig::EMBEDS => [ MediaConfig::SERVICES => [ YouTube::NAME , 'elsewhere' ] ] ] )
+        ) ;
+
+        $alerts = $doctor->alerts( $doctor->diagnose() ) ;
+
+        $this->assertCount( 2 , $alerts ) ;
+        $this->assertStringContainsString( '"elsewhere"' , $alerts[ 0 ] ) ;
+        $this->assertSame( 'The catalogue "notes" names sites whose media the media library does not take : vimeo — it admits none of them.' , $alerts[ 1 ] ) ;
     }
 }

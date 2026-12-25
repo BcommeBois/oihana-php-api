@@ -39,6 +39,8 @@ class MediaCatalogueRefusedException extends RuntimeException
      *                                   catalogue, or would no longer hold ({@see MediaCatalogueRefusal::PROPERTIES}).
      * @param list<string>   $mimeTypes  The types of file the refusal names : those the media library does not take
      *                                   ({@see MediaCatalogueRefusal::MIME_TYPES}).
+     * @param list<string>   $embeds     The sites the refusal names : those the media library does not take the media of
+     *                                   ({@see MediaCatalogueRefusal::EMBEDS}).
      */
     public function __construct
     (
@@ -47,7 +49,8 @@ class MediaCatalogueRefusedException extends RuntimeException
         string                 $message   ,
         ?Throwable             $previous  = null ,
         public readonly array  $properties = [] ,
-        public readonly array  $mimeTypes  = []
+        public readonly array  $mimeTypes  = [] ,
+        public readonly array  $embeds     = []
     )
     {
         parent::__construct( $message , 0 , $previous ) ;

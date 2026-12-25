@@ -4,6 +4,7 @@ namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\embeds\MediaEmbeds ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaCatalogueOrder ;
 use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
@@ -103,6 +104,8 @@ final readonly class MediaCatalogues
      * @param MediaTypes                                 $types      The types of file the media library takes : a
      *                                                               catalogue names none other.
      * @param list<string>                               $reserved   The keys no new catalogue takes.
+     * @param MediaEmbeds                                $embeds     The sites the instance keeps : a catalogue names
+     *                                                               none other.
      */
     public function __construct
     (
@@ -111,7 +114,8 @@ final readonly class MediaCatalogues
         private Storages                                   $storages ,
         private ?MediaCatalogueProperties                  $properties = null ,
         private MediaTypes                                 $types      = new MediaTypes() ,
-        private array                                      $reserved   = []
+        private array                                      $reserved   = [] ,
+        private MediaEmbeds                                $embeds     = new MediaEmbeds()
     )
     {
     }
@@ -192,6 +196,7 @@ final readonly class MediaCatalogues
         MediaCatalogue::PROTECTED       => Filter::DEFAULT ,
         MediaConfig::SECURITY           => Filter::DEFAULT ,
         MediaCatalogue::CAPTURES        => Filter::DEFAULT ,
+        MediaCatalogue::EMBEDS          => Filter::DEFAULT ,
         Schema::ACTIVE                  => Filter::DEFAULT ,
     ] ;
 
@@ -240,6 +245,7 @@ final readonly class MediaCatalogues
         MediaCatalogue::CAPTURES        ,
         MediaCatalogue::COPIES          ,
         MediaCatalogue::DUPLICATES      ,
+        MediaCatalogue::EMBEDS          ,
         MediaCatalogue::FORMATS         ,
         MediaCatalogue::MAX_BYTES       ,
         MediaCatalogue::MAX_PIXELS      ,
@@ -340,7 +346,7 @@ final readonly class MediaCatalogues
             [ ...mediaDocumentFields( $current ) , ...$fields ] ,
             array_key_exists( MediaCatalogue::STORAGE , $fields ) ,
             self::changesCopies( $fields ) ,
-            $fields[ MediaCatalogue::MIME_TYPES ] ?? []
+            $fields
         ) ;
 
         if ( array_intersect_key( $fields , array_flip( self::RULES ) ) !== [] )
@@ -370,7 +376,7 @@ final readonly class MediaCatalogues
         $this->unreserved( $key ) ;
 
         $fields    = $this->read( $fields , self::CREATE_FIELDS ) ;
-        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
+        $catalogue = $this->check( $key , [ Schema::NAME => $key , ...$fields ] , true , true , $fields ) ;
 
         if ( $this->find( $key ) !== null )
         {
@@ -459,7 +465,7 @@ final readonly class MediaCatalogues
                 $this->unreserved( $key ) ;
             }
 
-            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ) ;
+            $planned[ $key ] = self::document( $this->check( $key , [ Schema::NAME => $key , ...self::FLAGS , ...$fields ] , true , true , $fields ) ) ;
         }
 
         $changes = [] ;
@@ -729,7 +735,7 @@ final readonly class MediaCatalogues
             throw new MediaCatalogueRefusedException( MediaCatalogueRefusal::PROTECTED , $key , sprintf( 'The catalogue "%s" is protected : its rules and its storage do not change through a route.' , $key ) ) ;
         }
 
-        $catalogue = $this->check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields[ MediaCatalogue::MIME_TYPES ] ?? [] ) ;
+        $catalogue = $this->check( $key , [ ...mediaDocumentFields( $current ) , ...$fields ] , $changesStorage , self::changesCopies( $fields ) , $fields ) ;
 
         if ( $changesRules )
         {
@@ -815,17 +821,19 @@ final readonly class MediaCatalogues
      * @param bool                 $storage Whether to check its storage : declared, and active.
      * @param bool                 $copies  Whether to hold it to the rule of the copies : a catalogue that takes images
      *                                      names their sizes, or makes none.
-     * @param mixed                $sent    The types of file the writing sends : each must be one the media library
-     *                                      takes ({@see MediaTypes::knows()}) ; those it names already are left as
+     * @param array<string, mixed> $sent    The fields the writing sends : each type of file must be one the media library
+     *                                      takes ({@see MediaTypes::knows()}), each site one the instance keeps
+     *                                      ({@see MediaEmbeds::knows()}) ; those the catalogue names already are left as
      *                                      they are.
      *
      * @return Catalogue
      *
      * @throws InvalidArgumentException       When the catalogue cannot be used.
-     * @throws MediaCatalogueRefusedException When it names a type of file the media library does not take, or takes
-     *                                        images, names no size, and does not say it makes no copy.
+     * @throws MediaCatalogueRefusedException When it names a type of file the media library does not take, or a site the
+     *                                        instance does not keep, or takes images, names no size, and does not say it
+     *                                        makes no copy.
      */
-    private function check( string $key , array $fields , bool $storage , bool $copies = false , mixed $sent = [] ) :Catalogue
+    private function check( string $key , array $fields , bool $storage , bool $copies = false , array $sent = [] ) :Catalogue
     {
         $definition = array_filter
         (
@@ -834,7 +842,8 @@ final readonly class MediaCatalogues
         ) ;
 
         $catalogue = Catalogue::fromArray( [ ...$definition , MediaConfig::KEY => $key ] ) ;
-        $unknown   = $this->types->unknown( is_array( $sent ) ? $sent : [] ) ;
+        $mimeTypes = $sent[ MediaCatalogue::MIME_TYPES ] ?? [] ;
+        $unknown   = $this->types->unknown( is_array( $mimeTypes ) ? $mimeTypes : [] ) ;
 
         if ( $unknown !== [] )
         {
@@ -844,6 +853,19 @@ final readonly class MediaCatalogues
                 $key ,
                 sprintf( 'The catalogue "%s" names types of file the media library does not take : %s.' , $key , implode( ', ' , $unknown ) ) ,
                 mimeTypes : $unknown
+            ) ;
+        }
+
+        $sites = array_key_exists( MediaCatalogue::EMBEDS , $sent ) ? $this->embeds->unknown( $catalogue->embeds ) : [] ;
+
+        if ( $sites !== [] )
+        {
+            throw new MediaCatalogueRefusedException
+            (
+                MediaCatalogueRefusal::EMBEDS ,
+                $key ,
+                sprintf( 'The catalogue "%s" names sites whose media the media library does not take : %s.' , $key , implode( ', ' , $sites ) ) ,
+                embeds : $sites
             ) ;
         }
 
@@ -872,7 +894,7 @@ final readonly class MediaCatalogues
 
     /**
      * Returns the document of a catalogue : every field but its key, its default when it gives none — null for one that
-     * offers nothing to make on the spot, as for one written before `captures`.
+     * offers nothing to make on the spot, or takes the media of no site, as for one written before `captures` and `embeds`.
      *
      * @param Catalogue $catalogue The catalogue.
      *
@@ -921,6 +943,7 @@ final readonly class MediaCatalogues
             MediaCatalogue::PROTECTED       => $catalogue->protected     ,
             MediaConfig::SECURITY           => self::secured( $catalogue->security ) ,
             MediaCatalogue::CAPTURES        => $captures === [] ? null : $captures ,
+            MediaCatalogue::EMBEDS          => $catalogue->embeds === [] ? null : $catalogue->embeds ,
             Schema::ACTIVE                  => $catalogue->active        ,
         ] ;
     }

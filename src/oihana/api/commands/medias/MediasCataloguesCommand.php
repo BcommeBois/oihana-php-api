@@ -15,6 +15,8 @@ use DI\NotFoundException ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\embeds\MediaEmbeds ;
+use oihana\api\medias\embeds\MediaEmbedService ;
 use oihana\api\medias\enums\MediaCatalogueChange ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaCopies ;
@@ -94,15 +96,17 @@ use function oihana\files\writeFileAtomic ;
  *   updated that is not public ;
  * - `types` shows the types of file the media library knows ({@see MediaTypes}) : the family of each, its extensions,
  *   whether it is an image made of pixels, whether the ImageMagick of the server reads it, whether the instance keeps
- *   it ; then the wildcards, and what the configuration could not give.
+ *   it ; then the wildcards, the sites whose media enter without their file ({@see MediaEmbeds}), and what the
+ *   configuration could not give.
  *
  * A catalogue names only the types the instance keeps, or the wildcards `image/*`, `audio/*`, `video/*` : `create`,
- * `change` and `import` refuse any other.
+ * `change` and `import` refuse any other. The sites (`--embeds`) follow the same rule : only those the instance keeps, none
+ * by default.
  *
  * A label (`--alternate-name`, `--description`) is a text, or a text by language, the option given once a language :
  * `--alternate-name fr=Affiches --alternate-name en=Posters`. A size is `<name>:<width>[x<height>][:<fit>]`, a rule of
  * the data of a photo `<data>=<rule>`, what is made on the spot `<type>[:<seconds>]` (`--capture voice:300`,
- * `--capture photo`), a list (`--types`, `--formats`) the option given again or its values separated by commas. A color
+ * `--capture photo`), a list (`--types`, `--formats`, `--embeds`) the option given again or its values separated by commas. A color
  * (`--color`) is `#RRGGBB` ; empty, it is erased.
  *
  * `trash` and `destroy` ask for the key of the catalogue again, in a terminal.
@@ -115,6 +119,7 @@ use function oihana\files\writeFileAtomic ;
  * bin/console.php command:medias:catalogues list
  * bin/console.php command:medias:catalogues create posters --types image/* --max-bytes 20971520 --max-pixels 50000000 --alternate-name fr=Affiches --alternate-name en=Posters --policy library_readers
  * bin/console.php command:medias:catalogues change posters --size thumb:160x160:cover --size medium:640
+ * bin/console.php command:medias:catalogues change posters --embeds youtube,vimeo
  * bin/console.php command:medias:catalogues import seed.toml --yes
  * bin/console.php command:medias:catalogues move drafts --to posters --types image/* --yes
  * bin/console.php command:medias:catalogues destroy drafts --now --yes
@@ -134,7 +139,8 @@ class MediasCataloguesCommand extends Kernel
      * @param array<string,mixed> $init      The options of a command, {@see self::CATALOGUES}, {@see self::RIGHTS},
      *                                       {@see self::DESTROYER} and {@see self::BACKUPS} to empty and destroy a
      *                                       catalogue, {@see self::DEFAULT_CATALOGUES} for `init`, {@see self::MOVER}
-     *                                       for `move`, {@see self::TYPES} for `types`, and the model of the audit.
+     *                                       for `move`, {@see self::EMBEDS} and {@see self::TYPES} for `types`, and the
+     *                                       model of the audit.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -162,6 +168,7 @@ class MediasCataloguesCommand extends Kernel
 
         $backups   = $init[ self::BACKUPS ] ?? null ;
         $destroyer = resolveDependency( $init[ self::DESTROYER ] ?? null , $container ) ;
+        $embeds    = resolveDependency( $init[ self::EMBEDS    ] ?? null , $container ) ;
         $mover     = resolveDependency( $init[ self::MOVER     ] ?? null , $container ) ;
         $types     = resolveDependency( $init[ self::TYPES     ] ?? null , $container ) ;
 
@@ -169,6 +176,7 @@ class MediasCataloguesCommand extends Kernel
         $this->catalogues        = $catalogues ;
         $this->defaultCatalogues = self::defaultCatalogues( $init[ self::DEFAULT_CATALOGUES ] ?? null ) ;
         $this->destroyer         = $destroyer instanceof MediaCatalogueDestroyer ? $destroyer : null ;
+        $this->embeds            = $embeds    instanceof MediaEmbeds             ? $embeds    : new MediaEmbeds() ;
         $this->mover             = $mover     instanceof MediaMover              ? $mover     : null ;
         $this->rights            = $rights ;
         $this->types             = $types instanceof MediaTypes ? $types : new MediaTypes() ;
@@ -291,6 +299,12 @@ class MediasCataloguesCommand extends Kernel
     public const string DESTROYER = 'destroyer' ;
 
     /**
+     * The option of the sites of the instance, for `types` : a {@see MediaEmbeds} instance, or its service in the
+     * container ; every site the media library reads when absent.
+     */
+    public const string EMBEDS = 'embeds' ;
+
+    /**
      * The options of the JSON of the export : indented, slashes and accents as they are, an error thrown.
      */
     public const int JSON = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ;
@@ -346,6 +360,11 @@ class MediasCataloguesCommand extends Kernel
      * The option : what it does with a file it holds already.
      */
     public const string OPTION_DUPLICATES = 'duplicates' ;
+
+    /**
+     * The option : the sites whose media it takes without their file.
+     */
+    public const string OPTION_EMBEDS = 'embeds' ;
 
     /**
      * The option of `move` : the key of the folder of the target the media go in ; its root by default.
@@ -537,6 +556,7 @@ class MediasCataloguesCommand extends Kernel
      */
     private const array LISTS =
     [
+        self::OPTION_EMBEDS  => MediaCatalogue::EMBEDS     ,
         self::OPTION_FORMATS => MediaCatalogue::FORMATS    ,
         self::OPTION_TYPES   => MediaCatalogue::MIME_TYPES ,
     ] ;
@@ -599,6 +619,11 @@ class MediasCataloguesCommand extends Kernel
     protected ?MediaCatalogueDestroyer $destroyer = null ;
 
     /**
+     * The sites of the instance.
+     */
+    protected MediaEmbeds $embeds ;
+
+    /**
      * The move of a media to another catalogue ; null when the command moves none.
      */
     protected ?MediaMover $mover = null ;
@@ -652,6 +677,7 @@ class MediasCataloguesCommand extends Kernel
         $this->addOption( self::OPTION_QUALITY         , null , InputOption::VALUE_REQUIRED , 'The quality of its copies, from 1 to 100.' ) ;
         $this->addOption( self::OPTION_PHOTO_DATA      , null , $many                       , 'What it keeps of a data of a photo : <data>=<rule>.' ) ;
         $this->addOption( self::OPTION_CAPTURE         , null , $many                       , 'What an application offers to make on the spot : <type>[:<seconds>], voice, video or photo ; empty for none.' ) ;
+        $this->addOption( self::OPTION_EMBEDS          , null , $many                       , 'The sites whose media it takes without their file : youtube, vimeo… ; empty for none.' ) ;
         $this->addOption( self::OPTION_POLICY          , null , $many                       , 'With create and grant, a policy that receives its capabilities too.' ) ;
         $this->addOption( self::OPTION_NARROW_PROPERTIES , null , InputOption::VALUE_NONE   , 'With change, narrow the properties of media the change would break, rather than refuse it.' ) ;
         $this->addOption( self::OPTION_NOW             , null , InputOption::VALUE_NONE     , 'With destroy, export then purge the media of the catalogue first.' ) ;
@@ -1385,7 +1411,7 @@ class MediasCataloguesCommand extends Kernel
 
     /**
      * Shows each catalogue : its state and its flags, its storage, what its records hold and how many of them its types
-     * no longer take (out of the trash), its room, its types. A catalogue of images without the sizes of their copies
+     * no longer take (out of the trash), its room, its types, its sites. A catalogue of images without the sizes of their copies
      * is named apart, with what to do.
      */
     private function list( SymfonyStyle $io ) :bool
@@ -1431,10 +1457,11 @@ class MediasCataloguesCommand extends Kernel
                 formatFileSize( $usage[ $catalogue->key ][ MediaCatalogues::BYTES ] ?? 0 ) ,
                 $catalogue->maxTotalBytes === null ? '—' : formatFileSize( $catalogue->maxTotalBytes ) ,
                 implode( ', ' , $catalogue->mimeTypes ) ,
+                $catalogue->embeds === [] ? '—' : implode( ', ' , $catalogue->embeds ) ,
             ] ;
         }
 
-        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Media' , 'Trash' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' ] , $rows ) ;
+        $io->table( [ 'Catalogue' , 'Label' , 'State' , 'Storage' , 'Media' , 'Trash' , 'Unadmitted' , 'Bytes' , 'Room' , 'Types' , 'Sites' ] , $rows ) ;
 
         foreach ( $register->values() as $catalogue )
         {
@@ -1462,7 +1489,8 @@ class MediasCataloguesCommand extends Kernel
     /**
      * Shows the types of file the media library knows : each with its family, its extensions, whether it is an image
      * made of pixels, whether the ImageMagick of the server reads it, and whether the instance keeps it ; then the
-     * wildcards and the types each covers, and what the configuration could not give.
+     * wildcards and the types each covers, the sites whose media enter without their file, and what the configuration
+     * could not give.
      *
      * @param SymfonyStyle $io The output.
      *
@@ -1496,7 +1524,19 @@ class MediasCataloguesCommand extends Kernel
             $io->writeln( sprintf( '  %s covers %d type(s) : %s' , $wildcard , count( $covered ) , implode( ', ' , $covered ) ) ) ;
         }
 
-        foreach ( $this->types->issues as $issue )
+        $io->newLine() ;
+
+        $io->table
+        (
+            [ 'Site' , 'Name' , 'Kept' ] ,
+            array_map
+            (
+                fn( MediaEmbedService $site ) :array => [ $site->label , $site->name , $this->embeds->knows( $site->name ) ? 'yes' : 'no' ] ,
+                array_values( MediaEmbeds::all() )
+            )
+        ) ;
+
+        foreach ( [ ...$this->types->issues , ...$this->embeds->issues ] as $issue )
         {
             $io->warning( $issue ) ;
         }

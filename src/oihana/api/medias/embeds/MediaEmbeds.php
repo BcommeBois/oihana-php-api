@@ -125,6 +125,22 @@ final readonly class MediaEmbeds
     }
 
     /**
+     * Returns the names of a list that are not those of a site of the instance.
+     *
+     * ```php
+     * $embeds->unknown( [ 'youtube' , 'elsewhere' ] ) ; // [ 'elsewhere' ]
+     * ```
+     *
+     * @param list<string> $names The names.
+     *
+     * @return list<string>
+     */
+    public function unknown( array $names ) :array
+    {
+        return array_values( array_filter( $names , fn( string $name ) :bool => !$this->knows( $name ) ) ) ;
+    }
+
+    /**
      * Narrows the sites the media library reads to those an instance keeps. A name that is not one of them is left out and
      * said ; so is a value that is not a list, and no site is kept then : an instance that means to close some of them opens
      * none by mistake.

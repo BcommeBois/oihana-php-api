@@ -231,6 +231,7 @@ class MediaCataloguesController extends DocumentsController
         MediaCatalogue::CAPTURES        => AQLType::ARRAY  ,
         MediaCatalogue::COPIES          => AQLType::STRING ,
         MediaCatalogue::DUPLICATES      => AQLType::STRING ,
+        MediaCatalogue::EMBEDS          => AQLType::ARRAY  ,
         MediaCatalogue::FORMATS         => AQLType::ARRAY  ,
         MediaCatalogue::MAX_BYTES       => AQLType::INT    ,
         MediaCatalogue::MAX_PIXELS      => AQLType::INT    ,
@@ -496,9 +497,9 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
-            if ( $exception->reason === MediaCatalogueRefusal::MIME_TYPES )
+            if ( in_array( $exception->reason , [ MediaCatalogueRefusal::EMBEDS , MediaCatalogueRefusal::MIME_TYPES ] , true ) )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedTypes( $exception ) ) ;
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedNames( $exception ) ) ;
             }
 
             if ( $exception->reason === MediaCatalogueRefusal::SIZES )
@@ -633,7 +634,7 @@ class MediaCataloguesController extends DocumentsController
         }
         catch ( MediaCatalogueRefusedException $exception )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedTypes( $exception ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedNames( $exception ) ) ;
         }
 
         return $this->success( $request , $response , $this->read( $request , $key , false ) , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
@@ -842,6 +843,7 @@ class MediaCataloguesController extends DocumentsController
         }
 
         $fields[ MediaCatalogue::CAPTURES ] = array_map( static fn( MediaCapture $capture ) :array => $capture->toArray() , $catalogue->captures ) ;
+        $fields[ MediaCatalogue::EMBEDS   ] = $catalogue->embeds ;
         $fields[ MediaConfig::SECURITY    ] = $catalogue->security->toArray() ;
 
         return new MediaCatalogue
@@ -908,17 +910,21 @@ class MediaCataloguesController extends DocumentsController
 
     /**
      * Returns what the body of a refused creation or change of a catalogue holds besides its message : the reason, and
-     * the types of file refused when there are ({@see MediaCatalogueRefusal::MIME_TYPES}).
+     * the types of file or the sites refused when there are ({@see MediaCatalogueRefusal::MIME_TYPES},
+     * {@see MediaCatalogueRefusal::EMBEDS}).
      *
      * @param MediaCatalogueRefusedException $exception The refusal.
      *
      * @return array<string, mixed>
      */
-    protected static function refusedTypes( MediaCatalogueRefusedException $exception ) :array
+    protected static function refusedNames( MediaCatalogueRefusedException $exception ) :array
     {
-        return $exception->mimeTypes === []
-            ? [ Output::REASON => $exception->reason ]
-            : [ Output::REASON => $exception->reason , MediaCatalogue::MIME_TYPES => $exception->mimeTypes ] ;
+        return
+        [
+            Output::REASON => $exception->reason ,
+            ...( $exception->embeds    === [] ? [] : [ MediaCatalogue::EMBEDS     => $exception->embeds    ] ) ,
+            ...( $exception->mimeTypes === [] ? [] : [ MediaCatalogue::MIME_TYPES => $exception->mimeTypes ] ) ,
+        ] ;
     }
 
     /**

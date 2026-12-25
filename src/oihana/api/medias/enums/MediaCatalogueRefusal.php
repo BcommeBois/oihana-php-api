@@ -17,6 +17,12 @@ class MediaCatalogueRefusal
     use ConstantsTrait ;
 
     /**
+     * The catalogue names sites whose media the media library does not take ({@see \oihana\api\medias\embeds\MediaEmbeds}) :
+     * they are named with the refusal. A route answers `422`.
+     */
+    public const string EMBEDS = 'embeds' ;
+
+    /**
      * The catalogue names types of file the media library does not take ({@see \oihana\api\medias\MediaTypes}) :
      * they are named with the refusal. A route answers `422`.
      */

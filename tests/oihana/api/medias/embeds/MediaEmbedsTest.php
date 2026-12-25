@@ -106,4 +106,13 @@ final class MediaEmbedsTest extends TestCase
 
         $this->assertSame( 'Vimeo 76979871' , $embed?->label() , 'without its key' ) ;
     }
+
+    public function testTheNamesTheInstanceDoesNotKeepAreTold() :void
+    {
+        $embeds = new MediaEmbeds( [ YouTube::NAME ] ) ;
+
+        $this->assertSame( [] , $embeds->unknown( [] ) ) ;
+        $this->assertSame( [] , $embeds->unknown( [ YouTube::NAME ] ) ) ;
+        $this->assertSame( [ Vimeo::NAME , 'elsewhere' ] , $embeds->unknown( [ Vimeo::NAME , YouTube::NAME , 'elsewhere' ] ) , 'one not kept as one not known, in their order' ) ;
+    }
 }

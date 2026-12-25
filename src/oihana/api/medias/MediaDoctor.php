@@ -9,6 +9,7 @@ use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
 use oihana\api\medias\diagnosis\OrphanFile ;
 use oihana\api\medias\diagnosis\StorageRoom ;
+use oihana\api\medias\embeds\MediaEmbeds ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
@@ -101,6 +102,9 @@ final class MediaDoctor
      *                                                           gone ; null looks for none.
      * @param MediaDepositDoctor|null            $deposits       What examines the files sent by the share links ; null leaves
      *                                                           it aside.
+     * @param MediaEmbeds                        $embeds         The sites whose media the instance takes : what the
+     *                                                           configuration could not give, and the catalogues that
+     *                                                           name another, are alerts.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -119,7 +123,8 @@ final class MediaDoctor
         private readonly ?MediaFolders                    $folders        = null ,
         private readonly ?MediaClosedFolders              $closed         = null ,
         private readonly ?MediaShareLinks                 $shareLinks     = null ,
-        private readonly ?MediaDepositDoctor              $deposits       = null
+        private readonly ?MediaDepositDoctor              $deposits       = null ,
+        private readonly MediaEmbeds                      $embeds         = new MediaEmbeds()
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -209,6 +214,8 @@ final class MediaDoctor
      * - a property of media whose catalogues no longer take a file, or are not declared ({@see mediaPropertyIssues()}) ;
      * - an entry of `[medias] types` or `[[medias.extraTypes]]` left out ({@see MediaTypes::$issues}), and a catalogue
      *   that names a type of file the media library does not take — it admits no file of that type ;
+     * - an entry of `[medias.embeds] services` left out ({@see MediaEmbeds::$issues}), and a catalogue that names a site
+     *   the instance does not keep — it takes no media of that site ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file kept with a media that is missing, a file that does not weigh what its record
      *   says, a file that no longer gives its hash ;
@@ -244,7 +251,7 @@ final class MediaDoctor
             $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
         }
 
-        array_push( $alerts , ...$this->types->issues ) ;
+        array_push( $alerts , ...$this->types->issues , ...$this->embeds->issues ) ;
 
         foreach ( $this->catalogues->values() as $catalogue )
         {
@@ -253,6 +260,13 @@ final class MediaDoctor
             if ( $unknown !== [] )
             {
                 $alerts[] = sprintf( 'The catalogue "%s" names types of file the media library does not take : %s — it admits no file of them.' , $catalogue->key , implode( ', ' , $unknown ) ) ;
+            }
+
+            $sites = $this->embeds->unknown( $catalogue->embeds ) ;
+
+            if ( $sites !== [] )
+            {
+                $alerts[] = sprintf( 'The catalogue "%s" names sites whose media the media library does not take : %s — it admits none of them.' , $catalogue->key , implode( ', ' , $sites ) ) ;
             }
         }
 

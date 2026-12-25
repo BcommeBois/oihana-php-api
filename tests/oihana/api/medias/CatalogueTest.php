@@ -279,6 +279,11 @@ final class CatalogueTest extends TestCase
             'captures as text'        => [ [ ...$posters , MediaCatalogue::CAPTURES => 'voice' ] ] ,
             'a capture as text'       => [ [ ...$posters , MediaCatalogue::CAPTURES => [ 'voice' ] ] ] ,
             'captures not a list'     => [ [ ...$posters , MediaCatalogue::CAPTURES => [ 'additionalType' => 'voice' ] ] ] ,
+            'sites as text'           => [ [ ...$posters , MediaCatalogue::EMBEDS => 'youtube' ] ] ,
+            'sites not a list'        => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 'video' => 'youtube' ] ] ] ,
+            'a site not a text'       => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 12 ] ] ] ,
+            'a site it cannot read'   => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 'https://youtu.be' ] ] ] ,
+            'a site twice'            => [ [ ...$posters , MediaCatalogue::EMBEDS => [ 'youtube' , 'youtube' ] ] ] ,
             'a capture twice'         => [ [ ...$posters , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'voice' ] , [ 'additionalType' => 'voice' , 'maxDuration' => 60 ] ] ] ] ,
             'an order as text'        => [ [ ...$posters , MediaCatalogue::ORDER => '2' ] ] ,
             'a color without its hash' => [ [ ...$posters , MediaCatalogue::COLOR => 'F59E0B' ] ] ,
@@ -386,5 +391,11 @@ final class CatalogueTest extends TestCase
         $this->assertSame( [ 'voice' , 'photo' ] , array_column( $catalogue->captures , 'additionalType' ) ) ;
         $this->assertFalse( $catalogue->admits( 'audio/mp4' ) , 'it takes what it took' ) ;
         $this->assertSame( [] , Catalogue::fromArray( self::posters() )->captures , 'none by default' ) ;
+    }
+
+    public function testItsSitesKeepTheirOrderAndAreNoneByDefault() :void
+    {
+        $this->assertSame( [] , Catalogue::fromArray( self::posters() )->embeds ) ;
+        $this->assertSame( [ 'vimeo' , 'youtube' ] , Catalogue::fromArray( [ ...self::posters() , MediaCatalogue::EMBEDS => [ 'vimeo' , 'youtube' ] ] )->embeds ) ;
     }
 }

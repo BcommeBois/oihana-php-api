@@ -76,7 +76,9 @@ use function oihana\files\matchesMimeType ;
  * catalogue : its media are still read, it takes no new one. `system` keeps it from being archived or destroyed,
  * `protected` freezes its rules through a route. `security` says what of it may reach someone without an account
  * ({@see MediaSecurity}) : nothing by default. `captures` lists what an application offers to make on the spot in it — a
- * voice, a film, a photo ({@see MediaCapture}) — : nothing by default, and never a reason to refuse a file.
+ * voice, a film, a photo ({@see MediaCapture}) — : nothing by default, and never a reason to refuse a file. `embeds`
+ * names the sites whose media it takes without their file, a video of YouTube
+ * ({@see \oihana\api\medias\embeds\MediaEmbeds}) : none by default.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias
@@ -113,6 +115,8 @@ final readonly class Catalogue
      * @param MediaSecurity   $security  What of it may reach someone without an account ; nothing by default.
      * @param list<MediaCapture> $captures What an application offers to make on the spot, in the order it shows them,
      *                                     each type once ; none by default.
+     * @param list<string>    $embeds    The names of the sites whose media it takes without their file, each once ; none by
+     *                                   default.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -141,7 +145,8 @@ final readonly class Catalogue
         public bool              $protected     = false ,
         public ?string           $color         = null ,
         public MediaSecurity     $security      = new MediaSecurity() ,
-        public array             $captures      = []
+        public array             $captures      = [] ,
+        public array             $embeds        = []
     )
     {
         if ( preg_match( self::KEY_PATTERN , $key ) !== 1 )
@@ -207,6 +212,19 @@ final readonly class Catalogue
         if ( array_unique( $made ) !== $made )
         {
             throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a capture twice : %s.' , $key , implode( ', ' , $made ) ) ) ;
+        }
+
+        if ( array_unique( $embeds ) !== $embeds )
+        {
+            throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a site twice : %s.' , $key , implode( ', ' , $embeds ) ) ) ;
+        }
+
+        foreach ( $embeds as $site )
+        {
+            if ( preg_match( self::KEY_PATTERN , $site ) !== 1 )
+            {
+                throw new InvalidArgumentException( sprintf( 'The catalogue "%s" names a site it cannot read : "%s".' , $key , $site ) ) ;
+            }
         }
 
         if ( $maxTotalBytes !== null && $maxTotalBytes < $maxBytes )
@@ -321,6 +339,7 @@ final readonly class Catalogue
         MediaConfig::COPIES          ,
         Schema::DESCRIPTION          ,
         MediaConfig::DUPLICATES      ,
+        MediaCatalogue::EMBEDS       ,
         MediaConfig::FORMATS         ,
         MediaConfig::KEY             ,
         MediaConfig::MAX_BYTES       ,
@@ -375,7 +394,7 @@ final readonly class Catalogue
      * The name falls back on the key, `public` on `false`, `duplicates` on `allow`, `storage` on the only storage
      * declared, `maxTotalBytes` on no limit, `photoData` on {@see self::PHOTO_DATA}, `sizes` on none, `copies` on
      * `demand`, `formats` on {@see self::FORMATS}, `quality` on 80, `alternateName`, `description`, `order` and
-     * `color` on nothing, `captures` on none, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on
+     * `color` on nothing, `captures` and `embeds` on none, `active` on `true`, `system` and `protected` on `false`, `maxPixels` on
      * nothing — but it is required when the catalogue takes images ; every other key is required, and a key the
      * catalogue does not know is refused — a misspelled rule would otherwise be dropped in silence.
      *
@@ -424,6 +443,7 @@ final readonly class Catalogue
         $protected  = $definition[ MediaCatalogue::PROTECTED    ] ?? false ;
         $security   = $definition[ MediaConfig::SECURITY        ] ?? [] ;
         $captures   = $definition[ MediaCatalogue::CAPTURES     ] ?? [] ;
+        $embeds     = $definition[ MediaCatalogue::EMBEDS       ] ?? [] ;
 
         if ( !is_string( $name ) )
         {
@@ -523,6 +543,11 @@ final readonly class Catalogue
             throw new InvalidArgumentException( sprintf( 'The captures of the catalogue "%s" must be a list of tables.' , $key ) ) ;
         }
 
+        if ( !is_array( $embeds ) || array_filter( $embeds , is_string( ... ) ) !== $embeds || !array_is_list( $embeds ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The sites of the catalogue "%s" must be a list of names.' , $key ) ) ;
+        }
+
         if ( !is_bool( $active ) || !is_bool( $system ) || !is_bool( $protected ) )
         {
             throw new InvalidArgumentException( sprintf( 'The flags "%s", "%s" and "%s" of the catalogue "%s" must be true or false.' , Schema::ACTIVE , MediaCatalogue::SYSTEM , MediaCatalogue::PROTECTED , $key ) ) ;
@@ -540,7 +565,7 @@ final readonly class Catalogue
         (
             $key , $name , $mimeTypes , $maxBytes , $public , $maxPixels , $duplicates , $storage , $trashDays , $maxTotal ,
             $photoData , $sizes , $copies , $formats , $quality , $alternate , $describe , $order , $active , $system , $protected ,
-            $color , MediaSecurity::fromArray( $security ) , $captures
+            $color , MediaSecurity::fromArray( $security ) , $captures , $embeds
         ) ;
     }
 

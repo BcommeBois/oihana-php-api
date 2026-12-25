@@ -1182,7 +1182,7 @@ final readonly class MediaShares
      * when it is gone, or without the register of the catalogues.
      *
      * Whoever sends a file through a share may not read the catalogue : what it takes goes with its name — the types of
-     * file, the largest one, and what is done with the position of a photo, a rule of
+     * file, the largest one, the sites whose media it takes, and what is done with the position of a photo, a rule of
      * {@see \oihana\api\medias\enums\MediaPhotoRule}.
      *
      * @param string|null                        $key        The key of the catalogue.
@@ -1213,11 +1213,13 @@ final readonly class MediaShares
                 $location  = $photoData[ MediaPhotoData::LOCATION ] ?? Catalogue::PHOTO_DATA[ MediaPhotoData::LOCATION ] ;
 
                 $captures = $read->{ MediaCatalogue::CAPTURES } ?? null ;
+                $embeds   = $read->{ MediaCatalogue::EMBEDS   } ?? null ;
 
                 $served[ MediaCatalogue::MIME_TYPES ] = $read->{ MediaCatalogue::MIME_TYPES } ?? null ;
                 $served[ MediaCatalogue::MAX_BYTES  ] = $read->{ MediaCatalogue::MAX_BYTES  } ?? null ;
                 $served[ MediaCatalogue::PHOTO_DATA ] = [ MediaPhotoData::LOCATION => $location ] ;
                 $served[ MediaCatalogue::CAPTURES   ] = is_array( $captures ) ? mediaDocumentFields( $captures ) : [] ;
+                $served[ MediaCatalogue::EMBEDS     ] = is_array( $embeds   ) ? $embeds : [] ;
             }
 
             $catalogues[ $key ] = $served ;

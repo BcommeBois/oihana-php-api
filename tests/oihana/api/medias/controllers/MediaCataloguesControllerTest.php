@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias\controllers ;
 
 use ReflectionClass ;
 
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogue ;
@@ -22,6 +23,7 @@ use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\RequestAttribute ;
+use oihana\enums\Output ;
 use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
@@ -796,5 +798,31 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->assertSame( 422 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'screen' ] ] ] )[ 0 ] ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::CAPTURES => null ] )[ 0 ] , 'an empty list, not a null' ) ;
+    }
+
+    /**
+     * 🔑 Served to whoever reads the catalogue, one written before `embeds` included : an empty list, never a null.
+     */
+    public function testTheSitesAreAlwaysServedAndOneNotKnownIsNamed() :void
+    {
+        unset( $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+
+        $this->assertSame( [ [] , [] ] , array_column( $this->ask( 'list' )[ 1 ] , MediaCatalogue::EMBEDS ) ) ;
+        $this->assertSame( [ Write::TYPE => 'array' ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::WRITES ][ HttpMethod::patch ][ MediaCatalogue::EMBEDS ] ) ;
+
+        $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] ;
+        $rules  = [ ...$manage , 'FIELDS:rules.update' ] ;
+
+        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , $rules  , 'posters' , [ MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] )[ 0 ] ) ;
+        $this->assertSame( [ YouTube::NAME ] , $this->ask( 'get' , key : 'posters' )[ 1 ][ MediaCatalogue::EMBEDS ] ) ;
+
+        [ $status , $refusal ] = $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::EMBEDS => [ YouTube::NAME , 'elsewhere' ] ] ) ;
+
+        $this->assertSame( 422 , $status ) ;
+        $this->assertSame( MediaCatalogueRefusal::EMBEDS , $refusal[ Output::REASON ] ?? null ) ;
+        $this->assertSame( [ 'elsewhere' ] , $refusal[ MediaCatalogue::EMBEDS ] ?? null ) ;
+        $this->assertArrayNotHasKey( MediaCatalogue::MIME_TYPES , $refusal ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , $rules , 'posters' , [ MediaCatalogue::EMBEDS => null ] )[ 0 ] , 'an empty list, not a null' ) ;
     }
 }

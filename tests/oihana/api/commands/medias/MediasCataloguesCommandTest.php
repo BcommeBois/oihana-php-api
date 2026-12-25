@@ -7,6 +7,9 @@ use InvalidArgumentException ;
 use oihana\api\commands\medias\MediasCataloguesCommand ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\enums\RoleName ;
+use oihana\api\medias\embeds\MediaEmbeds ;
+use oihana\api\medias\embeds\Vimeo ;
+use oihana\api\medias\embeds\YouTube ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
@@ -852,5 +855,38 @@ final class MediasCataloguesCommandTest extends TestCase
         $this->assertSame( 1 , $this->command( [ 'action' => 'init' ] , init : $defaults )->getStatusCode() ) ;
         $this->assertSame( [] , $this->model->documents , 'posters takes images without maxPixels : neither is written' ) ;
         $this->assertSame( 1 , $this->command( [ 'action' => 'init' ] )->getStatusCode() , 'no catalogue declared' ) ;
+    }
+
+    public function testChangeReadsTheSitesAndListShowsThem() :void
+    {
+        $this->posters() ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--embeds' => [ 'youtube,vimeo' ] ] )->getStatusCode() ) ;
+        $this->assertSame( [ YouTube::NAME , Vimeo::NAME ] , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+        $this->assertStringContainsString( 'youtube, vimeo' , $this->command( [ 'action' => 'list' ] )->getDisplay() ) ;
+
+        $tester = $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--embeds' => [ 'elsewhere' ] ] ) ;
+
+        $this->assertSame( 1 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'elsewhere' , $tester->getDisplay() ) ;
+        $this->assertCount( 2 , $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] , 'a value refused changes nothing' ) ;
+
+        $this->assertSame( 0 , $this->command( [ 'action' => 'change' , 'key' => 'posters' , '--embeds' => [ '' ] ] )->getStatusCode() ) ;
+        $this->assertNull( $this->model->documents[ 'posters' ][ MediaCatalogue::EMBEDS ] ) ;
+    }
+
+    public function testTypesShowsTheSitesAndWhatTheInstanceKeeps() :void
+    {
+        $tester = $this->command( [ 'action' => 'types' ] , init :
+        [
+            MediasCataloguesCommand::EMBEDS => new MediaEmbeds( [ YouTube::NAME , 'elsewhere' ] ) ,
+        ]) ;
+
+        $display = preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ;
+
+        $this->assertSame( 0 , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( ' YouTube youtube yes ' , $display ) ;
+        $this->assertStringContainsString( ' Vimeo vimeo no ' , $display ) ;
+        $this->assertStringContainsString( '"elsewhere"' , $display , 'what the configuration could not give' ) ;
     }
 }
