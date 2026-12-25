@@ -19,7 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The answer to a file sent now gives the details of its refusal, as the answer to a move already does.
   - The file is never changed, and a SVG that only draws enters as before.
 
-  ⚠️ A SVG already in the media library is not looked at again.
+  ⚠️ A SVG already in the media library stays there : the diagnosis reports it, see below.
+- **The diagnosis of the media library reports a SVG that is not safe** (2026-12-25) — a SVG that entered before the way in
+  looked into it is still served. `MediaDoctor` now reads every SVG again, except those of the trash, and
+  `command:medias:doctor` names each record with what was found : `SVGs that are not safe : 1`. It is an alert, so the command
+  ends on a failure until the media is thrown away. The file is neither changed nor removed.
+  - `MediaDiagnosis::$unsafe` lists them, `FileIssue::$threats` tells why, with the values of `SvgThreat`.
 - **The log no longer holds the address of who receives a mail** (2026-12-21) — `MailerService` wrote the whole address and
   the subject of every mail it sent, and a subject may name a person or a folder. The address is now partly hidden
   (`a•••@example.com`), and the subject is left out : a line still tells that a mail left, when and with which template.

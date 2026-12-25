@@ -228,6 +228,21 @@ final class MediasDoctorCommandTest extends TestCase
         $this->assertStringContainsString( 'Records without their file : 1' , $tester->getDisplay() ) ;
     }
 
+    public function testASvgThatIsNotSafeEndsOnAFailureAndTellsWhy() :void
+    {
+        $content = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script/></svg>' ;
+        $sha256  = $this->store( $content ) ;
+
+        $this->record( '9' , $sha256 , strlen( $content ) ) ;
+        $this->model->records[ array_key_last( $this->model->records ) ][ Schema::ENCODING_FORMAT ] = 'image/svg+xml' ;
+
+        $tester = $this->tester() ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'SVGs that are not safe : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( '9 · posters · disk · ' . $sha256 . ' — event, script' , $tester->getDisplay() ) ;
+    }
+
     public function testAFileKeptWithAMediaIsNamedByItsRole() :void
     {
         $lost = hash( 'sha256' , 'first page' ) ;

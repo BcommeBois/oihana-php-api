@@ -17,12 +17,14 @@ final class RoomStorage implements Storage , StorageInventory
      * @param DiskStorage $disk  The disk it stores on.
      * @param int|null    $free  The room it says it has left.
      * @param int|null    $total The size it says its medium has.
+     * @param bool        $local Whether it gives the path of its files, as a disk does.
      */
     public function __construct
     (
         private readonly DiskStorage $disk ,
         public ?int                  $free  = null ,
-        public ?int                  $total = null
+        public ?int                  $total = null ,
+        public bool                  $local = true
     )
     {
     }
@@ -59,7 +61,7 @@ final class RoomStorage implements Storage , StorageInventory
 
     public function path( string $key ) :?string
     {
-        return $this->disk->path( $key ) ;
+        return $this->local ? $this->disk->path( $key ) : null ;
     }
 
     public function put( string $key , string $file ) :bool

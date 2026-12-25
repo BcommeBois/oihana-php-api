@@ -51,6 +51,9 @@ final readonly class MediaDiagnosis
      * @param list<string>|null            $deposits   What must be looked at so that the files sent by the share links are
      *                                                 examined ({@see MediaDepositDoctor::alerts()}) ; null when it was not
      *                                                 looked for.
+     * @param list<FileIssue>              $unsafe     The records whose SVG carries code, loads something from elsewhere, or
+     *                                                 cannot be read — entered before the way in looked into it. The trash is
+     *                                                 left out. Never a disagreement : the file is the one its record says.
      */
     public function __construct
     (
@@ -67,7 +70,8 @@ final readonly class MediaDiagnosis
         public ?array $misplaced  = null ,
         public ?array $unmanaged  = null ,
         public ?array $lost       = null ,
-        public ?array $deposits   = null
+        public ?array $deposits   = null ,
+        public array  $unsafe     = []
     )
     {
     }

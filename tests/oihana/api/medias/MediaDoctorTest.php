@@ -29,12 +29,15 @@ use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\arango\enums\Arango ;
+use oihana\files\enums\ImageMimeType ;
+use oihana\files\enums\SvgThreat ;
 use oihana\files\storage\DiskStorage ;
 use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\TestWith ;
 use PHPUnit\Framework\TestCase ;
 
 use function oihana\files\deleteDirectory ;
@@ -126,6 +129,20 @@ final class MediaDoctorTest extends TestCase
             MediaProp::STORAGE    => $storage ,
             MediaProp::TRASHED    => $trashed ,
         ] ;
+    }
+
+    /**
+     * Writes a record of a SVG.
+     */
+    private function drawing( string $key , string $catalogue , string $content , ?string $trashed = null ) :string
+    {
+        $sha256 = $this->store( $content ) ;
+
+        $this->record( $key , $catalogue , $sha256 , strlen( $content ) , $trashed ) ;
+
+        $this->model->records[ array_key_last( $this->model->records ) ][ Schema::ENCODING_FORMAT ] = ImageMimeType::SVG ;
+
+        return $sha256 ;
     }
 
     public function testTheTypesOfFileTheMediaLibraryDoesNotTakeAreAlerts() :void
@@ -297,6 +314,56 @@ final class MediaDoctorTest extends TestCase
         $this->assertTrue( $diagnosis->verified ) ;
         $this->assertEquals( [ new FileIssue( '1' , 'posters' , 'disk' , $sha256 ) ] , $diagnosis->corrupt ) ;
         $this->assertSame( [ '1 file(s) that no longer give their hash.' ] , $doctor->alerts( $diagnosis ) ) ;
+    }
+
+    /**
+     * On a disk, then on a storage that keeps no local file.
+     */
+    #[TestWith( [ true  ] )]
+    #[TestWith( [ false ] )]
+    public function testASvgThatIsNotSafeIsAnAlertAndStaysAsItIs( bool $local ) :void
+    {
+        $this->storage->local = $local ;
+
+        $trapped = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>' ;
+        $before  = glob( sys_get_temp_dir() . '/' . MediaDoctor::TEMPORARY_PREFIX . '*' ) ;
+
+        $sha256 = $this->drawing( '1' , 'posters' , $trapped ) ;
+
+        $this->drawing( '2' , 'notes' , $trapped ) ;
+        $this->drawing( '3' , 'notes' , '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>' ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+        $threats   = [ SvgThreat::EVENT , SvgThreat::SCRIPT ] ;
+
+        $this->assertEquals
+        (
+            [
+                new FileIssue( '1' , 'posters' , 'disk' , $sha256 , threats : $threats ) ,
+                new FileIssue( '2' , 'notes'   , 'disk' , $sha256 , threats : $threats ) ,
+            ] ,
+            $diagnosis->unsafe ,
+            'each record that holds it is named'
+        ) ;
+        $this->assertTrue( $diagnosis->agrees() , 'the file is the one its record says' ) ;
+        $this->assertContains( '2 SVG(s) that are not safe : they carry code, load something from elsewhere, or cannot be read.' , $doctor->alerts( $diagnosis ) ) ;
+        $this->assertTrue( $this->storage->has( $sha256 ) ) ;
+        $this->assertSame( $before , glob( sys_get_temp_dir() . '/' . MediaDoctor::TEMPORARY_PREFIX . '*' ) , 'no temporary file stays' ) ;
+    }
+
+    public function testASvgOfTheTrashOrATextThatLooksLikeOneIsNoAlert() :void
+    {
+        $trapped = '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>' ;
+
+        $this->drawing( '1' , 'notes' , $trapped , '2027-01-12T09:30:00Z' ) ;
+        $this->record ( '2' , 'notes' , $this->store( $trapped ) , strlen( $trapped ) ) ;
+
+        $doctor    = $this->doctor() ;
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertSame( [] , $diagnosis->unsafe ) ;
+        $this->assertSame( [] , $doctor->alerts( $diagnosis ) ) ;
     }
 
     public function testAFileSeveralRecordsHoldIsNoOrphan() :void

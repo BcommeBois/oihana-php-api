@@ -36,7 +36,8 @@ use function oihana\files\formatFileSize ;
 
 /**
  * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage, of its copies, and of each catalogue, the records
- * without their file, the files that changed, the files no record holds, the broken links to the resources.
+ * without their file, the files that changed, the SVGs that are not safe, the files no record holds, the broken links to the
+ * resources.
  *
  * - it reads, and writes nothing — but the journal of the media library, when its doctor has an alerter ;
  * - `--verify` reads every file again and compares its hash : as long as reading the whole storage ;
@@ -45,7 +46,7 @@ use function oihana\files\formatFileSize ;
  *   `--except` name what the prune touches, separated by commas ; `--type` keeps the links of one type of resource.
  *
  * It ends on a failure when something must be looked at — a storage short of room, a record without its file, a file
- * that changed, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds, and
+ * that changed, a SVG that is not safe, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds, and
  * a broken link, are reported, and are no failure.
  *
  * When its doctor has a {@see \oihana\api\medias\MediaRoomAlerter}, the room goes by the email of the media library
@@ -243,6 +244,8 @@ class MediasDoctorCommand extends Kernel
             $this->issues( $io , 'Files that no longer give their hash' , $diagnosis->corrupt ) ;
         }
 
+        $this->issues( $io , 'SVGs that are not safe' , $diagnosis->unsafe ) ;
+
         $this->orphans( $io , 'Files no record holds' , $diagnosis->orphans ) ;
 
         if ( $diagnosis->links !== null )
@@ -363,7 +366,7 @@ class MediasDoctorCommand extends Kernel
     }
 
     /**
-     * Prints a list of records whose file does not agree.
+     * Prints a list of records whose file must be looked at.
      *
      * @param list<FileIssue> $issues
      */
@@ -378,6 +381,11 @@ class MediasDoctorCommand extends Kernel
             if ( $issue->companion !== null )
             {
                 $line .= sprintf( ' · %s' , $issue->companion ) ;
+            }
+
+            if ( $issue->threats !== [] )
+            {
+                $line .= sprintf( ' — %s' , implode( ', ' , $issue->threats ) ) ;
             }
 
             if ( $issue->expected !== null && $issue->actual !== null )

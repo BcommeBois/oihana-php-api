@@ -3,6 +3,7 @@
 namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
+use LogicException ;
 
 use oihana\api\medias\diagnosis\CatalogueRoom ;
 use oihana\api\medias\diagnosis\FileIssue ;
@@ -17,6 +18,7 @@ use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
+use oihana\files\enums\ImageMimeType ;
 use oihana\files\exceptions\StorageException ;
 use oihana\files\storage\Storage ;
 use oihana\files\storage\StorageInventory ;
@@ -36,13 +38,14 @@ use function oihana\arango\db\operators\notEqual ;
 use function oihana\core\objects\toAssociativeArray ;
 use function oihana\core\strings\key ;
 use function oihana\files\formatFileSize ;
+use function oihana\files\images\getSvgThreats ;
 
 /**
  * The diagnosis of the media library : it measures the room of the storages, of their copies and of the catalogues, and
  * checks that the records and the files agree. It reads, and writes nothing — but {@see prune()}, {@see pruneCopies()}
  * and {@see pruneLinks()}, when it is asked to.
  *
- * Four checks, from the cheapest :
+ * Six checks :
  *
  * 1. **a record without its file** — the file is not on its storage, or the storage is no longer declared : a loss ;
  * 2. **a file that does not weigh what its record says** — a file damaged or replaced ;
@@ -50,7 +53,9 @@ use function oihana\files\formatFileSize ;
  *    a restored database may lack the records of its last files) : reported, never an alert ;
  * 4. **a file that no longer gives its hash** — only with `verify`, which reads every byte ;
  * 5. **a broken link** — a link to a resource, or to a media, that is gone — : counted, never an alert ; only when the
- *    diagnosis has the links ({@see MediaAttacher::broken()}).
+ *    diagnosis has the links ({@see MediaAttacher::broken()}) ;
+ * 6. **a SVG that is not safe** ({@see getSvgThreats()}) — it entered before the way in looked into it, or the rules became
+ *    stricter since : an alert, until the media is thrown away. The file is never changed nor removed.
  *
  * With {@see MediaDepositDoctor}, it also checks that the files sent by the share links are examined : what is wrong is an alert.
  *
@@ -171,13 +176,15 @@ final class MediaDoctor
      */
     public const array FIELDS =
     [
-        Schema::_KEY          => Filter::DEFAULT ,
-        Schema::CONTENT_SIZE  => Filter::DEFAULT ,
-        Schema::SHA256        => Filter::DEFAULT ,
-        MediaProp::CATALOGUE  => Filter::DEFAULT ,
-        MediaProp::COMPANIONS => Filter::DEFAULT ,
-        MediaProp::NATURE     => Filter::DEFAULT ,
-        MediaProp::STORAGE    => Filter::DEFAULT ,
+        Schema::_KEY            => Filter::DEFAULT ,
+        Schema::CONTENT_SIZE    => Filter::DEFAULT ,
+        Schema::ENCODING_FORMAT => Filter::DEFAULT ,
+        Schema::SHA256          => Filter::DEFAULT ,
+        MediaProp::CATALOGUE    => Filter::DEFAULT ,
+        MediaProp::COMPANIONS   => Filter::DEFAULT ,
+        MediaProp::NATURE       => Filter::DEFAULT ,
+        MediaProp::STORAGE      => Filter::DEFAULT ,
+        MediaProp::TRASHED      => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -189,6 +196,11 @@ final class MediaDoctor
      * The variable of the count of the records, in the room of the catalogues.
      */
     public const string RECORDS = 'records' ;
+
+    /**
+     * The prefix of the temporary file of a SVG whose storage keeps no local file.
+     */
+    public const string TEMPORARY_PREFIX = 'media-doctor-' ;
 
     /**
      * The variable that tells the trash, in the room of the catalogues.
@@ -215,7 +227,7 @@ final class MediaDoctor
      *   the instance does not keep — it takes no media of that site ;
      * - a storage with less room left than its own `alertFreeBytes` ({@see Storages::alertFreeBytes()}) ;
      * - a record without its file, a file kept with a media that is missing, a file that does not weigh what its record
-     *   says, a file that no longer gives its hash ;
+     *   says, a file that no longer gives its hash, a SVG that is not safe ;
      * - a media or a folder whose mark of a closed folder is wrong, a closed folder nobody manages any longer ;
      * - a catalogue that takes {@see ALERT_RATIO} of its room, or more.
      *
@@ -306,6 +318,11 @@ final class MediaDoctor
             $alerts[] = sprintf( '%d file(s) that no longer give their hash.' , count( $diagnosis->corrupt ) ) ;
         }
 
+        if ( $diagnosis->unsafe !== [] )
+        {
+            $alerts[] = sprintf( '%d SVG(s) that are not safe : they carry code, load something from elsewhere, or cannot be read.' , count( $diagnosis->unsafe ) ) ;
+        }
+
         if ( ( $diagnosis->misplaced ?? [] ) !== [] )
         {
             $alerts[] = sprintf( '%d media or folder(s) whose mark of a closed folder is wrong.' , count( $diagnosis->misplaced ) ) ;
@@ -339,7 +356,7 @@ final class MediaDoctor
     }
 
     /**
-     * Measures the storages and the catalogues, and checks every hosted record against its file.
+     * Measures the storages and the catalogues, checks every hosted record against its file, and reads every SVG again.
      *
      * @param bool $verify Whether to read every file again and compare its hash : thorough, and as long as reading
      *                     the whole storage.
@@ -347,6 +364,7 @@ final class MediaDoctor
      * @return MediaDiagnosis
      *
      * @throws BindException
+     * @throws LogicException   When no temporary file can be made to read a SVG.
      * @throws StorageException When a storage cannot be read.
      */
     public function diagnose( bool $verify = false ) :MediaDiagnosis
@@ -356,10 +374,12 @@ final class MediaDoctor
         $missing    = [] ;
         $mismatched = [] ;
         $corrupt    = [] ;
+        $threats    = [] ;
+        $unsafe     = [] ;
 
         foreach ( $this->records() as $record )
         {
-            [ $key , $catalogue , $storageKey , $sha256 , $size , $companion ] = $record ;
+            [ $key , $catalogue , $storageKey , $sha256 , $size , $companion , $drawing ] = $record ;
 
             $held[ $storageKey ][ $sha256 ] = true ;
 
@@ -383,6 +403,16 @@ final class MediaDoctor
             {
                 $corrupt[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , companion : $companion ) ;
             }
+
+            if ( $drawing )
+            {
+                $found = $threats[ $storageKey ][ $sha256 ] ??= $this->threatsOf( $storage , $sha256 ) ;
+
+                if ( $found !== [] )
+                {
+                    $unsafe[] = new FileIssue( $key , $catalogue , $storageKey , $sha256 , threats : $found ) ;
+                }
+            }
         }
 
         [ $storages , $orphans ] = $this->inventory( $held ) ;
@@ -402,7 +432,8 @@ final class MediaDoctor
             misplaced  : $this->folders?->misplaced() ,
             unmanaged  : $this->closed?->orphans() ,
             lost       : $this->shareLinks?->orphans() ,
-            deposits   : $this->deposits?->alerts()
+            deposits   : $this->deposits?->alerts() ,
+            unsafe     : $unsafe
         ) ;
     }
 
@@ -661,8 +692,8 @@ final class MediaDoctor
      * Reads the files of the records that name a storage, one at a time, with what the checks need : the file of a record,
      * then those kept with it. A media the API does not keep has no file of its own, and may have a picture.
      *
-     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int, 5: ?string}> key, catalogue, storage,
-     *         hash, size, role — null for the file of the record itself.
+     * @return iterable<array{0: string, 1: string, 2: string, 3: string, 4: ?int, 5: ?string, 6: bool}> key, catalogue,
+     *         storage, hash, size, role — null for the file of the record itself —, whether it is a SVG to read again.
      *
      * @throws BindException
      */
@@ -695,15 +726,16 @@ final class MediaDoctor
 
             $key       = $text( Schema::_KEY         ) ;
             $catalogue = $text( MediaProp::CATALOGUE ) ;
+            $drawing   = $text( Schema::ENCODING_FORMAT ) === ImageMimeType::SVG && ( $record->{ MediaProp::TRASHED } ?? null ) === null ;
 
             if ( $sha256 !== '' && $text( MediaProp::NATURE ) === MediaNature::HOSTED )
             {
-                yield [ $key , $catalogue , $storageKey , $sha256 , is_int( $size ) ? $size : null , null ] ;
+                yield [ $key , $catalogue , $storageKey , $sha256 , is_int( $size ) ? $size : null , null , $drawing ] ;
             }
 
             foreach ( MediaCompanion::of( $record ) as $companion )
             {
-                yield [ $key , $catalogue , $storageKey , $companion->sha256 , $companion->contentSize , $companion->role ] ;
+                yield [ $key , $catalogue , $storageKey , $companion->sha256 , $companion->contentSize , $companion->role , false ] ;
             }
         }
     }
@@ -774,6 +806,52 @@ final class MediaDoctor
         }
 
         return $rooms ;
+    }
+
+    /**
+     * Reads a SVG again, and tells what makes it unsafe ({@see getSvgThreats()}). A storage that keeps no local file gives its
+     * content, read from a temporary file that goes at once.
+     *
+     * @return list<string> Values of {@see \oihana\files\enums\SvgThreat} ; empty when the SVG is safe.
+     *
+     * @throws LogicException   When no temporary file can be made.
+     * @throws StorageException When the file cannot be opened.
+     */
+    private function threatsOf( Storage $storage , string $sha256 ) :array
+    {
+        $path = $storage->path( $sha256 ) ;
+
+        if ( $path !== null )
+        {
+            return getSvgThreats( $path ) ;
+        }
+
+        $temporary = tempnam( sys_get_temp_dir() , self::TEMPORARY_PREFIX ) ;
+
+        if ( $temporary === false )
+        {
+            throw new LogicException( 'No temporary file can be made to read a SVG.' ) ;
+        }
+
+        try
+        {
+            $stream = $storage->open( $sha256 ) ;
+
+            try
+            {
+                file_put_contents( $temporary , $stream ) ;
+            }
+            finally
+            {
+                fclose( $stream ) ;
+            }
+
+            return getSvgThreats( $temporary ) ;
+        }
+        finally
+        {
+            unlink( $temporary ) ;
+        }
     }
 
     /**
