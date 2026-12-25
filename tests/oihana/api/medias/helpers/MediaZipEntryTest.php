@@ -61,6 +61,18 @@ final class MediaZipEntryTest extends TestCase
         $this->assertFalse( @$zip->getFromName( 'note.txt' ) ) ;
     }
 
+    public function testAnArchiveCompressesItsContent() :void
+    {
+        $long  = str_repeat( 'Hello ' , 10000 ) ;
+        $bytes = mediaZipEntry( 'note.txt' , $long , deflated : true ) ;
+        $zip   = $this->open( $bytes ) ;
+        $stat  = $zip->statIndex( 0 ) ;
+
+        $this->assertIsArray( $stat ) ;
+        $this->assertSame( [ ZipArchive::CM_DEFLATE , 60000 , $long ] , [ $stat[ 'comp_method' ] , $stat[ 'size' ] , $zip->getFromName( 'note.txt' ) ] ) ;
+        $this->assertLessThan( 1000 , strlen( $bytes ) ) ;
+    }
+
     public function testAnArchiveHoldsAnother() :void
     {
         $zip = $this->open( mediaZipEntry( 'archive.zip' , mediaZipEntry( 'note.txt' , 'Hello' ) ) ) ;

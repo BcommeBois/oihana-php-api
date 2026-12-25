@@ -16,13 +16,17 @@ use function oihana\api\medias\helpers\mediaZipEntry ;
  * Checks that the files sent by the share links are really examined ({@see MediaDepositExaminer}) : an examiner badly set
  * answers that all is well.
  *
- * It gives the examiner three small files it makes, none of which is harmful :
+ * It gives the examiner four small files it makes, none of which is harmful :
  *
  * | File                                                          | What it must say                            | Else                                      |
  * | :--                                                           | :--                                         | :--                                       |
  * | the test file all the antivirus know (EICAR)                  | infected                                    | it knows no virus                         |
  * | an archive whose content is encrypted                         | not examined (ClamAV : `AlertEncrypted`)    | it calls clean what it cannot open        |
  * | an archive in an archive, {@see self::DEPTH} times            | not examined (ClamAV : `AlertExceedsMax`)   | it calls clean what it gave up on         |
+ * | EICAR after {@see self::PADDING} zeros, in an archive         | infected, or not examined (ClamAV : `MaxFileSize` above `MaxScanSize`) | it calls clean a file it cut |
+ *
+ * The fourth tells what `MaxFileSize` of ClamAV hides : it cuts a file it unfolds from an archive at this size, examines the start,
+ * and says nothing of the rest. It must be above `MaxScanSize`, which is told.
  *
  * It also tells the files that have waited for it for too long.
  *
@@ -58,6 +62,12 @@ final readonly class MediaDepositDoctor
      * The test file all the antivirus know, in two parts : in one, they would find it here.
      */
     private const array EICAR = [ 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' , 'ANTIVIRUS-TEST-FILE!$H+H*' ] ;
+
+    /**
+     * The zeros before the test virus, in the archive that holds a large file : 27 MiB, more than the 25 MiB where ClamAV cuts a
+     * file as Debian installs it.
+     */
+    public const int PADDING = 27 * 1024 ** 2 ;
 
     /**
      * Returns what must be looked at.
@@ -112,12 +122,15 @@ final readonly class MediaDepositDoctor
             $nested = mediaZipEntry( 'archive.zip' , $nested ) ;
         }
 
+        $eicar   = implode( Char::EMPTY , self::EICAR ) ;
+        $large   = mediaZipEntry( 'large.txt' , str_repeat( "\0" , self::PADDING ) . $eicar , deflated : true ) ;
         $alerts  = [] ;
         $samples =
         [
-            [ implode( Char::EMPTY , self::EICAR )                       , MediaScanVerdict::INFECTED   , 'the test virus : it knows no virus, or its base is missing' ] ,
-            [ mediaZipEntry( 'secret.txt' , random_bytes( 32 ) , true )  , MediaScanVerdict::UNEXAMINED , 'an encrypted archive : it must report what it cannot open (ClamAV : AlertEncrypted yes)' ] ,
-            [ $nested                                                    , MediaScanVerdict::UNEXAMINED , 'an archive too deep to be examined : it must report what it gives up on (ClamAV : AlertExceedsMax yes)' ] ,
+            [ $eicar                                                    , [ MediaScanVerdict::INFECTED ]                                , 'the test virus : it knows no virus, or its base is missing' ] ,
+            [ mediaZipEntry( 'secret.txt' , random_bytes( 32 ) , true ) , [ MediaScanVerdict::UNEXAMINED ]                              , 'an encrypted archive : it must report what it cannot open (ClamAV : AlertEncrypted yes)' ] ,
+            [ $nested                                                   , [ MediaScanVerdict::UNEXAMINED ]                              , 'an archive too deep to be examined : it must report what it gives up on (ClamAV : AlertExceedsMax yes)' ] ,
+            [ $large                                                    , [ MediaScanVerdict::INFECTED , MediaScanVerdict::UNEXAMINED ] , 'a virus at the end of a large file in an archive : it must not cut the file (ClamAV : MaxFileSize above MaxScanSize)' ] ,
         ] ;
 
         foreach ( $samples as [ $content , $expected , $name ] )
@@ -132,7 +145,7 @@ final readonly class MediaDepositDoctor
                 continue ;
             }
 
-            if ( $verdict !== $expected )
+            if ( !in_array( $verdict , $expected , true ) )
             {
                 $alerts[] = sprintf( 'The examiner of the files sent by the share links says "%s" of %s.' , $verdict , $name ) ;
             }

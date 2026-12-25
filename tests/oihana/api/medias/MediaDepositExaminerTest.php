@@ -15,6 +15,7 @@ use oihana\api\medias\MediaScan ;
 use oihana\api\medias\MediaSecurity ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use function oihana\files\deleteDirectory ;
@@ -112,13 +113,38 @@ final class MediaDepositExaminerTest extends TestCase
         $this->assertSame( [] , $this->room()->due() ) ;
     }
 
-    public function testADocumentWithAPasswordIsHeldEvenCalledClean() :void
+    /**
+     * @return array<string, array{string, string, int, list<string|null>}>
+     */
+    public static function archives() :array
     {
-        $file = $this->files . '/locked.odt' ;
+        $manifest = 'META-INF/manifest.xml' ;
+
+        return
+        [
+            'a document with a password'  => [ $manifest  , '<manifest:manifest><manifest:encryption-data/></manifest:manifest>' , ZipArchive::CM_DEFLATE , [ 'held'     , 'unexamined' , 'Document.Encrypted' ] ] ,
+            'an archive nothing unfolds'  => [ 'plan.txt' , str_repeat( 'plan ' , 100 )                                          , ZipArchive::CM_BZIP2   , [ 'held'     , 'unexamined' , 'Archive.Unread'     ] ] ,
+            'a RAR in an archive'         => [ 'plan.txt' , "Rar!\x1A\x07\x01\x00"                                               , ZipArchive::CM_DEFLATE , [ 'held'     , 'unexamined' , 'Archive.Unread'     ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param list<string|null> $told
+     */
+    #[DataProvider( 'archives' )]
+    public function testWhatTheExaminerMayNotHaveReadIsHeldEvenCalledClean( string $name , string $content , int $method , array $told ) :void
+    {
+        if ( !ZipArchive::isCompressionMethodSupported( $method ) )
+        {
+            $this->markTestSkipped( 'PHP writes no such archive here.' ) ;
+        }
+
+        $file = $this->files . '/sent.zip' ;
         $zip  = new ZipArchive() ;
 
         $zip->open( $file , ZipArchive::CREATE ) ;
-        $zip->addFromString( 'META-INF/manifest.xml' , '<manifest:manifest><manifest:encryption-data/></manifest:manifest>' ) ;
+        $zip->addFromString( $name , $content ) ;
+        $zip->setCompressionName( $name , $method ) ;
         $zip->close() ;
 
         $deposit = $this->send() ;
@@ -133,7 +159,8 @@ final class MediaDepositExaminerTest extends TestCase
 
         $this->examiner()->examine( $deposit ) ;
 
-        $this->assertSame( [ 'held' , 'unexamined' , 'Document.Encrypted' ] , $this->told( 'status' , 'reason' , 'threat' ) ) ;
+        $this->assertSame( $told , $this->told( 'status' , 'reason' , 'threat' ) ) ;
+        $this->assertSame( [] , $this->library->records , 'someone decides' ) ;
     }
 
     public function testAnExaminerThatDoesNotAnswerLeavesTheFileWaiting() :void

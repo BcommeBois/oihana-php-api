@@ -27,14 +27,19 @@ use function oihana\files\assertFile ;
  * ```
  * AlertExceedsMax yes    # too large once open, too many files, too deep, too long
  * AlertEncrypted  yes    # an archive or a PDF with a password
+ * MaxFileSize     200M   # above MaxScanSize, always : the next lines say why
+ * MaxScanSize     100M
  * ```
  *
- * It then names what stopped it, as it names a virus : these names ({@see self::UNEXAMINED}) give
- * {@see MediaScanVerdict::UNEXAMINED}, never `infected`. Nothing here can tell that the two lines are missing. ClamAV has no such
- * name for an Office document with a password.
+ * ClamAV cuts a file it unfolds from an archive at `MaxFileSize`, examines the start and says nothing of the rest, whatever
+ * `AlertExceedsMax` says. Past `MaxScanSize` it tells it : this limit must be met first.
  *
- * A file above `$maxBytes` is not sent : it is `unexamined`. Keep it no higher than `MaxFileSize` and `StreamMaxLength` of
- * `clamd.conf`.
+ * It then names what stopped it, as it names a virus : these names ({@see self::UNEXAMINED}) give
+ * {@see MediaScanVerdict::UNEXAMINED}, never `infected`. Nothing here can tell that a line is missing : {@see MediaDepositDoctor}
+ * does. ClamAV has no such name for an Office document with a password, nor for an archive it cannot unfold :
+ * {@see MediaDepositExaminer} looks for them.
+ *
+ * A file above `$maxBytes` is not sent : it is `unexamined`. Keep it no higher than `StreamMaxLength` of `clamd.conf`.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias

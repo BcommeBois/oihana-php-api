@@ -25,7 +25,8 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\api\medias\helpers\mediaIsLocked ;
+use function oihana\files\archive\isOpaqueArchive ;
+use function oihana\files\isLockedDocument ;
 
 /**
  * Examines the files that wait ({@see MediaDeposits}), and lets the clean ones into their folder.
@@ -33,7 +34,8 @@ use function oihana\api\medias\helpers\mediaIsLocked ;
  * | What the examiner says ({@see MediaScanner})  | What becomes of the file                                           |
  * | :--                                           | :--                                                                |
  * | clean                                         | it becomes a media of the folder, by the way in ({@see MediaRecorder}) |
- * | clean, but it opens with a password ({@see mediaIsLocked()}) | it is held : someone decides                         |
+ * | clean, but it opens with a password ({@see isLockedDocument()}) | it is held : someone decides                      |
+ * | clean, but it is an archive it may not have read ({@see isOpaqueArchive()}) | it is held : someone decides          |
  * | infected                                      | it is refused, and kept closed until its day of purge              |
  * | it could not look into it                     | it is held : someone decides                                       |
  * | nothing : it does not answer                  | it waits, and is examined later                                    |
@@ -95,6 +97,11 @@ final readonly class MediaDepositExaminer
      * The seconds after which a run examines no other file.
      */
     public const int MAX_SECONDS = 240 ;
+
+    /**
+     * What is said to be found in an archive that may not have been read.
+     */
+    public const string OPAQUE = 'Archive.Unread' ;
 
     /**
      * What a clean file waits for : it is not refused for them.
@@ -217,7 +224,8 @@ final readonly class MediaDepositExaminer
         {
             $scan->verdict === MediaScanVerdict::INFECTED => $this->refuse( $taken , MediaDepositReason::INFECTED , $scan->threat ) ,
             !$scan->isClean()                             => $this->hold( $taken , $scan->threat ) ,
-            mediaIsLocked( $kept )                        => $this->hold( $taken , self::LOCKED ) ,
+            isLockedDocument( $kept )                     => $this->hold( $taken , self::LOCKED ) ,
+            isOpaqueArchive( $kept )                      => $this->hold( $taken , self::OPAQUE ) ,
             default                                       => $this->admit( $taken , $kept ) ,
         } ;
     }

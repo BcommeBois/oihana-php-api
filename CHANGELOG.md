@@ -57,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An archive the antivirus may not have read is held** (2026-12-25) — ClamAV answers `OK` for a zip compressed by a method it
+  does not know : a file sent by a share link would have entered its folder unread. No setting of ClamAV changes it.
+  - `isOpaqueArchive()`, of `oihana/php-files`, tells such a file, and `MediaDepositExaminer` asks it once the examiner has
+    called the file clean : it is `held`, `unexamined`, with the name `Archive.Unread`, and who manages the folder decides.
+    True for a zip that uses another method than the two all the tools use, one that cannot be opened or contradicts itself,
+    a RAR, a 7z, and a zip that holds one of them, at any depth. The Office and OpenDocument files are zips too. In doubt,
+    true : past five archives in one another, 10,000 files, or 100 MiB of archives once unfolded.
+  - `MediaDepositDoctor` gives the examiner a fourth file, a virus after 27 MiB of zeros in a small archive. ClamAV cuts a file
+    it unfolds at `MaxFileSize`, 25 MiB as Debian installs it, and calls the rest clean, even with `AlertExceedsMax yes` :
+    ⚠️ `MaxFileSize` must be above `MaxScanSize` in `clamd.conf`, `200M` and `100M`.
+  - `mediaZipEntry()` takes `deflated`, to write a small archive that holds a large file.
+  - `ext-zip` and `ext-zlib` are now required by name.
 - **The task that examines the files sent does not alert each time** (2026-12-25) — `MediasDepositsExamineCommand`, run every
   few minutes, ended on a failure at each run while the examiner was stopped.
   - `STATE_DIR`, a directory where the failure is remembered : it alerts once, then once every `ALERT_EVERY` seconds, an hour
@@ -99,7 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MediaDepositExaminer` asks the `MediaScanner`. A clean file becomes a media of the folder : `provenance` = `deposited`,
     `depositedBy` = the address of who sent it, `owner` = who made the link, no `author`. An infected one is refused. One the
     examiner could not look into is held, and so is an Office or OpenDocument file with a password, which an antivirus may
-    call clean (`mediaIsLocked()`).
+    call clean (`isLockedDocument()`, of `oihana/php-files`).
   - A clean file waits when its catalogue or the disk is full, or its folder is gone : it is tried again each hour. A file the
     examiner fails on is examined twice, then held : it never stops the others.
   - `command:medias:deposits:examine` (`MediasDepositsExamineCommand`), for a scheduled task, examines what waits. It fails when

@@ -28,9 +28,9 @@ final class MediaDepositDoctorTest extends TestCase
     use MediaDepositsFixtureTrait ;
 
     /**
-     * What the examiner says of the test virus, the encrypted archive and the deep one, when it is well set.
+     * What the examiner says of the test virus, the encrypted archive, the deep one and the large one, when it is well set.
      */
-    private const array SOUND = [ 'infected' , 'unexamined' , 'unexamined' ] ;
+    private const array SOUND = [ 'infected' , 'unexamined' , 'unexamined' , 'infected' ] ;
 
     protected function setUp() :void
     {
@@ -79,12 +79,20 @@ final class MediaDepositDoctorTest extends TestCase
         $before = glob( sys_get_temp_dir() . '/media-scan-*' ) ;
 
         $this->assertSame( [] , $this->doctor()->alerts() ) ;
-        $this->assertCount( 3 , $this->scanner->files ) ;
+        $this->assertCount( 4 , $this->scanner->files ) ;
         $this->assertStringContainsString( 'ANTIVIRUS-TEST-FILE' , $this->scanner->files[ 0 ] ) ;
         $this->assertSame( 68 , strlen( $this->scanner->files[ 0 ] ) , 'the test file, to the byte' ) ;
         $this->assertSame( 'PK' , substr( $this->scanner->files[ 1 ] , 0 , 2 ) ) ;
         $this->assertSame( 120 , substr_count( $this->scanner->files[ 2 ] , "PK\x05\x06" ) ) ;
+        $this->assertLessThan( 100000 , strlen( $this->scanner->files[ 3 ] ) , 'sent small' ) ;
+        $this->assertStringStartsWith( "PK\x03\x04" , $this->scanner->files[ 3 ] ) ;
+        $this->assertSame( pack( 'V' , MediaDepositDoctor::PADDING + 68 ) , substr( $this->scanner->files[ 3 ] , 22 , 4 ) , 'large once unfolded' ) ;
         $this->assertSame( $before , glob( sys_get_temp_dir() . '/media-scan-*' ) , 'nothing is left' ) ;
+    }
+
+    public function testALargeFileGivenUpOnIsNotTold() :void
+    {
+        $this->assertSame( [] , $this->doctor( [ 'infected' , 'unexamined' , 'unexamined' , 'unexamined' ] )->alerts() , 'it says so : the file is held' ) ;
     }
 
     /**
@@ -94,9 +102,10 @@ final class MediaDepositDoctorTest extends TestCase
     {
         return
         [
-            'no virus is known'               => [ [ 'clean'    , 'unexamined' , 'unexamined' ] , 'the test virus'         ] ,
-            'an encrypted archive is trusted' => [ [ 'infected' , 'clean'      , 'unexamined' ] , 'AlertEncrypted yes'     ] ,
-            'a deep archive is trusted'       => [ [ 'infected' , 'unexamined' , 'clean'      ] , 'AlertExceedsMax yes'    ] ,
+            'no virus is known'               => [ [ 'clean'    , 'unexamined' , 'unexamined' , 'infected' ] , 'the test virus'                ] ,
+            'an encrypted archive is trusted' => [ [ 'infected' , 'clean'      , 'unexamined' , 'infected' ] , 'AlertEncrypted yes'            ] ,
+            'a deep archive is trusted'       => [ [ 'infected' , 'unexamined' , 'clean'      , 'infected' ] , 'AlertExceedsMax yes'           ] ,
+            'a large file is cut'             => [ [ 'infected' , 'unexamined' , 'unexamined' , 'clean'    ] , 'MaxFileSize above MaxScanSize' ] ,
         ] ;
     }
 
@@ -122,7 +131,7 @@ final class MediaDepositDoctorTest extends TestCase
         $this->scanner->works = true ;
         $this->scanner->error = new MediaScannerUnavailableException( 'Too many calls.' ) ;
 
-        $this->assertCount( 3 , $this->doctor()->alerts() ) ;
+        $this->assertCount( 4 , $this->doctor()->alerts() ) ;
     }
 
     public function testFilesThatWaitTooLongAreTold() :void
@@ -148,7 +157,7 @@ final class MediaDepositDoctorTest extends TestCase
     {
         $library = fn( ?MediaDepositDoctor $deposits ) :MediaDoctor => new MediaDoctor( new Catalogues( [] ) , new Storages( [] ) , new MediaDoctorModel() , deposits : $deposits ) ;
 
-        $doctor = $library( $this->doctor( [ 'infected' , 'clean' , 'unexamined' ] ) ) ;
+        $doctor = $library( $this->doctor( [ 'infected' , 'clean' , 'unexamined' , 'infected' ] ) ) ;
         $alerts = $doctor->alerts( $diagnosis = $doctor->diagnose() ) ;
 
         $this->assertCount( 1 , $alerts ) ;
