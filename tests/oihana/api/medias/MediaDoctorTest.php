@@ -257,7 +257,7 @@ final class MediaDoctorTest extends TestCase
         $this->assertSame
         (
             [
-                '1 file(s) kept with a media are missing : its picture, not its content.' ,
+                '1 file(s) kept with a media are missing : its picture or its subtitles, not its content.' ,
                 '1 file(s) that do not weigh what their record says.' ,
                 '1 file(s) that no longer give their hash.' ,
             ] ,

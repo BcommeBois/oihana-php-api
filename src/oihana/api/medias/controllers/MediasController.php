@@ -5,6 +5,7 @@ namespace oihana\api\medias\controllers ;
 use Closure ;
 use DateInvalidTimeZoneException ;
 use DateMalformedStringException ;
+
 use ImagickException ;
 use InvalidArgumentException ;
 use LogicException ;
@@ -19,6 +20,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
+use oihana\api\medias\controllers\traits\MediaCompanionTrait ;
 use oihana\api\medias\controllers\traits\MediaContentTrait ;
 use oihana\api\medias\controllers\traits\MediaFileTrait ;
 use oihana\api\medias\controllers\traits\MediaLinkTrait ;
@@ -26,6 +28,7 @@ use oihana\api\medias\controllers\traits\MediaMoveTrait ;
 use oihana\api\medias\controllers\traits\MediaPeopleTrait ;
 use oihana\api\medias\controllers\traits\MediaPresentationTrait ;
 use oihana\api\medias\controllers\traits\MediaSearchTrait ;
+use oihana\api\medias\controllers\traits\MediaSubtitleTrait ;
 use oihana\api\medias\controllers\traits\MediaThumbnailTrait ;
 use oihana\api\medias\controllers\traits\MediaTrashTrait ;
 use oihana\api\medias\controllers\traits\MediaUploadTrait ;
@@ -57,6 +60,7 @@ use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
+use oihana\exceptions\ValidationException;
 use oihana\files\exceptions\FileException ;
 use oihana\files\exceptions\StorageException ;
 
@@ -138,12 +142,15 @@ use function oihana\core\date\parseDateTime ;
  *   signed link — and {@see link()} makes a signed link ({@see MediaLinks}) ;
  * - {@see postThumbnail()} gives a media that is not an image the picture that shows it, and {@see deleteThumbnail()}
  *   takes it away ({@see \oihana\api\medias\MediaThumbnailer}) ;
+ * - {@see postSubtitle()} gives a video its subtitles in a language, and {@see deleteSubtitle()} takes them away
+ *   ({@see \oihana\api\medias\MediaSubtitler}) ;
  * - {@see move()} moves a media to another catalogue, and {@see usages()} tells where it is used.
  *
  * Each family of routes lives in its trait, with its options, its constants and its own helpers :
  * {@see MediaContentTrait} (the file read with a token, and the journal of the shares), {@see MediaLinkTrait} (the
- * files read without a token), {@see MediaThumbnailTrait}, {@see MediaTrashTrait}, {@see MediaMoveTrait} and
- * {@see MediaUsagesTrait}. The class keeps the reading, the sending and the change of a record, and the rule they share.
+ * files read without a token), {@see MediaSubtitleTrait}, {@see MediaThumbnailTrait}, {@see MediaTrashTrait},
+ * {@see MediaMoveTrait} and {@see MediaUsagesTrait}. The class keeps the reading, the sending and the change of a record,
+ * and the rule they share.
  *
  * A list that counts its media by `author` or `owner` gives the names of these people ({@see MediaPeopleTrait}).
  *
@@ -171,6 +178,7 @@ use function oihana\core\date\parseDateTime ;
  *         MediasController::RECORDER    => MediaRecorder::class ,
  *         MediasController::RESOURCES   => MediaResources::class ,
  *         MediasController::STORAGES    => Storages::class ,
+ *         MediasController::SUBTITLER   => MediaSubtitler::class ,
  *         MediasController::THUMBNAILER => MediaThumbnailer::class ,
  *         ControllerParam::CAPABILITIES => [ Capability::OBJECT => '/medias' ] ,
  *     ]
@@ -191,7 +199,8 @@ class MediasController extends DocumentsController
      *                                       {@see self::FOLDERS}, {@see self::COPIER}, {@see self::ATTACHER} and
      *                                       {@see self::MOVER} for the sending, the content, the purge, the folders,
      *                                       the copies, the usages and the move ; {@see self::THUMBNAILER} for the
-     *                                       picture of a media that is not an image ;
+     *                                       picture of a media that is not an image, {@see self::SUBTITLER} for the
+     *                                       subtitles of a video ;
      *                                       {@see self::PUBLIC_URL}, {@see self::PUBLIC_MAX_AGE} and {@see self::LINKS}
      *                                       for the reading without a token ; {@see self::EVENTS} for the journal of
      *                                       the shares.
@@ -214,6 +223,7 @@ class MediasController extends DocumentsController
         $this->initializeLinks( $container , $init ) ;
         $this->initializeMove( $container , $init ) ;
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
+        $this->initializeSubtitle( $container , $init ) ;
         $this->initializeThumbnail( $container , $init ) ;
         $this->initializeTrash( $container , $init ) ;
         $this->initializeUpload( $container , $init , self::RECORDER , self::FOLDERS , self::EMBEDS ) ;
@@ -227,6 +237,7 @@ class MediasController extends DocumentsController
     }
 
     use CatalogueRuleTrait ,
+        MediaCompanionTrait ,
         MediaContentTrait ,
         MediaFileTrait ,
         MediaLinkTrait ,
@@ -234,6 +245,7 @@ class MediasController extends DocumentsController
         MediaPeopleTrait ,
         MediaPresentationTrait ,
         MediaSearchTrait ,
+        MediaSubtitleTrait ,
         MediaThumbnailTrait ,
         MediaTrashTrait ,
         MediaUploadTrait ,
@@ -344,12 +356,15 @@ class MediasController extends DocumentsController
      * Counts the media the caller reads : `GET /medias/count`. A `search` that cannot be read answers `422`, as
      * {@see list()} does.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route.
-     * @param array<string,mixed> $init     The options of the call.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route.
+     * @param array<string,mixed> $init The options of the call.
      *
      * @return mixed The response, or the number without a response.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
     public function count( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -361,12 +376,15 @@ class MediasController extends DocumentsController
      *
      * A `search` of more than {@see self::SEARCH_MAX_LENGTH} characters answers `422`, with the reason `search`.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route.
-     * @param array<string,mixed> $init     The options of the call.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route.
+     * @param array<string,mixed> $init The options of the call.
      *
      * @return mixed The response, or the media without a response.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
      */
     public function list( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -411,25 +429,24 @@ class MediasController extends DocumentsController
      *
      * The answer is the record, changed.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the media.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args The arguments of the route : `id`, the key of the media.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the record without a response.
      *
      * @throws ArangoException
-     * @throws BindException                If the bind variable of the rule is already bound to another value.
-     * @throws CasbinException              When a capability cannot be checked.
+     * @throws BindException If the bind variable of the rule is already bound to another value.
+     * @throws CasbinException When a capability cannot be checked.
      * @throws ContainerExceptionInterface
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
      * @throws DependencyException
-     * @throws LogicException               When the body names a folder and the controller has no tree of the folders,
-     *                                      or names a user and the controller has no users model.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -696,20 +713,23 @@ class MediasController extends DocumentsController
      *
      * The answer is the record : `201` — or `200` with the rule `reuse`, the record that already held the file.
      *
-     * @param Request|null        $request  The request.
-     * @param Response|null       $response The response.
-     * @param array<string,mixed> $args     Unused, kept for the signature of a route.
-     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     * @param Request|null $request The request.
+     * @param Response|null $response The response.
+     * @param array<string,mixed> $args Unused, kept for the signature of a route.
+     * @param array<string,mixed> $init Unused, kept for the signature of a route.
      *
      * @return mixed The response, or the record without a response.
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
-     * @throws FileException    When the file sent cannot be read.
+     * @throws ContainerExceptionInterface
+     * @throws FileException When the file sent cannot be read.
      * @throws ImagickException When the picture that shows the file cannot be written again.
-     * @throws LogicException   When the controller has no way in, or no temporary file can be made, or the form names
-     *                          a folder and the controller has no tree of the folders.
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
      * @throws StorageException When the file cannot be stored.
+     * @throws ValidationException
      */
     public function post( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
@@ -753,16 +773,21 @@ class MediasController extends DocumentsController
      * the trash, or for a media thrown away before it was written, the day it went there plus the days its catalogue
      * keeps it ({@see mediaPurgeDateOf()}).
      *
-     * @param Request|null        $request The current request.
-     * @param array<mixed>        $init    The init array given to the model (by reference).
-     * @param mixed               $result  The result of the model (by reference) : the records, plain objects.
+     * @param Request|null $request The current request.
+     * @param array<mixed> $init The init array given to the model (by reference).
+     * @param mixed $result The result of the model (by reference) : the records, plain objects.
      *
      * @return void
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) : void
     {
@@ -798,13 +823,17 @@ class MediasController extends DocumentsController
      * (`false`), or only those it takes (`true`) : the types are judged by the rules of each catalogue
      * ({@see mediaUnadmittedFormats()}), the trash included. Any other value answers `400`.
      *
-     * @param Request|null        $request The current request.
-     * @param array<string,mixed> $init    The init array forwarded to the model (by reference).
+     * @param Request|null $request The current request.
+     * @param array<string,mixed> $init The init array forwarded to the model (by reference).
      *
      * @return void
      *
-     * @throws BindException            If the bind variable of the rule is already bound to another value.
-     * @throws InvalidArgumentException When {@see self::ADMITTED} is neither `true` nor `false` — a `400`.
+     * @throws ArangoException
+     * @throws BindException If the bind variable of the rule is already bound to another value.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     protected function beforeModelCall( ?Request $request , array &$init ) : void
     {
@@ -931,19 +960,24 @@ class MediasController extends DocumentsController
      * Returns the record a caller asks to change — read under the rule of reading, in the trash or out of it — when he
      * may do what he asks with it.
      *
-     * @param Request|null                   $request The request.
-     * @param array<string,mixed>            $args    The arguments of the route : `id`, the key of the media.
-     * @param bool                           $trashed True for a media of the trash, false for one out of it.
-     * @param int|null                       $denial  Set to `403` when he reads the record but may not do it.
+     * @param Request|null $request The request.
+     * @param array<string,mixed> $args The arguments of the route : `id`, the key of the media.
+     * @param bool $trashed True for a media of the trash, false for one out of it.
+     * @param int|null $denial Set to `403` when he reads the record but may not do it.
      * @param Closure(MediaAccess):bool|null $allowed Whether what he may do covers what he asks ; null asks for the
      *                                                capability {@see mediaManageCapability()} of its catalogue.
-     * @param MediaAccess|null               $access  Set to what he may do with the media.
+     * @param MediaAccess|null $access Set to what he may do with the media.
      *
      * @return object|null The record, with the fields of {@see self::MANAGED_FIELDS} ; null when it is not found or
      *                     not his to change.
      *
-     * @throws BindException   If the bind variable of the rule is already bound to another value.
+     * @throws ArangoException
+     * @throws BindException If the bind variable of the rule is already bound to another value.
      * @throws CasbinException When the capability cannot be checked.
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function managed
     (
@@ -981,10 +1015,10 @@ class MediasController extends DocumentsController
      * @throws BindException
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws LogicException When the accounts name a user and the controller has no users model.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
+     * @throws ValidationException
      */
     private function missingAccounts( array $accounts ) :array
     {
@@ -1015,14 +1049,20 @@ class MediasController extends DocumentsController
      * The fields a change of publication writes : the date and the account of the first publication — kept when the
      * media is already published —, or nothing of them.
      *
-     * @param Request|null $request   The request.
-     * @param object       $media     The record, read with {@see self::MANAGED_FIELDS}.
-     * @param bool         $published True to publish, false to unpublish.
+     * @param Request|null $request The request.
+     * @param object $media The record, read with {@see self::MANAGED_FIELDS}.
+     * @param bool $published True to publish, false to unpublish.
      *
      * @return array<string,string|null>
      *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
      * @throws DateInvalidTimeZoneException
      * @throws DateMalformedStringException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function publication( ?Request $request , object $media , bool $published ) :array
     {
@@ -1045,12 +1085,17 @@ class MediasController extends DocumentsController
      * Reads a record, as the caller reads it.
      *
      * @param Request|null $request The request.
-     * @param string       $key     The key of the media.
+     * @param string $key The key of the media.
      *
      * @return mixed The record.
      *
+     * @throws ArangoException
      * @throws BindException If the bind variable of the rule is already bound to another value.
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function readMedia( ?Request $request , string $key ) :mixed
     {
@@ -1076,12 +1121,17 @@ class MediasController extends DocumentsController
      * ({@see addCan()}).
      *
      * @param Request|null $request The request.
-     * @param mixed        $result  A record, a list of records, or anything else, left as it is.
+     * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
      * @return void
      *
+     * @throws ArangoException
      * @throws BindException
      * @throws CasbinException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
      */
     private function serve( ?Request $request , mixed $result ) :void
     {

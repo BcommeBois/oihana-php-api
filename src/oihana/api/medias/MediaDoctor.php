@@ -55,7 +55,8 @@ use function oihana\files\formatFileSize ;
  * With {@see MediaDepositDoctor}, it also checks that the files sent by the share links are examined : what is wrong is an alert.
  *
  * The files kept with a media ({@see MediaCompanion}) are checked as its own, and told apart : without one, the media
- * loses its picture, not its content. Those of a media of another site are checked too, though it has no file here.
+ * loses its picture or its subtitles, not its content. Those of a media of another site are checked too, though it has no
+ * file here.
  *
  * A file several records hold is checked once. Only a storage that lists itself ({@see StorageInventory}) is searched
  * for the files no record holds, and measured.
@@ -292,7 +293,7 @@ final class MediaDoctor
 
         if ( $companions > 0 )
         {
-            $alerts[] = sprintf( '%d file(s) kept with a media are missing : its picture, not its content.' , $companions ) ;
+            $alerts[] = sprintf( '%d file(s) kept with a media are missing : its picture or its subtitles, not its content.' , $companions ) ;
         }
 
         if ( $diagnosis->mismatched !== [] )

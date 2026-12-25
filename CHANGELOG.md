@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A video takes subtitles, one file for each language** (2026-12-25) — a player shows subtitles only when it is given them
+  apart from the video. They are now kept with it, as the picture of a PDF is : no media of their own, they follow the video
+  in the trash, the purge, the diagnosis and a change of storage.
+  - `MediasController::postSubtitle()`, for `POST /medias/{id}/subtitles` : a form with `file`, `inLanguage` and `name`,
+    optional. A language sent again replaces the former file, and leaves the others.
+  - `MediasController::deleteSubtitle()`, for `DELETE /medias/{id}/subtitles/{inLanguage}`.
+  - `MediaSubtitler` checks the file : a WebVTT in UTF-8 with one text at least, 1 MiB at most, 20 languages for a video. What
+    cannot be used answers `422`, reason `subtitle` ; so does a media that is not a video kept here. A SubRip (`.srt`) is
+    converted by the sender.
+  - A language has one spelling, `pt-br` is kept as `pt-BR`, and gives the subtitles their name when the form has none :
+    `Français`, `Português (Brasil)`.
+  - The right to change the video is the one asked, as for its picture.
+
+  ⚠️ The controller needs its new option `MediasController::SUBTITLER`, and the two routes are declared by the application.
+  The record does not give the subtitles yet, and no address reads them.
 - **A video or a sound of another site takes a picture** (2026-12-25) — the last step for the videos and the sounds of YouTube,
   Vimeo and SoundCloud : a list showed the same icon for all of them. The picture is sent by the person or the application ;
   no site is asked for one.
@@ -1712,6 +1727,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two files kept with a media at the same instant no longer erase each other** (2026-12-25) — the picture of a media was
+  written by reading the list of its files, then writing the whole list again : of two requests that read it together, the
+  second put back what it had read, and the record no longer named the file of the first. The base now changes the one entry
+  in a single query (`mediaCompanionsExpression()`), for a picture as for subtitles, and the file replaced is the one the base
+  says it was. A media erased while its picture is received answers `404`, and leaves no file behind.
 - **A media without a file here no longer weighs 0 bytes** (2026-12-25) — the record of a video of another site answered
   `"contentSize" : 0`, as if its file were empty. `mediaFields()` now reads the size as it reads `width` and `height` : null
   when it is not known, and so left out of the answer. A file the API keeps still tells its size.

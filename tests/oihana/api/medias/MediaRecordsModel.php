@@ -5,12 +5,14 @@ namespace tests\oihana\api\medias ;
 use RuntimeException ;
 
 use oihana\api\medias\MediaCatalogueDestroyer ;
+use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaSource ;
+use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
@@ -320,18 +322,61 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
         {
             if ( $record[ Schema::_KEY ] === ( $init[ Arango::VALUE ] ?? null ) )
             {
-                foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
+                $doc    = $init[ Arango::DOC ] ?? [] ;
+                $former = $record ;
+
+                foreach ( is_string( $doc ) ? self::written( $record , $doc , (array) ( $init[ Arango::BINDS ] ?? [] ) ) : (array) $doc as $name => $value )
                 {
                     $record[ (string) $name ] = $value ;
                 }
 
                 $this->records[ $index ] = $record ;
 
-                return $this->document( $record ) ;
+                return $this->document( ( $init[ Arango::RETURN ] ?? null ) === Clause::OLD ? $former : $record ) ;
             }
         }
 
         return null ;
+    }
+
+    /**
+     * The changes an expression writes in a record, as the base computes them : the files kept with a media, one of them
+     * replaced or taken away, and the storage they are in. Any other expression is refused.
+     *
+     * @param array<string, mixed> $record The record.
+     * @param string               $doc    The expression.
+     * @param array<mixed>         $binds  Its bind variables.
+     *
+     * @return array<string, mixed>
+     */
+    private static function written( array $record , string $doc , array $binds ) :array
+    {
+        $pattern = '/^\{companions:(PUSH\()?doc\.companions\[\* FILTER CURRENT\.role != @(\w+)(?: \|\| CURRENT\.inLanguage != @(\w+))?\](?(1),@(\w+)\))(?:,storage:(null|@\w+))?\}$/' ;
+
+        if ( preg_match( $pattern , $doc , $read , PREG_UNMATCHED_AS_NULL ) !== 1 )
+        {
+            throw new RuntimeException( 'expression not known : ' . $doc ) ;
+        }
+
+        [ , , $role , $language , $companion , $storage ] = $read ;
+
+        $companions = array_values( array_filter
+        (
+            (array) ( $record[ MediaProp::COMPANIONS ] ?? [] ) ,
+            static fn( mixed $entry ) :bool => ( ( (array) $entry )[ MediaCompanion::ROLE ] ?? null ) !== $binds[ $role ]
+                || ( $language !== null && ( ( (array) $entry )[ Schema::IN_LANGUAGE ] ?? null ) !== $binds[ $language ] )
+        ) ) ;
+
+        if ( $companion !== null )
+        {
+            $companions[] = $binds[ $companion ] ;
+        }
+
+        return
+        [
+            MediaProp::COMPANIONS => $companions ,
+            ...( $storage === null ? [] : [ MediaProp::STORAGE => $storage === 'null' ? null : $binds[ substr( $storage , 1 ) ] ] ) ,
+        ] ;
     }
 
     /**

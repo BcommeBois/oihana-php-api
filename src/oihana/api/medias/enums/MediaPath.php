@@ -21,6 +21,11 @@ class MediaPath
     public const string CONTENT = '/content' ;
 
     /**
+     * The subtitles kept with a video : `POST /medias/{id}/subtitles`, and `DELETE /medias/{id}/subtitles/{inLanguage}`.
+     */
+    public const string SUBTITLES = '/subtitles' ;
+
+    /**
      * The picture kept with a media that is not an image : `POST` and `DELETE /medias/{id}/thumbnail`.
      */
     public const string THUMBNAIL = '/thumbnail' ;

@@ -11,7 +11,8 @@ use org\schema\constants\Schema ;
 use function oihana\core\objects\toAssociativeArray ;
 
 /**
- * A file kept with a media, which is not a media of its own : the picture that shows a PDF or a video.
+ * A file kept with a media, which is not a media of its own : the picture that shows a PDF or a video, the subtitles of a
+ * video in a language.
  *
  * It lies in the storage of the media, under its hash, as the file of the media itself. The record of the media names it
  * in `companions` : it has neither key, nor rights, nor trash of its own, and goes with the media.
@@ -41,6 +42,8 @@ final readonly class MediaCompanion
      * @param int|null $contentSize    Its size, in bytes ; null when the record does not say.
      * @param int|null $width          Its width, in pixels, for an image.
      * @param int|null $height         Its height, in pixels, for an image.
+     * @param string   $inLanguage     The code of its language, for subtitles.
+     * @param string   $name           The name a reader is shown, for subtitles.
      */
     public function __construct
     (
@@ -49,7 +52,9 @@ final readonly class MediaCompanion
         public string $encodingFormat = Char::EMPTY ,
         public ?int   $contentSize    = null ,
         public ?int   $width          = null ,
-        public ?int   $height         = null
+        public ?int   $height         = null ,
+        public string $inLanguage     = Char::EMPTY ,
+        public string $name           = Char::EMPTY
     )
     {
     }
@@ -94,7 +99,9 @@ final readonly class MediaCompanion
                 encodingFormat : $text  ( Schema::ENCODING_FORMAT ) ,
                 contentSize    : $number( Schema::CONTENT_SIZE    ) ,
                 width          : $number( Schema::WIDTH           ) ,
-                height         : $number( Schema::HEIGHT          )
+                height         : $number( Schema::HEIGHT          ) ,
+                inLanguage     : $text  ( Schema::IN_LANGUAGE     ) ,
+                name           : $text  ( Schema::NAME            )
             ) ;
         }
 
@@ -117,6 +124,8 @@ final readonly class MediaCompanion
                 Schema::CONTENT_SIZE    => $this->contentSize ,
                 Schema::WIDTH           => $this->width ,
                 Schema::HEIGHT          => $this->height ,
+                Schema::IN_LANGUAGE     => $this->inLanguage ,
+                Schema::NAME            => $this->name ,
             ] ,
             static fn( int|string|null $value ) :bool => $value !== null && $value !== Char::EMPTY
         ) ;

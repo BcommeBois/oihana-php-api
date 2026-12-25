@@ -93,6 +93,7 @@ trait MediaFileTrait
         MediaRejection::RIGHTS_ENDED       => HttpStatusCode::CONFLICT               ,
         MediaRejection::SAME_CATALOGUE     => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::STORAGE_FULL       => HttpStatusCode::INSUFFICIENT_STORAGE   ,
+        MediaRejection::SUBTITLE           => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::THUMBNAIL          => HttpStatusCode::UNPROCESSABLE_ENTITY   ,
         MediaRejection::TOO_LARGE          => HttpStatusCode::PAYLOAD_TOO_LARGE      ,
         MediaRejection::TOO_LONG           => HttpStatusCode::UNPROCESSABLE_ENTITY   ,

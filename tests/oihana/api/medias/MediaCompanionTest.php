@@ -5,6 +5,7 @@ namespace tests\oihana\api\medias ;
 use oihana\api\medias\enums\MediaCompanionRole ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\MediaCompanion ;
+use oihana\files\enums\FileMimeType ;
 
 use org\schema\constants\Schema ;
 
@@ -70,6 +71,24 @@ final class MediaCompanionTest extends TestCase
         $this->assertCount( 2 , MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) ) ;
         $this->assertCount( 2 , MediaCompanion::of( $media , 'subtitles' ) ) ;
         $this->assertEquals( [ $subtitles , (object) $subtitles , [ Schema::SHA256 => 'cc' ] ] , MediaCompanion::without( $media , MediaCompanionRole::THUMBNAIL ) , 'what is not read of an entry is not lost' ) ;
+    }
+
+    public function testSubtitlesKeepTheirLanguageAndTheirName() :void
+    {
+        $entry =
+        [
+            MediaCompanion::ROLE    => MediaCompanionRole::SUBTITLE ,
+            Schema::SHA256          => 'aa' ,
+            Schema::ENCODING_FORMAT => FileMimeType::VTT ,
+            Schema::CONTENT_SIZE    => 2048 ,
+            Schema::IN_LANGUAGE     => 'fr' ,
+            Schema::NAME            => 'Français' ,
+        ] ;
+
+        $companions = MediaCompanion::of( (object) [ MediaProp::COMPANIONS => [ $entry ] ] , MediaCompanionRole::SUBTITLE ) ;
+
+        $this->assertEquals( [ new MediaCompanion( MediaCompanionRole::SUBTITLE , 'aa' , FileMimeType::VTT , 2048 , inLanguage : 'fr' , name : 'Français' ) ] , $companions ) ;
+        $this->assertSame( $entry , $companions[ 0 ]->toArray() ) ;
     }
 
     public function testACompanionIsWrittenAsItsRecordKeepsIt() :void

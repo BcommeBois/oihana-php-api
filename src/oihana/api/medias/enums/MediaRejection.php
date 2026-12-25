@@ -107,6 +107,12 @@ class MediaRejection
     public const string STORAGE_FULL = 'storageFull' ;
 
     /**
+     * The subtitles sent for a video cannot be used : they are no WebVTT, too large, or without a language that can be read
+     * — the file of the video is not at fault ; or the media takes none, or no more languages.
+     */
+    public const string SUBTITLE = 'subtitle' ;
+
+    /**
      * The file weighs more than the catalogue takes.
      */
     public const string TOO_LARGE = 'tooLarge' ;

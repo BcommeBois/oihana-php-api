@@ -19,7 +19,6 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
-use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -43,8 +42,9 @@ use function oihana\core\container\resolveDependency ;
  *
  * The picture has no address of its own : the record gives its copies under `thumbnail`, at the sizes of its catalogue.
  *
- * The class that uses it uses {@see CatalogueRuleTrait}, {@see MediaTrashTrait} — whose way out erases a picture no record
- * holds any more — and {@see MediaUploadTrait}, and calls {@see initializeThumbnail()} from its constructor.
+ * The class that uses it uses {@see CatalogueRuleTrait}, {@see MediaCompanionTrait} — which writes the picture in the record,
+ * and erases the one no record holds any more — and {@see MediaUploadTrait}, and calls {@see initializeThumbnail()} from its
+ * constructor.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
@@ -101,7 +101,7 @@ trait MediaThumbnailTrait
 
         if ( MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) !== [] )
         {
-            $this->writeThumbnail( $media , $this->keyOf( $args ) , null , self::text( $media , MediaProp::STORAGE ) ) ;
+            $this->writeCompanion( $media , $this->keyOf( $args ) , MediaCompanionRole::THUMBNAIL , null , self::text( $media , MediaProp::STORAGE ) ) ;
         }
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? $this->readMedia( $request , $this->keyOf( $args ) ) ;
@@ -198,9 +198,9 @@ trait MediaThumbnailTrait
 
         $key = $this->keyOf( $args ) ;
 
-        $this->writeThumbnail( $media , $key , $companion , $storage ) ;
-
-        return $this->success( $request , $response , $this->readMedia( $request , $key ) ) ;
+        return $this->writeCompanion( $media , $key , MediaCompanionRole::THUMBNAIL , $companion , $storage )
+             ? $this->success( $request , $response , $this->readMedia( $request , $key ) )
+             : $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
     }
 
     /**
@@ -236,44 +236,5 @@ trait MediaThumbnailTrait
     private function refuseThumbnail( ?Request $request , ?Response $response , string $reason , string $message ) :mixed
     {
         return $this->fail( $request , $response , self::REJECTION_STATUS[ $reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY , $message , [ Output::REASON => $reason ] ) ;
-    }
-
-    /**
-     * Writes the picture of a media in its record, then erases the former ones no record holds any more. The other files
-     * kept with the media stay as they are. The record of a media of another site names a storage only while it has a file
-     * there.
-     *
-     * @param object              $media     The record, read with {@see self::MANAGED_FIELDS}.
-     * @param string              $key       Its key.
-     * @param MediaCompanion|null $companion The picture ; null for none.
-     * @param string              $storage   The key of the storage of the picture.
-     *
-     * @return void
-     *
-     * @throws BindException
-     * @throws StorageException When a former picture cannot be erased.
-     */
-    private function writeThumbnail( object $media , string $key , ?MediaCompanion $companion , string $storage ) :void
-    {
-        $companions = MediaCompanion::without( $media , MediaCompanionRole::THUMBNAIL ) ;
-
-        if ( $companion !== null )
-        {
-            $companions[] = $companion->toArray() ;
-        }
-
-        $changes = [ MediaProp::COMPANIONS => $companions ] ;
-
-        if ( self::text( $media , MediaProp::NATURE ) !== MediaNature::HOSTED )
-        {
-            $changes[ MediaProp::STORAGE ] = $companions === [] ? null : $storage ;
-        }
-
-        $this->model->update( [ Arango::DOC => $changes , Arango::VALUE => $key ] ) ;
-
-        foreach ( MediaCompanion::of( $media , MediaCompanionRole::THUMBNAIL ) as $former )
-        {
-            $this->purger?->release( $storage , $former->sha256 ) ;
-        }
     }
 }
