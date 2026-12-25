@@ -15,6 +15,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     "property"       : "photos" ,
  *     "position"       : 2 ,
  *     "origin"         : "manual" ,
+ *     "own"            : false ,
  *     "author"         : "u42"
  * }
  * ```
@@ -37,6 +38,12 @@ class MediaLinkField
      * Who set the link, one of {@see MediaOrigin}, or the name of a source.
      */
     public const string ORIGIN = 'origin' ;
+
+    /**
+     * Whether the file was sent for the resource, true, or chosen among those of the media library, false. Only a file sent
+     * for its resource may leave the media library with it ({@see MediaPropertyField::ON_REMOVE}).
+     */
+    public const string OWN = 'own' ;
 
     /**
      * The place of the media in its property, from 0.

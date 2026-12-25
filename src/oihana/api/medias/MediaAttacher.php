@@ -131,6 +131,7 @@ final readonly class MediaAttacher
         MediaLinkField::PROPERTY => Filter::DEFAULT  ,
         MediaLinkField::POSITION => Filter::NUMBER   ,
         MediaLinkField::ORIGIN   => Filter::DEFAULT  ,
+        MediaLinkField::OWN      => Filter::DEFAULT  ,
         Schema::AUTHOR           => Filter::JOIN     ,
         Schema::CREATED          => Filter::DATETIME ,
         Schema::MODIFIED         => Filter::DATETIME ,
@@ -155,6 +156,16 @@ final readonly class MediaAttacher
     ] ;
 
     /**
+     * The fields of a record that tell who sent it ({@see assertOwnable()}).
+     */
+    public const array SENDER_FIELDS =
+    [
+        Schema::_KEY   => Filter::DEFAULT ,
+        Schema::AUTHOR => Filter::DEFAULT ,
+        Schema::OWNER  => Filter::DEFAULT ,
+    ] ;
+
+    /**
      * The fields of a link that tell a use ({@see uses()}).
      */
     public const array USE_FIELDS =
@@ -165,6 +176,47 @@ final readonly class MediaAttacher
         Schema::ADDITIONAL_TYPE  => Filter::DEFAULT ,
         MediaLinkField::PROPERTY => Filter::DEFAULT ,
     ] ;
+
+    /**
+     * Refuses to say that a media of the media library was sent for a resource ({@see MediaLinkField::OWN}) : such a media may
+     * leave the media library with its resource, whoever removes the resource. So it is one the caller sent — its author and
+     * its owner —, and nothing else uses it : else {@see MediaRejection::NOT_OWN}. What the property of the resource already
+     * holds does not count.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     * @param string        $property The name of the property.
+     * @param string        $media    The key of the media.
+     * @param string|null   $account  The key of the user who says so ; null for a service, which never may.
+     *
+     * @return void
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     * @throws MediaRejectedException   When the media is not one the caller sent, or is used elsewhere.
+     */
+    public function assertOwnable( MediaResource $resource , string $id , string $property , string $media , ?string $account ) :void
+    {
+        $from   = $this->from( $resource , $id ) ;
+        $record = $account === null || $media === Char::EMPTY ? null : $this->medias->get
+        ([
+            Arango::KEY          => Schema::_KEY ,
+            Arango::QUERY_FIELDS => self::SENDER_FIELDS ,
+            Arango::VALUE        => $media ,
+        ]) ;
+
+        if ( !is_object( $record ) || ( $record->{ Schema::AUTHOR } ?? null ) !== $account || ( $record->{ Schema::OWNER } ?? null ) !== $account )
+        {
+            throw self::reject( MediaRejection::NOT_OWN , sprintf( 'The media "%s" was not sent by the caller : it is linked as one of the media library.' , $media ) ) ;
+        }
+
+        $elsewhere = static fn( object $use ) :bool => ( $use->{ Schema::_FROM } ?? null ) !== $from || ( $use->{ MediaLinkField::PROPERTY } ?? null ) !== $property ;
+
+        if ( array_any( $this->uses( [ $media ] ) , $elsewhere ) )
+        {
+            throw self::reject( MediaRejection::NOT_OWN , sprintf( 'The media "%s" is used elsewhere : it is linked as one of the media library.' , $media ) ) ;
+        }
+    }
 
     /**
      * Refuses to take away media the resources use ({@see uses()}) : what puts them in the trash, or stops them from being
@@ -203,7 +255,7 @@ final readonly class MediaAttacher
             $name = self::text( $use->{ MediaLinkField::PROPERTY } ?? null ) ;
             $key  = $type . MediaProperty::SEPARATOR . $name ;
 
-            $required[ $key ] ??= $this->properties->get( $type , $name )?->required === true ;
+            $required[ $key ] ??= $this->requires( $type , $name ) ;
 
             if ( $required[ $key ] )
             {
@@ -248,6 +300,8 @@ final readonly class MediaAttacher
      * @param int|null      $position Its place, from 0 ; null at the end.
      * @param string        $origin   Who sets it : {@see MediaOrigin::MANUAL}, or the name of a source.
      * @param string|null   $author   The account that sets it.
+     * @param bool          $own      Whether the file was sent for the resource ({@see MediaLinkField::OWN}). It is asked before,
+     *                                for a media of the media library ({@see assertOwnable()}).
      *
      * @return object The link.
      *
@@ -263,7 +317,8 @@ final readonly class MediaAttacher
         string        $media ,
         ?int          $position = null ,
         string        $origin   = MediaOrigin::MANUAL ,
-        ?string       $author   = null
+        ?string       $author   = null ,
+        bool          $own      = false
     )
     :object
     {
@@ -294,6 +349,7 @@ final readonly class MediaAttacher
                 MediaLinkField::PROPERTY => $property ,
                 MediaLinkField::POSITION => $place ,
                 MediaLinkField::ORIGIN   => $origin ,
+                MediaLinkField::OWN      => $own ,
                 Schema::AUTHOR           => $author ,
             ] ,
         ]) ;
@@ -363,22 +419,29 @@ final readonly class MediaAttacher
     }
 
     /**
-     * Removes a link of a property of a resource ; the media stays in the media library, the links after it move up.
+     * Removes a link of a property of a resource, the links after it move up. The media stays in the media library : what
+     * becomes of it is asked after, with the link removed ({@see MediaReleaser::release()}).
      *
      * @param MediaResource $resource The type of the resource.
      * @param string        $id       The key of the resource.
      * @param string        $property The name of the property.
      * @param string        $link     The key of the link.
      * @param string        $origin   Who removes it : only the origin of the link may.
+     * @param list<object>  $removed  Set to the links removed.
+     *
+     * @param-out list<object> $removed
      *
      * @return bool False when the property of the resource has no link of this key.
      *
      * @throws BindException
-     * @throws InvalidArgumentException When the key of the resource cannot be read.
-     * @throws MediaRejectedException   When the link was set by another origin.
+     * @throws InvalidArgumentException When the key of the resource, or the document of the property, cannot be read.
+     * @throws MediaRejectedException   When the link was set by another origin, or is the last one of a property that needs
+     *                                  its media.
      */
-    public function detach( MediaResource $resource , string $id , string $property , string $link , string $origin = MediaOrigin::MANUAL ) :bool
+    public function detach( MediaResource $resource , string $id , string $property , string $link , string $origin = MediaOrigin::MANUAL , array &$removed = [] ) :bool
     {
+        $removed = [] ;
+
         $links = $this->ordered( $this->from( $resource , $id ) , $property ) ;
         $index = $this->indexOf( $links , $link , $origin ) ;
 
@@ -387,9 +450,20 @@ final readonly class MediaAttacher
             return false ;
         }
 
+        if ( count( $links ) === 1 && $this->requires( $resource->key , $property ) )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::REQUIRED_PROPERTY ,
+                Char::EMPTY ,
+                sprintf( 'The property "%s" needs its media : the last one is replaced, not taken out.' , $resource->key . MediaProperty::SEPARATOR . $property ) ,
+                details : [ Output::COUNT => 1 ]
+            ) ;
+        }
+
         $this->links->delete( [ Arango::VALUE => $link ] ) ;
 
-        array_splice( $links , $index , 1 ) ;
+        $removed = array_splice( $links , $index , 1 ) ;
 
         $this->renumber( $links ) ;
 
@@ -400,15 +474,20 @@ final readonly class MediaAttacher
      * Removes the broken links ({@see broken()}) ; the links after them, in a property whose resource is still there,
      * move up.
      *
-     * @param string|null $type The key of a type of resource ; null for every type.
+     * @param string|null  $type    The key of a type of resource ; null for every type.
+     * @param list<object> $removed Set to the links removed.
+     *
+     * @param-out list<object> $removed
      *
      * @return int How many links were removed.
      *
      * @throws BindException
      */
-    public function detachBroken( ?string $type = null ) :int
+    public function detachBroken( ?string $type = null , array &$removed = [] ) :int
     {
-        return $this->remove( $this->broken( $type ) ) ;
+        $removed = $this->broken( $type ) ;
+
+        return $this->remove( $removed ) ;
     }
 
     /**
@@ -423,6 +502,26 @@ final readonly class MediaAttacher
     public function detachMedia( string $media ) :int
     {
         return $this->remove( $this->usages( $media ) ) ;
+    }
+
+    /**
+     * Removes every link of a resource — it is gone —, whatever set them, those of the properties that need their media too.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $id       The key of the resource.
+     *
+     * @return list<object> The links removed, with the fields of {@see self::FIELDS}.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of the resource cannot be read.
+     */
+    public function detachResource( MediaResource $resource , string $id ) :array
+    {
+        $links = $this->links( $resource , $id ) ;
+
+        $this->remove( $links ) ;
+
+        return $links ;
     }
 
     /**
@@ -521,6 +620,10 @@ final readonly class MediaAttacher
      * @param string        $media    The key of the media.
      * @param string        $origin   Who replaces it.
      * @param string|null   $author   The account that replaces it.
+     * @param bool          $own      Whether the file was sent for the resource ({@see attach()}).
+     * @param list<object>  $removed  Set to the links removed, for what becomes of their media ({@see MediaReleaser::release()}).
+     *
+     * @param-out list<object> $removed
      *
      * @return object The link.
      *
@@ -529,9 +632,21 @@ final readonly class MediaAttacher
      * @throws MediaRejectedException   When the property holds a list, the media is refused, or the link there was set
      *                                  by another origin.
      */
-    public function replace( MediaResource $resource , string $id , string $property , string $media , string $origin = MediaOrigin::MANUAL , ?string $author = null ) :object
+    public function replace
+    (
+        MediaResource $resource ,
+        string        $id ,
+        string        $property ,
+        string        $media ,
+        string        $origin   = MediaOrigin::MANUAL ,
+        ?string       $author   = null ,
+        bool          $own      = false ,
+        array         &$removed = []
+    )
+    :object
     {
-        $rules = $this->admitted( $resource , $property , $media ) ;
+        $removed = [] ;
+        $rules   = $this->admitted( $resource , $property , $media ) ;
 
         if ( $rules->isList() )
         {
@@ -557,10 +672,12 @@ final readonly class MediaAttacher
             if ( is_string( $key ) )
             {
                 $this->links->delete( [ Arango::VALUE => $key ] ) ;
+
+                $removed[] = $link ;
             }
         }
 
-        return $this->attach( $resource , $id , $property , $media , 0 , $origin , $author ) ;
+        return $this->attach( $resource , $id , $property , $media , 0 , $origin , $author , $own ) ;
     }
 
     /**
@@ -569,7 +686,7 @@ final readonly class MediaAttacher
      * The links of the source that the list does not name go ; the media it names and the property does not hold yet
      * come — a media already there, set by hand, stays as it is. The links of the source then go first, in the order
      * of the list, and the others after them, in their order. A media the property refuses is reported and left out ;
-     * the others go on.
+     * the others go on. A property that needs its media is never emptied : its links stay as they are, and it is reported.
      *
      * ```php
      * $attacher->sync( $shops , '12' , 'catalog' , [ 'image' => [ '1048576' ] , 'photos' => [ '1048577' , '1048578' ] ] ) ;
@@ -600,12 +717,24 @@ final readonly class MediaAttacher
         foreach ( $wanted as $property => $medias )
         {
             $targets = array_map( $this->to( ... ) , $medias ) ;
+            $current = $this->ordered( $from , $property ) ;
+            $leaving = array_filter
+            (
+                $current ,
+                static fn( object $link ) :bool => ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin && !in_array( $link->{ Schema::_TO } ?? null , $targets , true )
+            ) ;
 
-            foreach ( $this->ordered( $from , $property ) as $link )
+            if ( $leaving !== [] && count( $leaving ) === count( $current ) && $this->requires( $resource->key , $property ) && !array_any( $medias , fn( string $media ) :bool => $this->admits( $resource , $property , $media ) ) )
+            {
+                $failures[] = sprintf( '%s · the property needs its media : its links stay' , $property ) ;
+                continue ;
+            }
+
+            foreach ( $leaving as $link )
             {
                 $key = $link->{ Schema::_KEY } ?? null ;
 
-                if ( ( $link->{ MediaLinkField::ORIGIN } ?? null ) === $origin && !in_array( $link->{ Schema::_TO } ?? null , $targets , true ) && is_string( $key ) )
+                if ( is_string( $key ) )
                 {
                     $this->links->delete( [ Arango::VALUE => $key ] ) ;
                     $detached++ ;
@@ -779,6 +908,25 @@ final readonly class MediaAttacher
         }
 
         return $rules ;
+    }
+
+    /**
+     * Whether a property takes a media ({@see admitted()}).
+     *
+     * @throws BindException
+     */
+    private function admits( MediaResource $resource , string $property , string $media ) :bool
+    {
+        try
+        {
+            $this->admitted( $resource , $property , $media ) ;
+        }
+        catch ( MediaRejectedException )
+        {
+            return false ;
+        }
+
+        return true ;
     }
 
     /**
@@ -962,6 +1110,16 @@ final readonly class MediaAttacher
 
             $link->{ MediaLinkField::POSITION } = $position ;
         }
+    }
+
+    /**
+     * Whether a property needs its media ({@see MediaProperty::$required}) ; false for a property that is not there.
+     *
+     * @throws InvalidArgumentException When the document of the property cannot be read.
+     */
+    private function requires( string $type , string $property ) :bool
+    {
+        return $this->properties->get( $type , $property )?->required === true ;
     }
 
     /**

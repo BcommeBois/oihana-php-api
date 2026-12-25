@@ -27,8 +27,8 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
-use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
+use function oihana\api\medias\helpers\mediaTrashFields ;
 use function oihana\core\container\resolveDependency ;
 use function oihana\core\date\now ;
 
@@ -110,18 +110,12 @@ trait MediaTrashTrait
             return $this->fail( $request , $response , self::REJECTION_STATUS[ $refusal->reason ] , $refusal->getMessage() , [ Output::REASON => $refusal->reason , ...$refusal->details ] ) ;
         }
 
-        $now       = now() ;
         $catalogue = $media->{ MediaProp::CATALOGUE } ?? null ;
         $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
 
         $trashed = $this->model->update
         ([
-            Arango::DOC   =>
-            [
-                MediaProp::TRASHED    => $now ,
-                MediaProp::TRASHED_BY => $this->account( $request ) ,
-                MediaProp::PURGE_DATE => $rules === null ? null : mediaPurgeDate( $now , $rules->trashDays ) ,
-            ] ,
+            Arango::DOC   => mediaTrashFields( now() , $this->account( $request ) , $rules ) ,
             Arango::VALUE => $this->keyOf( $args ) ,
         ]) ;
 

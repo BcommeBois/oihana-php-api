@@ -15,7 +15,7 @@ use org\schema\constants\Schema ;
  * |:---------|:-------------------------------------------------------------------------------|
  * | Identity | `_key` (`products.photos`), `url` (built on `$path`), `resource`, `name`       |
  * | Label    | `alternateName`, `description` — a text, or a text by language                 |
- * | Rules    | `max`, `catalogues`, `mimeTypes`, `maxBytes`, `minWidth`, `minHeight`, `photoData`, `active`, `required` |
+ * | Rules    | `max`, `catalogues`, `mimeTypes`, `maxBytes`, `minWidth`, `minHeight`, `photoData`, `active`, `required`, `onRemove`, `system` |
  * | Origin   | `author` — the user who made it                                                |
  * | Dates    | `created`, `modified`                                                          |
  *
@@ -52,6 +52,8 @@ function mediaPropertyFields( string $path ) :array
         MediaPropertyField::PHOTO_DATA     => Filter::DEFAULT ,
         MediaPropertyField::ACTIVE         => Filter::DEFAULT ,
         MediaPropertyField::REQUIRED       => Filter::DEFAULT ,
+        MediaPropertyField::ON_REMOVE      => Filter::DEFAULT ,
+        MediaPropertyField::SYSTEM         => Filter::DEFAULT ,
         Schema::AUTHOR                     => Filter::JOIN ,
         Schema::CREATED                    => Filter::DATETIME ,
         Schema::MODIFIED                   => Filter::DATETIME ,

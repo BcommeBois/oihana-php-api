@@ -7,6 +7,7 @@ use InvalidArgumentException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 
@@ -84,6 +85,7 @@ final class MediaPropertiesTest extends TestCase
             'an empty body'          => [ [] ] ,
             'an unknown field'       => [ [ ...self::photos() , 'colour' => 'red' ] ] ,
             'a key in the body'      => [ [ ...self::photos() , '_key' => 'shops.photos' ] ] ,
+            'the flag of a system'   => [ [ ...self::photos() , 'system' => true ] ] ,
             'an empty max'           => [ [ ...self::photos() , 'max' => null ] ] ,
             'a label not a text'     => [ [ ...self::photos() , 'description' => 12 ] ] ,
             'a label in no language' => [ [ ...self::photos() , 'alternateName' => [ 'french' => 'Galerie' ] ] ] ,
@@ -280,5 +282,33 @@ final class MediaPropertiesTest extends TestCase
             $this->assertStringContainsString( $reason , $exception->getMessage() ) ;
             $this->assertSame( 0 , $this->model->writes ) ;
         }
+    }
+
+    /**
+     * What becomes of the media changes by a route ; that the application needs the property, only by an import.
+     */
+    public function testOnlyAnImportSaysThatTheApplicationNeedsAProperty() :void
+    {
+        $this->properties->create( self::photos() ) ;
+        $this->properties->import( [ [ ...self::photos() , 'system' => true ] ] , true ) ;
+
+        $this->assertTrue( $this->properties->get( 'shops' , 'photos' )?->system ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'onRemove' => 'trash' ] ) ;
+
+        $this->assertSame( 'trash' , $this->properties->get( 'shops' , 'photos' )?->onRemove ) ;
+        $this->assertTrue( $this->properties->get( 'shops' , 'photos' )?->system , 'a change does not lose it' ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'system' => false ] ) ;
+    }
+
+    /**
+     * A change starts from the document read : a rule left out of the fields read would be lost with the next change.
+     */
+    public function testEveryRuleOfAPropertyIsRead() :void
+    {
+        $this->assertSame( [] , array_values( array_diff( MediaProperty::RULES , array_keys( MediaProperties::FIELDS ) ) ) ) ;
     }
 }

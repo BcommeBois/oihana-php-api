@@ -17,6 +17,7 @@ use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
+use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaShares ;
@@ -64,12 +65,13 @@ use function oihana\core\strings\key ;
  * - {@see list()} reads the media of a resource — of one of its properties, when the route names it ;
  * - {@see post()} links a media to a property — one of the media library, or a file sent through the property —,
  *   {@see put()} replaces the media of a property of one media ;
- * - {@see patch()} moves a link, {@see delete()} removes it — the media stays in the media library.
+ * - {@see patch()} moves a link, {@see delete()} removes it — what becomes of the media is a rule of its property
+ *   ({@see MediaReleaser}) : by default, it stays in the media library.
  *
  * Each element of a list is a link and its media, by property then by position :
  *
  * ```json
- * { "_key" : "7001" , "property" : "photos" , "position" : 0 , "origin" : "manual" , "media" : { "_key" : "1048576" , … } }
+ * { "_key" : "7001" , "property" : "photos" , "position" : 0 , "origin" : "manual" , "own" : false , "media" : { "_key" : "1048576" , … } }
  * ```
  *
  * The media is read the way `/medias` reads it : under the rule of the catalogues, the position of a photo out of it
@@ -107,7 +109,8 @@ class MediaAttachmentsController extends DocumentsController
      *                                       {@see self::CATALOGUES}, {@see self::RESOURCE} and {@see self::RESOURCES} ;
      *                                       {@see self::RECORDER}, {@see self::FOLDERS} and {@see self::PURGER} to send
      *                                       a file through a property, and {@see self::EMBEDS} the address of a media of
-     *                                       another site.
+     *                                       another site ; {@see self::RELEASER} to let go the media its property does not
+     *                                       keep.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -127,6 +130,7 @@ class MediaAttachmentsController extends DocumentsController
 
         $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
         $purger    = resolveDependency( $init[ self::PURGER    ] ?? null , $container ) ;
+        $releaser  = resolveDependency( $init[ self::RELEASER  ] ?? null , $container ) ;
         $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
         $resource  = $init[ self::RESOURCE  ] ?? null ;
 
@@ -147,6 +151,7 @@ class MediaAttachmentsController extends DocumentsController
 
         $this->attacher = $attacher ;
         $this->purger   = $purger instanceof MediaPurger ? $purger : null ;
+        $this->releaser = $releaser instanceof MediaReleaser ? $releaser : null ;
         $this->resource = $resource ;
     }
 
@@ -192,6 +197,11 @@ class MediaAttachmentsController extends DocumentsController
     public const string LINK = 'link' ;
 
     /**
+     * What a body that says something else of `own` is told.
+     */
+    private const string OWN_RULE = 'The "own" of a link is true or false.' ;
+
+    /**
      * The argument of a route that names a property.
      */
     public const string PROPERTY = 'property' ;
@@ -217,10 +227,17 @@ class MediaAttachmentsController extends DocumentsController
         MediaRejection::INACTIVE_PROPERTY => HttpStatusCode::UNPROCESSABLE_ENTITY ,
         MediaRejection::MANAGED_BY_SOURCE => HttpStatusCode::CONFLICT             ,
         MediaRejection::NOT_ADMITTED      => HttpStatusCode::UNPROCESSABLE_ENTITY ,
+        MediaRejection::NOT_OWN           => HttpStatusCode::CONFLICT             ,
         MediaRejection::PROPERTY_FULL     => HttpStatusCode::CONFLICT             ,
         MediaRejection::UNKNOWN_MEDIA     => HttpStatusCode::NOT_FOUND            ,
         MediaRejection::UNKNOWN_PROPERTY  => HttpStatusCode::NOT_FOUND            ,
     ] ;
+
+    /**
+     * The option of what becomes of a media taken out or replaced : a {@see MediaReleaser} instance, or its service in the
+     * container. Without it, every media stays in the media library, whatever its property says.
+     */
+    public const string RELEASER = 'releaser' ;
 
     /**
      * The option of the type of resource : a {@see MediaResource}, or its key in the register {@see self::RESOURCES}.
@@ -260,14 +277,21 @@ class MediaAttachmentsController extends DocumentsController
     protected ?MediaPurger $purger = null ;
 
     /**
+     * What becomes of a media taken out or replaced ; null keeps them all.
+     */
+    protected ?MediaReleaser $releaser = null ;
+
+    /**
      * The type of resource.
      */
     protected MediaResource $resource ;
 
     /**
-     * Removes a link : `DELETE /{type}/{id}/medias/{property}/{link}`. The media stays in the media library.
+     * Removes a link : `DELETE /{type}/{id}/medias/{property}/{link}`. The media stays in the media library, unless its
+     * property says otherwise ({@see MediaReleaser}).
      *
-     * `204` ; `404` when the resource, or the link in the property, is not there ; `409` when a source set the link.
+     * `204` ; `404` when the resource, or the link in the property, is not there ; `409` when a source set the link, or
+     * `requiredProperty` when it is the last one of a property that needs its media : it is replaced ({@see put()}).
      *
      * @param Request|null $request The request.
      * @param Response|null $response The response.
@@ -289,9 +313,11 @@ class MediaAttachmentsController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
+        $links = [] ;
+
         try
         {
-            $removed = $this->attacher->detach( $this->resource , $id , self::argument( $args , self::PROPERTY ) , self::argument( $args , self::LINK ) ) ;
+            $removed = $this->attacher->detach( $this->resource , $id , self::argument( $args , self::PROPERTY ) , self::argument( $args , self::LINK ) , removed : $links ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -302,6 +328,8 @@ class MediaAttachmentsController extends DocumentsController
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
+
+        $this->releaser?->release( $links , $this->account( $request ) ) ;
 
         return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ?? true ;
     }
@@ -393,12 +421,15 @@ class MediaAttachmentsController extends DocumentsController
      * Links a media to a property : `POST /{type}/{id}/medias/{property}`.
      *
      * - A JSON body `{ "media" : "1048576" , "position" : 0 }` links a media of the media library — `position` may be
-     *   left out : at the end. The caller reads the media, else `404`.
+     *   left out : at the end. The caller reads the media, else `404`. With `"own" : true`, the media is said to be sent for
+     *   the resource, and may leave the media library with it : only one the caller sent, which nothing else uses, else
+     *   `409`, `reason` = `notOwn` ({@see MediaAttacher::assertOwnable()}).
      * - A `multipart/form-data` form with a file under `file` sends the file into the media library, then links it : the
      *   form of `POST /medias` ({@see MediaUploadTrait::receive()}), and `position`. The catalogue may be left out when
      *   the property has one only, and must be one of the property ; the rules of the property on the data of the photo
      *   narrow those of the catalogue. A file the property then refuses — its type, its weight, its dimensions — is
-     *   removed from the media library, unless the rule `reuse` returned a record that was already there.
+     *   removed from the media library, unless the rule `reuse` returned a record that was already there. Otherwise, the
+     *   file is one sent for the resource.
      * - The same form with the address of a video or of a sound of another site, under `embedUrl`, in place of the file. A
      *   property that takes `video/*` takes a video of another site, `audio/*` a sound
      *   ({@see \oihana\api\medias\helpers\mediaFormat()}).
@@ -453,15 +484,28 @@ class MediaAttachmentsController extends DocumentsController
         }
 
         $media = $this->mediaOf( $body ) ;
+        $own   = $body[ MediaLinkField::OWN ] ?? false ;
 
         if ( $media === null || !$this->readable( $request , $media ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
+        if ( !is_bool( $own ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::OWN_RULE ) ;
+        }
+
         try
         {
-            $link = $this->attacher->attach( $this->resource , $id , $property , $media , $position , author : $this->account( $request ) ) ;
+            $account = $this->account( $request ) ;
+
+            if ( $own )
+            {
+                $this->attacher->assertOwnable( $this->resource , $id , $property , $media , $account ) ;
+            }
+
+            $link = $this->attacher->attach( $this->resource , $id , $property , $media , $position , author : $account , own : $own ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
@@ -473,9 +517,10 @@ class MediaAttachmentsController extends DocumentsController
 
     /**
      * Replaces the media of a property of one media : `PUT /{type}/{id}/medias/{property}`, a JSON body
-     * `{ "media" : "1048576" }`. A property that holds a list answers `422`.
+     * `{ "media" : "1048576" }`, and `own` as {@see post()} reads it. A property that holds a list answers `422`.
      *
-     * The caller reads the media, else `404`. The answer is the link and its media.
+     * The caller reads the media, else `404`. What becomes of the media replaced is a rule of the property
+     * ({@see MediaReleaser}). The answer is the link and its media.
      *
      * @param Request|null $request The request.
      * @param Response|null $response The response.
@@ -493,22 +538,40 @@ class MediaAttachmentsController extends DocumentsController
      */
     public function put( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $id    = $this->keyOf( $args ) ;
-        $media = $this->mediaOf( $this->bodyOf( $request ) ) ;
+        $id       = $this->keyOf( $args ) ;
+        $body     = $this->bodyOf( $request ) ;
+        $media    = $this->mediaOf( $body ) ;
+        $own      = $body[ MediaLinkField::OWN ] ?? false ;
+        $property = self::argument( $args , self::PROPERTY ) ;
+        $removed  = [] ;
 
         if ( !$this->exists( $id ) || $media === null || !$this->readable( $request , $media ) )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
         }
 
+        if ( !is_bool( $own ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::OWN_RULE ) ;
+        }
+
         try
         {
-            $link = $this->attacher->replace( $this->resource , $id , self::argument( $args , self::PROPERTY ) , $media , author : $this->account( $request ) ) ;
+            $account = $this->account( $request ) ;
+
+            if ( $own )
+            {
+                $this->attacher->assertOwnable( $this->resource , $id , $property , $media , $account ) ;
+            }
+
+            $link = $this->attacher->replace( $this->resource , $id , $property , $media , author : $account , own : $own , removed : $removed ) ;
         }
         catch ( MediaRejectedException $rejection )
         {
             return $this->rejected( $request , $response , $rejection ) ;
         }
+
+        $this->releaser?->release( $removed , $account ) ;
 
         return $this->success( $request , $response , $this->items( $request , [ $link ] )[ 0 ] ?? $link ) ;
     }
@@ -641,6 +704,7 @@ class MediaAttachmentsController extends DocumentsController
                 MediaLinkField::PROPERTY => $link->{ MediaLinkField::PROPERTY } ?? null ,
                 MediaLinkField::POSITION => $link->{ MediaLinkField::POSITION } ?? null ,
                 MediaLinkField::ORIGIN   => $link->{ MediaLinkField::ORIGIN } ?? null ,
+                MediaLinkField::OWN      => ( $link->{ MediaLinkField::OWN } ?? null ) === true ,
                 MediaLinkField::MEDIA    => $media ,
             ] ;
         }
@@ -749,7 +813,7 @@ class MediaAttachmentsController extends DocumentsController
             $response ,
             self::REJECTION_STATUS[ $rejection->reason ] ?? HttpStatusCode::UNPROCESSABLE_ENTITY ,
             $rejection->getMessage() ,
-            [ Output::REASON => $rejection->reason ]
+            [ Output::REASON => $rejection->reason , ...$rejection->details ]
         ) ;
     }
 
@@ -798,7 +862,7 @@ class MediaAttachmentsController extends DocumentsController
 
         try
         {
-            $link = $this->attacher->attach( $this->resource , $id , $property , is_string( $key ) ? $key : '' , $position , author : $this->account( $request ) ) ;
+            $link = $this->attacher->attach( $this->resource , $id , $property , is_string( $key ) ? $key : '' , $position , author : $this->account( $request ) , own : !$reused ) ;
         }
         catch ( MediaRejectedException $rejection )
         {

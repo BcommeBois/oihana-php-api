@@ -16,6 +16,7 @@ use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
+use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 use oihana\models\interfaces\UpdateManyModel ;
@@ -31,7 +32,7 @@ use function oihana\api\medias\helpers\mediaTrashCondition ;
  * The model of the records, in memory : it keeps what it is given, finds a record by its catalogue and its hash the
  * way the way in asks for it, sums the sizes of a catalogue, and the expired records and the holders of a file the way the way out asks for them.
  */
-final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
+final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , InsertModel , ListModel , UpdateManyModel , UpdateModel
 {
     use HoldsFiles     ,
         ReadsDocuments ;
@@ -184,6 +185,29 @@ final class MediaRecordsModel implements CountModel , DeleteModel , InsertModel 
     public function find( string $key ) :?array
     {
         return array_find( $this->records , fn( array $record ) :bool => $record[ Schema::_KEY ] === $key ) ;
+    }
+
+    /**
+     * Whether the record of a key is there.
+     *
+     * @param array<mixed> $init
+     */
+    public function exist( array $init = [] ) :bool
+    {
+        return $this->get( $init ) !== null ;
+    }
+
+    /**
+     * Returns the record of a key.
+     *
+     * @param array<mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        $key    = $init[ Arango::VALUE ] ?? null ;
+        $record = is_string( $key ) ? $this->find( $key ) : null ;
+
+        return $record === null ? null : $this->document( $record ) ;
     }
 
     /**

@@ -23,7 +23,7 @@ final class MediaPropertyFieldsTest extends TestCase
         (
             [
                 '_key' , 'url' , 'resource' , 'name' , 'alternateName' , 'description' ,
-                'max' , 'catalogues' , 'mimeTypes' , 'maxBytes' , 'minWidth' , 'minHeight' , 'photoData' , 'active' , 'required' ,
+                'max' , 'catalogues' , 'mimeTypes' , 'maxBytes' , 'minWidth' , 'minHeight' , 'photoData' , 'active' , 'required' , 'onRemove' , 'system' ,
                 'author' , 'created' , 'modified' ,
             ] ,
             array_keys( mediaPropertyFields( '/medias/properties' ) )

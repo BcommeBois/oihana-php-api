@@ -86,6 +86,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A property says what becomes of its media when its resource goes** (2026-12-25) — a photo taken for one visit stayed in the
+  media library for ever once the visit was removed : nobody could tell it from the others, and nothing threw it away. A
+  property now has `onRemove` : `keep` (the default), `trash`, or `purge` for a personal data, erased at once. It applies when
+  the resource is removed, when the media is taken out or replaced, and when `command:medias:doctor --prune` removes the links
+  of a resource that is gone.
+  - A media leaves only when its file was sent for this resource, **and** nothing else uses it. A media chosen in the media
+    library always stays, and so does a file the media library already held.
+  - A link tells it with `own` : `true` for a file sent through the property. A link already written has none, which is `false`.
+    The body of `POST` and `PUT /{type}/{id}/medias/{property}` may say `"own" : true` of a media sent just before ; it is
+    refused, `409`, reason `notOwn`, unless the caller sent it, still owns it, and nothing else uses it.
+  - The media library acts by itself : who removes the resource needs no right on the catalogue. `trashedBy` names who took the
+    media out, when known.
+  - A media that cannot leave is told to the log : the resource is removed all the same.
+  - Changed later, `onRemove` holds for what is removed from then on.
+  - `MediaReleaser` holds the rule, `MediaOnRemove` its values, `mediaTrashFields()` what is written on a media thrown away.
+
+  ⚠️ Nothing leaves until `MediaReleaser` is declared. Connect its `forget()` to the `afterDelete` signal of the model of each
+  type, in place of what removed the links ; give it to `MediaAttachmentsController` with its new option, `releaser`, and to
+  `MediaDoctor` with its new argument of the same name.
+- **A property the application needs is neither removed nor stopped** (2026-12-25) — an administrator could remove by a route
+  the property a screen reads. A property may now be `system` : `DELETE`, and `PATCH` with `active` on `false`, answer `403`,
+  reason `system`. Its limits still change. Only `command:medias:properties import` sets it : a route that names it answers
+  `422`.
+- **The last media of a `required` property is replaced, never taken out** (2026-12-25) — `DELETE` of its link answers `409`,
+  reason `requiredProperty` ; `PUT` replaces it. A source that would empty such a property leaves it as it is, and
+  `MediaAttacher::sync()` reports it. The resource itself is still removed, with its links.
 - **A media in use is no longer taken away without a word** (2026-12-25) — whoever threw away a picture was not told that
   three shops show it : their pages were left with a hole. What takes a media away from the resources that use it now answers
   `409`, reason `used`, with `count`, how many times it is used. The same request with `?force=true` does it.

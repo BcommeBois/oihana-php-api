@@ -14,6 +14,7 @@ use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaPropertyRefusal ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
@@ -125,7 +126,7 @@ class MediaPropertiesController extends DocumentsController
      * Removes a property : `DELETE /medias/properties/{id}`.
      *
      * A property that does not exist answers `404` ; a property through which a resource holds a media, `409` — its
-     * media are detached first.
+     * media are detached first ; a property the application needs, `403`, `reason` = `system`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -144,6 +145,11 @@ class MediaPropertiesController extends DocumentsController
         if ( $document === null )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        if ( self::isSystem( $document ) )
+        {
+            return $this->refused( $request , $response , $key ) ;
         }
 
         $links = $this->attacher?->count( MediaProperty::fromArray( $document ) ) ?? 0 ;
@@ -165,6 +171,7 @@ class MediaPropertiesController extends DocumentsController
      *    else — answer `422`. A limit set to null is removed.
      * 2. A property that does not exist answers `404`.
      * 3. The property changed never asks more than its catalogues allow : else `422`.
+     * 4. A property the application needs still takes new media : `active` on `false` answers `403`, `reason` = `system`.
      *
      * @param Request|null        $request  The request.
      * @param Response|null       $response The response.
@@ -175,11 +182,17 @@ class MediaPropertiesController extends DocumentsController
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $key = $this->keyOf( $args ) ;
+        $key  = $this->keyOf( $args ) ;
+        $body = $this->bodyOf( $request ) ;
+
+        if ( ( $body[ MediaPropertyField::ACTIVE ] ?? null ) === false && self::isSystem( $this->properties->find( $key ) ) )
+        {
+            return $this->refused( $request , $response , $key ) ;
+        }
 
         try
         {
-            $changed = $this->properties->change( $key , $this->bodyOf( $request ) ) ;
+            $changed = $this->properties->change( $key , $body ) ;
         }
         catch ( InvalidArgumentException $exception )
         {
@@ -274,6 +287,16 @@ class MediaPropertiesController extends DocumentsController
     }
 
     /**
+     * Whether a property is one the application needs.
+     *
+     * @param object|null $document The document of the property.
+     */
+    private static function isSystem( ?object $document ) :bool
+    {
+        return ( $document->{ MediaPropertyField::SYSTEM } ?? null ) === true ;
+    }
+
+    /**
      * Returns the key a route names.
      *
      * @param array<string,mixed> $args The arguments of the route : `id`, the key.
@@ -311,6 +334,21 @@ class MediaPropertiesController extends DocumentsController
         $this->afterModelCall( $request , $init , $property ) ;
 
         return $property ;
+    }
+
+    /**
+     * Answers that a property is one the application needs : `403`.
+     */
+    private function refused( ?Request $request , ?Response $response , string $key ) :mixed
+    {
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            HttpStatusCode::FORBIDDEN ,
+            sprintf( 'The application needs the property "%s" : it is neither removed nor stopped.' , $key ) ,
+            [ Output::REASON => MediaPropertyRefusal::SYSTEM ]
+        ) ;
     }
 
     /**

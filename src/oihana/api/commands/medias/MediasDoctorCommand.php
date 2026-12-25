@@ -11,6 +11,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPruneTarget ;
 use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
@@ -514,7 +515,8 @@ class MediasDoctorCommand extends Kernel
 
         if ( in_array( MediaPruneTarget::LINKS , $targets , true ) )
         {
-            $links = $this->doctor->pruneLinks( $yes , $type ) ;
+            $released = [] ;
+            $links    = $this->doctor->pruneLinks( $yes , $type , $released ) ;
 
             if ( $links === null )
             {
@@ -523,8 +525,34 @@ class MediasDoctorCommand extends Kernel
             else
             {
                 $this->links( $io , ( $yes ? 'Removed' : 'Would be removed' ) . ' — broken links' . ( $type === null ? '' : sprintf( ' of the type "%s"' , $type ) ) . $dryRun , $links ) ;
+                $this->released( $io , $released , $yes ) ;
             }
         }
+    }
+
+    /**
+     * Tells what became — or would become — of the media sent for the resources that are gone ; nothing when none leaves.
+     *
+     * @param array<array-key, string> $released One of {@see MediaOnRemove}, by key of media.
+     * @param bool                     $yes      Whether they left.
+     */
+    private function released( SymfonyStyle $io , array $released , bool $yes ) :void
+    {
+        if ( $released === [] )
+        {
+            return ;
+        }
+
+        $count = array_count_values( $released ) ;
+
+        $io->warning( sprintf
+        (
+            $yes
+                ? 'Sent for the resources that are gone : %d media went to the trash, %d were erased.'
+                : 'Sent for the resources that are gone : %d media would go to the trash, %d would be erased.' ,
+            $count[ MediaOnRemove::TRASH ] ?? 0 ,
+            $count[ MediaOnRemove::PURGE ] ?? 0
+        )) ;
     }
 
     /**

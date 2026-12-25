@@ -14,6 +14,7 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\controllers\MediaAttachmentsController ;
@@ -67,6 +68,8 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
     private MediaLinksModel $links ;
 
+    private MediaProperties $properties ;
+
     private MediaResource $shops ;
 
     protected function setUp() :void
@@ -115,7 +118,8 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
             reader : new MediaEmbedReader( new Client( [ GuzzleOption::HANDLER => HandlerStack::create( new MockHandler( [ new SiteResponse( HttpStatusCode::OK , [] , '{"title":"Me at the zoo"}' ) ] ) ) ] ) )
         ) ;
 
-        $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+        $this->attacher   = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+        $this->properties = $properties ;
     }
 
     /**
@@ -179,6 +183,7 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
         $reflection->getProperty( 'model'              )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'purger'             )->setValue( $controller , $this->purger() ) ;
         $reflection->getProperty( 'recorder'           )->setValue( $controller , $this->recorder() ) ;
+        $reflection->getProperty( 'releaser'           )->setValue( $controller , new MediaReleaser( $this->attacher , $this->properties , $this->records , $this->purger() , $this->catalogues ) ) ;
         $reflection->getProperty( 'resource'           )->setValue( $controller , $this->shops ) ;
 
         return $this->withAccounts( $controller ) ;
@@ -352,5 +357,114 @@ final class MediaAttachmentsControllerSendTest extends MediasControllerTestCase
 
         $this->assertSame( [ HttpStatusCode::UNPROCESSABLE_ENTITY , MediaRejection::NOT_ADMITTED ] , [ $response->getStatusCode() , self::json( $response )[ Output::REASON ] ?? null ] , 'its images are 100 pixels wide at least' ) ;
         $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    /**
+     * Asks a route of the links of the shop 12.
+     *
+     * @param array<string, mixed> $body
+     * @param list<string>         $granted
+     */
+    private function ask( string $method , string $property , array $body = [] , ?string $link = null , array $granted = self::SENDER ) :Response
+    {
+        $request  = $this->request( 'POST' , '/shops/12/medias/' . $property )->withParsedBody( $body ) ;
+        $response = $this->attachments( $granted )->{ $method }( $request , $this->response() , [ 'id' => '12' , 'property' => $property , 'link' => $link ] ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+
+        return $response ;
+    }
+
+    /**
+     * Returns the keys of the media in the trash.
+     *
+     * @return list<string>
+     */
+    private function trash() :array
+    {
+        $keys = [] ;
+
+        foreach ( $this->records->records as $record )
+        {
+            if ( ( $record[ 'trashed' ] ?? null ) !== null && is_string( $record[ Schema::_KEY ] ) )
+            {
+                $keys[] = $record[ Schema::_KEY ] ;
+            }
+        }
+
+        return $keys ;
+    }
+
+    /**
+     * The file sent for the shop goes to the trash with its link ; the one chosen in the media library stays.
+     */
+    public function testAFileSentForTheResourceLeavesWithItsLinkWhenThePropertySaysSo() :void
+    {
+        $this->properties->change( 'shops.photos' , [ 'onRemove' => 'trash' ] ) ;
+
+        $sent = self::json( $this->send( 'photos' , $this->png() ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $sent ) ;
+        $this->assertTrue( $sent[ 'own' ] ?? null ) ;
+
+        $this->records->records[] = [ ...$this->records->records[ 0 ] , Schema::_KEY => '2' ] ;
+
+        $chosen = self::json( $this->ask( 'post' , 'photos' , [ 'media' => '2' ] ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $chosen ) ;
+        $this->assertFalse( $chosen[ 'own' ] ?? null ) ;
+
+        foreach ( [ $sent , $chosen ] as $link )
+        {
+            $key = $link[ '_key' ] ?? null ;
+
+            $this->assertSame( 204 , $this->ask( 'delete' , 'photos' , link : is_string( $key ) ? $key : '' )->getStatusCode() ) ;
+        }
+
+        $this->assertSame( [ '1' ] , $this->trash() ) ;
+        $this->assertSame( self::USER , $this->records->records[ 0 ][ 'trashedBy' ] ?? null , 'the user who removed the link' ) ;
+    }
+
+    /**
+     * The file was in the media library before the shop sent it again : it is not the shop's.
+     */
+    public function testAFileTheMediaLibraryHeldAlreadyIsNotSentForTheResource() :void
+    {
+        $this->send( 'photos' , $this->png() ) ;
+
+        $this->links->edges = [] ;
+
+        $again = self::json( $this->send( 'photos' , $this->png() ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $again ) ;
+        $this->assertCount( 1 , $this->records->records ) ;
+        $this->assertFalse( $again[ 'own' ] ?? null ) ;
+    }
+
+    public function testAFileReplacedLeavesWhenThePropertySaysSo() :void
+    {
+        $this->properties->change( 'shops.icon' , [ 'onRemove' => 'trash' ] ) ;
+
+        foreach ( [ '1' , '2' ] as $key )
+        {
+            $this->records->records[] =
+            [
+                Schema::_KEY            => $key ,
+                Schema::AUTHOR          => self::USER ,
+                Schema::OWNER           => self::USER ,
+                Schema::CONTENT_SIZE    => 1024 ,
+                Schema::ENCODING_FORMAT => 'image/webp' ,
+                'catalogue'             => 'icons' ,
+                'trashed'               => null ,
+            ] ;
+        }
+
+        $granted = [ 'catalogue.icons' ] ;
+
+        $this->assertSame( 200 , $this->ask( 'put' , 'icon' , [ 'media' => '1' , 'own' => true ] , granted : $granted )->getStatusCode() ) ;
+        $this->assertSame( [] , $this->trash() ) ;
+        $this->assertSame( 200 , $this->ask( 'put' , 'icon' , [ 'media' => '2' ] , granted : $granted )->getStatusCode() ) ;
+        $this->assertSame( [ '1' ] , $this->trash() ) ;
+        $this->assertSame( self::USER , $this->records->records[ 0 ][ 'trashedBy' ] ?? null ) ;
     }
 }

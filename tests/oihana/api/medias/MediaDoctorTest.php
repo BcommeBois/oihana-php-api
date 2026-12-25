@@ -11,6 +11,8 @@ use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaTypes ;
@@ -701,5 +703,45 @@ final class MediaDoctorTest extends TestCase
         $this->assertCount( 2 , $alerts ) ;
         $this->assertStringContainsString( '"elsewhere"' , $alerts[ 0 ] ) ;
         $this->assertSame( 'The catalogue "notes" names sites whose media the media library does not take : vimeo — it admits none of them.' , $alerts[ 1 ] ) ;
+    }
+
+    /**
+     * A resource removed while nothing listened leaves its links broken : its media leave when the links are pruned.
+     */
+    public function testThePruneOfTheLinksLetsGoTheMediaSentForAResourceThatIsGone() :void
+    {
+        $links      = new MediaLinksModel() ;
+        $records    = new MediaRecordsModel() ;
+        $shops      = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
+        $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'application/pdf' ] , 1048576 ) ] ) ;
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ $shops ] ) , $catalogues ) ;
+        $storages   = new Storages( [ 'disk' => $this->storage ] ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 5 , 'onRemove' => 'trash' ] ) ;
+
+        foreach ( [ '1' , '2' ] as $key )
+        {
+            $records->records[] = [ Schema::_KEY => $key , MediaProp::CATALOGUE => 'posters' , Schema::ENCODING_FORMAT => 'application/pdf' , Schema::CONTENT_SIZE => 5 , MediaProp::TRASHED => null ] ;
+        }
+
+        $attacher = new MediaAttacher( $links , $records , $properties , 'medias' ) ;
+        $releaser = new MediaReleaser( $attacher , $properties , $records , new MediaPurger( $catalogues , $storages , $records , attacher : $attacher ) , $catalogues ) ;
+        $doctor   = new MediaDoctor( $catalogues , $storages , $this->model , attacher : $attacher , releaser : $releaser ) ;
+
+        $attacher->attach( $shops , '13' , 'photos' , '1' , own : true ) ;
+        $attacher->attach( $shops , '13' , 'photos' , '2' ) ;
+
+        $links->gone = [ 'places/13' ] ;
+        $released    = [] ;
+
+        $this->assertCount( 2 , $doctor->pruneLinks( false , null , $released ) ?? [] ) ;
+        $this->assertSame( [ 1 => 'trash' ] , $released , 'told' ) ;
+        $this->assertNull( $records->find( '1' )[ MediaProp::TRASHED ] ?? null , 'not done' ) ;
+
+        $this->assertCount( 2 , $doctor->pruneLinks( true , null , $released ) ?? [] ) ;
+        $this->assertSame( [ 1 => 'trash' ] , $released ) ;
+        $this->assertIsString( $records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertNull( $records->find( '2' )[ MediaProp::TRASHED ] ?? null , 'chosen in the media library' ) ;
+        $this->assertSame( [] , $links->edges ) ;
     }
 }

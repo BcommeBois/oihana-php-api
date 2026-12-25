@@ -71,12 +71,14 @@ final class MediaAttachmentsControllerTest extends TestCase
      */
     private array $records =
     [
-        '1' => [ 'name' => 'front.webp'  , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
-        '2' => [ 'name' => 'back.webp'   , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
+        '1' => [ 'author' => self::USER , 'owner' => self::USER , 'name' => 'front.webp'  , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
+        '2' => [ 'author' => 'u7' , 'owner' => 'u7' , 'name' => 'back.webp'   , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
         '3' => [ 'name' => 'side.webp'   , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
         '6' => [ 'name' => 'sheet.pdf'   , 'catalogue' => 'sheets'  , 'encodingFormat' => 'application/pdf' , 'contentSize' => 2048 , 'trashed' => null ] ,
         '9' => [ 'name' => 'old.webp'    , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp'      , 'contentSize' => 1024 , 'trashed' => null ] ,
     ] ;
+
+    private MediaProperties $properties ;
 
     private MediaResource $shops ;
 
@@ -107,7 +109,8 @@ final class MediaAttachmentsControllerTest extends TestCase
             }
         ) ;
 
-        $this->attacher = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+        $this->attacher   = new MediaAttacher( $this->links , $medias , $properties , 'medias' ) ;
+        $this->properties = $properties ;
     }
 
     /**
@@ -389,5 +392,45 @@ final class MediaAttachmentsControllerTest extends TestCase
                 MediaAttachmentsController::RESOURCES  => new MediaResources( [ $this->shops ] ) ,
             ]
         ) ;
+    }
+
+    /**
+     * A media said to be sent for a resource may leave the media library with it : only one the caller sent.
+     */
+    public function testAMediaIsSaidToBeSentForTheResourceOnlyByWhoSentIt() :void
+    {
+        foreach ( [ 'post' => 'photos' , 'put' => 'logo' ] as $method => $property )
+        {
+            $args = [ 'id' => '12' , 'property' => $property ] ;
+
+            $this->links->edges = [] ;
+
+            $this->assertSame( 422 , $this->ask( $method , $args , [ 'media' => '1' , 'own' => 'yes' ] )->getStatusCode() , $method ) ;
+
+            $refused = $this->ask( $method , $args , [ 'media' => '2' , 'own' => true ] ) ;
+
+            $this->assertSame( [ 409 , 'notOwn' ] , [ $refused->getStatusCode() , self::json( $refused )[ 'reason' ] ?? null ] , $method ) ;
+            $this->assertSame( [] , $this->links->edges , $method ) ;
+
+            $own = self::resultOf( $this->ask( $method , $args , [ 'media' => '1' , 'own' => true ] ) ) ;
+
+            $this->assertTrue( $own[ 'own' ] ?? null , $method ) ;
+        }
+
+        $chosen = self::resultOf( $this->ask( 'put' , [ 'id' => '12' , 'property' => 'logo' ] , [ 'media' => '2' ] ) ) ;
+
+        $this->assertFalse( $chosen[ 'own' ] ?? null , 'nothing said : chosen in the media library' ) ;
+    }
+
+    public function testTheLastMediaOfAPropertyThatNeedsItIsNotTakenOut() :void
+    {
+        $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;
+
+        $link    = $this->attacher->attach( $this->shops , '12' , 'logo' , '1' ) ;
+        $refused = $this->ask( 'delete' , [ 'id' => '12' , 'property' => 'logo' , 'link' => self::keyOf( $link ) ] ) ;
+        $json    = self::json( $refused ) ;
+
+        $this->assertSame( [ 409 , 'requiredProperty' , 1 ] , [ $refused->getStatusCode() , $json[ 'reason' ] ?? null , $json[ 'count' ] ?? null ] ) ;
+        $this->assertCount( 1 , $this->links->edges ) ;
     }
 }

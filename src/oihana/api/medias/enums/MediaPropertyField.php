@@ -19,6 +19,8 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     "photoData"  : { "location" : "drop" } ,
  *     "active"     : true ,
  *     "required"   : false ,
+ *     "onRemove"   : "keep" ,
+ *     "system"     : false ,
  *     "issues"     : []
  * }
  * ```
@@ -87,6 +89,11 @@ class MediaPropertyField
     public const string NAME = 'name' ;
 
     /**
+     * What becomes of a media the property lets go, one of {@see MediaOnRemove} : it stays in the media library by default.
+     */
+    public const string ON_REMOVE = 'onRemove' ;
+
+    /**
      * What the property keeps of the data of a photo sent through it : a rule of {@see MediaPhotoRule} by data of
      * {@see MediaPhotoData}, the stricter of its rule and the one of the catalogue applying.
      */
@@ -94,7 +101,8 @@ class MediaPropertyField
 
     /**
      * Whether the property needs its media : one it holds neither goes to the trash nor stops being shown, even when the
-     * caller confirms it ({@see MediaRejection::REQUIRED_PROPERTY}). False by default.
+     * caller confirms it, and its last one is replaced, never taken out ({@see MediaRejection::REQUIRED_PROPERTY}). False by
+     * default.
      */
     public const string REQUIRED = 'required' ;
 
@@ -102,4 +110,10 @@ class MediaPropertyField
      * The type of resource of the property, its identity with the name : it never changes.
      */
     public const string RESOURCE = 'resource' ;
+
+    /**
+     * Whether the application needs the property : no route removes it, nor stops it from taking new media
+     * ({@see MediaPropertyRefusal::SYSTEM}). Its limits still change. False by default ; only an import sets it.
+     */
+    public const string SYSTEM = 'system' ;
 }

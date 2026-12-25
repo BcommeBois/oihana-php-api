@@ -27,8 +27,8 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\api\medias\helpers\mediaDocumentFields ;
-use function oihana\api\medias\helpers\mediaPurgeDate ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
+use function oihana\api\medias\helpers\mediaTrashFields ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\date\now ;
@@ -272,18 +272,13 @@ final readonly class MediaCatalogueDestroyer
             return count( $keys ) ;
         }
 
-        $date      = now() ;
         $document  = $this->catalogues->find( $key ) ;
         $catalogue = $document === null ? null : Catalogues::fromDocuments( [ $document ] )->get( $key ) ;
-        $purgeDate = $catalogue === null ? null : mediaPurgeDate( $date , $catalogue->trashDays ) ;
+        $fields    = mediaTrashFields( now() , $actor , $catalogue ) ;
 
         foreach ( $keys as $recordKey )
         {
-            $this->medias->update
-            ([
-                Arango::DOC   => [ MediaProp::TRASHED => $date , MediaProp::TRASHED_BY => $actor , MediaProp::PURGE_DATE => $purgeDate ] ,
-                Arango::VALUE => $recordKey ,
-            ]) ;
+            $this->medias->update( [ Arango::DOC => $fields , Arango::VALUE => $recordKey ] ) ;
         }
 
         $this->catalogues->archive( $key ) ;

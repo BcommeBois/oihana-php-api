@@ -16,7 +16,7 @@ use oihana\exceptions\BindException ;
 use org\schema\constants\Schema ;
 
 use function oihana\api\medias\helpers\mediaInCatalogue ;
-use function oihana\api\medias\helpers\mediaPurgeDate ;
+use function oihana\api\medias\helpers\mediaTrashFields ;
 use function oihana\core\date\now ;
 
 /**
@@ -202,17 +202,8 @@ final readonly class MediaClosedFolders
         $folder    = $this->folders->find( $key ) ;
         $catalogue = $folder === null ? null : ( $folder->{ MediaProp::CATALOGUE } ?? null ) ;
         $rules     = is_string( $catalogue ) ? $this->catalogues->get( $catalogue ) : null ;
-        $now       = now() ;
 
-        return $this->folders->sweep
-        (
-            $key ,
-            [
-                MediaProp::TRASHED    => $now ,
-                MediaProp::TRASHED_BY => $user ,
-                MediaProp::PURGE_DATE => $rules === null ? null : mediaPurgeDate( $now , $rules->trashDays ) ,
-            ]
-        ) ;
+        return $this->folders->sweep( $key , mediaTrashFields( now() , $user , $rules ) ) ;
     }
 
     /**

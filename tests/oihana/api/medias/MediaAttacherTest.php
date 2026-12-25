@@ -34,7 +34,8 @@ use xyz\oihana\schema\medias\VideoObject ;
  * The type `shops` (collection `places`) has a `logo` (one media, from `posters`), a gallery `photos` (3 media at most,
  * from `posters`, 400 pixels wide at least) and a `notice` that no longer takes media. The media : 1, 2, 3, 4 are images
  * of `posters`, 800 pixels wide ; 5 is a small one, 200 pixels wide ; 6 is a PDF of `sheets` ; 7 is an SVG of `posters`,
- * a type it does not take ; 9 is in the trash.
+ * a type it does not take ; 9 is in the trash. `u42` sent 1 and 3 and owns them ; `u7` sent 2, and sent 4 then gave it to
+ * `u42`.
  *
  * @package tests\oihana\api\medias
  * @author  Marc Alcaraz
@@ -88,10 +89,10 @@ final class MediaAttacherTest extends TestCase
         [
             '20' => $embedded( YouTube::NAME ) ,
             '21' => $embedded( Vimeo::NAME ) ,
-            '1' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
-            '2' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
-            '3' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
-            '4' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '1' => [ 'author' => 'u42' , 'owner' => 'u42' , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '2' => [ 'author' => 'u7' , 'owner' => 'u7' , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '3' => [ 'author' => 'u42' , 'owner' => 'u42' , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
+            '4' => [ 'author' => 'u7' , 'owner' => 'u42' , 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 800 , 'height' => 600 , 'contentSize' => 1024 ] ,
             '5' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/webp' , 'width' => 200 , 'height' => 150 , 'contentSize' => 512  ] ,
             '6' => [ 'catalogue' => 'sheets'  , 'encodingFormat' => 'application/pdf' , 'contentSize' => 2048 ] ,
             '7' => [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/svg+xml' , 'contentSize' => 512 ] ,
@@ -421,5 +422,122 @@ final class MediaAttacherTest extends TestCase
         $this->assertNull( $this->held( [ '1' ] ) ) ;
         $this->assertSame( 0 , $this->attacher->used( [ '1' ] ) ) ;
         $this->assertCount( 1 , $this->attacher->usages( '1' ) , 'it is still told' ) ;
+    }
+
+    /**
+     * Returns the media of links, in their order.
+     *
+     * @param list<object> $links
+     *
+     * @return list<string>
+     */
+    private static function ends( array $links ) :array
+    {
+        return array_map( static fn( object $link ) :string => self::field( $link , '_to' ) , $links ) ;
+    }
+
+    public function testALinkTellsWhetherItsFileWasSentForTheResource() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' , own : true ) ;
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '3' , own : true ) ;
+        $this->attacher->sync( $this->shops , '14' , 'catalog' , [ 'photos' => [ '4' ] ] ) ;
+
+        $this->assertSame( [ false , true , true , false ] , array_column( $this->links->edges , 'own' ) , 'never for a source' ) ;
+    }
+
+    public function testOnlyAMediaTheCallerSentAndNothingUsesIsSentForAResource() :void
+    {
+        $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '1' , 'u42' ) ;
+
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '2'   , 'u42' ) ) ;
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '4'   , 'u42' ) ) ;
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '4'   , 'u7'  ) ) ;
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '404' , 'u42' ) ) ;
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '5'   , null  ) ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->assertOwnable( $this->shops , '12' , 'photos' , '1' , 'u42' ) ;
+
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '14' , 'photos' , '1' , 'u42' ) ) ;
+        $this->refused( MediaRejection::NOT_OWN , fn() => $this->attacher->assertOwnable( $this->shops , '12' , 'logo'   , '1' , 'u42' ) ) ;
+    }
+
+    public function testTheLastMediaOfAPropertyThatNeedsItIsReplacedNeverTakenOut() :void
+    {
+        $this->properties->change( 'shops.photos' , [ 'required' => true ] ) ;
+        $this->properties->change( 'shops.logo'   , [ 'required' => true ] ) ;
+
+        $first  = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) , '_key' ) ;
+        $second = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) , '_key' ) ;
+
+        $this->assertTrue( $this->attacher->detach( $this->shops , '12' , 'photos' , $first ) , 'one is left' ) ;
+        $this->refused( MediaRejection::REQUIRED_PROPERTY , fn() => $this->attacher->detach( $this->shops , '12' , 'photos' , $second ) ) ;
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '3' ) ;
+
+        $this->assertSame( [ '0:medias/3' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+    }
+
+    public function testASourceNeverEmptiesAPropertyThatNeedsItsMedia() :void
+    {
+        $this->properties->change( 'shops.photos' , [ 'required' => true ] ) ;
+        $this->attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => [ '1' , '2' ] ] ) ;
+
+        foreach ( [ 'no media' => [] , 'a media refused' => [ '5' ] ] as $case => $medias )
+        {
+            $run = $this->attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => $medias ] ) ;
+
+            $this->assertSame( 0 , $run[ 'detached' ] , $case ) ;
+            $this->assertCount( 1 , $run[ 'failures' ] , $case ) ;
+            $this->assertSame( [ '0:medias/1' , '1:medias/2' ] , $this->links->order( 'places/12' , 'photos' ) , $case ) ;
+        }
+
+        $this->assertSame( 2 , $this->attacher->sync( $this->shops , '12' , 'catalog' , [ 'photos' => [ '3' ] ] )[ 'detached' ] , 'another one takes their place' ) ;
+        $this->assertSame( [ '0:medias/3' ] , $this->links->order( 'places/12' , 'photos' ) ) ;
+    }
+
+    public function testTheLinksRemovedAreGivenBack() :void
+    {
+        $removed = [] ;
+        $first   = self::field( $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) , '_key' ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->detach( $this->shops , '12' , 'photos' , $first , removed : $removed ) ;
+        $this->assertSame( [ 'medias/1' ] , self::ends( $removed ) ) ;
+
+        $this->attacher->detach( $this->shops , '12' , 'photos' , $first , removed : $removed ) ;
+        $this->assertSame( [] , $removed , 'no such link any more' ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '3' , removed : $removed ) ;
+        $this->assertSame( [] , $removed ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '4' , removed : $removed ) ;
+        $this->assertSame( [ 'medias/3' ] , self::ends( $removed ) ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '4' , removed : $removed ) ;
+        $this->assertSame( [] , $removed , 'the same media stays' ) ;
+
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '1' ) ;
+
+        $this->links->gone = [ 'places/14' ] ;
+
+        $this->attacher->detachBroken( null , $removed ) ;
+        $this->assertSame( [ 'medias/1' ] , self::ends( $removed ) ) ;
+    }
+
+    public function testAResourceThatIsGoneLeavesNoLinkEvenOfAPropertyThatNeedsItsMedia() :void
+    {
+        $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' , origin : 'catalog' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'photos' , '3' ) ;
+
+        $this->assertSame( [ 'medias/1' , 'medias/2' ] , self::ends( $this->attacher->detachResource( $this->shops , '12' ) ) ) ;
+        $this->assertSame( [ 'places/14' ] , array_column( $this->links->edges , '_from' ) ) ;
+        $this->assertSame( [] , $this->attacher->detachResource( $this->shops , '12' ) ) ;
     }
 }

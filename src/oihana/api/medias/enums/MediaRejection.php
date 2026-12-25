@@ -87,14 +87,20 @@ class MediaRejection
     public const string NOT_ADMITTED = 'notAdmitted' ;
 
     /**
+     * The media cannot be said to be sent for the resource ({@see MediaLinkField::OWN}) : the caller did not send it, or
+     * another resource or property uses it already.
+     */
+    public const string NOT_OWN = 'notOwn' ;
+
+    /**
      * The property holds as many media as it takes (`max`).
      */
     public const string PROPERTY_FULL = 'propertyFull' ;
 
     /**
      * The media is in a property that needs it ({@see MediaPropertyField::REQUIRED}) : it neither goes to the trash nor
-     * stops being shown, even when the caller confirms it. It is replaced first. The refusal tells how many times, under
-     * `count`.
+     * stops being shown, even when the caller confirms it, nor is it taken out of the property when it is its last one. It is
+     * replaced first. The refusal tells how many times, under `count`.
      */
     public const string REQUIRED_PROPERTY = 'requiredProperty' ;
 

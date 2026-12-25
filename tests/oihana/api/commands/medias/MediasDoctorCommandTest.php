@@ -13,6 +13,8 @@ use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\MediaRoomAlerter ;
@@ -37,6 +39,7 @@ use tests\oihana\api\medias\MediaDoctorModel ;
 use tests\oihana\api\medias\MediaHistoryModel ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
+use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\MediaRoomMailer ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 use tests\oihana\api\medias\RoomStorage ;
@@ -146,7 +149,7 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null , ?MediaReleaser $releaser = null ) :CommandTester
     {
         $doctor = new MediaDoctor
         (
@@ -156,7 +159,8 @@ final class MediasDoctorCommandTest extends TestCase
             clock      : fn() :int => 1_800_000_000 ,
             attacher   : $attacher ,
             alerter    : $alerter ,
-            shareLinks : $shareLinks
+            shareLinks : $shareLinks ,
+            releaser   : $releaser
         ) ;
 
         return new CommandTester
@@ -390,5 +394,39 @@ final class MediasDoctorCommandTest extends TestCase
 
         $this->assertSame( 0 , $without->execute( [] ) ) ;
         $this->assertStringNotContainsString( 'Share links' , $without->getDisplay() ) ;
+    }
+
+    /**
+     * The shop 13 is gone, with a photo sent for it : the dry run tells what would become of the photo.
+     */
+    public function testThePruneOfTheLinksTellsWhatBecomesOfTheMediaSentForAResourceThatIsGone() :void
+    {
+        $links      = new MediaLinksModel() ;
+        $records    = new MediaRecordsModel() ;
+        $shops      = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' ) ;
+        $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 ) ] ) ;
+        $properties = new MediaProperties( new MediaPropertiesModel() , new MediaResources( [ $shops ] ) , $catalogues ) ;
+        $attacher   = new MediaAttacher( $links , $records , $properties , 'medias' ) ;
+        $purger     = new MediaPurger( $catalogues , new Storages( [ 'disk' => $this->storage ] ) , $records , attacher : $attacher ) ;
+        $releaser   = new MediaReleaser( $attacher , $properties , $records , $purger , $catalogues ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] , 'max' => 5 , 'onRemove' => 'trash' ] ) ;
+
+        $records->records[] = [ Schema::_KEY => '1' , MediaProp::CATALOGUE => 'posters' , Schema::ENCODING_FORMAT => 'text/plain' , Schema::CONTENT_SIZE => 5 , MediaProp::TRASHED => null ] ;
+
+        $attacher->attach( $shops , '13' , 'photos' , '1' , own : true ) ;
+
+        $links->gone = [ 'places/13' ] ;
+        $tester      = $this->tester( attacher : $attacher , releaser : $releaser ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' ] ) ) ;
+        $this->assertStringContainsString( '1 media would go to the trash, 0 would be erased' , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
+        $this->assertNull( $records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
+
+        $tester = $this->tester( attacher : $attacher , releaser : $releaser ) ;
+
+        $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' , '--yes' => true ] ) ) ;
+        $this->assertStringContainsString( '1 media went to the trash, 0 were erased' , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
+        $this->assertIsString( $records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
     }
 }

@@ -111,6 +111,8 @@ final class MediaDoctor
      * @param MediaEmbeds                        $embeds         The sites whose media the instance takes : what the
      *                                                           configuration could not give, and the catalogues that
      *                                                           name another, are alerts.
+     * @param MediaReleaser|null                 $releaser       What becomes of the media of the broken links removed ; null
+     *                                                           keeps them all.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -130,7 +132,8 @@ final class MediaDoctor
         private readonly ?MediaClosedFolders              $closed         = null ,
         private readonly ?MediaShareLinks                 $shareLinks     = null ,
         private readonly ?MediaDepositDoctor              $deposits       = null ,
-        private readonly MediaEmbeds                      $embeds         = new MediaEmbeds()
+        private readonly MediaEmbeds                      $embeds         = new MediaEmbeds() ,
+        private readonly ?MediaReleaser                   $releaser       = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -493,28 +496,42 @@ final class MediaDoctor
     }
 
     /**
-     * Removes the broken links : those whose resource, or whose media, is gone ({@see MediaAttacher::detachBroken()}).
+     * Removes the broken links : those whose resource, or whose media, is gone ({@see MediaAttacher::detachBroken()}). The
+     * media sent for a resource that is gone leaves then, when its property says so ({@see MediaReleaser}).
      *
-     * @param bool        $apply Whether to remove them ; false only lists them.
-     * @param string|null $type  The key of a type of resource ; null for every type.
+     * @param bool                     $apply    Whether to remove them ; false only lists them.
+     * @param string|null              $type     The key of a type of resource ; null for every type.
+     * @param array<array-key, string> $released Set to what became of the media that left — or would become of them —, one of
+     *                                           {@see \oihana\api\medias\enums\MediaOnRemove}, by key.
+     *
+     * @param-out array<array-key, string> $released
      *
      * @return list<object>|null The links removed — or that would be — ; null when the diagnosis has no links.
      *
      * @throws BindException
      */
-    public function pruneLinks( bool $apply = false , ?string $type = null ) :?array
+    public function pruneLinks( bool $apply = false , ?string $type = null , array &$released = [] ) :?array
     {
+        $released = [] ;
+
         if ( $this->attacher === null )
         {
             return null ;
         }
 
-        $links = $this->attacher->broken( $type ) ;
-
-        if ( $apply )
+        if ( !$apply )
         {
-            $this->attacher->detachBroken( $type ) ;
+            $links    = $this->attacher->broken( $type ) ;
+            $released = $this->releaser?->releasable( $links ) ?? [] ;
+
+            return $links ;
         }
+
+        $links = [] ;
+
+        $this->attacher->detachBroken( $type , $links ) ;
+
+        $released = $this->releaser?->release( $links ) ?? [] ;
 
         return $links ;
     }

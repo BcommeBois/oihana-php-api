@@ -4,6 +4,7 @@ namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaPropertyField ;
@@ -59,7 +60,12 @@ final readonly class MediaProperty
      *                                          {@see MediaPhotoRule} by data of {@see MediaPhotoData}.
      * @param bool                  $active     Whether it takes new media.
      * @param bool                  $required   Whether it needs its media : one it holds is not taken away from it
-     *                                          ({@see MediaAttacher::assertReleasable()}).
+     *                                          ({@see MediaAttacher::assertReleasable()}), and its last one is replaced,
+     *                                          never taken out.
+     * @param string                $onRemove   What becomes of a media it lets go, one of {@see MediaOnRemove}
+     *                                          ({@see MediaReleaser}).
+     * @param bool                  $system     Whether the application needs it : no route removes it, nor stops it from
+     *                                          taking new media.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -75,7 +81,9 @@ final readonly class MediaProperty
         public ?int   $minHeight = null ,
         public array  $photoData = [] ,
         public bool   $active    = true ,
-        public bool   $required  = false
+        public bool   $required  = false ,
+        public string $onRemove  = MediaOnRemove::KEEP ,
+        public bool   $system    = false
     )
     {
         if ( preg_match( Catalogue::KEY_PATTERN , $resource ) !== 1 )
@@ -133,6 +141,11 @@ final readonly class MediaProperty
                 throw new InvalidArgumentException( sprintf( 'The property "%s" gives the data "%s" a rule it does not know : "%s".' , $label , $data , $rule ) ) ;
             }
         }
+
+        if ( !MediaOnRemove::includes( $onRemove , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "onRemove" of the property "%s" is one of %s, "%s" given.' , $label , implode( ', ' , [ MediaOnRemove::KEEP , MediaOnRemove::TRASH , MediaOnRemove::PURGE ] ) , $onRemove ) ) ;
+        }
     }
 
     /**
@@ -161,6 +174,8 @@ final readonly class MediaProperty
         MediaPropertyField::PHOTO_DATA ,
         MediaPropertyField::ACTIVE     ,
         MediaPropertyField::REQUIRED   ,
+        MediaPropertyField::ON_REMOVE  ,
+        MediaPropertyField::SYSTEM     ,
     ] ;
 
     /**
@@ -228,7 +243,8 @@ final readonly class MediaProperty
      * Creates a property from a document or a body : the fields of {@see self::RULES} ; any other is left aside.
      *
      * `max` falls back on 1, `mimeTypes` on none, `maxBytes`, `minWidth` and `minHeight` on null, `photoData` on none,
-     * `active` on true, `required` on false ; `resource`, `name` and `catalogues` are required.
+     * `active` on true, `required` and `system` on false, `onRemove` on {@see MediaOnRemove::KEEP} ; `resource`, `name` and
+     * `catalogues` are required.
      *
      * @param array<mixed>|object $document The document.
      *
@@ -250,6 +266,8 @@ final readonly class MediaProperty
         $photoData  = $document[ MediaPropertyField::PHOTO_DATA ] ?? [] ;
         $active     = $document[ MediaPropertyField::ACTIVE     ] ?? true ;
         $required   = $document[ MediaPropertyField::REQUIRED   ] ?? false ;
+        $onRemove   = $document[ MediaPropertyField::ON_REMOVE  ] ?? MediaOnRemove::KEEP ;
+        $system     = $document[ MediaPropertyField::SYSTEM     ] ?? false ;
 
         if ( !is_string( $resource ) || !is_string( $name ) )
         {
@@ -291,12 +309,17 @@ final readonly class MediaProperty
             throw new InvalidArgumentException( sprintf( 'The "photoData" of the property "%s" must give a rule, as a string, by data.' , $label ) ) ;
         }
 
-        foreach ( [ MediaPropertyField::ACTIVE => $active , MediaPropertyField::REQUIRED => $required ] as $field => $value )
+        foreach ( [ MediaPropertyField::ACTIVE => $active , MediaPropertyField::REQUIRED => $required , MediaPropertyField::SYSTEM => $system ] as $field => $value )
         {
             if ( !is_bool( $value ) )
             {
                 throw new InvalidArgumentException( sprintf( 'The "%s" of the property "%s" must be true or false.' , $field , $label ) ) ;
             }
+        }
+
+        if ( !is_string( $onRemove ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The "onRemove" of the property "%s" must be a text.' , $label ) ) ;
         }
 
         /**
@@ -308,8 +331,9 @@ final readonly class MediaProperty
          * @var array<string, string> $photoData
          * @var bool                  $active
          * @var bool                  $required
+         * @var bool                  $system
          */
-        return new MediaProperty( $resource , $name , $max , $catalogues , $mimeTypes , $maxBytes , $minWidth , $minHeight , $photoData , $active , $required ) ;
+        return new MediaProperty( $resource , $name , $max , $catalogues , $mimeTypes , $maxBytes , $minWidth , $minHeight , $photoData , $active , $required , $onRemove , $system ) ;
     }
 
     /**
@@ -386,7 +410,9 @@ final readonly class MediaProperty
             $images ? $this->minHeight : null ,
             $this->photoData ,
             $this->active ,
-            $this->required
+            $this->required ,
+            $this->onRemove ,
+            $this->system
         ) ;
     }
 
@@ -466,6 +492,8 @@ final readonly class MediaProperty
             MediaPropertyField::PHOTO_DATA => $this->photoData  ,
             MediaPropertyField::ACTIVE     => $this->active     ,
             MediaPropertyField::REQUIRED   => $this->required   ,
+            MediaPropertyField::ON_REMOVE  => $this->onRemove   ,
+            MediaPropertyField::SYSTEM     => $this->system     ,
         ] ;
     }
 

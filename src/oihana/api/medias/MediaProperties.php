@@ -74,6 +74,7 @@ final readonly class MediaProperties
         MediaPropertyField::MIME_TYPES     ,
         MediaPropertyField::MIN_HEIGHT     ,
         MediaPropertyField::MIN_WIDTH      ,
+        MediaPropertyField::ON_REMOVE      ,
         MediaPropertyField::PHOTO_DATA     ,
         MediaPropertyField::REQUIRED       ,
     ] ;
@@ -107,6 +108,17 @@ final readonly class MediaProperties
         MediaPropertyField::PHOTO_DATA     => Filter::DEFAULT ,
         MediaPropertyField::ACTIVE         => Filter::DEFAULT ,
         MediaPropertyField::REQUIRED       => Filter::DEFAULT ,
+        MediaPropertyField::ON_REMOVE      => Filter::DEFAULT ,
+        MediaPropertyField::SYSTEM         => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The fields an import takes : those of a creation, and the flag no route sets.
+     */
+    public const array IMPORT_FIELDS =
+    [
+        ...self::CREATE_FIELDS ,
+        MediaPropertyField::SYSTEM ,
     ] ;
 
     /**
@@ -286,7 +298,7 @@ final readonly class MediaProperties
      * property twice, or changes the shape of a property ({@see keepShape()}), stops the whole import. A property the
      * list does not name is left as it is.
      *
-     * @param array<mixed> $documents The documents : the fields of {@see self::CREATE_FIELDS} ; a `_key`, when given,
+     * @param array<mixed> $documents The documents : the fields of {@see self::IMPORT_FIELDS} ; a `_key`, when given,
      *                                is the type and the name.
      * @param bool         $apply     Whether to write ; false only tells what would change.
      *
@@ -312,7 +324,7 @@ final readonly class MediaProperties
 
             unset( $document[ Schema::_KEY ] ) ;
 
-            $fields   = $this->read( $document , self::CREATE_FIELDS ) ;
+            $fields   = $this->read( $document , self::IMPORT_FIELDS ) ;
             $property = $this->checked( $fields ) ;
 
             if ( $key !== null && $key !== $property->key() )

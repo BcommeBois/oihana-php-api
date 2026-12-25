@@ -206,4 +206,32 @@ final class MediaPropertiesControllerTest extends TestCase
         $this->assertObjectNotHasProperty( 'issues' , $result[ 3 ] , 'read without its catalogues : left as it is' ) ;
         $this->assertSame( 4 , $count ) ;
     }
+
+    public function testAPropertyTheApplicationNeedsIsNeitherRemovedNorStopped() :void
+    {
+        $this->documents->documents[ 'shops.photos' ][ 'system' ] = true ;
+
+        $removed = $this->ask( 'delete' , null , 'shops.photos' ) ;
+        $stopped = $this->ask( 'patch' , [ 'active' => false ] , 'shops.photos' ) ;
+
+        foreach ( [ $removed , $stopped ] as $response )
+        {
+            $json = (array) json_decode( (string) $response->getBody() , true ) ;
+
+            $this->assertSame( [ 403 , 'system' ] , [ $response->getStatusCode() , $json[ 'reason' ] ?? null ] ) ;
+        }
+
+        $this->assertTrue( $this->documents->documents[ 'shops.photos' ][ 'active' ] ) ;
+        $this->assertSame( 200 , $this->ask( 'patch' , [ 'max' => 20 , 'active' => true ] , 'shops.photos' )->getStatusCode() , 'its limits change' ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , [ 'system' => false ] , 'shops.photos' )->getStatusCode() , 'no route changes it' ) ;
+        $this->assertTrue( $this->documents->documents[ 'shops.photos' ][ 'system' ] ) ;
+    }
+
+    public function testAPropertyIsStoppedAndSaysWhatBecomesOfItsMedia() :void
+    {
+        $this->assertSame( 200 , $this->ask( 'patch' , [ 'active' => false , 'onRemove' => 'trash' ] , 'shops.photos' )->getStatusCode() ) ;
+        $this->assertFalse( $this->documents->documents[ 'shops.photos' ][ 'active' ] ) ;
+        $this->assertSame( 'trash' , $this->documents->documents[ 'shops.photos' ][ 'onRemove' ] ) ;
+        $this->assertSame( 422 , $this->ask( 'patch' , [ 'onRemove' => 'erase' ] , 'shops.photos' )->getStatusCode() ) ;
+    }
 }

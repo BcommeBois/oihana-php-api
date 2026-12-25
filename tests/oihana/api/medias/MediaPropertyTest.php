@@ -6,6 +6,7 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaResource ;
@@ -69,6 +70,8 @@ final class MediaPropertyTest extends TestCase
         $this->assertSame( [] , $property->photoData ) ;
         $this->assertTrue( $property->active ) ;
         $this->assertFalse( $property->required ) ;
+        $this->assertSame( MediaOnRemove::KEEP , $property->onRemove , 'its media stay' ) ;
+        $this->assertFalse( $property->system ) ;
     }
 
     public function testAPropertyOfMoreThanOneMediaIsAList() :void
@@ -108,6 +111,8 @@ final class MediaPropertyTest extends TestCase
                 'photoData'  => [ 'location' => 'drop' ] ,
                 'active'     => false ,
                 'required'   => true ,
+                'onRemove'   => 'trash' ,
+                'system'     => true ,
             ] ,
             self::property
             ([
@@ -117,6 +122,8 @@ final class MediaPropertyTest extends TestCase
                 MediaPropertyField::PHOTO_DATA => [ 'location' => 'drop' ] ,
                 MediaPropertyField::ACTIVE     => false ,
                 MediaPropertyField::REQUIRED   => true ,
+                MediaPropertyField::ON_REMOVE  => MediaOnRemove::TRASH ,
+                MediaPropertyField::SYSTEM     => true ,
             ])->toArray()
         ) ;
     }
@@ -128,6 +135,9 @@ final class MediaPropertyTest extends TestCase
     {
         return
         [
+            'a text for system'        => [ [ MediaPropertyField::SYSTEM => 'yes' ] ] ,
+            'an unknown onRemove'      => [ [ MediaPropertyField::ON_REMOVE => 'erase' ] ] ,
+            'a number for onRemove'    => [ [ MediaPropertyField::ON_REMOVE => 1 ] ] ,
             'a text for required'      => [ [ MediaPropertyField::REQUIRED => 'yes' ] ] ,
             'no type'                  => [ [ MediaPropertyField::RESOURCE => null ] ] ,
             'a type in uppercase'      => [ [ MediaPropertyField::RESOURCE => 'Shops' ] ] ,
@@ -246,8 +256,17 @@ final class MediaPropertyTest extends TestCase
         $this->assertNull( self::property()->refusal( 'posters' , 'video/mp4' , 1024 , 9999 , 9999 ) , 'no smallest size asked' ) ;
     }
 
-    public function testNarrowedAPropertyStillNeedsItsMedia() :void
+    public function testNarrowedAPropertyKeepsWhatItSaysOfItsMedia() :void
     {
-        $this->assertTrue( self::property( [ MediaPropertyField::REQUIRED => true ] )->narrowed( self::catalogues() )?->required ) ;
+        $narrowed = self::property
+        ([
+            MediaPropertyField::REQUIRED  => true ,
+            MediaPropertyField::ON_REMOVE => MediaOnRemove::PURGE ,
+            MediaPropertyField::SYSTEM    => true ,
+        ])->narrowed( self::catalogues() ) ;
+
+        $this->assertTrue( $narrowed?->required ) ;
+        $this->assertSame( MediaOnRemove::PURGE , $narrowed->onRemove ) ;
+        $this->assertTrue( $narrowed->system ) ;
     }
 }

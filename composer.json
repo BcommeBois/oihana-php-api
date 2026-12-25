@@ -107,6 +107,7 @@
             "src/oihana/api/medias/helpers/mediaThumbnail.php" ,
             "src/oihana/api/medias/helpers/mediaThumbnails.php" ,
             "src/oihana/api/medias/helpers/mediaTrashCondition.php" ,
+            "src/oihana/api/medias/helpers/mediaTrashFields.php" ,
             "src/oihana/api/medias/helpers/mediaTrashLabel.php" ,
             "src/oihana/api/medias/helpers/mediaUnadmittedFormats.php" ,
             "src/oihana/api/medias/helpers/mediaUploadCapability.php" ,
