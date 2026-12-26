@@ -81,8 +81,6 @@ final readonly class MediaReleaser
      * Removes the links of the resources a model has just deleted, then lets their media go : what to connect to the
      * `afterDelete` signal of the model of a type of resource.
      *
-     * A link that cannot be removed stays, broken : the diagnosis of the media library finds it ({@see MediaDoctor}).
-     *
      * @param MediaResource $resource The type of the resources.
      * @param Payload       $payload  The document deleted, or the list of them, in `data`.
      *
@@ -93,18 +91,39 @@ final readonly class MediaReleaser
         /**
          * @var mixed $data
          */
-        $data    = $payload->data ;
-        $removed = [] ;
+        $data = $payload->data ;
+        $keys = [] ;
 
         foreach ( is_array( $data ) ? $data : [ $data ] as $document )
         {
             $key = is_object( $document ) ? ( $document->{ Schema::_KEY } ?? null ) : null ;
 
-            if ( !is_string( $key ) || $key === Char::EMPTY )
+            if ( is_string( $key ) && $key !== Char::EMPTY )
             {
-                continue ;
+                $keys[] = $key ;
             }
+        }
 
+        return $this->forgetKeys( $resource , $keys ) ;
+    }
+
+    /**
+     * Removes the links of resources that are gone, given by their keys, then lets their media go : what {@see forget()} does, for
+     * who deletes a resource without its signal.
+     *
+     * A link that cannot be removed stays, broken : the diagnosis of the media library finds it ({@see MediaDoctor}).
+     *
+     * @param MediaResource $resource The type of the resources.
+     * @param list<string>  $keys     The keys of the resources.
+     *
+     * @return int How many links were removed.
+     */
+    public function forgetKeys( MediaResource $resource , array $keys ) :int
+    {
+        $removed = [] ;
+
+        foreach ( $keys as $key )
+        {
             try
             {
                 $removed = [ ...$removed , ...$this->attacher->detachResource( $resource , $key ) ] ;

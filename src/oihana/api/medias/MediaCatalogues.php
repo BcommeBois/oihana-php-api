@@ -66,7 +66,8 @@ use function oihana\core\strings\key ;
  * ({@see MediaCatalogueRefusal::RESERVED}) : a client uses it for a page of its own, beside those of the catalogues.
  * A catalogue that has it already is kept.
  *
- * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}.
+ * The rights of a new catalogue are made apart, by {@see MediaCatalogueRights}. Its icon is a link to a media, not a field :
+ * {@see \oihana\api\medias\controllers\MediaCataloguesController} writes and shows it, and it follows the export of the media.
  *
  * ```php
  * $catalogues = new MediaCatalogues( $model , $medias , $storages ) ;

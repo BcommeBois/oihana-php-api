@@ -41,7 +41,7 @@ use function oihana\files\writeFileAtomic ;
  * - {@see trash()} sends every record of a catalogue out of the trash into it, then archives the catalogue : the
  *   records come back with a restore until the purge of the trash takes them ;
  * - {@see destroy()} removes a catalogue that holds no record any longer, the trash included : its folders, its four
- *   capabilities ({@see MediaCatalogueRights::revoke()}), then its document ;
+ *   capabilities ({@see MediaCatalogueRights::revoke()}), then its document, and the link to its icon ;
  * - {@see destroyNow()} writes the catalogue and every record in a JSON file, purges every record — its links, then its
  *   file when no other record holds it ({@see MediaPurger::purge()}) —, then destroys the catalogue.
  *
@@ -74,6 +74,10 @@ final readonly class MediaCatalogueDestroyer
      * @param MediaPurger|null                    $purger     The purge of a record, for {@see destroyNow()}.
      * @param MediaAttacher|null                  $attacher   The links between the media and the resources ; null checks
      *                                                        none.
+     * @param MediaReleaser|null                  $releaser   What lets the icon of a catalogue destroyed go ; null leaves its
+     *                                                        link.
+     * @param MediaResource|null                  $resource   The type of resource of the catalogues ; null when they have no
+     *                                                        icon.
      */
     public function __construct
     (
@@ -84,7 +88,9 @@ final readonly class MediaCatalogueDestroyer
         private MediaCatalogueRights             $rights     ,
         private ?MediaCatalogueProperties        $properties = null ,
         private ?MediaPurger                     $purger     = null ,
-        private ?MediaAttacher                   $attacher   = null
+        private ?MediaAttacher                   $attacher   = null ,
+        private ?MediaReleaser                   $releaser   = null ,
+        private ?MediaResource                   $resource   = null
     )
     {
     }
@@ -125,7 +131,8 @@ final readonly class MediaCatalogueDestroyer
     public const string PERMISSIONS = 'permissions' ;
 
     /**
-     * Removes a catalogue that holds no record, the trash included : its folders, its capabilities, its document.
+     * Removes a catalogue that holds no record, the trash included : its folders, its capabilities, its document, the link to its
+     * icon.
      *
      * @param string $key The key of the catalogue.
      *
@@ -173,6 +180,11 @@ final readonly class MediaCatalogueDestroyer
         $permissions = $this->rights->revoke( $key ) ;
 
         $this->model->delete( [ Arango::VALUE => $key ] ) ;
+
+        if ( $this->resource !== null )
+        {
+            $this->releaser?->forgetKeys( $this->resource , [ $key ] ) ;
+        }
 
         return [ self::FOLDERS => count( $folders ) , self::PERMISSIONS => $permissions ] ;
     }

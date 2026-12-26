@@ -13,13 +13,15 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
-use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
 use oihana\api\medias\enums\MediaCatalogueOrder ;
 use oihana\api\medias\enums\MediaCatalogueOrderRefusal ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
 use oihana\api\medias\enums\MediaConfig ;
+use oihana\api\medias\enums\MediaFieldType ;
+use oihana\api\medias\enums\MediaRelation ;
 use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\api\medias\MediaCapture ;
@@ -30,12 +32,15 @@ use oihana\api\medias\MediaShareLinks ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\AQLType ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
+use oihana\exceptions\BindException ;
+use oihana\exceptions\http\HttpException ;
 
 use org\schema\constants\Schema ;
 
@@ -49,6 +54,7 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaManageCapability ;
+use function oihana\api\medias\helpers\mediaPropertyField ;
 use function oihana\api\medias\helpers\mediaPublishCapability ;
 use function oihana\api\medias\helpers\mediaUploadCapability ;
 use function oihana\core\container\resolveDependency ;
@@ -79,6 +85,10 @@ use function oihana\core\container\resolveDependency ;
  * trash : their type was removed from its rules) ; `writes`, what a `PATCH` takes, the same for everyone, and `can`,
  * what the caller may do ({@see MediaCatalogueCan}).
  *
+ * A catalogue may have an icon, a media of the library : with the options of {@see MediaPropertyWriteTrait}, its key is given in
+ * the `PATCH` or the `POST`, `null` takes it out, and the catalogue is served with it. It belongs to its display : a protected
+ * catalogue takes one. Its link is written apart : {@see MediaCatalogues} neither keeps nor exports it.
+ *
  * ```php
  * new MediaCataloguesController
  * (
@@ -103,11 +113,13 @@ class MediaCataloguesController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
-     *                                       {@see self::MEDIAS} and {@see self::RIGHTS}, to make a catalogue.
+     *                                       {@see self::MEDIAS} and {@see self::RIGHTS}, to make a catalogue ; those of
+     *                                       {@see MediaRelation}, for catalogues with an icon.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws InvalidArgumentException If the catalogues, or the object of the media controller, are missing.
+     * @throws InvalidArgumentException If the catalogues, or the object of the media controller, are missing ; or, with
+     *                                  {@see MediaRelation::RESOURCE}, what writes and shows the icon.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -116,7 +128,14 @@ class MediaCataloguesController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeAccounts( $container , $init ) ;
+        if ( isset( $init[ MediaRelation::RESOURCE ] ) )
+        {
+            $this->initializeMediaWrites( $container , $init ) ;
+        }
+        else
+        {
+            $this->initializeAccounts( $container , $init ) ;
+        }
 
         $catalogues = resolveDependency( $init[ self::CATALOGUES ] ?? null , $container ) ;
 
@@ -139,7 +158,7 @@ class MediaCataloguesController extends DocumentsController
         $this->rights     = $rights instanceof MediaCatalogueRights ? $rights : null ;
     }
 
-    use MediaAccountTrait ;
+    use MediaPropertyWriteTrait ;
 
     /**
      * The method that reads who holds the capabilities of a catalogue, the one its route calls.
@@ -222,27 +241,28 @@ class MediaCataloguesController extends DocumentsController
      */
     public const array TYPES =
     [
-        Schema::NAME                    => AQLType::STRING ,
-        Schema::ALTERNATE_NAME          => AQLType::I18N   ,
-        MediaCatalogue::COLOR           => AQLType::STRING ,
-        Schema::DESCRIPTION             => AQLType::I18N   ,
-        MediaCatalogue::ORDER           => AQLType::INT    ,
-        MediaCatalogue::STORAGE         => AQLType::STRING ,
-        MediaCatalogue::AUTO_PUBLISH    => AQLType::BOOL   ,
-        MediaCatalogue::CAPTURES        => AQLType::ARRAY  ,
-        MediaCatalogue::COPIES          => AQLType::STRING ,
-        MediaCatalogue::DUPLICATES      => AQLType::STRING ,
-        MediaCatalogue::EMBEDS          => AQLType::ARRAY  ,
-        MediaCatalogue::FORMATS         => AQLType::ARRAY  ,
-        MediaCatalogue::MAX_BYTES       => AQLType::INT    ,
-        MediaCatalogue::MAX_PIXELS      => AQLType::INT    ,
-        MediaCatalogue::MAX_TOTAL_BYTES => AQLType::INT    ,
-        MediaCatalogue::MIME_TYPES      => AQLType::ARRAY  ,
-        MediaCatalogue::PHOTO_DATA      => AQLType::OBJECT ,
-        MediaCatalogue::PUBLIC          => AQLType::BOOL   ,
-        MediaCatalogue::QUALITY         => AQLType::INT    ,
-        MediaCatalogue::SIZES           => AQLType::ARRAY  ,
-        MediaCatalogue::TRASH_DAYS      => AQLType::INT    ,
+        Schema::NAME                    => AQLType::STRING       ,
+        Schema::ALTERNATE_NAME          => AQLType::I18N         ,
+        MediaCatalogue::COLOR           => AQLType::STRING       ,
+        MediaCatalogue::ICON            => MediaFieldType::MEDIA ,
+        Schema::DESCRIPTION             => AQLType::I18N         ,
+        MediaCatalogue::ORDER           => AQLType::INT          ,
+        MediaCatalogue::STORAGE         => AQLType::STRING       ,
+        MediaCatalogue::AUTO_PUBLISH    => AQLType::BOOL         ,
+        MediaCatalogue::CAPTURES        => AQLType::ARRAY        ,
+        MediaCatalogue::COPIES          => AQLType::STRING       ,
+        MediaCatalogue::DUPLICATES      => AQLType::STRING       ,
+        MediaCatalogue::EMBEDS          => AQLType::ARRAY        ,
+        MediaCatalogue::FORMATS         => AQLType::ARRAY        ,
+        MediaCatalogue::MAX_BYTES       => AQLType::INT          ,
+        MediaCatalogue::MAX_PIXELS      => AQLType::INT          ,
+        MediaCatalogue::MAX_TOTAL_BYTES => AQLType::INT          ,
+        MediaCatalogue::MIME_TYPES      => AQLType::ARRAY        ,
+        MediaCatalogue::PHOTO_DATA      => AQLType::OBJECT       ,
+        MediaCatalogue::PUBLIC          => AQLType::BOOL         ,
+        MediaCatalogue::QUALITY         => AQLType::INT          ,
+        MediaCatalogue::SIZES           => AQLType::ARRAY        ,
+        MediaCatalogue::TRASH_DAYS      => AQLType::INT          ,
     ] ;
 
     /**
@@ -359,13 +379,14 @@ class MediaCataloguesController extends DocumentsController
         $register   = Catalogues::fromDocuments( $documents ) ;
         $usage      = $this->catalogues->usage() ;
         $unadmitted = $this->catalogues->unadmitted( $register ) ;
+        $icons      = $this->icons( $request ) ;
         $catalogues = [] ;
 
         foreach ( $register->values() as $catalogue )
         {
             if ( $catalogue->active === $active && $this->holds( $request , $this->medias , mediaCatalogueCapability( $catalogue->key ) ) )
             {
-                $catalogues[] = $this->present( $request , $catalogue , $documents[ $catalogue->key ] ?? [] , $usage , $unadmitted ) ;
+                $catalogues[] = $this->present( $request , $catalogue , $documents[ $catalogue->key ] ?? [] , $usage , $unadmitted , $icons ) ;
             }
         }
 
@@ -452,6 +473,8 @@ class MediaCataloguesController extends DocumentsController
      *    role, policy, user or service it is given to ({@see MediaCatalogueRights::withdraw()}) —, each time, a
      *    catalogue not public already included : its media published keep their date, and are read without a token
      *    again once it is made public again.
+     * 7. Its icon — the key of a media, or `null` — is checked before anything is written : one the caller does not read, or
+     *    that the property does not take, answers the refusal of the media, and changes nothing.
      *
      * The answer is the catalogue, changed.
      *
@@ -479,12 +502,19 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" changes with the capability that manages it.' , $key ) ) ;
         }
 
-        $body = $request?->getParsedBody() ;
-        $body = is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+        $body    = $request?->getParsedBody() ;
+        $body    = is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+        $medias  = [] ;
+        $refusal = null ;
+
+        if ( !$this->takeIcon( $request , $response , HttpMethod::PATCH , $key , $body , $medias , $refusal ) )
+        {
+            return $refusal ;
+        }
 
         try
         {
-            $changed = $this->catalogues->update
+            $changed = $body === [] && $medias !== [] ? $before : $this->catalogues->update
             (
                 $key ,
                 $body ,
@@ -547,6 +577,11 @@ class MediaCataloguesController extends DocumentsController
             }
         }
 
+        if ( !$this->linkIcon( $request , $response , $key , $medias , $refusal ) )
+        {
+            return $refusal ;
+        }
+
         return $this->success( $request , $response , $this->read( $request , $key ) ) ;
     }
 
@@ -561,6 +596,7 @@ class MediaCataloguesController extends DocumentsController
      * 3. A key taken answers `409`.
      * 4. A catalogue that takes images, names no size for their copies and does not say it makes none (`copies` on
      *    `none`) answers `422`, the reason `sizes`.
+     * 5. Its icon, the key of a media, is checked before anything is written, as in a `PATCH`.
      *
      * The catalogue is made, then its capabilities, given to the role of the rights and to the policies. The
      * answer is `201` and the catalogue.
@@ -601,7 +637,14 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
         }
 
-        $fields = [] ;
+        $fields  = [] ;
+        $medias  = [] ;
+        $refusal = null ;
+
+        if ( !$this->takeIcon( $request , $response , HttpMethod::POST , null , $body , $medias , $refusal ) )
+        {
+            return $refusal ;
+        }
 
         foreach ( $body as $name => $value )
         {
@@ -636,6 +679,11 @@ class MediaCataloguesController extends DocumentsController
         catch ( MediaCatalogueRefusedException $exception )
         {
             return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , self::refusedNames( $exception ) ) ;
+        }
+
+        if ( !$this->linkIcon( $request , $response , $key , $medias , $refusal ) )
+        {
+            return $refusal ;
         }
 
         return $this->success( $request , $response , $this->read( $request , $key , false ) , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;
@@ -797,6 +845,52 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * Returns the icons of the catalogues, by key of catalogue, as the caller reads them : `null` for one that has none, or whose
+     * icon he does not read.
+     *
+     * They are read apart : the documents of the catalogues are those {@see MediaCatalogues} writes again and exports.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return array<string, mixed> Empty when the catalogues have no icon.
+     *
+     * @throws CasbinException When a capability cannot be checked.
+     */
+    protected function icons( ?Request $request ) :array
+    {
+        if ( $this->mediaResource === null )
+        {
+            return [] ;
+        }
+
+        $init = [ Arango::QUERY_FIELDS => mediaPropertyField( [ Schema::_KEY => Filter::DEFAULT ] , MediaCatalogue::ICON , false ) ] ;
+
+        $this->bindMediaRelations( $request , $init ) ;
+
+        $records = $this->model->list( $init ) ;
+        $icons   = [] ;
+
+        $this->presentMediaRelations( $records ) ;
+
+        foreach ( $records as $record )
+        {
+            if ( !is_object( $record ) )
+            {
+                continue ;
+            }
+
+            $key = $record->{ Schema::_KEY } ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $icons[ $key ] = $record->{ MediaCatalogue::ICON } ?? null ;
+            }
+        }
+
+        return $icons ;
+    }
+
+    /**
      * Returns the key a route names.
      *
      * @param array<string,mixed> $args The arguments of the route : `id`, the key.
@@ -811,6 +905,34 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * Links the icon a request names to its catalogue, just written, or takes it out ({@see takeIcon()}).
+     *
+     * @param Request|null            $request  The request.
+     * @param Response|null           $response The response.
+     * @param string                  $key      The key of the catalogue.
+     * @param array<array-key, mixed> $medias   The icon to link ; empty when the request names none.
+     * @param mixed                   $refusal  The answer, when the icon is refused now (by reference) : thrown away since it was
+     *                                          checked. The rest of the catalogue is written.
+     *
+     * @return bool Whether the icon is linked, or there is none to link.
+     */
+    protected function linkIcon( ?Request $request , ?Response $response , string $key , array $medias , mixed &$refusal ) :bool
+    {
+        try
+        {
+            $this->writeMediaProperties( $request , [ Arango::RELATIONS => $medias ] , (object) [ Schema::_KEY => $key ] ) ;
+        }
+        catch ( HttpException $exception )
+        {
+            $refusal = $this->fail( $request , $response , $exception->getCode() , $exception->getMessage() ) ;
+
+            return false ;
+        }
+
+        return true ;
+    }
+
+    /**
      * Builds the catalogue a caller reads.
      *
      * @param Request|null         $request    The request.
@@ -819,12 +941,13 @@ class MediaCataloguesController extends DocumentsController
      * @param array<string, array{count: int, trash: int, bytes: int, trashBytes: int}> $usage
      *                             What the records hold, by catalogue : out of the trash and in it.
      * @param array<string, int>   $unadmitted The media each catalogue no longer takes, out of the trash, by catalogue.
+     * @param array<string, mixed> $icons      The icons, by catalogue ({@see icons()}).
      *
      * @return MediaCatalogue
      *
      * @throws CasbinException When a capability cannot be checked.
      */
-    protected function present( ?Request $request , Catalogue $catalogue , array $document , array $usage , array $unadmitted = [] ) :MediaCatalogue
+    protected function present( ?Request $request , Catalogue $catalogue , array $document , array $usage , array $unadmitted = [] , array $icons = [] ) :MediaCatalogue
     {
         $fields = $document ;
 
@@ -850,6 +973,11 @@ class MediaCataloguesController extends DocumentsController
         $fields[ MediaCatalogue::EMBEDS       ] = $catalogue->embeds ;
         $fields[ MediaConfig::SECURITY        ] = $catalogue->security->toArray() ;
 
+        if ( $this->mediaResource !== null )
+        {
+            $fields[ MediaCatalogue::ICON ] = $icons[ $catalogue->key ] ?? null ;
+        }
+
         return new MediaCatalogue
         ([
             ...$fields ,
@@ -858,7 +986,7 @@ class MediaCataloguesController extends DocumentsController
             MediaCatalogue::UNADMITTED_COUNT => $unadmitted[ $catalogue->key ] ?? 0 ,
             MediaCatalogue::USED_BYTES       => $usage[ $catalogue->key ][ MediaCatalogues::BYTES       ] ?? 0 ,
             MediaCatalogue::TRASH_BYTES      => $usage[ $catalogue->key ][ MediaCatalogues::TRASH_BYTES ] ?? 0 ,
-            MediaCatalogue::WRITES           => self::writes( $catalogue ) ,
+            MediaCatalogue::WRITES           => $this->writes( $catalogue ) ,
             MediaCatalogue::CAN              => $this->can( $request , $catalogue ) ,
         ]) ;
     }
@@ -887,7 +1015,7 @@ class MediaCataloguesController extends DocumentsController
             return null ;
         }
 
-        return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() , $this->catalogues->unadmitted( $register ) ) ;
+        return $this->present( $request , $catalogue , $documents[ $key ] , $this->catalogues->usage() , $this->catalogues->unadmitted( $register ) , $this->icons( $request ) ) ;
     }
 
     /**
@@ -973,14 +1101,52 @@ class MediaCataloguesController extends DocumentsController
     }
 
     /**
+     * Checks the icon a request names, and takes it out of the body : {@see MediaCatalogues} takes the other fields only. Without
+     * the options of the icon, the body is left as it is, and the field is refused there as an unknown one.
+     *
+     * @param Request|null            $request  The request.
+     * @param Response|null           $response The response.
+     * @param string                  $method   The method of the request.
+     * @param string|null             $key      The key of the catalogue ; null for one about to be made.
+     * @param array<array-key, mixed> $body     The body of the request (by reference).
+     * @param array<array-key, mixed> $medias   The icon, for {@see linkIcon()} ; left empty when the body names none (by reference).
+     * @param mixed                   $refusal  The answer, when the icon is refused (by reference).
+     *
+     * @return bool Whether the catalogue can be written.
+     *
+     * @throws BindException
+     * @throws CasbinException When a capability cannot be checked.
+     * @throws DependencyException
+     * @throws NotFoundException
+     */
+    protected function takeIcon( ?Request $request , ?Response $response , string $method , ?string $key , array &$body , array &$medias , mixed &$refusal ) :bool
+    {
+        if ( $this->mediaResource === null || !array_key_exists( MediaCatalogue::ICON , $body ) )
+        {
+            return true ;
+        }
+
+        $payload = null ;
+        $init    =
+        [
+            Arango::ARGS    => [ Arango::ID => $key ] ,
+            Arango::PAYLOAD => [ HttpMethod::ALL => [ MediaCatalogue::ICON => MediaFieldType::MEDIA ] ] ,
+        ] ;
+
+        unset( $body[ MediaCatalogue::ICON ] ) ;
+
+        return $this->prepareWritePayload( $request , $response , $method , $init , $medias , $payload , $refusal ) ;
+    }
+
+    /**
      * Returns what a `PATCH` of a catalogue takes, the same for every caller : its display, its rules and its storage
-     * — its display only on a protected catalogue.
+     * — its display only on a protected catalogue —, and its icon when the catalogues have one.
      *
      * @param Catalogue $catalogue The catalogue.
      *
      * @return array<string, array<string, array<string, mixed>>>
      */
-    protected static function writes( Catalogue $catalogue ) :array
+    protected function writes( Catalogue $catalogue ) :array
     {
         $fields = [] ;
 
@@ -994,6 +1160,11 @@ class MediaCataloguesController extends DocumentsController
             $fields[ $field ] = in_array( $field , MediaCatalogues::NULLABLE , true )
                 ? [ Write::TYPE => self::TYPES[ $field ] , Write::ERASABLE => true ]
                 : [ Write::TYPE => self::TYPES[ $field ] ] ;
+        }
+
+        if ( $this->mediaResource !== null )
+        {
+            $fields[ MediaCatalogue::ICON ] = [ Write::TYPE => self::TYPES[ MediaCatalogue::ICON ] , Write::ERASABLE => true ] ;
         }
 
         return [ HttpMethod::patch => $fields ] ;

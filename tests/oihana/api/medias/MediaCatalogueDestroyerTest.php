@@ -14,10 +14,13 @@ use oihana\api\medias\MediaCatalogueRights ;
 use oihana\api\medias\MediaCatalogues ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaPurger ;
+use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\Storages ;
 use oihana\api\medias\enums\MediaCatalogueRefusal ;
+use oihana\api\medias\enums\MediaLinkField ;
+use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
@@ -260,6 +263,46 @@ final class MediaCatalogueDestroyerTest extends TestCase
         $this->assertSame( [ 'f1' , 'f2' ] , array_column( $this->folders->records , Schema::_KEY ) ) ;
         $this->assertSame( [] , array_column( $this->permissions->documents , Oihana::SUBJECT ) ) ;
         $this->assertCount( 6 , $this->edgesRemoved , 'the edges of the role and of the policies' ) ;
+    }
+
+    /**
+     * The link to the icon of a catalogue goes with it, and the icon follows its rule : here, the trash.
+     */
+    public function testDestroyLetsTheIconOfTheCatalogueGo() :void
+    {
+        $catalogues = new MediaResource( 'catalogues' , 'medias_catalogues' , 'models:catalogues' , '/medias/catalogues' ) ;
+        $properties = new MediaProperties( $this->properties , new MediaResources( [ $catalogues ] ) , new Catalogues( [] ) ) ;
+        $attacher   = new MediaAttacher( $this->links , $this->records , $properties , 'medias' ) ;
+        $purger     = new MediaPurger( new Catalogues( [] ) , new Storages( [ 'disk' => new DiskStorage( $this->directory ) ] ) , $this->records ) ;
+        $releaser   = new MediaReleaser( $attacher , $properties , $this->records , $purger , new Catalogues( [] ) ) ;
+
+        $this->properties->documents[ 'catalogues.icon' ] =
+        [
+            Schema::_KEY                   => 'catalogues.icon' ,
+            MediaPropertyField::RESOURCE   => 'catalogues' ,
+            MediaPropertyField::NAME       => 'icon' ,
+            MediaPropertyField::CATALOGUES => [ 'posters' ] ,
+            MediaPropertyField::ON_REMOVE  => MediaOnRemove::TRASH ,
+        ] ;
+
+        foreach ( [ 'drafts' => 'm3' , 'notes' => 'm1' ] as $catalogue => $media )
+        {
+            $this->links->edges[ $catalogue ] =
+            [
+                Schema::_KEY             => $catalogue ,
+                Schema::_FROM            => 'medias_catalogues/' . $catalogue ,
+                Schema::_TO              => 'medias/' . $media ,
+                Schema::ADDITIONAL_TYPE  => 'catalogues' ,
+                MediaLinkField::OWN      => true ,
+                MediaLinkField::PROPERTY => 'icon' ,
+            ] ;
+        }
+
+        new MediaCatalogueDestroyer( $this->catalogues , $this->model , $this->records , $this->folders , $this->rights , attacher : $attacher , releaser : $releaser , resource : $catalogues )->destroy( 'drafts' ) ;
+
+        $this->assertSame( [ 'notes' ] , array_column( $this->links->edges , Schema::_KEY ) , 'the link of another catalogue stays' ) ;
+        $this->assertNotNull( $this->records->find( 'm3' )[ MediaProp::TRASHED ] ?? null ) ;
+        $this->assertNull( $this->records->find( 'm1' )[ MediaProp::TRASHED ] ?? null ) ;
     }
 
     public function testDestroyNowWritesTheExportThenPurgesAndDestroys() :void

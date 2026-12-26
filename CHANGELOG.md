@@ -95,6 +95,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A new role gets its identifier and inherits from the base role as soon as it is written, before its icon is linked : an icon
     thrown away at that very moment no longer leaves a role that gives no right. The answer to the creation now tells the
     `identifier`.
+- **A catalogue of the media library may have an icon** (2026-12-26) — it had a color. `PATCH /medias/catalogues/{id}` and the `POST`
+  take `icon`, the key of a media, `null` to take it out ; the catalogue is served with it, and `writes` tells it, of the type
+  `media`. Who manages the catalogue chooses it, on a protected one too : it belongs to its display.
+  - `MediaCataloguesController` takes the options of `MediaPropertyWriteTrait`. Without `MediaRelation::RESOURCE`, nothing changes :
+    no icon is read, and the field is refused as an unknown one.
+  - The icon is a link, not a field of the document : the export of the catalogues does not carry it, that of the media does.
+  - `MediaCatalogueDestroyer` takes `releaser` and `resource`, optional : a catalogue destroyed lets its icon go.
+    `MediaReleaser::forgetKeys()` does what `forget()` does, with the keys of the resources instead of the notice of a signal.
 - **A type of resource may be read without an account** (2026-12-26) — `GET /medias/{id}/usages` names a resource only for who may
   read it, and asked for the right to read one resource of its type. A type whose route asks for no account has no such right :
   its name was told to nobody, not even to who holds every permission.
