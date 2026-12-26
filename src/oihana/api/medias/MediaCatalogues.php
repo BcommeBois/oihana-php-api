@@ -14,6 +14,7 @@ use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\exceptions\MediaCatalogueOrderRefusedException ;
 use oihana\api\medias\exceptions\MediaCatalogueRefusedException ;
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\enums\Char ;
@@ -1145,7 +1146,8 @@ final readonly class MediaCatalogues
     }
 
     /**
-     * Writes fields of a catalogue.
+     * Writes fields of a catalogue. An object the fields carry — the labels by language, the data of a photo — replaces the one
+     * that is there : merged with it, what is taken out would stay.
      *
      * @param string               $key    The key of the catalogue.
      * @param array<string, mixed> $fields The fields.
@@ -1154,6 +1156,6 @@ final readonly class MediaCatalogues
      */
     private function write( string $key , array $fields ) :?object
     {
-        return self::object( $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ) ;
+        return self::object( $this->model->update( [ Arango::DOC => $fields , Arango::OPTIONS => [ UpdateOptions::MERGE_OBJECTS => false ] , Arango::VALUE => $key ] ) ) ;
     }
 }

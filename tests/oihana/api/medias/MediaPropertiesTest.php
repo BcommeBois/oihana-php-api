@@ -6,6 +6,7 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaPropertyChange ;
 use oihana\api\medias\enums\MediaPropertyRefusal ;
 use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\api\medias\MediaProperties ;
@@ -115,6 +116,39 @@ final class MediaPropertiesTest extends TestCase
         {
             $this->assertSame( 0 , $this->model->writes ) ;
         }
+    }
+
+    /**
+     * The base merges an object with the one that is there : a rule taken out stayed, and the property kept the place of the
+     * photos though nobody asked for it any more.
+     */
+    public function testWhatAnObjectNoLongerNamesIsGone() :void
+    {
+        $this->properties->create( [ ...self::photos() , 'photoData' => [ 'author' => 'keep' , 'location' => 'drop' ] , 'alternateName' => [ 'fr' => 'Galerie' , 'en' => 'Gallery' ] ] ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'photoData' => [ 'location' => 'drop' ] ] ) ;
+
+        $this->assertSame( [ 'location' => 'drop' ] , $this->model->documents[ 'shops.photos' ][ 'photoData' ] ) ;
+        $this->assertSame( [ 'fr' => 'Galerie' , 'en' => 'Gallery' ] , $this->model->documents[ 'shops.photos' ][ 'alternateName' ] , 'a field the body does not name stays' ) ;
+
+        $this->properties->change( 'shops.photos' , [ 'alternateName' => [ 'fr' => 'Photos' ] ] ) ;
+
+        $this->assertSame( [ 'fr' => 'Photos' ] , $this->model->documents[ 'shops.photos' ][ 'alternateName' ] ) ;
+        $this->assertSame( [ 'location' => 'drop' ] , $this->model->documents[ 'shops.photos' ][ 'photoData' ] ) ;
+    }
+
+    /**
+     * An import says the property is as the file tells it : run again, it changes nothing.
+     */
+    public function testAnImportTakesOutWhatItsObjectsNoLongerName() :void
+    {
+        $this->properties->create( [ ...self::photos() , 'photoData' => [ 'author' => 'keep' , 'location' => 'drop' ] ] ) ;
+
+        $file = [ [ ...self::photos() , 'photoData' => [ 'location' => 'drop' ] ] ] ;
+
+        $this->assertSame( [ 'shops.photos' => MediaPropertyChange::UPDATED   ] , $this->properties->import( $file , true ) ) ;
+        $this->assertSame( [ 'shops.photos' => MediaPropertyChange::UNCHANGED ] , $this->properties->import( $file , true ) ) ;
+        $this->assertSame( [ 'location' => 'drop' ] , $this->model->documents[ 'shops.photos' ][ 'photoData' ] ) ;
     }
 
     public function testChangesTheRulesAndEmptiesALimit() :void

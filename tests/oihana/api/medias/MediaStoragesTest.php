@@ -252,6 +252,19 @@ final class MediaStoragesTest extends TestCase
         $storages->update( 'disk' , $fields , rules : true ) ;
     }
 
+    /**
+     * The base merges an object with the one that is there : a language taken out stayed.
+     */
+    public function testALanguageTakenOutIsGone() :void
+    {
+        $storages = $this->storages() ;
+
+        $storages->create( 'disk' , $this->disk( [ Schema::ALTERNATE_NAME => [ 'fr' => 'Disque' , 'en' => 'Disk' ] ] ) ) ;
+        $storages->update( 'disk' , [ Schema::ALTERNATE_NAME => [ 'fr' => 'Le disque' ] ] ) ;
+
+        $this->assertSame( [ 'fr' => 'Le disque' ] , $this->model->documents[ 'disk' ][ Schema::ALTERNATE_NAME ] ) ;
+    }
+
     public function testARouteChangesTheRoomWithTheRightOfTheRulesOnly() :void
     {
         $storages = $this->storages() ;

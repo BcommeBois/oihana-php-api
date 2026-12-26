@@ -9,6 +9,7 @@ use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPropertyIssue ;
 use oihana\api\medias\enums\MediaPropertyRefusal ;
 use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\models\interfaces\GetModel ;
@@ -198,11 +199,7 @@ final readonly class MediaProperties
             return null ;
         }
 
-        return $this->writeObject( $this->model->update
-        ([
-            Arango::DOC   => [ ...$property->toArray() , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ,
-            Arango::VALUE => $key ,
-        ])) ;
+        return $this->write( $key , [ ...$property->toArray() , ...array_intersect_key( $fields , array_flip( self::LABELS ) ) ] ) ;
     }
 
     /**
@@ -408,7 +405,7 @@ final readonly class MediaProperties
 
             if ( $apply )
             {
-                $this->model->update( [ Arango::DOC => $values , Arango::VALUE => $key ] ) ;
+                $this->write( $key , $values ) ;
             }
         }
 
@@ -454,7 +451,7 @@ final readonly class MediaProperties
     {
         return $this->find( $key ) === null
              ? null
-             : $this->writeObject( $this->model->update( [ Arango::DOC => [ MediaPropertyField::SYSTEM => $value ] , Arango::VALUE => $key ] ) ) ;
+             : $this->write( $key , [ MediaPropertyField::SYSTEM => $value ] ) ;
     }
 
     /**
@@ -579,6 +576,20 @@ final readonly class MediaProperties
     private static function text( mixed $value ) :string
     {
         return is_string( $value ) || is_int( $value ) ? (string) $value : '' ;
+    }
+
+    /**
+     * Writes fields of a property. An object the fields carry — the labels by language, the data of a photo — replaces the one
+     * that is there : merged with it, what is taken out would stay.
+     *
+     * @param string               $key    The key of the property.
+     * @param array<string, mixed> $fields The fields.
+     *
+     * @return object|null The document written.
+     */
+    private function write( string $key , array $fields ) :?object
+    {
+        return $this->writeObject( $this->model->update( [ Arango::DOC => $fields , Arango::OPTIONS => [ UpdateOptions::MERGE_OBJECTS => false ] , Arango::VALUE => $key ] ) ) ;
     }
 
     /**

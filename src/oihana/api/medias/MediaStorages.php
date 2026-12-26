@@ -10,6 +10,7 @@ use oihana\api\medias\enums\MediaStorageDriver ;
 use oihana\api\medias\enums\MediaStorageRefusal ;
 use oihana\api\medias\exceptions\MediaStorageRefusedException ;
 use oihana\arango\db\enums\AQL ;
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\files\exceptions\DirectoryException ;
@@ -968,7 +969,8 @@ final readonly class MediaStorages
     }
 
     /**
-     * Writes fields of a storage.
+     * Writes fields of a storage. An object the fields carry — a label by language — replaces the one that is there :
+     * merged with it, a language taken out would stay.
      *
      * @param string               $key    The key of the storage.
      * @param array<string, mixed> $fields The fields.
@@ -977,6 +979,6 @@ final readonly class MediaStorages
      */
     private function write( string $key , array $fields ) :?object
     {
-        return self::object( $this->model->update( [ Arango::DOC => $fields , Arango::VALUE => $key ] ) ) ;
+        return self::object( $this->model->update( [ Arango::DOC => $fields , Arango::OPTIONS => [ UpdateOptions::MERGE_OBJECTS => false ] , Arango::VALUE => $key ] ) ) ;
     }
 }

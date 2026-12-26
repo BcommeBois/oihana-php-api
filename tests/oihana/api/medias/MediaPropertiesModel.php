@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias ;
 
+use oihana\arango\db\options\UpdateOptions ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
@@ -128,7 +129,8 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
     }
 
     /**
-     * Changes the fields of the document of a key.
+     * Changes the fields of the document of a key. As in the base, an object is merged with the one that is there, unless
+     * `mergeObjects` is false ; a list replaces it.
      *
      * @param array<mixed> $init
      */
@@ -141,14 +143,28 @@ final class MediaPropertiesModel implements DeleteModel , GetModel , InsertModel
             return null ;
         }
 
+        $merges = ( ( (array) ( $init[ Arango::OPTIONS ] ?? [] ) )[ UpdateOptions::MERGE_OBJECTS ] ?? true ) === true ;
+
         foreach ( (array) ( $init[ Arango::DOC ] ?? [] ) as $name => $value )
         {
-            $this->documents[ $key ][ (string) $name ] = $value ;
+            $before = $this->documents[ $key ][ (string) $name ] ?? null ;
+
+            $this->documents[ $key ][ (string) $name ] = $merges && self::isTable( $before ) && self::isTable( $value ) ? array_replace_recursive( $before , $value ) : $value ;
         }
 
         $this->writes++ ;
 
         return $this->document( $this->documents[ $key ] ) ;
+    }
+
+    /**
+     * Whether a value is an object of the base : an array with names, which an empty one has not.
+     *
+     * @phpstan-assert-if-true array<string, mixed> $value
+     */
+    private static function isTable( mixed $value ) :bool
+    {
+        return is_array( $value ) && !array_is_list( $value ) ;
     }
 
     /**

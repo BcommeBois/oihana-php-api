@@ -713,6 +713,25 @@ final class MediaCataloguesTest extends TestCase
         return array_map( static fn( array $document ) :mixed => $document[ MediaCatalogue::ORDER ] ?? null , $this->model->documents ) ;
     }
 
+    /**
+     * The base merges an object with the one that is there : a catalogue went on keeping the place of the photos after the rule
+     * that kept it was taken out.
+     */
+    public function testWhatAnObjectNoLongerNamesIsGone() :void
+    {
+        $catalogues = $this->catalogues() ;
+
+        $catalogues->create( 'posters' , self::posters( [ MediaCatalogue::PHOTO_DATA => [ 'author' => 'keep' , 'location' => 'keep' ] , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ) ;
+        $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'author' => 'keep' ] ] , true ) ;
+
+        $this->assertSame( [ 'author' => 'keep' ] , $this->model->documents[ 'posters' ][ MediaCatalogue::PHOTO_DATA ] ) ;
+        $this->assertSame( [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] , 'a field the body does not name stays' ) ;
+
+        $catalogues->update( 'posters' , [ Schema::ALTERNATE_NAME => [ 'fr' => 'Les affiches' ] ] ) ;
+
+        $this->assertSame( [ 'fr' => 'Les affiches' ] , $this->model->documents[ 'posters' ][ Schema::ALTERNATE_NAME ] ) ;
+    }
+
     public function testTheActiveCataloguesAreOrderedInOneWriting() :void
     {
         $catalogues = $this->ranked() ;

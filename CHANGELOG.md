@@ -2050,6 +2050,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **What a rule no longer names is gone** (2026-12-26) — the base merges an object with the one that is there. A catalogue that kept the
+  author and the place of its photos, sent back `photoData` with the author alone, went on keeping the place : the answer to the
+  request, and every photo after it, still did. `MediaProperties`, `MediaCatalogues` and `MediaStorages` now write an object in place
+  of the one that is there (`mergeObjects : false`) : `photoData`, `captures`, `security`, and the labels by language.
+  - A field the body does not name stays as it is, as before.
+  - An import that takes a rule out is told `updated` once, then `unchanged`.
+
+  ⚠️ A label is replaced whole too : `alternateName : { "fr" : "Affiches" }` takes the English one out. Send every language.
 - **`auth:generate:permissions` writes the path a request has** (2026-12-26) — an optional segment, `/users[/{id}]`, left a
   bracket in the subject and in the path : `users[:delete` on `/users[/:id]`, a permission no request can match. Each path the
   route serves is now read, `/users/:id` first. A placeholder without constraint, `{slug}`, or with a quantifier, `{year:[0-9]{4}}`,
