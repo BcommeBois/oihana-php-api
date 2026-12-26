@@ -9,8 +9,9 @@ use DI\NotFoundException;
 use Exception;
 
 use oihana\api\controllers\traits\DeletedIdsTrait;
+use oihana\api\medias\controllers\MediaDocumentsController;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\auth\traits\CasbinSyncTrait;
-use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 
@@ -26,7 +27,7 @@ use ReflectionException;
 /**
  * Controller for managing policys with protection enforcement.
  *
- * Extends the generic DocumentsController to add business rules:
+ * Extends the {@see MediaDocumentsController}, for a policy may have an icon, to add business rules:
  * - Policys marked as `protected: true` cannot be deleted
  * - Policys marked as `system: true` cannot be deleted or renamed
  *
@@ -36,7 +37,7 @@ use ReflectionException;
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
  */
-class PoliciesController extends DocumentsController
+class PoliciesController extends MediaDocumentsController
 {
     /**
      * Creates a new PoliciesController instance.
@@ -44,6 +45,7 @@ class PoliciesController extends DocumentsController
      * @param Container $container The DI container reference.
      * @param array     $init      Supports:
      *                             - {@see self::CASBIN_SYNC}
+     *                             - the keys of {@see MediaRelation}, when the policies have an icon
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException

@@ -15,8 +15,10 @@ use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\traits\DeletedIdsTrait;
+use oihana\api\medias\controllers\MediaDocumentsController;
+use oihana\api\medias\enums\MediaRelation;
 
-use oihana\arango\controllers\DocumentsController;
+use oihana\arango\controllers\enums\ModelOperation;
 use oihana\arango\enums\Arango;
 
 use oihana\auth\enums\RoleLevel;
@@ -35,7 +37,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 /**
  * Controller for managing roles with protection and level enforcement.
  *
- * Extends the generic DocumentsController to add business rules:
+ * Extends the {@see MediaDocumentsController}, for a role may have an icon, to add business rules:
  * - Roles marked as `protected: true` cannot be deleted
  * - Roles marked as `system: true` cannot be deleted or renamed
  * - A user cannot create, modify, or delete a role with a level higher than their own
@@ -46,7 +48,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
  */
-class RolesController extends DocumentsController
+class RolesController extends MediaDocumentsController
 {
     /**
      * Creates a new RolesController instance.
@@ -56,6 +58,7 @@ class RolesController extends DocumentsController
      *                             - {@see self::CASBIN_SYNC}
      *                             - {@see self::USERS_MODEL}
      *                             - {@see self::MAX_LEVEL} (highest allowed role level — defaults to {@see RoleLevel::MAX_DEFAULT})
+     *                             - the keys of {@see MediaRelation}, when the roles have an icon
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -346,13 +349,10 @@ class RolesController extends DocumentsController
     /**
      * Creates a new role with level enforcement, under the base role.
      *
-     * After successful creation in ArangoDB:
-     * 1. The stable `identifier` ("role_" + Arango `_key`) is pinned on the vertex
-     * 2. The role inherits from the base role ({@see CasbinPolicySync::inheritBaseRole()}) — once its identifier is
-     *    pinned, which Casbin keys the inheritance on
+     * As soon as it is written, the role is registered in Casbin ({@see self::registerRole()}).
      *
-     * Both steps read the new `_key` back from the JSON response : a request
-     * asking for CBOR is refused with a 406 before anything is written.
+     * This route answers in JSON only : a request asking for CBOR is refused
+     * with a 406 before anything is written.
      *
      * @param Request|null $request The PSR-7 request object.
      * @param Response|null $response The PSR-7 response object.
@@ -450,58 +450,7 @@ class RolesController extends DocumentsController
                 }
             }
 
-            $result = parent::post( $request , $response , $args , $init ) ;
-
-            if( $result->getStatusCode() >= HttpStatusCode::OK && $result->getStatusCode() < HttpStatusCode::MULTIPLE_CHOICES )
-            {
-                $responseBody = json_decode( (string) $result->getBody() , false ) ;
-                $newRoleKey   = $responseBody->result->_key ?? null ;
-
-                // Coerce to string — json_decode returns _key as int for
-                // numeric values, and Casbin strictly requires a string role
-                // key / subject.
-                $newRoleKey = $newRoleKey !== null ? (string) $newRoleKey : null ;
-
-                // Prefix the identifier with "role_" to sidestep PHP's
-                // automatic coercion of purely numeric strings to int when
-                // used as array keys. Casbin's in-memory role manager keys
-                // its maps on the subject string, so without the prefix
-                // `"73478334"` would silently become `73478334` and the
-                // subsequent `getRoles()` call in the Enforcer would fail
-                // its strict `string` type check.
-                $roleIdentifier = $newRoleKey ? self::IDENTIFIER_PREFIX . $newRoleKey : null ;
-
-                // Pin the stable identifier on the role vertex — derived from
-                // the Arango `_key` but prefixed with "role_" to avoid the PHP
-                // numeric-string-as-array-key pitfall (see comment above). The
-                // vertex holds both its own numeric `_key` and a prefixed
-                // `identifier` that doubles as the Casbin subject — Schema.org
-                // convention, aligned with how users and services persist their
-                // own stable identifiers.
-                if( $roleIdentifier !== null )
-                {
-                    try
-                    {
-                        $this->model->update
-                        ([
-                            Arango::KEY   => Schema::_KEY ,
-                            Arango::VALUE => $newRoleKey ,
-                            Arango::DOC   => [ Schema::IDENTIFIER => $roleIdentifier ] ,
-                        ]) ;
-                    }
-                    catch( Exception $e )
-                    {
-                        $this->logger?->warning( "Failed to pin identifier on role \"$newRoleKey\": " . $e->getMessage() ) ;
-                    }
-                }
-
-                if( $newRoleKey )
-                {
-                    $this->casbinSync?->inheritBaseRole( $newRoleKey ) ;
-                }
-            }
-
-            return $result ;
+            return parent::post( $request , $response , $args , $init ) ;
         }
         catch( Exception $e )
         {
@@ -513,6 +462,34 @@ class RolesController extends DocumentsController
                 details  : $e->getMessage()
             ) ;
         }
+    }
+
+    // =========================================================================
+    // Protected
+    // =========================================================================
+
+    /**
+     * Registers a role that was just created in Casbin, before its icon is linked : an icon refused at the last moment makes
+     * the request fail, and must not leave a role without its identifier.
+     *
+     * @param Request|null $request The PSR-7 request object.
+     * @param array        $init    The init array given to the model (by reference).
+     * @param mixed        $result  What the model returned (by reference).
+     *
+     * @return void
+     *
+     * @throws Throwable
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
+    {
+        $key = is_object( $result ) ? ( $result->_key ?? null ) : null ;
+
+        if( ( $init[ Arango::OPERATION ] ?? null ) === ModelOperation::INSERT && is_scalar( $key ) )
+        {
+            $this->registerRole( (string) $key ) ;
+        }
+
+        parent::afterModelCall( $request , $init , $result ) ;
     }
 
     // =========================================================================
@@ -608,5 +585,40 @@ class RolesController extends DocumentsController
         }
 
         return null ;
+    }
+
+    /**
+     * Registers a new role in Casbin :
+     *
+     * 1. its stable `identifier` is pinned on the vertex — the Arango `_key` with {@see self::IDENTIFIER_PREFIX}, which
+     *    doubles as the Casbin subject ;
+     * 2. it inherits from the base role ({@see CasbinPolicySync::inheritBaseRole()}) — once its identifier is pinned, which
+     *    Casbin keys the inheritance on.
+     *
+     * A pin that fails is logged, and the role still inherits from the base role.
+     *
+     * @param string $key The `_key` of the new role.
+     *
+     * @return void
+     *
+     * @throws Throwable
+     */
+    private function registerRole( string $key ) :void
+    {
+        try
+        {
+            $this->model->update
+            ([
+                Arango::KEY   => Schema::_KEY ,
+                Arango::VALUE => $key ,
+                Arango::DOC   => [ Schema::IDENTIFIER => self::IDENTIFIER_PREFIX . $key ] ,
+            ]) ;
+        }
+        catch( Exception $e )
+        {
+            $this->logger?->warning( "Failed to pin identifier on role \"$key\": " . $e->getMessage() ) ;
+        }
+
+        $this->casbinSync?->inheritBaseRole( $key ) ;
     }
 }

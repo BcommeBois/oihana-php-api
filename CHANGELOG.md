@@ -86,6 +86,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A role and a policy may have an icon** (2026-12-26) — they had a color, and an application drew the same icon for all of them. The
+  icon is a media of the library, chosen in the request that changes the role : `PATCH /roles/{id}` with `{ "icon" : "100042" }`,
+  `null` to take it out. Who may change the role or the policy may choose it, no new right is asked for.
+  - `MediaDocumentsController` serves the documents of a collection with their media. Without `MediaRelation::RESOURCE` in its
+    options, it is the generic `DocumentsController`.
+  - `RolesController` and `PoliciesController` extend it. Nothing changes for them until their definition names a type of resource.
+  - A new role gets its identifier and inherits from the base role as soon as it is written, before its icon is linked : an icon
+    thrown away at that very moment no longer leaves a role that gives no right. The answer to the creation now tells the
+    `identifier`.
 - **A type of resource may be read without an account** (2026-12-26) — `GET /medias/{id}/usages` names a resource only for who may
   read it, and asked for the right to read one resource of its type. A type whose route asks for no account has no such right :
   its name was told to nobody, not even to who holds every permission.

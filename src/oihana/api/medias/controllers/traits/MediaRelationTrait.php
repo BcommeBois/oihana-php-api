@@ -184,6 +184,7 @@ trait MediaRelationTrait
         $fields     = $this->mediaRelationPaths( $init[ MediaRelation::FIELDS ] ?? [] ) ;
         $object     = $init[ MediaRelation::OBJECT ] ?? null ;
         $open       = $init[ MediaRelation::OPEN ] ?? [] ;
+        $keys       = is_array( $open ) ? array_filter( $open , static fn( mixed $key ) :bool => is_string( $key ) && $key !== Char::EMPTY ) : [] ;
         $publicUrl  = $init[ MediaRelation::PUBLIC_URL ] ?? null ;
         $short      = $this->mediaRelationPaths( $init[ MediaRelation::SHORT ] ?? [] ) ;
 
@@ -197,7 +198,7 @@ trait MediaRelationTrait
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the object the capabilities of the catalogues are given on.' , static::class ) ) ;
         }
 
-        if ( !is_array( $open ) || !array_all( $open , static fn( mixed $key ) :bool => is_string( $key ) && $key !== Char::EMPTY ) )
+        if ( !is_array( $open ) || count( $keys ) !== count( $open ) )
         {
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the catalogues everybody reads must be a list of keys.' , static::class ) ) ;
         }
@@ -210,7 +211,7 @@ trait MediaRelationTrait
         $this->mediaCatalogues        = $catalogues ;
         $this->mediaRelationFields    = array_values( array_diff( $fields , $short ) ) ;
         $this->mediaRelationObject    = $object ;
-        $this->mediaRelationOpen      = array_values( array_unique( $open ) ) ;
+        $this->mediaRelationOpen      = array_values( array_unique( $keys ) ) ;
         $this->mediaRelationPublicUrl = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
         $this->mediaRelationShort     = $short ;
 

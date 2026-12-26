@@ -74,6 +74,9 @@ use function oihana\core\container\resolveDependency ;
  *
  * Whoever writes the resource may change its media : the right is the one of the route.
  *
+ * {@see \oihana\api\medias\controllers\MediaDocumentsController} is a documents controller that uses it. Another controller
+ * does so itself :
+ *
  * ```php
  * class ShopsController extends DocumentsController
  * {
