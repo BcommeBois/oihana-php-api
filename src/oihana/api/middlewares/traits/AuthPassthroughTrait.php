@@ -4,11 +4,13 @@ namespace oihana\api\middlewares\traits;
 
 use Psr\Http\Message\ServerRequestInterface as Request;
 
-use function oihana\api\helpers\routing\matchPathPattern;
+use oihana\enums\Char;
+
+use function oihana\api\helpers\routing\matchRequestPattern;
 
 /**
  * Shared logic for auth middlewares to check if authentication is enabled
- * and whether the current request path is covered by the passthrough list.
+ * and whether the current request is covered by the passthrough list.
  *
  * Consumers (e.g. `CheckJwtAuthentication`, `Authorized`) call
  * {@see self::isPassthrough()} to short-circuit authentication and
@@ -37,6 +39,10 @@ use function oihana\api\helpers\routing\matchPathPattern;
  * | `/users/:id/sessions`         | `/users/42/sessions` (one segment)      |
  * | `/assets/*`                   | `/assets/logo.svg` (one segment)        |
  * | `/assets/**`                  | `/assets/img/logo.svg` (crosses `/`)    |
+ *
+ * An entry may name a method : `GET /settings` lets the reading through, and
+ * the change of the same address still asks for a token. Without a method, the
+ * entry covers them all.
  *
  * Trailing slashes are normalised: `/foo` and `/foo/` are equivalent on
  * both sides of the comparison.
@@ -123,35 +129,37 @@ trait AuthPassthroughTrait
     /**
      * Checks whether the incoming request is listed in the passthrough set.
      *
-     * The request path is normalised and compared against each configured
+     * The request is compared, path and method, against each configured
      * route pattern via {@see self::matchRoute()}. Returns true on the
      * first match.
      *
      * @param Request $request The PSR-7 request to evaluate.
      *
-     * @return bool True when the path matches at least one passthrough
+     * @return bool True when the request matches at least one passthrough
      *              pattern, false otherwise.
      */
     protected function isPassthrough( Request $request ) :bool
     {
-        $path = $request->getUri()->getPath() ;
-        return array_any( $this->passthroughRoutes , fn( $route ) => $this->matchRoute( (string) $route , $path ) );
+        $path   = $request->getUri()->getPath() ;
+        $method = $request->getMethod() ;
 
+        return array_any( $this->passthroughRoutes , fn( $route ) => $this->matchRoute( (string) $route , $path , $method ) ) ;
     }
 
     /**
-     * Matches a request path against a single passthrough route pattern.
+     * Matches a request against a single passthrough route pattern.
      *
-     * Delegates to {@see matchPathPattern()}, which the rate limiter shares so both read the
-     * passthrough list the same way : exact entries, `:name`, `*` and `**`.
+     * Delegates to {@see matchRequestPattern()}, which the rate limiter shares so both read the
+     * passthrough list the same way : exact entries, `:name`, `*`, `**`, and the method when one is named.
      *
-     * @param string $route The pattern declared in the passthrough list.
-     * @param string $path  The incoming request path.
+     * @param string $route  The pattern declared in the passthrough list.
+     * @param string $path   The incoming request path.
+     * @param string $method The method of the request : without it, a pattern that names one never matches.
      *
-     * @return bool True when the path is covered by the pattern.
+     * @return bool True when the request is covered by the pattern.
      */
-    protected function matchRoute( string $route , string $path ) :bool
+    protected function matchRoute( string $route , string $path , string $method = Char::EMPTY ) :bool
     {
-        return matchPathPattern( $route , $path ) ;
+        return matchRequestPattern( $route , $method , $path ) ;
     }
 }

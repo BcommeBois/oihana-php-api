@@ -86,6 +86,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An address may be public for one method** (2026-12-26) — the list of the addresses read without a token holds paths. An address given
+  to be read by everybody was then open to every method : its `PATCH` passed without a token, nor any permission. An entry may now
+  name its method : `GET /settings/interface` opens the reading alone. `AuthPassthroughTrait`, the rate limiter and
+  `needsWriteListeners()` read it the same way.
+  - An entry without a method covers them all, as before. The method is the one named, and no other : `GET` does not open `HEAD`.
+  - An entry written wrong, `GET,PATCH /settings`, opens nothing.
+  - `auth:generate:permissions`, `auth:routes:dump` and the probe of the services take the same writing in their prefixes : the
+    reading is left aside, the change is still listed, and gets its permission.
+  - Three functions hold it : `splitMethodPattern()`, `matchRequestPattern()` and `matchRoutePrefix()`.
 - **The diagnosis tells the resources without the media they need** (2026-12-26) — a property that needs its media (`required`)
   is never emptied, but nothing told that it was never filled. `MediaPropertyDoctor` now does :
   `The property of media "shops.logo" needs its media : 2 resource(s) without one, choose it.`

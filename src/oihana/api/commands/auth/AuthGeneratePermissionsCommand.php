@@ -37,6 +37,7 @@ use org\schema\constants\Schema;
 use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\helpers\routing\expandOptionalSegments;
+use function oihana\api\helpers\routing\matchRoutePrefix;
 use function oihana\api\helpers\routing\slimToCasbinPattern;
 use function oihana\api\init\initRoutes;
 
@@ -99,7 +100,7 @@ class AuthGeneratePermissionsCommand extends Kernel
     /**
      * `$init` key carrying the list of route prefixes to exclude from the
      * scan (typically public passthrough routes : login callback, OIDC
-     * webhooks, etc.).
+     * webhooks, etc.). A prefix may name a method : `GET /settings`.
      */
     public const string PASSTHROUGH_PREFIXES = 'passthroughPrefixes' ;
 
@@ -470,7 +471,7 @@ class AuthGeneratePermissionsCommand extends Kernel
         {
             foreach( array_reverse( expandOptionalSegments( $route->getPattern() ) ) as $pattern )
             {
-                if( $this->isPassthrough( $pattern ) || str_ends_with( $pattern , '/count' ) )
+                if( str_ends_with( $pattern , '/count' ) )
                 {
                     continue ;
                 }
@@ -482,7 +483,7 @@ class AuthGeneratePermissionsCommand extends Kernel
                 {
                     $method = strtoupper( $method ) ;
 
-                    if( !in_array( $method , $methods , true ) )
+                    if( !in_array( $method , $methods , true ) || $this->isPassthrough( $pattern , $method ) )
                     {
                         continue ;
                     }
@@ -526,17 +527,16 @@ class AuthGeneratePermissionsCommand extends Kernel
     // =========================================================================
 
     /**
-     * Returns true when the given route pattern matches one of the
-     * configured passthrough prefixes (exact match for `'/'`, prefix
-     * match otherwise).
+     * Returns true when the given route matches one of the
+     * configured passthrough prefixes ({@see matchRoutePrefix()}).
      *
      * @param string $pattern
+     * @param string $method
      *
      * @return bool
      */
-    private function isPassthrough( string $pattern ) :bool
+    private function isPassthrough( string $pattern , string $method ) :bool
     {
-        return array_any( $this->passthroughPrefixes , fn( $prefix ) => $prefix === '/' ? $pattern === '/' : str_starts_with( $pattern , $prefix ) );
-
+        return array_any( $this->passthroughPrefixes , fn( $prefix ) => matchRoutePrefix( $prefix , $pattern , $method ) ) ;
     }
 }

@@ -38,6 +38,7 @@ use org\schema\constants\Schema;
 use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\helpers\routing\expandOptionalSegments;
+use function oihana\api\helpers\routing\matchRoutePrefix;
 use function oihana\api\init\initRoutes;
 use function oihana\files\assertFile;
 use function oihana\auth\jwt\helpers\decodeJwtClaims;
@@ -431,7 +432,7 @@ class AuthTestServiceProbeCommand extends Kernel
                 $indicator->advance() ;
             }
 
-            if( $this->isM2MIncompatible( $path ) )
+            if( $this->isM2MIncompatible( $path , $method ) )
             {
                 $stats[ self::STAT_SKIPPED_INCOMPATIBLE ]++ ;
                 continue ;
@@ -622,34 +623,17 @@ class AuthTestServiceProbeCommand extends Kernel
     }
 
     /**
-     * Returns true when the path matches a configured passthrough
-     * prefix or the hard-coded M2M-incompatible list.
+     * Returns true when the route matches a configured passthrough
+     * prefix ({@see matchRoutePrefix()}) or the hard-coded M2M-incompatible list.
      */
-    protected function isM2MIncompatible( string $path ) :bool
+    protected function isM2MIncompatible( string $path , string $method ) :bool
     {
         if ( array_any( self::M2M_INCOMPATIBLE_PREFIXES , fn( $prefix ) => str_starts_with( $path , $prefix ) ) )
         {
             return true ;
         }
 
-        foreach( $this->passthroughPrefixes as $prefix )
-        {
-            if( $prefix === '/' )
-            {
-                if( $path === '/' )
-                {
-                    return true ;
-                }
-                continue ;
-            }
-
-            if( str_starts_with( $path , $prefix ) )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return array_any( $this->passthroughPrefixes , fn( $prefix ) => matchRoutePrefix( $prefix , $path , $method ) ) ;
     }
 
     /**

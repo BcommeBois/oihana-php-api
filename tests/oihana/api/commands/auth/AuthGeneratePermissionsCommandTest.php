@@ -89,6 +89,17 @@ final class AuthGeneratePermissionsCommandTest extends TestCase
         $this->assertStringNotContainsString( '/count' , $display ) ;
     }
 
+    /**
+     * A reading open to everyone needs no permission ; the change of the same address needs one.
+     */
+    public function testAnOpenReadingHasNoPermissionAndItsChangeHasOne() :void
+    {
+        $display = $this->launch( [ [ 'GET' , '/settings/interface' ] , [ 'PATCH' , '/settings/interface' ] , [ 'GET' , '/login' ] ] , passthrough : [ '/login' , 'GET /settings/interface' ] )->getDisplay() ;
+
+        $this->assertSame( 1 , substr_count( $display , '[[permissions]]' ) ) ;
+        $this->assertStringContainsString( 'action  = "PATCH"' , $display ) ;
+    }
+
     // =========================================================================
     // The text
     // =========================================================================
@@ -155,8 +166,9 @@ final class AuthGeneratePermissionsCommandTest extends TestCase
      *
      * @param list<array{0: string, 1: string}> $routes The routes : their method, their pattern.
      * @param string|null                       $assign The roles that receive the permissions.
+     * @param list<string>                      $passthrough The prefixes of the routes read without a token.
      */
-    private function launch( array $routes , ?string $assign = null ) :CommandTester
+    private function launch( array $routes , ?string $assign = null , array $passthrough = [] ) :CommandTester
     {
         $container = ControllerContainer::create() ;
 
@@ -175,6 +187,7 @@ final class AuthGeneratePermissionsCommandTest extends TestCase
                     AuthGeneratePermissionsCommand::API_HAS_PERMISSIONS  => $this->store->edges( 'api_has_permissions' ) ,
                     AuthGeneratePermissionsCommand::API_IDENTIFIER       => 'my-api' ,
                     AuthGeneratePermissionsCommand::APIS_MODEL           => $this->store->documents( 'apis' ) ,
+                    AuthGeneratePermissionsCommand::PASSTHROUGH_PREFIXES => $passthrough ,
                     AuthGeneratePermissionsCommand::PERMISSIONS_MODEL    => $this->store->documents( 'permissions' ) ,
                     AuthGeneratePermissionsCommand::ROLE_HAS_PERMISSIONS => $this->store->edges( 'role_has_permissions' ) ,
                     AuthGeneratePermissionsCommand::ROLES_MODEL          => $this->store->documents( 'roles' ) ,

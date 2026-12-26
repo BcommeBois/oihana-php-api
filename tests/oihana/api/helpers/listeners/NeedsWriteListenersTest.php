@@ -48,6 +48,15 @@ class NeedsWriteListenersTest extends TestCase
         }
     }
 
+    /**
+     * A passthrough route that names its method is read as the authentication reads it.
+     */
+    public function testAPassthroughRouteMayNameItsMethod() :void
+    {
+        $this->assertTrue ( needsWriteListeners( 'GET' , '/callback' , [ 'GET /callback'  ] ) ) ;
+        $this->assertFalse( needsWriteListeners( 'GET' , '/callback' , [ 'POST /callback' ] ) ) ;
+    }
+
     public function testWithoutPassthroughRoutesTheMethodAloneDecides() :void
     {
         $this->assertTrue ( needsWriteListeners( 'DELETE' , '/callback' , [] ) ) ;

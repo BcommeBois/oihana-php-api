@@ -4,7 +4,7 @@ namespace oihana\api\helpers\listeners ;
 
 use oihana\enums\http\HttpMethod ;
 
-use function oihana\api\helpers\routing\matchPathPattern ;
+use function oihana\api\helpers\routing\matchRequestPattern ;
 
 /**
  * Tells whether a request needs the write listeners wired before it runs.
@@ -23,7 +23,7 @@ use function oihana\api\helpers\routing\matchPathPattern ;
  *    are all passthrough routes, and keep exactly the start-up they had.
  *
  * Matching follows the authentication middleware, pattern by pattern
- * ({@see matchPathPattern()}).
+ * ({@see matchRequestPattern()}).
  *
  * @param string                  $method      The HTTP method.
  * @param string                  $path        The request path, without its query string.
@@ -48,5 +48,5 @@ function needsWriteListeners( string $method , string $path , array $passthrough
         return true ;
     }
 
-    return array_any( $passthrough , fn( mixed $route ) :bool => is_string( $route ) && $route !== '' && matchPathPattern( $route , $path ) ) ;
+    return array_any( $passthrough , fn( mixed $route ) :bool => is_string( $route ) && $route !== '' && matchRequestPattern( $route , $method , $path ) ) ;
 }

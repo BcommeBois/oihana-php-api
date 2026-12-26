@@ -46,11 +46,11 @@ class AuthPassthroughTraitTest extends TestCase
     }
 
     /**
-     * Creates a mock request with a given path.
+     * Creates a mock request with a given path, and a method.
      */
-    private function createRequest( string $path ) :\Psr\Http\Message\ServerRequestInterface
+    private function createRequest( string $path , string $method = 'GET' ) :\Psr\Http\Message\ServerRequestInterface
     {
-        return ( new ServerRequestFactory() )->createServerRequest( 'GET' , $path ) ;
+        return ( new ServerRequestFactory() )->createServerRequest( $method , $path ) ;
     }
 
     // =========================================================================
@@ -141,6 +141,28 @@ class AuthPassthroughTraitTest extends TestCase
         $this->assertTrue( $instance->isPassthrough( $this->createRequest( '/assets/logo.svg'         ) ) ) ;
         $this->assertTrue( $instance->isPassthrough( $this->createRequest( '/assets/img/logo.svg'     ) ) ) ;
         $this->assertTrue( $instance->isPassthrough( $this->createRequest( '/assets/img/dark/bg.webp' ) ) ) ;
+    }
+
+    /**
+     * 🚨 The method was never read : an address opened to be read without an account could be changed without one too.
+     */
+    public function testAnEntryThatNamesItsMethodOpensThatMethodAlone() :void
+    {
+        $instance = $this->createInstance([ AuthPassthroughFixture::PASSTHROUGH_ROUTES => [ 'GET /settings/interface' , '/login' ] ]) ;
+
+        $this->assertTrue( $instance->isPassthrough( $this->createRequest( '/settings/interface'  ) ) ) ;
+        $this->assertTrue( $instance->isPassthrough( $this->createRequest( '/settings/interface/' ) ) ) ;
+
+        foreach ( [ 'PATCH' , 'PUT' , 'POST' , 'DELETE' , 'HEAD' ] as $method )
+        {
+            $this->assertFalse( $instance->isPassthrough( $this->createRequest( '/settings/interface' , $method ) ) , $method ) ;
+            $this->assertTrue ( $instance->isPassthrough( $this->createRequest( '/login'              , $method ) ) , 'an entry without a method covers them all' ) ;
+        }
+    }
+
+    public function testAMethodThatIsNotGivenMatchesNoPatternThatNamesOne() :void
+    {
+        $this->assertFalse( $this->createInstance()->matchRoute( 'GET /settings' , '/settings' ) ) ;
     }
 
     // =========================================================================

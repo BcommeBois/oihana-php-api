@@ -604,6 +604,21 @@ class RateLimitTest extends TestCase
         $this->assertEquals( '5' , $result->getHeaderLine( HttpHeader::X_RATELIMIT_LIMIT ) ) ;
     }
 
+    /**
+     * The list of the authentication may name a method : the limit reads it as the authentication does.
+     */
+    public function testAPathMayNameItsMethod() :void
+    {
+        $middleware = $this->createMiddleware( publicAuthPaths: [ 'POST /password-reset' ] , authPaths: [ 'GET /callback' ] ) ;
+
+        $limit = fn( string $method , string $path ) :string => $middleware->process( $this->createRequest( $method , $path ) , $this->createHandler() )->getHeaderLine( HttpHeader::X_RATELIMIT_LIMIT ) ;
+
+        $this->assertSame   ( '5'  , $limit( 'GET'  , '/callback' ) , 'the auth rule' ) ;
+        $this->assertSame   ( '10' , $limit( 'POST' , '/callback' ) , 'the write rule' ) ;
+        $this->assertSame   ( '50' , $limit( 'GET'  , '/password-reset' ) , 'the read rule' ) ;
+        $this->assertNotSame( '10' , $limit( 'POST' , '/password-reset' ) , 'the rule of the public authentication' ) ;
+    }
+
     public function testPublicAuthPathsMatchExactly() :void
     {
         $middleware = $this->createMiddleware( publicAuthPaths: [ '/password-reset' ] ) ;

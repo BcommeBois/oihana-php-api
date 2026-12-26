@@ -27,6 +27,7 @@ use org\schema\constants\Schema;
 use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\api\helpers\routing\expandOptionalSegments;
+use function oihana\api\helpers\routing\matchRoutePrefix;
 use function oihana\api\init\initRoutes;
 
 /**
@@ -242,11 +243,6 @@ class AuthRoutesDumpCommand extends Kernel
         {
             $pattern = $route->getPattern() ;
 
-            if( $this->isPassthrough( $pattern ) )
-            {
-                continue ;
-            }
-
             // A single Slim route may carry an optional segment via
             // brackets — typically `DocumentRoute` registers
             // `/users[/{id:[0-9]+}]` to serve both `DELETE /users`
@@ -272,7 +268,7 @@ class AuthRoutesDumpCommand extends Kernel
                 {
                     $method = strtoupper( $method ) ;
 
-                    if( !in_array( $method , $methodsFilter , true ) )
+                    if( !in_array( $method , $methodsFilter , true ) || $this->isPassthrough( $pattern , $method ) )
                     {
                         continue ;
                     }
@@ -320,17 +316,13 @@ class AuthRoutesDumpCommand extends Kernel
     }
 
     /**
-     * Returns true when the given pattern matches one of the
-     * configured passthrough prefixes (exact match for `'/'`, prefix
-     * match otherwise). Same semantics as the generator command.
+     * Returns true when the given route matches one of the
+     * configured passthrough prefixes ({@see matchRoutePrefix()}).
+     * Same semantics as the generator command.
      */
-    protected function isPassthrough( string $pattern ) :bool
+    protected function isPassthrough( string $pattern , string $method ) :bool
     {
-        return array_any
-        (
-            $this->passthroughPrefixes ,
-            fn( $prefix ) => $prefix === '/' ? $pattern === '/' : str_starts_with( $pattern , $prefix )
-        ) ;
+        return array_any( $this->passthroughPrefixes , fn( $prefix ) => matchRoutePrefix( $prefix , $pattern , $method ) ) ;
     }
 
     /**

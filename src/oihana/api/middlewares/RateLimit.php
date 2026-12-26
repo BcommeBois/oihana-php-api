@@ -28,7 +28,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface as RequestHandler;
 
-use function oihana\api\helpers\routing\matchPathPattern;
+use function oihana\api\helpers\routing\matchRequestPattern;
 use function oihana\core\container\resolveDependency;
 use function oihana\auth\jwt\helpers\decodeJwtClaims;
 use function oihana\http\helpers\auth\getBearerToken;
@@ -46,7 +46,7 @@ use function oihana\http\helpers\auth\getBearerToken;
  * - `authPaths`        : Paths that use the 'auth' rule (login, callback, etc.)
  * - `publicAuthPaths`  : Paths that use the 'publicAuth' rule (per-IP + per-email)
  *
- * Both path lists are matched with {@see matchPathPattern()}, like the auth passthrough list :
+ * Both path lists are matched with {@see matchRequestPattern()}, like the auth passthrough list :
  * an entry is exact unless it carries `:name`, `*` or `**`. 🚨 Never by prefix — the passthrough
  * list declares the public root `/`, which a prefix match turns into every path of the API.
  *
@@ -746,7 +746,7 @@ class RateLimit extends Controller implements MiddlewareInterface
      * 2. `auth` paths (login / callback / passthrough family);
      * 3. HTTP method based — `write` for POST/PATCH/PUT/DELETE, `read` otherwise.
      *
-     * Paths are matched with {@see matchPathPattern()}, never by prefix.
+     * Paths are matched with {@see matchRequestPattern()}, never by prefix.
      *
      * @param string $method The HTTP method.
      * @param string $path   The request URI path.
@@ -755,12 +755,12 @@ class RateLimit extends Controller implements MiddlewareInterface
      */
     private function resolveRuleType( string $method , string $path ) :string
     {
-        if ( array_any( $this->publicAuthPaths , fn( mixed $p ) => is_string( $p ) && matchPathPattern( $p , $path ) ) )
+        if ( array_any( $this->publicAuthPaths , fn( mixed $p ) => is_string( $p ) && matchRequestPattern( $p , $method , $path ) ) )
         {
             return self::RULE_PUBLIC_AUTH ;
         }
 
-        if ( array_any( $this->authPaths , fn( mixed $authPath ) => is_string( $authPath ) && matchPathPattern( $authPath , $path ) ) )
+        if ( array_any( $this->authPaths , fn( mixed $authPath ) => is_string( $authPath ) && matchRequestPattern( $authPath , $method , $path ) ) )
         {
             return self::RULE_AUTH ;
         }
