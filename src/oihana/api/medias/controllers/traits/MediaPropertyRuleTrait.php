@@ -128,15 +128,19 @@ trait MediaPropertyRuleTrait
      * Reads what a property takes, for who chooses a media or sends a file : `GET /medias/properties/{id}/rule`.
      *
      * ```json
-     * { "_key" : "shops.logo" , "active" : true , "required" : false , "max" : 1 , "minWidth" : null , "minHeight" : null ,
+     * { "_key" : "shops.logo" , "alternateName" : { "en" : "Logo" } , "active" : true , "required" : false , "onRemove" : "keep" ,
+     *   "max" : 1 , "minWidth" : null , "minHeight" : null ,
      *   "catalogues" : [ { "_key" : "posters" , "alternateName" : { "en" : "Posters" } , "active" : true ,
      *                      "mimeTypes" : [ "image/webp" ] , "maxBytes" : 512000 } ] }
      * ```
      *
      * - The catalogues are those the caller reads, and those that share a type of file with the property : an empty list
      *   says that the caller can choose nothing.
-     * - The types of file are those the catalogue and the property both take ; the largest file, the smaller of the two.
+     * - The types of file are those the catalogue and the property both take, images alone when the property asks for a
+     *   smallest one ; the largest file, the smaller of the two.
      * - A catalogue whose `active` is false gives the media it holds, and takes no file.
+     * - `onRemove` tells what becomes of a media the property lets go : who removes it is warned before a file is erased.
+     * - `alternateName` is null for a property without a label.
      *
      * Nothing else of the property is told : who made it, how many media it holds, what goes wrong with it.
      *
@@ -162,6 +166,7 @@ trait MediaPropertyRuleTrait
         }
 
         $property   = MediaProperty::fromArray( $document ) ;
+        $label      = $document->{ MediaPropertyField::ALTERNATE_NAME } ?? null ;
         $catalogues = [] ;
 
         foreach ( $property->catalogues as $key )
@@ -175,7 +180,7 @@ trait MediaPropertyRuleTrait
 
             $mimeTypes = $property->accepts( $catalogue ) ;
 
-            if ( $property->mimeTypes !== [] && $mimeTypes === [] )
+            if ( $mimeTypes === [] && ( $property->mimeTypes !== [] || $property->asksImages() ) )
             {
                 continue ;
             }
@@ -192,13 +197,15 @@ trait MediaPropertyRuleTrait
 
         return $this->success( $request , $response ,
         [
-            Schema::_KEY                   => $property->key() ,
-            MediaPropertyField::ACTIVE     => $property->active ,
-            MediaPropertyField::REQUIRED   => $property->required ,
-            MediaPropertyField::MAX        => $property->max ,
-            MediaPropertyField::MIN_WIDTH  => $property->minWidth ,
-            MediaPropertyField::MIN_HEIGHT => $property->minHeight ,
-            MediaPropertyField::CATALOGUES => $catalogues ,
+            Schema::_KEY                       => $property->key() ,
+            MediaPropertyField::ALTERNATE_NAME => is_string( $label ) && $this->defaultLang !== null ? [ $this->defaultLang => $label ] : $label ,
+            MediaPropertyField::ACTIVE         => $property->active ,
+            MediaPropertyField::REQUIRED       => $property->required ,
+            MediaPropertyField::ON_REMOVE      => $property->onRemove ,
+            MediaPropertyField::MAX            => $property->max ,
+            MediaPropertyField::MIN_WIDTH      => $property->minWidth ,
+            MediaPropertyField::MIN_HEIGHT     => $property->minHeight ,
+            MediaPropertyField::CATALOGUES     => $catalogues ,
         ]) ;
     }
 

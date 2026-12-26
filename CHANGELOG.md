@@ -86,6 +86,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The rule of a property tells its label, and what becomes of a media it lets go** (2026-12-26) — `rule()` of
+  `MediaPropertiesController` gives two more fields : `alternateName`, null for a property without a label, and `onRemove`, so
+  that who removes a media is warned before its file is erased.
+  - A property that asks for a smallest image no longer offers the other files. A PDF has no size : it was offered by the rule,
+    then refused. `MediaProperty::accepts()` now leaves such types out, and a catalogue that has no other is left out of the rule.
+    A SVG passes, whatever its size.
+  - `MediaProperty::asksImages()` tells whether a property asks for a smallest image.
 - **A record shows the media of the records it holds** (2026-12-26) — a resource gave their copies to its own media only. The icon
   of a category, read in a product, had neither copies nor public address, and showed the fields that decide of them.
   - `MediaRelation::FIELDS` takes a path too, `category.icon` : through an object, an array, or a list of them. A path that leads

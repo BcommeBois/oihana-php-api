@@ -183,7 +183,8 @@ final readonly class MediaProperty
 
     /**
      * Returns the types of file the property takes from a catalogue : those both take. A wildcard stays one only when both
-     * name it ; else the full types of the one that names them.
+     * name it ; else the full types of the one that names them. A property that asks for a smallest image
+     * ({@see asksImages()}) takes the types of images alone.
      *
      * ```php
      * $catalogue->mimeTypes ;            // [ 'image/*' , 'application/pdf' ]
@@ -193,20 +194,30 @@ final readonly class MediaProperty
      *
      * @param Catalogue $catalogue The catalogue.
      *
-     * @return list<string> Empty when they share none ; those of the catalogue when the property names none.
+     * @return list<string> Empty when they share none ; when the property names none, those of the catalogue.
      */
     public function accepts( Catalogue $catalogue ) :array
     {
-        if ( $this->mimeTypes === [] )
-        {
-            return $catalogue->mimeTypes ;
-        }
-
-        return array_values( array_unique(
+        $mimeTypes = $this->mimeTypes === [] ? $catalogue->mimeTypes : array_values( array_unique(
         [
             ...array_filter( $this->mimeTypes      , static fn( string $mimeType ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) ) ,
             ...array_filter( $catalogue->mimeTypes , fn( string $mimeType ) :bool => self::takes( $this->mimeTypes , $mimeType ) ) ,
         ])) ;
+
+        return $this->asksImages()
+             ? array_values( array_filter( $mimeTypes , static fn( string $mimeType ) :bool => str_starts_with( $mimeType , Catalogue::IMAGE_FAMILY ) ) )
+             : $mimeTypes ;
+    }
+
+    /**
+     * Tells whether the property takes images alone, for it asks for a smallest width or height : a file that is not an
+     * image has neither, and is refused ({@see reasons()}). A SVG passes, whatever its size.
+     *
+     * @return bool
+     */
+    public function asksImages() :bool
+    {
+        return $this->minWidth !== null || $this->minHeight !== null ;
     }
 
     /**
@@ -264,7 +275,7 @@ final readonly class MediaProperty
             throw new InvalidArgumentException( sprintf( 'The property "%s" takes files of %d bytes, larger than its catalogues take : %d.' , $label , $this->maxBytes , $largest ) ) ;
         }
 
-        if ( ( $this->minWidth !== null || $this->minHeight !== null ) && !array_any( $declared , static fn( Catalogue $catalogue ) :bool => $catalogue->takesImages() ) )
+        if ( $this->asksImages() && !array_any( $declared , static fn( Catalogue $catalogue ) :bool => $catalogue->takesImages() ) )
         {
             throw new InvalidArgumentException( sprintf( 'The property "%s" sets a smallest image, but none of its catalogues takes images.' , $label ) ) ;
         }

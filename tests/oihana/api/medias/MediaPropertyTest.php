@@ -333,4 +333,25 @@ final class MediaPropertyTest extends TestCase
         $this->assertSame( [] , $accepts( [ 'image/svg+xml' ] , [ 'image/*' ] ) ) ;
     }
 
+    public function testASmallestImageAcceptsTheTypesOfImagesAlone() :void
+    {
+        $accepts = static fn( array $property , array $catalogue ) :array =>
+            self::property( $property )->accepts( new Catalogue( 'posters' , 'Posters' , $catalogue , 2097152 , maxPixels : 1000000 ) ) ;
+
+        $width  = [ MediaPropertyField::MIN_WIDTH  => 800 ] ;
+        $height = [ MediaPropertyField::MIN_HEIGHT => 600 ] ;
+
+        $this->assertSame( [ 'image/*' ]                      , $accepts( $width  , [ 'application/pdf' , 'image/*' ] ) ) ;
+        $this->assertSame( [ 'image/webp' ]                   , $accepts( [ ...$height , MediaPropertyField::MIME_TYPES => [ 'application/pdf' , 'image/webp' ] ] , [ 'application/pdf' , 'image/*' ] ) ) ;
+        $this->assertSame( [ 'image/webp' , 'image/svg+xml' ] , $accepts( $width  , [ 'image/webp' , 'image/svg+xml' ] ) , 'a SVG passes' ) ;
+        $this->assertSame( []                                 , $accepts( $height , [ 'application/pdf' ] ) ) ;
+    }
+
+    public function testAsksImagesWhenItAsksForASmallestOne() :void
+    {
+        $this->assertFalse( self::property( [] )->asksImages() ) ;
+        $this->assertTrue ( self::property( [ MediaPropertyField::MIN_WIDTH  => 800 ] )->asksImages() ) ;
+        $this->assertTrue ( self::property( [ MediaPropertyField::MIN_HEIGHT => 600 ] )->asksImages() ) ;
+    }
+
 }

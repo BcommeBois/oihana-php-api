@@ -23,6 +23,7 @@ use oihana\models\interfaces\GetModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\CoversTrait ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -178,7 +179,7 @@ final class MediaPropertiesControllerRulesTest extends TestCase
 
     public function testTheRuleGivesWhatThePropertyAndItsCatalogueBothTake() :void
     {
-        $this->properties->change( 'shops.photos' , [ 'mimeTypes' => [ 'image/webp' , 'image/png' , 'application/pdf' ] , 'maxBytes' => 500000 , 'minWidth' => 640 ] ) ;
+        $this->properties->change( 'shops.photos' , [ 'alternateName' => [ 'en' => 'Photos' ] , 'mimeTypes' => [ 'image/webp' , 'image/png' , 'application/pdf' ] , 'maxBytes' => 500000 , 'onRemove' => 'purge' ] ) ;
 
         [ $status , $json ] = $this->ask( 'rule' , readable : [ 'posters' , 'drafts' , 'sheets' ] ) ;
 
@@ -186,13 +187,15 @@ final class MediaPropertiesControllerRulesTest extends TestCase
         $this->assertSame
         (
             [
-                '_key'       => 'shops.photos' ,
-                'active'     => true ,
-                'required'   => false ,
-                'max'        => 3 ,
-                'minWidth'   => 640 ,
-                'minHeight'  => null ,
-                'catalogues' =>
+                '_key'          => 'shops.photos' ,
+                'alternateName' => [ 'en' => 'Photos' ] ,
+                'active'        => true ,
+                'required'      => false ,
+                'onRemove'      => 'purge' ,
+                'max'           => 3 ,
+                'minWidth'      => null ,
+                'minHeight'     => null ,
+                'catalogues'    =>
                 [
                     [ '_key' => 'posters' , 'alternateName' => [ 'en' => 'Posters' , 'fr' => 'Affiches' ] , 'active' => true  , 'mimeTypes' => [ 'image/webp' , 'image/png' ] , 'maxBytes' => 500000 ] ,
                     [ '_key' => 'drafts'  , 'alternateName' => [ 'en' => 'Drafts' ]                        , 'active' => false , 'mimeTypes' => [ 'image/webp' ]               , 'maxBytes' => 300000 ] ,
@@ -221,6 +224,60 @@ final class MediaPropertiesControllerRulesTest extends TestCase
         $this->assertSame( [ 'sheets' ] , array_column( (array) self::at( $this->ask( 'rule' , readable : [ 'posters' , 'drafts' , 'sheets' ] )[ 1 ] , 'catalogues' ) , '_key' ) ) ;
     }
 
+    /**
+     * A file that is not an image has no size, and is refused : it is not offered, its type named by the property or not.
+     */
+    #[DataProvider( 'provideSmallestImages' )]
+    public function testTheRuleOfASmallestImageOffersImagesAlone( array $change ) :void
+    {
+        $this->properties->change( 'shops.photos' , $change ) ;
+
+        $catalogues = array_column( (array) self::at( $this->ask( 'rule' , readable : [ 'posters' , 'sheets' ] )[ 1 ] , 'catalogues' ) , 'mimeTypes' , '_key' ) ;
+
+        $this->assertSame( [ 'posters' => [ 'image/*' ] ] , $catalogues ) ;
+    }
+
+    /**
+     * @return array<string,array{0:array<string,mixed>}>
+     */
+    public static function provideSmallestImages() :array
+    {
+        return
+        [
+            'no type named' => [ [ 'minWidth'  => 640 ] ] ,
+            'a type named'  => [ [ 'minHeight' => 480 , 'mimeTypes' => [ 'image/*' , 'application/pdf' ] ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param mixed $label  The label of the property.
+     * @param mixed $served What the rule gives of it.
+     */
+    #[DataProvider( 'provideLabels' )]
+    public function testTheRuleGivesTheLabelOfThePropertyByLanguage( mixed $label , mixed $served ) :void
+    {
+        $this->documents->documents[ 'shops.photos' ][ 'alternateName' ] = $label ;
+
+        $rule = $this->ask( 'rule' )[ 1 ][ 'result' ] ?? null ;
+
+        $this->assertIsArray( $rule ) ;
+        $this->assertArrayHasKey( 'alternateName' , $rule ) ;
+        $this->assertSame( $served , $rule[ 'alternateName' ] ) ;
+    }
+
+    /**
+     * @return array<string,array{0:mixed,1:mixed}>
+     */
+    public static function provideLabels() :array
+    {
+        return
+        [
+            'by language' => [ [ 'en' => 'Photos' , 'fr' => 'Images' ] , [ 'en' => 'Photos' , 'fr' => 'Images' ] ] ,
+            'a text'      => [ 'Photos'                                , [ 'en' => 'Photos' ]                    ] ,
+            'none'        => [ null                                    , null                                    ] ,
+        ] ;
+    }
+
     public function testTheRuleLeavesOutACatalogueNoLongerDeclared() :void
     {
         $this->documents->documents[ 'shops.photos' ][ 'catalogues' ] = [ 'gone' , 'posters' ] ;
@@ -234,9 +291,12 @@ final class MediaPropertiesControllerRulesTest extends TestCase
 
         $controller->defaultLang = null ;
 
+        $this->documents->documents[ 'shops.photos' ][ 'alternateName' ] = 'Photos' ;
+
         $rule = $controller->rule( new ServerRequestFactory()->createServerRequest( 'GET' , '/' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) , null , [ 'id' => 'shops.photos' ] ) ;
 
         $this->assertIsArray( $rule ) ;
+        $this->assertSame( 'Photos' , $rule[ 'alternateName' ] ?? null ) ;
         $this->assertSame( [ [ 'en' => 'Posters' , 'fr' => 'Affiches' ] , 'Sheets' ] , array_column( (array) ( $rule[ 'catalogues' ] ?? [] ) , 'alternateName' ) ) ;
     }
 
