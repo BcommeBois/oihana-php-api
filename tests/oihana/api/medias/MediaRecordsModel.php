@@ -7,6 +7,7 @@ use RuntimeException ;
 use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaImporter ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
@@ -53,6 +54,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
      * The condition of the weight of the closed folders.
      */
     private const string ENCLOSED = 'doc.closedIn > null' ;
+
+    /**
+     * The condition that leaves the closed folders aside.
+     */
+    private const string OPEN = 'doc.closedIn == null' ;
 
     /**
      * Whether the next insert fails, as a database that is down.
@@ -262,6 +268,11 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
             return array_map( fn( array $record ) :object => $this->document( $record ) , $this->ofCatalogue( $init ) ) ;
         }
 
+        if ( array_key_exists( MediaImporter::BIND_CATALOGUE , $binds ) )
+        {
+            return $this->open( $binds[ MediaImporter::BIND_CATALOGUE ] , $init ) ;
+        }
+
         if ( array_key_exists( Arango::COLLECT , $init ) && in_array( self::ENCLOSED , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) )
         {
             return $this->weights() ;
@@ -401,6 +412,37 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
             MediaProp::COMPANIONS => $companions ,
             ...( $storage === null ? [] : [ MediaProp::STORAGE => $storage === 'null' ? null : $binds[ substr( $storage , 1 ) ] ] ) ,
         ] ;
+    }
+
+    /**
+     * The records of a catalogue, out of the trash and of the closed folders when the conditions say so, with the fields asked.
+     *
+     * @param mixed        $catalogue
+     * @param array<mixed> $init
+     *
+     * @return list<object>
+     */
+    private function open( mixed $catalogue , array $init ) :array
+    {
+        $conditions = (array) ( $init[ Arango::CONDITIONS ] ?? [] ) ;
+        $inTrash    = !in_array( mediaTrashCondition() , $conditions , true ) ;
+        $inClosed   = !in_array( self::OPEN , $conditions , true ) ;
+        $found      = [] ;
+
+        foreach ( $this->records as $record )
+        {
+            if
+            (
+                ( $record[ MediaProp::CATALOGUE ] ?? null ) === $catalogue
+                && ( $inTrash  || ( $record[ MediaProp::TRASHED   ] ?? null ) === null )
+                && ( $inClosed || ( $record[ MediaProp::CLOSED_IN ] ?? null ) === null )
+            )
+            {
+                $found[] = $this->document( array_intersect_key( $record , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ) ;
+            }
+        }
+
+        return $found ;
     }
 
     /**

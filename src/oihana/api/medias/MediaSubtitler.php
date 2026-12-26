@@ -74,23 +74,19 @@ final readonly class MediaSubtitler
     public const int MAX_NAME_LENGTH = 100 ;
 
     /**
-     * Checks the subtitles of a video and stores them.
+     * Refuses subtitles whose language or name cannot be read, that are too heavy, or are no WebVTT. Nothing is written.
      *
      * @param string      $catalogue The key of the catalogue of the video, for the refusals.
-     * @param string      $storage   The key of the storage of the video.
      * @param string      $file      The path of the file.
      * @param string      $language  Its language : `fr`, `pt-BR`.
-     * @param string|null $name      The name a reader is shown ; null, or an empty text, for that of the language
-     *                               ({@see nameOf()}).
+     * @param string|null $name      The name a reader is shown ; null, or an empty text, for that of the language.
      *
-     * @return MediaCompanion The file kept, to name in the record of the video.
+     * @return string The code of the language, under its one spelling ({@see languageOf()}).
      *
      * @throws FileException          When the file does not exist, or cannot be read.
-     * @throws MediaRejectedException When the subtitles cannot be used — {@see MediaRejection::SUBTITLE} —, or the storage
-     *                                has no room for them — {@see MediaRejection::STORAGE_FULL} : nothing is stored.
-     * @throws StorageException       When the file cannot be stored.
+     * @throws MediaRejectedException When the subtitles cannot be used : {@see MediaRejection::SUBTITLE}.
      */
-    public function keep( string $catalogue , string $storage , string $file , string $language , ?string $name = null ) :MediaCompanion
+    public function check( string $catalogue , string $file , string $language , ?string $name = null ) :string
     {
         $code = self::languageOf( $language ) ;
 
@@ -99,9 +95,7 @@ final readonly class MediaSubtitler
             throw self::refusal( $catalogue , sprintf( 'The language of the subtitles must be a code as "fr" or "pt-BR", "%s" given.' , $language ) ) ;
         }
 
-        $name = trim( $name ?? Char::EMPTY ) ;
-
-        if ( mb_strlen( $name ) > self::MAX_NAME_LENGTH )
+        if ( mb_strlen( trim( $name ?? Char::EMPTY ) ) > self::MAX_NAME_LENGTH )
         {
             throw self::refusal( $catalogue , sprintf( 'The name of the subtitles has %d characters at most.' , self::MAX_NAME_LENGTH ) ) ;
         }
@@ -122,6 +116,31 @@ final readonly class MediaSubtitler
             throw self::refusal( $catalogue , 'The subtitles must be a WebVTT, in UTF-8, with one text at least.' ) ;
         }
 
+        return $code ;
+    }
+
+    /**
+     * Checks the subtitles of a video ({@see check()}) and stores them.
+     *
+     * @param string      $catalogue The key of the catalogue of the video, for the refusals.
+     * @param string      $storage   The key of the storage of the video.
+     * @param string      $file      The path of the file.
+     * @param string      $language  Its language : `fr`, `pt-BR`.
+     * @param string|null $name      The name a reader is shown ; null, or an empty text, for that of the language
+     *                               ({@see nameOf()}).
+     *
+     * @return MediaCompanion The file kept, to name in the record of the video.
+     *
+     * @throws FileException          When the file does not exist, or cannot be read.
+     * @throws MediaRejectedException When the subtitles cannot be used — {@see MediaRejection::SUBTITLE} —, or the storage
+     *                                has no room for them — {@see MediaRejection::STORAGE_FULL} : nothing is stored.
+     * @throws StorageException       When the file cannot be stored.
+     */
+    public function keep( string $catalogue , string $storage , string $file , string $language , ?string $name = null ) :MediaCompanion
+    {
+        $code   = $this->check( $catalogue , $file , $language , $name ) ;
+        $name   = trim( $name ?? Char::EMPTY ) ;
+        $bytes  = (int) filesize( $file ) ;
         $target = $this->storages->get( $storage ) ?? throw new StorageException( sprintf( 'The storage "%s" is not declared.' , $storage ) ) ;
         $sha256 = fileChecksum( $file ) ;
 

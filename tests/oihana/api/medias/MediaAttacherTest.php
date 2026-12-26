@@ -751,4 +751,32 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( Filter::JOIN    , MediaAttacher::FIELDS[ Schema::AUTHOR ] ) ;
         $this->assertSame( Filter::DEFAULT , MediaAttacher::HELD_FIELDS[ Schema::AUTHOR ] ) ;
     }
+
+    public function testAPropertyIsAskedOfARecordThatIsNotThereYet() :void
+    {
+        $image = [ 'catalogue' => 'posters' , 'encodingFormat' => 'image/png' , 'contentSize' => 2048 , 'width' => 800 , 'height' => 600 ] ;
+
+        $this->assertSame( 3 , $this->attacher->propertyFor( $this->shops , 'photos' , (object) $image )->max ) ;
+
+        $refused =
+        [
+            MediaRejection::NOT_ADMITTED      => [ 'photos' , [ 'width' => 100 ] ] ,
+            MediaRejection::CLOSED            => [ 'photos' , [ 'closedIn' => '7' ] ] ,
+            MediaRejection::INACTIVE_PROPERTY => [ 'notice' , [ 'catalogue' => 'sheets' ] ] ,
+            MediaRejection::UNKNOWN_PROPERTY  => [ 'gone' , [] ] ,
+        ] ;
+
+        foreach ( $refused as $reason => [ $property , $fields ] )
+        {
+            try
+            {
+                $this->attacher->propertyFor( $this->shops , $property , (object) [ ...$image , ...$fields ] ) ;
+                $this->fail( $reason ) ;
+            }
+            catch ( MediaRejectedException $rejection )
+            {
+                $this->assertSame( $reason , $rejection->reason ) ;
+            }
+        }
+    }
 }

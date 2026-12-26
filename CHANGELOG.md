@@ -112,6 +112,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Nothing is written while a file is missing, nor over a file already there. Only the account that writes the archive reads it.
   - `MediaResourceIdentifiers::of()` reads the identifiers of several resources of a type at once, and
     `MediaAttacher::uses()` gives the place of each link too, `position`.
+- **An archive of media enters the catalogue of another instance** (2026-12-26) — an export was written, and nothing read it.
+  `MediaImporter::import()` brings its media in a catalogue that is already there, by the way every file enters : one its rules
+  refuse stays out, named with its reason, and the others enter.
+  - `command:medias:export <catalogue> <file> [--folder <key>]` writes an archive. `command:medias:import <file> [--to
+    <catalogue>] [--yes]` reads one ; without `--yes` nothing is written, and it tells what would enter, be published or be
+    refused. An import that wrote something leaves one trace in the audit, `medias.import`.
+  - An import may be run again : a media already there is neither made twice nor changed, a folder of the same name at the same
+    place is used. Nothing enters a closed folder.
+  - A media takes its place back in the resources of the same identifier. A property that holds another media keeps it ; a
+    resource that is not there, or that several share the identifier of, is told, and the media enters all the same.
+  - A media published is published again only in a public catalogue, while its rights last. It has no owner. A photo shows no
+    more than its record did.
+  - Every file is checked against its hash, and an archive that names a file it does not hold is refused as a whole.
+  - `MediaResourceIdentifiers::keyOf()` finds a resource by its identifier, `MediaAttacher::propertyFor()` asks a property about
+    a media that is not there yet, `MediaSubtitler::check()` checks subtitles without storing them.
 - **The rule of a property tells its label, and what becomes of a media it lets go** (2026-12-26) — `rule()` of
   `MediaPropertiesController` gives two more fields : `alternateName`, null for a property without a label, and `onRemove`, so
   that who removes a media is warned before its file is erased.

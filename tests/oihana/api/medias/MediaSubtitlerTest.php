@@ -220,4 +220,16 @@ final class MediaSubtitlerTest extends TestCase
 
         new MediaSubtitler( new Storages( [ self::DISK => $this->storage ] ) )->keep( self::CATALOGUE , 'other' , $this->file() , 'fr' ) ;
     }
+
+    public function testTheCheckStoresNothing() :void
+    {
+        $subtitler = new MediaSubtitler( new Storages( [ self::DISK => $this->storage ] ) ) ;
+
+        $this->assertSame( 'pt-BR' , $subtitler->check( self::CATALOGUE , $this->file() , 'pt-br' , 'Brasil' ) ) ;
+        $this->assertSame( [] , $this->kept() ) ;
+
+        $this->expectException( MediaRejectedException::class ) ;
+
+        $subtitler->check( self::CATALOGUE , $this->file( 'Hello' ) , 'fr' ) ;
+    }
 }

@@ -68,4 +68,27 @@ final class MediaResourceIdentifiersTest extends TestCase
         $this->assertSame( [] , $this->identifiers->of( self::resource( model : 'models:gone'  ) , [ '811' ] ) ) ;
         $this->assertSame( [] , $this->identifiers->of( self::resource( model : 'models:other' ) , [ '811' ] ) ) ;
     }
+
+    public function testAResourceIsFoundByItsIdentifier() :void
+    {
+        $this->assertSame( '811' , $this->identifiers->keyOf( self::resource() , 505     ) ) ;
+        $this->assertSame( '812' , $this->identifiers->keyOf( self::resource() , 'S-204' ) ) ;
+        $this->assertNull( $this->identifiers->keyOf( self::resource() , '505'   ) , 'a text is not a number' ) ;
+        $this->assertNull( $this->identifiers->keyOf( self::resource() , 'S-999' ) ) ;
+    }
+
+    public function testAnIdentifierSeveralResourcesHaveNamesNone() :void
+    {
+        $this->shows->documents[] = [ '_key' => '817' , 'number' => 'S-204' ] ;
+
+        $this->assertNull( $this->identifiers->keyOf( self::resource() , 'S-204' ) ) ;
+    }
+
+    public function testNoResourceIsFoundWithoutAFieldNorAModel() :void
+    {
+        $this->assertNull( $this->identifiers->keyOf( self::resource( null ) , 505 ) ) ;
+        $this->assertNull( $this->identifiers->keyOf( self::resource( model : 'models:gone'  ) , 505 ) ) ;
+        $this->assertNull( $this->identifiers->keyOf( self::resource( model : 'models:other' ) , 505 ) ) ;
+        $this->assertSame( 0 , $this->shows->reads ) ;
+    }
 }

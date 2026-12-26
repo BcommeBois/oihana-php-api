@@ -767,6 +767,28 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Returns a property of a type, once it takes new media and takes this one : what {@see attach()} checks of a media,
+     * asked of its record. The media may not be there yet.
+     *
+     * @param MediaResource $resource The type of the resource.
+     * @param string        $property The name of the property.
+     * @param object        $media    The record of the media, with the fields of {@see self::MEDIA_FIELDS}.
+     *
+     * @return MediaProperty
+     *
+     * @throws MediaRejectedException When the property is unknown or takes no new media, or the media lies in a closed folder or
+     *                                is refused.
+     */
+    public function propertyFor( MediaResource $resource , string $property , object $media ) :MediaProperty
+    {
+        $rules = $this->property( $resource , $property ) ;
+
+        $this->assertTaken( $rules , $media ) ;
+
+        return $rules ;
+    }
+
+    /**
      * Replaces the media of a property of one media : the link there goes — when its origin is the one that replaces —,
      * a link to the media comes. The same media there already is left as it is, even if the rules would no longer take it.
      *
@@ -1072,6 +1094,24 @@ final readonly class MediaAttacher
         {
             throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'No media "%s" can be linked.' , $media ) ) ;
         }
+
+        $this->assertTaken( $rules , $record ) ;
+    }
+
+    /**
+     * Refuses a media its closed folder, its catalogue or a property keeps from being linked.
+     *
+     * @param MediaProperty $rules  The property.
+     * @param object        $record The record of the media, with the fields of {@see self::MEDIA_FIELDS}.
+     *
+     * @return void
+     *
+     * @throws MediaRejectedException
+     */
+    private function assertTaken( MediaProperty $rules , object $record ) :void
+    {
+        $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
+        $media     = self::text( $record->{ Schema::_KEY         } ?? null ) ;
 
         if ( ( $record->{ MediaProp::CLOSED_IN } ?? null ) !== null )
         {
