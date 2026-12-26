@@ -97,7 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `identifier`.
 - **A catalogue of the media library may have an icon** (2026-12-26) — it had a color. `PATCH /medias/catalogues/{id}` and the `POST`
   take `icon`, the key of a media, `null` to take it out ; the catalogue is served with it, and `writes` tells it, of the type
-  `media`. Who manages the catalogue chooses it, on a protected one too : it belongs to its display.
+  `media`, with the property whose rule it must meet. Who manages the catalogue chooses it, on a protected one too : it belongs to
+  its display.
   - `MediaCataloguesController` takes the options of `MediaPropertyWriteTrait`. Without `MediaRelation::RESOURCE`, nothing changes :
     no icon is read, and the field is refused as an unknown one.
   - The icon is a link, not a field of the document : the export of the catalogues does not carry it, that of the media does.

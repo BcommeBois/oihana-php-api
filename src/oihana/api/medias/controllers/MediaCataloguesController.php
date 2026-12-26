@@ -1140,7 +1140,8 @@ class MediaCataloguesController extends DocumentsController
 
     /**
      * Returns what a `PATCH` of a catalogue takes, the same for every caller : its display, its rules and its storage
-     * — its display only on a protected catalogue —, and its icon when the catalogues have one.
+     * — its display only on a protected catalogue —, and its icon when the catalogues have one, with the property whose rule it
+     * must meet.
      *
      * @param Catalogue $catalogue The catalogue.
      *
@@ -1164,7 +1165,12 @@ class MediaCataloguesController extends DocumentsController
 
         if ( $this->mediaResource !== null )
         {
-            $fields[ MediaCatalogue::ICON ] = [ Write::TYPE => self::TYPES[ MediaCatalogue::ICON ] , Write::ERASABLE => true ] ;
+            $fields[ MediaCatalogue::ICON ] =
+            [
+                Write::TYPE     => self::TYPES[ MediaCatalogue::ICON ] ,
+                Write::PROPERTY => $this->mediaResource->key . Char::DOT . MediaCatalogue::ICON ,
+                Write::ERASABLE => true ,
+            ] ;
         }
 
         return [ HttpMethod::patch => $fields ] ;

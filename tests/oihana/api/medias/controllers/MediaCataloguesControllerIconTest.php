@@ -198,7 +198,7 @@ final class MediaCataloguesControllerIconTest extends TestCase
     }
 
     /**
-     * The icon belongs to the display : a protected catalogue takes one, and `writes` says so.
+     * The icon belongs to the display : a protected catalogue takes one, and `writes` says so, with the property whose rule it must meet.
      */
     public function testAProtectedCatalogueTakesAnIcon() :void
     {
@@ -207,7 +207,7 @@ final class MediaCataloguesControllerIconTest extends TestCase
         [ $status , $notes ] = $this->patch( [ MediaCatalogue::ICON => '1' ] ) ;
 
         $this->assertSame( HttpStatusCode::OK , $status ) ;
-        $this->assertSame( [ Write::TYPE => 'media' , Write::ERASABLE => true ] , $notes[ MediaCatalogue::WRITES ][ 'patch' ][ MediaCatalogue::ICON ] ?? null ) ;
+        $this->assertSame( [ Write::TYPE => 'media' , Write::PROPERTY => 'catalogues.icon' , Write::ERASABLE => true ] , $notes[ MediaCatalogue::WRITES ][ 'patch' ][ MediaCatalogue::ICON ] ?? null ) ;
     }
 
     public function testANewCatalogueHasItsIcon() :void
