@@ -19,6 +19,7 @@ use org\schema\constants\Schema ;
 use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\api\medias\helpers\mediaIsLabel ;
 use function oihana\api\medias\helpers\mediaPropertyIssues ;
+use function oihana\api\medias\helpers\mediaPropertyTypeIssues ;
 
 /**
  * The properties of the types of resource that hold media ({@see MediaProperty}) : what the routes of the
@@ -239,6 +240,28 @@ final readonly class MediaProperties
     }
 
     /**
+     * Tells whether the resources of its type show a property.
+     *
+     * @param array<mixed> $property The document of the property : its `resource` and its `name`.
+     *
+     * @return bool|null Null when the type does not tell the properties it shows, or the property is read without its
+     *                   `resource` ; false when the type is not declared.
+     */
+    public function declared( array $property ) :?bool
+    {
+        $resource = $property[ MediaPropertyField::RESOURCE ] ?? null ;
+
+        if ( !is_string( $resource ) )
+        {
+            return null ;
+        }
+
+        $type = $this->resources->get( $resource ) ;
+
+        return $type === null ? false : $type->shows( self::text( $property[ MediaPropertyField::NAME ] ?? null ) ) ;
+    }
+
+    /**
      * Returns the document of a property, with the fields of {@see self::FIELDS}.
      *
      * @param string $key The key of the property : `products.photos`.
@@ -263,15 +286,22 @@ final readonly class MediaProperties
     }
 
     /**
-     * Returns what goes wrong with a property, from the catalogues it names : {@see mediaPropertyIssues()}.
+     * Returns what goes wrong with a property, from the catalogues it names ({@see mediaPropertyIssues()}) and from its type
+     * of resource ({@see mediaPropertyTypeIssues()}).
      *
-     * @param array<mixed> $catalogues The keys of the catalogues the property names.
+     * @param array<mixed> $property The document of the property : its `resource`, its `name`, its `max` and its `catalogues`.
      *
      * @return list<string> One of {@see MediaPropertyIssue} each ; empty when nothing does.
      */
-    public function issues( array $catalogues ) :array
+    public function issues( array $property ) :array
     {
-        return mediaPropertyIssues( $catalogues , $this->catalogues ) ;
+        $catalogues = $property[ MediaPropertyField::CATALOGUES ] ?? null ;
+
+        return
+        [
+            ...mediaPropertyIssues( is_array( $catalogues ) ? $catalogues : [] , $this->catalogues ) ,
+            ...mediaPropertyTypeIssues( $property , $this->resources ) ,
+        ] ;
     }
 
     /**

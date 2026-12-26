@@ -54,4 +54,10 @@ class MediaLinkField
      * The name of the property of the resource the media is linked to.
      */
     public const string PROPERTY = 'property' ;
+
+    /**
+     * Why the property no longer takes the media, one of {@see MediaUnadmittedReason} each : worked out when the link is
+     * read, never stored.
+     */
+    public const string REASONS = 'reasons' ;
 }

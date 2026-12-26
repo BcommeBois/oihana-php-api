@@ -12,6 +12,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
+use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPropertyRefusal ;
@@ -29,6 +30,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaDocumentFields ;
 use function oihana\core\container\resolveDependency ;
 
 /**
@@ -59,6 +61,7 @@ use function oihana\core\container\resolveDependency ;
  *         Arango::MODEL                         => 'medias:properties' ,
  *         MediaPropertiesController::ATTACHER   => MediaAttacher::class ,
  *         MediaPropertiesController::PROPERTIES => MediaProperties::class ,
+ *         MediaPropertiesController::REVIEW     => MediaPropertyReview::class ,
  *     ]
  * ) ;
  * ```
@@ -72,8 +75,9 @@ class MediaPropertiesController extends DocumentsController
      * Creates the controller.
      *
      * @param Container           $container The DI container.
-     * @param array<string,mixed> $init      The options of a documents controller, {@see self::PROPERTIES}, and
-     *                                       {@see self::ATTACHER} to keep a property that holds media.
+     * @param array<string,mixed> $init      The options of a documents controller, {@see self::PROPERTIES},
+     *                                       {@see self::ATTACHER} to keep a property that holds media, and
+     *                                       {@see self::REVIEW} to tell what a property holds.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -90,6 +94,7 @@ class MediaPropertiesController extends DocumentsController
 
         $attacher   = resolveDependency( $init[ self::ATTACHER   ] ?? null , $container ) ;
         $properties = resolveDependency( $init[ self::PROPERTIES ] ?? null , $container ) ;
+        $review     = resolveDependency( $init[ self::REVIEW     ] ?? null , $container ) ;
 
         if ( !$properties instanceof MediaProperties )
         {
@@ -98,6 +103,7 @@ class MediaPropertiesController extends DocumentsController
 
         $this->attacher   = $attacher instanceof MediaAttacher ? $attacher : null ;
         $this->properties = $properties ;
+        $this->review     = $review instanceof MediaPropertyReview ? $review : null ;
     }
 
     use MediaAccountTrait ;
@@ -113,6 +119,11 @@ class MediaPropertiesController extends DocumentsController
     public const string PROPERTIES = 'properties' ;
 
     /**
+     * The option of the review : a {@see MediaPropertyReview} instance, or its service in the container.
+     */
+    public const string REVIEW = 'review' ;
+
+    /**
      * The links, which keep a property that holds media.
      */
     protected ?MediaAttacher $attacher = null ;
@@ -121,6 +132,11 @@ class MediaPropertiesController extends DocumentsController
      * The properties.
      */
     protected MediaProperties $properties ;
+
+    /**
+     * The review, which tells what a property holds.
+     */
+    protected ?MediaPropertyReview $review = null ;
 
     /**
      * Removes a property : `DELETE /medias/properties/{id}`.
@@ -253,11 +269,14 @@ class MediaPropertiesController extends DocumentsController
     }
 
     /**
-     * Adds its `issues` to every property the model returns.
+     * Adds to every property the model returns whether its type shows it, its `issues`, and what it holds
+     * ({@see MediaPropertyReview::measure()}).
      *
      * @param Request|null           $request The request.
      * @param array<array-key,mixed> $init    The options given to the model.
      * @param mixed                  $result  What the model returns : a property, a list of them, or a count.
+     *
+     * @throws BindException
      */
     protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
     {
@@ -265,11 +284,12 @@ class MediaPropertiesController extends DocumentsController
 
         if ( is_array( $result ) && array_is_list( $result ) )
         {
-            $result = array_map( $this->withIssues( ... ) , $result ) ;
+            $measures = $this->measures( $result ) ;
+            $result   = array_map( fn( mixed $property ) :mixed => $this->described( $property , $measures ) , $result ) ;
             return ;
         }
 
-        $result = $this->withIssues( $result ) ;
+        $result = $this->described( $result , $this->measures( [ $result ] ) ) ;
     }
 
     /**
@@ -284,6 +304,47 @@ class MediaPropertiesController extends DocumentsController
         $body = $request?->getParsedBody() ;
 
         return is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+    }
+
+    /**
+     * Returns a property with whether its type shows it, its `issues` and what it holds ; anything else — a count, a
+     * property without its catalogues — as it is. The model returns a property as an object, or a table.
+     *
+     * @param mixed                               $property The property, as the model returns it.
+     * @param array<string, array<string, mixed>> $measures What the properties hold, by key ({@see measures()}).
+     *
+     * @return mixed
+     */
+    private function described( mixed $property , array $measures ) :mixed
+    {
+        $document = is_array( $property ) || is_object( $property ) ? mediaDocumentFields( $property ) : [] ;
+
+        if ( !is_array( $document[ MediaPropertyField::CATALOGUES ] ?? null ) )
+        {
+            return $property ;
+        }
+
+        $key    = $document[ Schema::_KEY ] ?? null ;
+        $fields =
+        [
+            MediaPropertyField::DECLARED => $this->properties->declared( $document ) ,
+            MediaPropertyField::ISSUES   => $this->properties->issues( $document ) ,
+            ...( is_string( $key ) ? ( $measures[ $key ] ?? [] ) : [] ) ,
+        ] ;
+
+        foreach ( $fields as $name => $value )
+        {
+            if ( is_object( $property ) )
+            {
+                $property->{ $name } = $value ;
+            }
+            elseif ( is_array( $property ) )
+            {
+                $property[ $name ] = $value ;
+            }
+        }
+
+        return $property ;
     }
 
     /**
@@ -308,6 +369,59 @@ class MediaPropertiesController extends DocumentsController
         $key = $args[ Arango::ID ] ?? null ;
 
         return is_string( $key ) ? $key : '' ;
+    }
+
+    /**
+     * Measures what several properties hold, in one reading. Their rules are read again : those the model returned may be
+     * partial, and a rule left out would be a rule not asked. A property that cannot be read is not measured.
+     *
+     * @param array<mixed> $documents The properties, as the model returns them.
+     *
+     * @return array<string, array<string, mixed>> By key ; empty when the controller has no review.
+     *
+     * @throws BindException
+     */
+    private function measures( array $documents ) :array
+    {
+        if ( $this->review === null )
+        {
+            return [] ;
+        }
+
+        $keys = [] ;
+
+        foreach ( $documents as $document )
+        {
+            $key = is_array( $document ) || is_object( $document ) ? ( mediaDocumentFields( $document )[ Schema::_KEY ] ?? null ) : null ;
+
+            if ( is_string( $key ) )
+            {
+                $keys[] = $key ;
+            }
+        }
+
+        $properties = [] ;
+
+        foreach ( count( $keys ) > 1 ? $this->properties->all() : array_filter( array_map( $this->properties->find( ... ) , $keys ) ) as $stored )
+        {
+            $stored = mediaDocumentFields( $stored ) ;
+
+            if ( !in_array( $stored[ Schema::_KEY ] ?? null , $keys , true ) )
+            {
+                continue ;
+            }
+
+            try
+            {
+                $properties[] = MediaProperty::fromArray( $stored ) ;
+            }
+            catch ( InvalidArgumentException )
+            {
+                continue ;
+            }
+        }
+
+        return $this->review->measure( $properties ) ;
     }
 
     /**
@@ -349,27 +463,5 @@ class MediaPropertiesController extends DocumentsController
             sprintf( 'The application needs the property "%s" : it is neither removed nor stopped.' , $key ) ,
             [ Output::REASON => MediaPropertyRefusal::SYSTEM ]
         ) ;
-    }
-
-    /**
-     * Returns a property with its `issues` ; anything else — a count, a property without its catalogues — as it is.
-     * The model returns a property as an object, or a table.
-     *
-     * @param mixed $property The property, as the model returns it.
-     *
-     * @return mixed
-     */
-    private function withIssues( mixed $property ) :mixed
-    {
-        if ( is_object( $property ) && is_array( $property->{ MediaPropertyField::CATALOGUES } ?? null ) )
-        {
-            $property->{ MediaPropertyField::ISSUES } = $this->properties->issues( $property->{ MediaPropertyField::CATALOGUES } ) ;
-        }
-        elseif ( is_array( $property ) && is_array( $property[ MediaPropertyField::CATALOGUES ] ?? null ) )
-        {
-            $property[ MediaPropertyField::ISSUES ] = $this->properties->issues( $property[ MediaPropertyField::CATALOGUES ] ) ;
-        }
-
-        return $property ;
     }
 }

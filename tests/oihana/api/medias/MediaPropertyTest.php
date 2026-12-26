@@ -257,6 +257,35 @@ final class MediaPropertyTest extends TestCase
     }
 
     /**
+     * Every reason is told, in the order the sentence of a refusal takes the first of them.
+     */
+    public function testTellsEveryReasonAndTheSentenceOfTheFirst() :void
+    {
+        $property = self::property( [ MediaPropertyField::MIME_TYPES => [ 'image/webp' ] , MediaPropertyField::MAX_BYTES => 1000 , MediaPropertyField::MIN_WIDTH => 800 , MediaPropertyField::MIN_HEIGHT => 600 ] ) ;
+
+        $refused =
+        [
+            'not one of'         => [ 'sheets'  , 'image/png'  , 1001 , 799 , 599 ] ,
+            'does not take'      => [ 'posters' , 'image/png'  , 1001 , 799 , 599 ] ,
+            '1000 bytes'         => [ 'posters' , 'image/webp' , 1001 , 799 , 599 ] ,
+            '800 pixels wide'    => [ 'posters' , 'image/webp' , 1000 , 799 , 599 ] ,
+            '600 pixels high'    => [ 'posters' , 'image/webp' , 1000 , 800 , 599 ] ,
+        ] ;
+        $reasons = [ 'catalogue' , 'mimeType' , 'maxBytes' , 'minWidth' , 'minHeight' ] ;
+
+        foreach ( $refused as $sentence => $media )
+        {
+            $this->assertSame( $reasons , $property->reasons( ...$media ) ) ;
+            $this->assertStringContainsString( $sentence , (string) $property->refusal( ...$media ) ) ;
+
+            array_shift( $reasons ) ;
+        }
+
+        $this->assertSame( [] , $property->reasons( 'posters' , 'image/webp' , 1000 , 800 , 600 ) ) ;
+        $this->assertNull( $property->refusal( 'posters' , 'image/webp' , 1000 , 800 , 600 ) ) ;
+    }
+
+    /**
      * A smallest size keeps a blurred image out ; a SVG is never blurred. The other rules still hold for it.
      */
     public function testASvgHasNoSmallestSize() :void

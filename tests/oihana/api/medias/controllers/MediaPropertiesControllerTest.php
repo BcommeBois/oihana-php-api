@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\medias\controllers ;
 
+use Generator ;
 use ReflectionClass ;
 use ReflectionMethod ;
 
@@ -10,11 +11,14 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediaPropertiesController ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\arango\enums\Arango ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\models\interfaces\DocumentsModel ;
 use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\StreamModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -24,12 +28,14 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response as SlimResponse ;
 
+use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 
 /**
- * Tests of {@see MediaPropertiesController} : make a property, change it, remove it ; read it with its `issues`.
+ * Tests of {@see MediaPropertiesController} : make a property, change it, remove it ; read it with its `issues`, whether its type shows it, and what
+ * it holds.
  *
  * The type of the test is `shops` ; its catalogue `posters` takes every image, 2 MiB at most. The property
  * `shops.photos` is there.
@@ -84,6 +90,11 @@ final class MediaPropertiesControllerTest extends TestCase
         return $response ;
     }
 
+    /**
+     * The review of the controller ; null when it has none.
+     */
+    private ?MediaPropertyReview $review = null ;
+
     private function controller() :MediaPropertiesController
     {
         $reflection = new ReflectionClass( MediaPropertiesController::class ) ;
@@ -98,6 +109,7 @@ final class MediaPropertiesControllerTest extends TestCase
         $reflection->getProperty( 'baseUrl'    )->setValue( $controller , 'https://api.example.org' ) ;
         $reflection->getProperty( 'model'      )->setValue( $controller , $model ) ;
         $reflection->getProperty( 'properties' )->setValue( $controller , $this->properties ) ;
+        $reflection->getProperty( 'review'     )->setValue( $controller , $this->review ) ;
 
         return $this->withAccounts( $controller ) ;
     }
@@ -205,6 +217,104 @@ final class MediaPropertiesControllerTest extends TestCase
         $this->assertSame( [ 'unknownCatalogue' ] , $result[ 2 ][ 'issues' ] ) ;
         $this->assertObjectNotHasProperty( 'issues' , $result[ 3 ] , 'read without its catalogues : left as it is' ) ;
         $this->assertSame( 4 , $count ) ;
+    }
+
+    public function testEveryPropertyReadTellsWhetherItsTypeShowsIt() :void
+    {
+        $this->properties = new MediaProperties
+        (
+            $this->documents ,
+            new MediaResources
+            ([
+                new MediaResource( 'shops'  , 'places' , 'models:shops'  , '/shops' , fields : [ 'logo' => false ] ) ,
+                new MediaResource( 'visits' , 'events' , 'models:visits' , '/visits' ) ,
+            ]) ,
+            new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 2097152 , maxPixels : 1000000 ) ] )
+        ) ;
+
+        $property = static fn( string $resource , string $name , int $max = 1 ) :object => (object) [ 'resource' => $resource , 'name' => $name , 'max' => $max , 'catalogues' => [ 'posters' ] ] ;
+
+        $init   = [] ;
+        $result = [ $property( 'shops' , 'logo' ) , $property( 'shops' , 'photos' , 12 ) , $property( 'visits' , 'photos' ) , $property( 'customers' , 'logo' ) , $property( 'shops' , 'logo' , 3 ) ] ;
+
+        new ReflectionMethod( MediaPropertiesController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertSame( [ true , false , null , false , true ] , array_map( static fn( object $read ) :mixed => $read->declared ?? null , $result ) ) ;
+        $this->assertSame( [ [] , [] , [] , [ 'unknownResource' ] , [ 'shape' ] ] , array_map( static fn( object $read ) :mixed => $read->issues ?? null , $result ) ) ;
+        $this->assertObjectNotHasProperty( 'mediaCount' , $result[ 0 ] , 'no review : no count' ) ;
+    }
+
+    public function testEveryPropertyReadTellsWhatItHolds() :void
+    {
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        $this->links->medias = [ '1' => [ '_key' => '1' , 'catalogue' => 'posters' , 'nature' => 'hosted' , 'encodingFormat' => 'image/png' , 'contentSize' => 5000 , 'width' => 640 , 'height' => 480 ] ] ;
+        $this->links->edges  =
+        [
+            '7000' => [ '_key' => '7000' , '_from' => 'places/12' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'photos' , 'position' => 0 ] ,
+            '7001' => [ '_key' => '7001' , '_from' => 'places/14' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'photos' , 'position' => 0 ] ,
+        ] ;
+
+        $this->review = new MediaPropertyReview( $this->links , 'models:medias' ) ;
+
+        $read = static fn( Response $response ) :array => array_intersect_key( json_decode( (string) $response->getBody() , true )[ 'result' ] ?? [] , [ 'mediaCount' => 0 , 'unadmittedCount' => 0 , 'unadmittedReasons' => 0 ] ) ;
+
+        $this->assertEquals( [ 'mediaCount' => 2 , 'unadmittedCount' => 0 , 'unadmittedReasons' => [] ] , $read( $this->ask( 'patch' , [ 'max' => 20 ] , 'shops.photos' ) ) ) ;
+        $this->assertEquals( [ 'mediaCount' => 2 , 'unadmittedCount' => 2 , 'unadmittedReasons' => [ 'minWidth' => 2 ] ] , $read( $this->ask( 'patch' , [ 'minWidth' => 800 ] , 'shops.photos' ) ) , 'the rules just written' ) ;
+
+        $init   = [] ;
+        $result = [ (object) [ '_key' => 'shops.photos' , 'catalogues' => [ 'posters' ] ] , [ '_key' => 'shops.logo' , 'catalogues' => [ 'posters' ] ] ] ;
+
+        new ReflectionMethod( MediaPropertiesController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertIsObject( $result[ 0 ] ) ;
+        $this->assertIsArray( $result[ 1 ] ) ;
+        $this->assertSame( [ 2 , 2 ] , [ $result[ 0 ]->mediaCount ?? null , $result[ 0 ]->unadmittedCount ?? null ] , 'its rules are read again : the document given does not tell them' ) ;
+        $this->assertSame( [ 0 , 0 ] , [ $result[ 1 ][ 'mediaCount' ] ?? null , $result[ 1 ][ 'unadmittedCount' ] ?? null ] ) ;
+    }
+
+    /**
+     * The model returns a page of the properties : those of the other pages are not measured.
+     */
+    public function testOnlyThePropertiesOfThePageAreMeasured() :void
+    {
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'logo'  , 'catalogues' => [ 'posters' ] ] ) ;
+        $this->properties->create( [ 'resource' => 'shops' , 'name' => 'plan' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        $asked = [] ;
+        $links = $this->createStub( StreamModel::class ) ;
+
+        $links->method( 'stream' )->willReturnCallback( function( array $init = [] ) use ( &$asked ) :Generator { $asked[] = $init[ Arango::BINDS ] ?? null ; yield from [] ; } ) ;
+
+        $this->review = new MediaPropertyReview( $links , 'models:medias' ) ;
+
+        $init   = [] ;
+        $result = [ (object) [ '_key' => 'shops.logo' , 'catalogues' => [ 'posters' ] ] , (object) [ '_key' => 'shops.photos' , 'catalogues' => [ 'posters' ] ] ] ;
+
+        new ReflectionMethod( MediaPropertiesController::class , 'afterModelCall' )->invokeArgs( $this->controller() , [ null , &$init , &$result ] ) ;
+
+        $this->assertSame( [ [ MediaAttacher::BIND_TYPE => [ 'shops' ] , MediaAttacher::BIND_PROPERTY => [ 'logo' , 'photos' ] ] ] , $asked ) ;
+    }
+
+    public function testReadsItsServicesInTheContainer() :void
+    {
+        $review     = new MediaPropertyReview( $this->links , 'models:medias' ) ;
+        $attacher   = new MediaAttacher( $this->links , $this->createStub( GetModel::class ) , $this->properties , 'medias' ) ;
+        $controller = new MediaPropertiesController
+        (
+            ControllerContainer::create( [ 'review' => $review , 'attacher' => $attacher , 'properties' => $this->properties ] ) ,
+            [
+                Arango::MODEL                         => $this->createStub( DocumentsModel::class ) ,
+                MediaPropertiesController::ATTACHER   => 'attacher' ,
+                MediaPropertiesController::PROPERTIES => 'properties' ,
+                MediaPropertiesController::REVIEW     => 'review' ,
+            ]
+        ) ;
+
+        $reflection = new ReflectionClass( MediaPropertiesController::class ) ;
+
+        $this->assertSame( $review   , $reflection->getProperty( 'review'   )->getValue( $controller ) ) ;
+        $this->assertSame( $attacher , $reflection->getProperty( 'attacher' )->getValue( $controller ) ) ;
     }
 
     public function testAPropertyTheApplicationNeedsIsNeitherRemovedNorStopped() :void

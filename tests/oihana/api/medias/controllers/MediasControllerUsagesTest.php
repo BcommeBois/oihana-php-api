@@ -125,7 +125,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
             }
         ) ;
 
-        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' ) ;
+        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , [ 'en' => 'Shops' ] , [ 'photos' => true ] ) ;
 
         $reflection->getProperty( 'attacher'           )->setValue( $controller , $this->attacher ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
@@ -188,6 +188,14 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         ) ;
 
         $resource = static fn( array $result ) :array => array_column( $result , 'resource' ) ;
+        $type     = static fn( array $result ) :array => array_map( static fn( mixed $link ) :mixed => is_array( $link ) ? ( $link[ 'resourceType' ] ?? null ) : null , $result ) ;
+        $types    = $type( self::json( $this->usages( $shops , false ) )[ 'result' ] ?? [] ) ;
+
+        $this->assertCount( 2 , $types ) ;
+        $this->assertSame( [ 'shops' , [ 'en' => 'Shops' ] , '/shops' , [ 'photos' => true ] ] , [ $types[ 0 ][ '_key' ] ?? null , $types[ 0 ][ 'alternateName' ] ?? null , $types[ 0 ][ 'path' ] ?? null , $types[ 0 ][ 'fields' ] ?? null ] , 'the type is told to everyone who reads the media' ) ;
+        $this->assertSame( [ null , null ] , $type( self::json( $this->usages( $shops , true , false ) )[ 'result' ] ?? [] ) , 'a type the controller does not know' ) ;
+
+        $this->checked = [] ;
 
         $named = $resource( self::json( $this->usages( $shops , true ) )[ 'result' ] ?? [] ) ;
 

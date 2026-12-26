@@ -34,4 +34,9 @@ class MediaUsageField
      * The resource, added to a link.
      */
     public const string RESOURCE = 'resource' ;
+
+    /**
+     * The type of the resource, added to a link : its label and its path.
+     */
+    public const string RESOURCE_TYPE = 'resourceType' ;
 }

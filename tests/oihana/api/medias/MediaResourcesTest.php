@@ -49,6 +49,26 @@ final class MediaResourcesTest extends TestCase
         $this->assertSame( 'title' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::NAME => 'title' ] )->name ) ;
     }
 
+    public function testATypeTellsItsLabelAndThePropertiesItShows() :void
+    {
+        $plain  = MediaResource::fromArray( 'posters' , self::posters() ) ;
+        $poster = MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => [ 'en' => 'Posters' ] , MediaResource::FIELDS => [ 'image' => false , 'photos' => true ] ] ) ;
+
+        $this->assertNull( $plain->shows( 'image' ) , 'it does not tell' ) ;
+        $this->assertTrue( $poster->shows( 'image' ) ) ;
+        $this->assertTrue( $poster->shows( 'photos' ) ) ;
+        $this->assertFalse( $poster->shows( 'notice' ) ) ;
+        $this->assertFalse( MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::FIELDS => [] ] )->shows( 'image' ) , 'it shows none' ) ;
+
+        $this->assertSame
+        (
+            [ 'posters' , [ 'en' => 'Posters' ] , [ 'image' => false , 'photos' => true ] , '/posters' ] ,
+            [ $poster->type()->_key , $poster->type()->alternateName , $poster->type()->fields , $poster->type()->path ]
+        ) ;
+        $this->assertSame( [ null , null ] , [ $plain->type()->alternateName , $plain->type()->fields ] ) ;
+        $this->assertSame( 'Posters' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => 'Posters' ] )->type()->alternateName ) ;
+    }
+
     public function testNoTypeIsAValidRegister() :void
     {
         $this->assertSame( [] , MediaResources::fromArray( [] )->keys() ) ;
@@ -82,6 +102,13 @@ final class MediaResourcesTest extends TestCase
             'a name not a text'        => [ 'posters' , [ ...self::posters() , MediaResource::NAME => 42 ] ] ,
             'a name that is no field'  => [ 'posters' , [ ...self::posters() , MediaResource::NAME => 'name.fr' ] ] ,
             'an empty name'            => [ 'posters' , [ ...self::posters() , MediaResource::NAME => '' ] ] ,
+            'a label not a text'       => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => 42 ] ] ,
+            'an empty label'           => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => '' ] ] ,
+            'a label of no language'   => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => [ 'Posters' ] ] ] ,
+            'fields not a table'       => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => 'image' ] ] ,
+            'fields without a name'    => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'image' ] ] ] ,
+            'a field that is no name'  => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'Image' => false ] ] ] ,
+            'a field neither one nor a list' => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'image' => 1 ] ] ] ,
         ] ;
     }
 

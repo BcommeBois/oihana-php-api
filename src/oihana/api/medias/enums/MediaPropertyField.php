@@ -21,7 +21,12 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     "required"   : false ,
  *     "onRemove"   : "keep" ,
  *     "system"     : false ,
- *     "issues"     : []
+ *     "declared"   : true ,
+ *     "issues"     : [] ,
+ *     "mediaCount" : 12 ,
+ *     "trashCount" : 0 ,
+ *     "unadmittedCount"   : 2 ,
+ *     "unadmittedReasons" : { "maxBytes" : 2 }
  * }
  * ```
  *
@@ -48,13 +53,19 @@ class MediaPropertyField
     public const string CATALOGUES = 'catalogues' ;
 
     /**
+     * Whether the resources of the type show the property ({@see \oihana\api\medias\MediaResource::shows()}), null when the type
+     * does not tell : worked out when the property is read, never stored.
+     */
+    public const string DECLARED = 'declared' ;
+
+    /**
      * What the property is for : a text, or a text by language.
      */
     public const string DESCRIPTION = 'description' ;
 
     /**
-     * What goes wrong with the property, one of {@see MediaPropertyIssue} each : worked out from its catalogues when
-     * it is read, never stored, never written.
+     * What goes wrong with the property, one of {@see MediaPropertyIssue} each : worked out from its catalogues and
+     * its type when it is read, never stored, never written.
      */
     public const string ISSUES = 'issues' ;
 
@@ -67,6 +78,11 @@ class MediaPropertyField
      * The largest file the property takes, in bytes ; no more than the largest of its catalogues.
      */
     public const string MAX_BYTES = 'maxBytes' ;
+
+    /**
+     * The number of media the property holds, out of the trash : counted when it is read, never stored.
+     */
+    public const string MEDIA_COUNT = 'mediaCount' ;
 
     /**
      * The types of file the property takes, each one a catalogue of the property takes.
@@ -116,4 +132,20 @@ class MediaPropertyField
      * ({@see MediaPropertyRefusal::SYSTEM}). Its limits still change. False by default ; only an import sets it.
      */
     public const string SYSTEM = 'system' ;
+
+    /**
+     * The number of media in the trash the property still holds : counted when it is read, never stored.
+     */
+    public const string TRASH_COUNT = 'trashCount' ;
+
+    /**
+     * The number of media the property holds and no longer takes, out of the trash : counted when it is read, never stored.
+     */
+    public const string UNADMITTED_COUNT = 'unadmittedCount' ;
+
+    /**
+     * How many media the property no longer takes, by reason ({@see MediaUnadmittedReason}) : counted when it is read, never
+     * stored.
+     */
+    public const string UNADMITTED_REASONS = 'unadmittedReasons' ;
 }

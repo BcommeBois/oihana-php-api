@@ -8,6 +8,7 @@ use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaUnadmittedReason ;
 use oihana\enums\Char ;
 use oihana\files\enums\ImageMimeType ;
 
@@ -419,12 +420,66 @@ final readonly class MediaProperty
     }
 
     /**
-     * Tells why the property does not take a media, or null when it takes it : its catalogue is one of the property,
-     * its type one the property takes, its weight and its dimensions within the limits of the property.
+     * Returns every reason why the property does not take a media : its catalogue is one of the property, its type one the
+     * property takes, its weight and its dimensions within the limits of the property.
      *
      * A limit the property does not set is not checked ; a dimension the media does not tell fails a smallest one. Only
      * the dimensions of an image count : they are measured. Those of a video are told by its sender ({@see MediaFacts}),
      * and a video always fails a smallest one. A SVG never does : it is drawn at any size without loss.
+     *
+     * How many media the property holds is not asked : it says nothing of this one.
+     *
+     * ```php
+     * $photos->reasons( 'posters' , 'image/webp' , 204800 , 1600 , 1200 ) ;   // [] : taken
+     * $photos->reasons( 'posters' , 'image/webp' , 9437184 , 640 , 480 ) ;    // [ 'maxBytes' , 'minWidth' ]
+     * ```
+     *
+     * @param string   $catalogue The key of the catalogue of the media.
+     * @param string   $mimeType  The type of its file, or for a media of another site the wildcard of its kind
+     *                            ({@see \oihana\api\medias\helpers\mediaFormat()}).
+     * @param int|null $bytes     The weight of its file, in bytes.
+     * @param int|null $width     Its width, in pixels.
+     * @param int|null $height    Its height, in pixels.
+     *
+     * @return list<string> Each one of {@see MediaUnadmittedReason} ; empty when the property takes the media.
+     */
+    public function reasons( string $catalogue , string $mimeType , ?int $bytes = null , ?int $width = null , ?int $height = null ) :array
+    {
+        $reasons  = [] ;
+        $drawing  = $mimeType === ImageMimeType::SVG ;
+        $measured = mediaHasPixels( $mimeType ) ;
+
+        if ( !in_array( $catalogue , $this->catalogues , true ) )
+        {
+            $reasons[] = MediaUnadmittedReason::CATALOGUE ;
+        }
+
+        if ( $this->mimeTypes !== [] && !matchesMimeType( $mimeType , $this->mimeTypes ) )
+        {
+            $reasons[] = MediaUnadmittedReason::MIME_TYPE ;
+        }
+
+        if ( $this->maxBytes !== null && ( $bytes ?? 0 ) > $this->maxBytes )
+        {
+            $reasons[] = MediaUnadmittedReason::MAX_BYTES ;
+        }
+
+        if ( !$drawing && $this->minWidth !== null && ( !$measured || ( $width ?? 0 ) < $this->minWidth ) )
+        {
+            $reasons[] = MediaUnadmittedReason::MIN_WIDTH ;
+        }
+
+        if ( !$drawing && $this->minHeight !== null && ( !$measured || ( $height ?? 0 ) < $this->minHeight ) )
+        {
+            $reasons[] = MediaUnadmittedReason::MIN_HEIGHT ;
+        }
+
+        return $reasons ;
+    }
+
+    /**
+     * Tells, in a sentence, the first of the {@see reasons()} why the property does not take a media, or null when it takes
+     * it.
      *
      * ```php
      * $photos->refusal( 'posters' , 'image/webp' , 204800 , 1600 , 1200 ) ; // null : taken
@@ -445,39 +500,15 @@ final readonly class MediaProperty
     {
         $label = $this->key() ;
 
-        if ( !in_array( $catalogue , $this->catalogues , true ) )
+        return match ( $this->reasons( $catalogue , $mimeType , $bytes , $width , $height )[ 0 ] ?? null )
         {
-            return sprintf( 'The catalogue "%s" is not one of the property "%s".' , $catalogue , $label ) ;
-        }
-
-        if ( $this->mimeTypes !== [] && !matchesMimeType( $mimeType , $this->mimeTypes ) )
-        {
-            return sprintf( 'The property "%s" does not take the type "%s".' , $label , $mimeType ) ;
-        }
-
-        if ( $this->maxBytes !== null && ( $bytes ?? 0 ) > $this->maxBytes )
-        {
-            return sprintf( 'The property "%s" takes files of %d bytes at most.' , $label , $this->maxBytes ) ;
-        }
-
-        if ( $mimeType === ImageMimeType::SVG )
-        {
-            return null ;
-        }
-
-        $measured = mediaHasPixels( $mimeType ) ;
-
-        if ( $this->minWidth !== null && ( !$measured || ( $width ?? 0 ) < $this->minWidth ) )
-        {
-            return sprintf( 'The property "%s" takes images %d pixels wide at least.' , $label , $this->minWidth ) ;
-        }
-
-        if ( $this->minHeight !== null && ( !$measured || ( $height ?? 0 ) < $this->minHeight ) )
-        {
-            return sprintf( 'The property "%s" takes images %d pixels high at least.' , $label , $this->minHeight ) ;
-        }
-
-        return null ;
+            MediaUnadmittedReason::CATALOGUE  => sprintf( 'The catalogue "%s" is not one of the property "%s".'    , $catalogue , $label ) ,
+            MediaUnadmittedReason::MIME_TYPE  => sprintf( 'The property "%s" does not take the type "%s".'          , $label , $mimeType ) ,
+            MediaUnadmittedReason::MAX_BYTES  => sprintf( 'The property "%s" takes files of %d bytes at most.'      , $label , $this->maxBytes ) ,
+            MediaUnadmittedReason::MIN_WIDTH  => sprintf( 'The property "%s" takes images %d pixels wide at least.' , $label , $this->minWidth ) ,
+            MediaUnadmittedReason::MIN_HEIGHT => sprintf( 'The property "%s" takes images %d pixels high at least.' , $label , $this->minHeight ) ,
+            default                           => null ,
+        } ;
     }
 
     /**

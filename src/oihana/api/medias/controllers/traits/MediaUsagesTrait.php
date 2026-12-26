@@ -79,12 +79,14 @@ trait MediaUsagesTrait
      *
      * ```json
      * [ { "_key" : "7001" , "_from" : "shops/12" , "additionalType" : "shops" , "property" : "photos" , "position" : 0 , "origin" : "manual" ,
-     *     "resource" : { "additionalType" : "shops" , "id" : "12" , "name" : "Harbour shop" } } ]
+     *     "resource" : { "additionalType" : "shops" , "id" : "12" , "name" : "Harbour shop" } ,
+     *     "resourceType" : { "_key" : "shops" , "alternateName" : { "en" : "Shops" } , "path" : "/shops" , "fields" : { "photos" : true } } } ]
      * ```
      *
      * Each link names its resource ({@see MediaUsageField}) ; its name is read only for a caller who may read the
      * resource — the route `GET {path}/:id` of its type —, null for any other, for a type the controller does not know,
-     * and for a resource gone.
+     * and for a resource gone. `resourceType` tells the label and the path of its type ({@see MediaResource::type()}), null for a
+     * type the controller does not know.
      *
      * A media of a catalogue the caller cannot read answers `404`. A media of the trash keeps its links : they are read
      * by whoever manages its catalogue — the others get `404`, or `403` when they read the catalogue.
@@ -203,8 +205,8 @@ trait MediaUsagesTrait
     }
 
     /**
-     * Adds to each link its resource — its type, its key, and its name when the caller may read it
-     * ({@see MediaUsageField}). The right to read a type is asked once.
+     * Adds to each link its resource — its type, its key, and its name when the caller may read it —, and the label and the
+     * path of this type ({@see MediaUsageField}). The right to read a type is asked once.
      *
      * @param list<object> $links The links of a media.
      *
@@ -243,6 +245,8 @@ trait MediaUsagesTrait
                 MediaUsageField::ID     => $id ,
                 MediaUsageField::NAME   => $name ,
             ] ;
+
+            $usage->{ MediaUsageField::RESOURCE_TYPE } = $resource?->type() ;
 
             $named[] = $usage ;
         }

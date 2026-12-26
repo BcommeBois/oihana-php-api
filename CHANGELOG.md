@@ -86,6 +86,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A property tells what it holds, and which of its media it no longer takes** (2026-12-26) — the rules of a property may
+  become stricter while resources use it, and the media already linked stay. Nothing told how many there are, nor which ones the
+  new rules refuse. A property read now carries `mediaCount`, `trashCount`, `unadmittedCount`, and `unadmittedReasons`, how many
+  by reason : `{ "maxBytes" : 2 }`.
+  - `MediaPropertyReview` counts them for several properties in one reading, and `unadmitted()` returns the links to the media
+    refused, each with its `reasons`. It takes a property with other rules than those stored, to try them.
+  - The reasons are those of `MediaUnadmittedReason` : `catalogue`, `max`, `maxBytes`, `mimeType`, `minHeight`, `minWidth`.
+    `mediaUnadmittedReasons()` gives those of a media, `MediaProperty::reasons()` those of the property alone ;
+    `MediaProperty::refusal()` puts the first one in a sentence.
+  - A media of the trash is counted apart, and never refused : no resource shows it.
+
+  The counts are given by `MediaPropertiesController` when it receives its new option, `REVIEW`.
+- **A type of resource tells its label, and the properties it shows** (2026-12-26) — a property is made in the data, but only
+  the code shows it on a resource : one could make a property nobody would ever see. The declaration of a type now takes, both
+  optional, `MediaResource::ALTERNATE_NAME` and `MediaResource::FIELDS`, `[ 'logo' => false , 'photos' => true ]` : true for a
+  list, false for one media.
+  - A property read carries `declared` : false when its type does not show it, null when its type does not tell.
+  - `issues` has two new values : `unknownResource`, the type is no longer declared ; `shape`, the type shows one media and the
+    property is a list, or the other way round.
+  - `GET /medias/{id}/usages` adds to each link `resourceType`, the label, the path and the properties of its type, so that an
+    application names the resource and opens it.
 - **A media is chosen in the request that changes its resource** (2026-12-26) — to change the colour of a shop and its logo, an
   application had to send two requests, to two routes. A field of a payload now takes a media by its key, or `null` to take it
   out : `PATCH /shops/12 { "color" : "#22C55E" , "logo" : "1048576" }`.
@@ -1492,6 +1513,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **`MediaProperties::issues()` takes the whole property** (2026-12-26) — it took the catalogues of a property, and now takes
+  its document, for an issue may come from its type of resource : `issues( $property )`, no longer its list of
+  catalogues.
 - **The media a property already holds is never refused** (2026-12-26) — once the rules of a property became stricter, giving it again
   the media it holds was refused : a form that sends the whole of a resource could no longer be saved without another media.
   `MediaAttacher::replace()`, so `PUT /{type}/{id}/medias/{property}`, now leaves it as it is without checking it. Another media is

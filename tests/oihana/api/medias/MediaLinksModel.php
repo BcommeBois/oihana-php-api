@@ -2,12 +2,15 @@
 
 namespace tests\oihana\api\medias ;
 
+use Generator ;
+
 use oihana\api\medias\MediaAttacher ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\StreamModel ;
 use oihana\models\interfaces\UpdateModel ;
 
 use org\schema\constants\Schema ;
@@ -23,7 +26,7 @@ use function oihana\arango\db\operators\notEqual ;
  * the links ask for them — and, when the condition of the broken links is given, only those whose start or end is gone ;
  * with that of the uses, only those whose start is there.
  */
-final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , UpdateModel
+final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , StreamModel , UpdateModel
 {
     use ReadsDocuments ;
 
@@ -47,6 +50,13 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
      * @var list<string>
      */
     public array $gone = [] ;
+
+    /**
+     * The records of the media, by key : a stream that asks for the media of its links joins them.
+     *
+     * @var array<int|string, array<string, mixed>>
+     */
+    public array $medias = [] ;
 
     /**
      * The next key.
@@ -142,7 +152,7 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
 
                 foreach ( $match as $bind => $field )
                 {
-                    if ( array_key_exists( $bind , $binds ) && ( $edge[ $field ] ?? null ) !== $binds[ $bind ] )
+                    if ( array_key_exists( $bind , $binds ) && !in_array( $edge[ $field ] ?? null , is_array( $binds[ $bind ] ) ? $binds[ $bind ] : [ $binds[ $bind ] ] , true ) )
                     {
                         return false ;
                     }
@@ -167,6 +177,30 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
         usort( $edges , static fn( array $a , array $b ) :int => $a[ 'position' ] <=> $b[ 'position' ] ) ;
 
         return array_map( static fn( array $edge ) :string => ( is_int( $edge[ 'position' ] ) ? $edge[ 'position' ] : -1 ) . ':' . ( is_string( $edge[ Schema::_TO ] ) ? $edge[ Schema::_TO ] : '' ) , $edges ) ;
+    }
+
+    /**
+     * Returns the edges the binds name, one at a time, each with its media when the reading joins it ; a media gone is null.
+     *
+     * @param array<mixed> $init
+     *
+     * @return Generator<int, object>
+     */
+    public function stream( array $init = [] ) :Generator
+    {
+        $joined = isset( ( (array) ( $init[ Arango::JOINS ] ?? [] ) )[ 'media' ] ) ;
+
+        foreach ( $this->list( $init ) as $link )
+        {
+            $to = $link->{ Schema::_TO } ?? null ;
+
+            if ( $joined && is_string( $to ) )
+            {
+                $link->media = $this->medias[ substr( $to , strlen( 'medias/' ) ) ] ?? null ;
+            }
+
+            yield $link ;
+        }
     }
 
     /**
