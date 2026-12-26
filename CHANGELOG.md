@@ -1604,6 +1604,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`auth:import` brings the texts of a seed to the permissions already there** (2026-12-26) — a permission that existed was
+  left as it was : a text corrected in a seed never reached an instance already installed, which kept showing the former one. The
+  description of the seed now replaces the stored one, language by language, and the command tells how many it updated :
+  `0 created, 148 already existed, 60 descriptions updated`. A second import writes nothing.
+  - The path, the method and the effect of an existing permission are still never touched. A language the seed does not have is
+    kept, and an empty text of the seed erases nothing.
+  - `auth:generate:permissions --assign` does not do it : a generated text never replaces one written by hand.
+
+  ⚠️ A description changed by hand in the base, on a permission a seed declares, is replaced : write it in the seed.
+- **`auth:generate:permissions --assign` gives no second permission to a route** (2026-12-26) — a route is authorised by its path
+  and its method, and the subject of a permission is free. A route seeded under a chosen subject was generated again under
+  another : the same right twice, with a poorer text. The roles now receive the permission the route already has. A permission
+  that denies is never taken for it.
+  - `PermissionIndexTrait` reads which permission guards each route. `auth:routes:dump` uses it too.
 - **The second argument of `command:medias:properties` is named `key`** (2026-12-26) — it was `file`. Nothing changes in a
   terminal ; code that runs the command by the names of its arguments must follow, and `ARGUMENT_FILE` is now `ARGUMENT_KEY`.
 - ⚠️ **`MediaProperties::issues()` takes the whole property** (2026-12-26) — it took the catalogues of a property, and now takes
@@ -2003,6 +2017,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`auth:generate:permissions` writes the path a request has** (2026-12-26) — an optional segment, `/users[/{id}]`, left a
+  bracket in the subject and in the path : `users[:delete` on `/users[/:id]`, a permission no request can match. Each path the
+  route serves is now read, `/users/:id` first. A placeholder without constraint, `{slug}`, or with a quantifier, `{year:[0-9]{4}}`,
+  is now written `:slug` and `:year`, as the seeds do.
+  - A path whose subject is already taken by another one was left out in silence. The command now names it.
+  - The French text of a creation has its accent : « Créer ».
 - **Two files kept with a media at the same instant no longer erase each other** (2026-12-25) — the picture of a media was
   written by reading the list of its files, then writing the whole list again : of two requests that read it together, the
   second put back what it had read, and the record no longer named the file of the first. The base now changes the one entry

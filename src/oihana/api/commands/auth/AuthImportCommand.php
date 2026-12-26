@@ -55,6 +55,9 @@ use function oihana\core\arrays\toArray;
  * permissions are linked to the configured API via edges, new
  * role-permission mappings are created via edges.
  *
+ * One thing follows the seed on an existing permission : its description.
+ * A text corrected in the seed reaches the base on the next import.
+ *
  * Usage:
  * ```shell
  * bin/console.php command:auth:import
@@ -257,7 +260,7 @@ class AuthImportCommand extends Kernel
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 
-            $permissionsMap = $this->importPermissions( $io , $seed[ Oihana::PERMISSIONS ] ?? [] , $apiKey ) ;
+            $permissionsMap = $this->importPermissions( $io , $seed[ Oihana::PERMISSIONS ] ?? [] , $apiKey , refreshDescriptions : true ) ;
 
             $this->importRoles
             (

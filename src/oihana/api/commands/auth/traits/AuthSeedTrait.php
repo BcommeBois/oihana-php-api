@@ -164,12 +164,14 @@ trait AuthSeedTrait
     /**
      * Imports permissions from the seed data into ArangoDB.
      *
-     * Idempotent: existing permissions are skipped.
+     * Idempotent: the path, the method and the effect of an existing permission are never touched.
      * New permissions are linked to the API via api_has_permissions edges.
      *
-     * @param SymfonyStyle $io The console output.
-     * @param array $permissions The permissions array from the seed file.
-     * @param string|null $apiKey The API _key to link permissions to.
+     * @param SymfonyStyle $io                  The console output.
+     * @param array        $permissions         The permissions array from the seed file.
+     * @param string|null  $apiKey              The API _key to link permissions to.
+     * @param bool         $refreshDescriptions When true, an existing permission takes the description of the array. To
+     *                                          use with a seed, whose texts are written by hand — never with generated ones.
      *
      * @return array<string, string> Map of subject => _key for created/existing permissions.
      *
@@ -186,10 +188,11 @@ trait AuthSeedTrait
      * @throws Throwable
      * @throws UnsupportedOperationException
      */
-    protected function importPermissions( SymfonyStyle $io , array $permissions , ?string $apiKey ) :array
+    protected function importPermissions( SymfonyStyle $io , array $permissions , ?string $apiKey , bool $refreshDescriptions = false ) :array
     {
         $map     = [] ;
         $created = 0 ;
+        $updated = 0 ;
         $skipped = 0 ;
 
         foreach( $permissions as $perm )
@@ -233,12 +236,29 @@ trait AuthSeedTrait
             }
             else
             {
-                $map[ $subject ] = $existing->_key ?? null ;
+                $permKey = $existing->_key ?? null ;
+                $map[ $subject ] = $permKey ;
+
+                $patch = $refreshDescriptions ? $this->resolvePermissionDescriptionPatch( $perm , $existing ) : [] ;
+
+                if( !empty( $patch ) && $permKey )
+                {
+                    $this->permissionsModel->update
+                    ([
+                        Arango::KEY   => Schema::_KEY ,
+                        Arango::VALUE => $permKey ,
+                        Arango::DOC   => $patch ,
+                    ]) ;
+
+                    $updated++ ;
+                }
+
                 $skipped++ ;
             }
         }
 
-        $io->writeln( "  <info>✓</info> Permissions: <comment>$created</comment> created, <comment>$skipped</comment> already existed" ) ;
+        $io->writeln( "  <info>✓</info> Permissions: <comment>$created</comment> created, <comment>$skipped</comment> already existed"
+            . ( $refreshDescriptions ? ", <comment>$updated</comment> descriptions updated" : '' ) ) ;
 
         return $map ;
     }
@@ -484,6 +504,29 @@ trait AuthSeedTrait
         {
             $io->writeln( "    <info>→</info> Role <comment>$roleName</comment>: $edgesCreated new, $edgesSkipped existing" ) ;
         }
+    }
+
+    /**
+     * Compute the partial document needed to bring the description of an
+     * existing permission in line with the seed.
+     *
+     * The seed owns the text of its permissions : each language it gives
+     * replaces the stored one. A language stored but absent from the seed is
+     * kept, and an empty text of the seed never erases a stored one.
+     *
+     * @param array  $seedPermission The permission definition from the seed file.
+     * @param object $existing       The permission document currently stored in Arango.
+     *
+     * @return array Sparse partial document — `['description' => …]` when a text
+     *               differs, empty array otherwise.
+     */
+    private function resolvePermissionDescriptionPatch( array $seedPermission , object $existing ) :array
+    {
+        $current = (array) ( $existing->description ?? [] ) ;
+        $seeded  = array_filter( (array) ( $seedPermission[ Oihana::DESCRIPTION ] ?? [] ) ) ;
+        $merged  = [ ...$current , ...$seeded ] ;
+
+        return $merged === $current ? [] : [ Oihana::DESCRIPTION => $merged ] ;
     }
 
     /**

@@ -22,8 +22,10 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use oihana\api\commands\auth\traits\AuthSeedTrait;
+use oihana\api\commands\auth\traits\PermissionIndexTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
+use oihana\auth\enums\PermissionEffect;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\http\HttpMethod;
@@ -34,6 +36,8 @@ use org\iso\ISO639_1;
 use org\schema\constants\Schema;
 use xyz\oihana\schema\constants\Oihana;
 
+use function oihana\api\helpers\routing\expandOptionalSegments;
+use function oihana\api\helpers\routing\slimToCasbinPattern;
 use function oihana\api\init\initRoutes;
 
 /**
@@ -42,7 +46,8 @@ use function oihana\api\init\initRoutes;
  * Initializes the Slim route collector from the DI container definitions
  * and generates a TOML-compatible list of permissions for all HTTP routes.
  * Optionally persists the resulting permissions in ArangoDB and assigns
- * them to a list of roles passed via `--assign`.
+ * them to a list of roles passed via `--assign` : a route that a permission
+ * already guards gets no second one, the roles receive the permission it has.
  *
  * Project-specific values (the API identifier, the passthrough prefixes
  * to skip while scanning routes) are injected via `$init` so the command
@@ -83,7 +88,8 @@ class AuthGeneratePermissionsCommand extends Kernel
         $this->passthroughPrefixes  = (array)  ( $init[ self::PASSTHROUGH_PREFIXES  ] ?? []            ) ;
     }
 
-    use AuthSeedTrait ;
+    use AuthSeedTrait        ,
+        PermissionIndexTrait ;
 
     /**
      * `$init` key carrying the API identifier (parent of imported permissions).
@@ -202,7 +208,7 @@ class AuthGeneratePermissionsCommand extends Kernel
             $api    = $this->apisModel?->get([ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => $this->apiIdentifier ]) ;
             $apiKey = $api->_key ?? null ;
 
-            $permKeys  = $this->importPermissions( $io , $permissions , $apiKey ) ;
+            $permKeys  = $this->importPermissions( $io , $this->reusePermissions( $io , $permissions ) , $apiKey ) ;
             $roleNames = array_map( 'trim' , explode( ',' , $assignRoles ) ) ;
 
             $this->assignPermissionsToRoles( $io , $roleNames , $permKeys ) ;
@@ -330,7 +336,7 @@ class AuthGeneratePermissionsCommand extends Kernel
             return match( strtoupper( $method ) )
             {
                 HttpMethod::GET    => $hasParam ? "Voir $clean" : "Lister $clean" ,
-                HttpMethod::POST   => "Creer $clean" ,
+                HttpMethod::POST   => "Créer $clean" ,
                 HttpMethod::PATCH  => "Modifier $clean" ,
                 HttpMethod::PUT    => "Remplacer $clean" ,
                 HttpMethod::DELETE => "Supprimer $clean" ,
@@ -380,10 +386,55 @@ class AuthGeneratePermissionsCommand extends Kernel
     }
 
     /**
+     * Replaces the subject of each generated permission whose route is already
+     * guarded by the subject of the permission that guards it.
+     *
+     * The subject of a permission is free, only its path and its method are
+     * compared. A route seeded as `system:info` is generated as `info:list` :
+     * writing it would give the same right twice, with a poorer text.
+     *
+     * @param SymfonyStyle                     $io
+     * @param array<int, array<string, mixed>> $permissions The generated permissions.
+     *
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws Throwable When the permissions cannot be read.
+     */
+    protected function reusePermissions( SymfonyStyle $io , array $permissions ) :array
+    {
+        $index  = $this->buildPermissionIndex( PermissionEffect::ALLOW ) ;
+        $reused = 0 ;
+
+        foreach( $permissions as &$permission )
+        {
+            $subject = $index[ $this->permissionIndexKey( $permission[ Oihana::ACTION ] , $permission[ Oihana::OBJECT ] ) ] ?? null ;
+
+            if( $subject !== null && $subject !== $permission[ Oihana::SUBJECT ] )
+            {
+                $permission[ Oihana::SUBJECT ] = $subject ;
+                $reused++ ;
+            }
+        }
+
+        unset( $permission ) ;
+
+        if( $reused > 0 )
+        {
+            $io->writeln( "  <info>→</info> <comment>$reused</comment> route(s) already guarded under another subject : the existing permission is used" ) ;
+        }
+
+        return $permissions ;
+    }
+
+    /**
      * Registers the Slim routes and walks every registered
      * route to derive a list of permissions. Routes matching the
      * configured passthrough prefixes are excluded, as are `/count`
      * read-only sub-routes (covered by the parent `:list` permission).
+     *
+     * A route with an optional segment, `/users[/{id}]`, serves two paths : each one is read, the longest first, since the
+     * permission is compared to the path of the request, which never holds a bracket. When both would have the same subject,
+     * the longest keeps it, and the other is reported.
      *
      * @param SymfonyStyle $io
      *
@@ -417,46 +468,53 @@ class AuthGeneratePermissionsCommand extends Kernel
 
         foreach( $routes as $route )
         {
-            $pattern = $route->getPattern() ;
-
-            if( $this->isPassthrough( $pattern ) || str_ends_with( $pattern , '/count' ) )
+            foreach( array_reverse( expandOptionalSegments( $route->getPattern() ) ) as $pattern )
             {
-                continue ;
-            }
-
-            foreach( $route->getMethods() as $method )
-            {
-                $method = strtoupper( $method ) ;
-
-                if( !in_array( $method , $methods , true ) )
+                if( $this->isPassthrough( $pattern ) || str_ends_with( $pattern , '/count' ) )
                 {
                     continue ;
                 }
 
-                // Normalize path: {param:regex} → :param
-                $object  = preg_replace( '/\{(\w+):[^}]+}/' , ':$1' , $pattern ) ;
-                $subject = $this->generateSubject( $object , $method ) ;
+                // {param:regex} → :param, as the seeded permissions write it
+                $object = slimToCasbinPattern( $pattern ) ;
 
-                if( isset( $seen[ $subject ] ) )
+                foreach( $route->getMethods() as $method )
                 {
-                    continue ;
-                }
+                    $method = strtoupper( $method ) ;
 
-                $seen[ $subject ] = true ;
+                    if( !in_array( $method , $methods , true ) )
+                    {
+                        continue ;
+                    }
 
-                $permissions[] =
-                [
-                    Oihana::SUBJECT     => $subject ,
-                    Oihana::OBJECT      => $object ,
-                    Oihana::ACTION      => $method ,
-                    Schema::DESCRIPTION =>
+                    $subject = $this->generateSubject( $object , $method ) ;
+
+                    if( isset( $seen[ $subject ] ) )
+                    {
+                        if( $seen[ $subject ] !== $object )
+                        {
+                            $io->writeln( "  <comment>!</comment> $method $object is not generated : <comment>$subject</comment> already names {$seen[ $subject ]}" ) ;
+                        }
+
+                        continue ;
+                    }
+
+                    $seen[ $subject ] = $object ;
+
+                    $permissions[] =
                     [
-                        ISO639_1::FR => $this->generateDescription( $object , $method , ISO639_1::FR ) ,
-                        ISO639_1::EN => $this->generateDescription( $object , $method , ISO639_1::EN ) ,
-                    ] ,
-                ] ;
+                        Oihana::SUBJECT     => $subject ,
+                        Oihana::OBJECT      => $object ,
+                        Oihana::ACTION      => $method ,
+                        Schema::DESCRIPTION =>
+                        [
+                            ISO639_1::FR => $this->generateDescription( $object , $method , ISO639_1::FR ) ,
+                            ISO639_1::EN => $this->generateDescription( $object , $method , ISO639_1::EN ) ,
+                        ] ,
+                    ] ;
 
-                $io->writeln( "  <info>✓</info> <comment>$subject</comment> ($method $object)" ) ;
+                    $io->writeln( "  <info>✓</info> <comment>$subject</comment> ($method $object)" ) ;
+                }
             }
         }
 

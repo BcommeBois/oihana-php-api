@@ -6,8 +6,8 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\commands\auth\traits\PermissionIndexTrait;
 use oihana\arango\auth\traits\models\PermissionsModelTrait;
-use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\http\HttpMethod;
@@ -73,7 +73,7 @@ use function oihana\api\init\initRoutes;
  */
 class AuthRoutesDumpCommand extends Kernel
 {
-    use PermissionsModelTrait ;
+    use PermissionIndexTrait ;
 
     /**
      * Creates a new AuthRoutesDumpCommand instance.
@@ -278,7 +278,7 @@ class AuthRoutesDumpCommand extends Kernel
                     }
 
                     $name       = $route->getName() ;
-                    $permission = $withPermissions ? ( $permissionIndex[ $method . ' ' . $object ] ?? null ) : null ;
+                    $permission = $withPermissions ? ( $permissionIndex[ $this->permissionIndexKey( $method , (string) $object ) ] ?? null ) : null ;
 
                     $rows[] =
                     [
@@ -295,61 +295,6 @@ class AuthRoutesDumpCommand extends Kernel
         usort( $rows , fn( $a , $b ) => [ $a[ Oihana::PATH ] , $a[ Oihana::METHOD ] ] <=> [ $b[ Oihana::PATH ] , $b[ Oihana::METHOD ] ] ) ;
 
         return $rows ;
-    }
-
-    /**
-     * Builds a `"METHOD path" => subject` lookup from the `permissions`
-     * collection. Walks the collection in pages so the index works even
-     * on large seeds. Silent fallback to an empty index if the model is
-     * not wired (e.g. running outside the API container).
-     *
-     * @return array<string, string>
-     */
-    protected function buildPermissionIndex() :array
-    {
-        if( !$this->permissionsModel )
-        {
-            return [] ;
-        }
-
-        $index = [] ;
-        $skip  = 0 ;
-        $limit = 500 ;
-
-        while( true )
-        {
-            $page = $this->permissionsModel->list
-            ([
-                Arango::OFFSET => $skip ,
-                Arango::LIMIT  => $limit ,
-            ]) ;
-
-            if( !is_array( $page ) || $page === [] )
-            {
-                break ;
-            }
-
-            foreach( $page as $perm )
-            {
-                $object  = is_object( $perm ) ? ( $perm->object  ?? null ) : null ;
-                $action  = is_object( $perm ) ? ( $perm->action  ?? null ) : null ;
-                $subject = is_object( $perm ) ? ( $perm->subject ?? null ) : null ;
-
-                if( is_string( $object ) && is_string( $action ) && is_string( $subject ) )
-                {
-                    $index[ strtoupper( $action ) . ' ' . $object ] = $subject ;
-                }
-            }
-
-            if( count( $page ) < $limit )
-            {
-                break ;
-            }
-
-            $skip += $limit ;
-        }
-
-        return $index ;
     }
 
     /**
