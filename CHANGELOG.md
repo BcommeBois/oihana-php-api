@@ -86,6 +86,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The rule of a property is asked before it is written, and read by who chooses a media** (2026-12-26) — a rule was known only to
+  who may change it : an application offered any file, then showed a refusal. And nothing told, before a rule was made stricter, how
+  many media it would refuse. `MediaPropertiesController` has three new methods, each for a route of its own :
+  - `rule()`, `GET /medias/properties/{id}/rule` : whether the property takes media and needs one, how many, the smallest image, and
+    its catalogues, each with the types of file and the weight really taken — those of the property and of the catalogue together. A
+    catalogue the caller does not read is left out, so that the route may be open to every account.
+  - `check()`, `POST /medias/properties/{id}/check` : the body of a change, refused as the change would be, and nothing written. It
+    answers how many media the new rule would refuse, by reason.
+  - `unadmitted()`, `GET /medias/properties/{id}/unadmitted` : the media refused today, page by page, each with its reasons, its
+    resource and the type of this one. A media the caller cannot read gives its key alone.
+
+  They take new options, `CATALOGUES`, `MEDIAS` (the object of the media controller) and `RESOURCES`, and `REVIEW`.
+  `MediaProperty::accepts()` gives the types of file a property and a catalogue both take, `MediaProperties::preview()` a property
+  as a change would make it.
+- **The types of resource that hold media are listed** (2026-12-26) — `MediaResourcesController`, for `GET /medias/resources` : the key,
+  the label, the path and the properties of each type declared, so that a form offers them to who makes a property.
 - **A property tells what it holds, and which of its media it no longer takes** (2026-12-26) — the rules of a property may
   become stricter while resources use it, and the media already linked stay. Nothing told how many there are, nor which ones the
   new rules refuse. A property read now carries `mediaCount`, `trashCount`, `unadmittedCount`, and `unadmittedReasons`, how many

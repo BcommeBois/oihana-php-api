@@ -9,20 +9,12 @@ use Casbin\Exceptions\CasbinException ;
 use DI\Container ;
 
 use oihana\api\medias\enums\MediaQuery ;
-use oihana\api\medias\enums\MediaUsageField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaAttacher ;
-use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
-use oihana\arango\enums\Arango ;
-use oihana\arango\enums\Filter ;
-use oihana\enums\Char ;
-use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpParamStrategy ;
 use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\http\RequestAttribute ;
 use oihana\exceptions\BindException ;
-use oihana\models\interfaces\GetModel ;
 
 use org\schema\constants\Schema ;
 
@@ -46,17 +38,13 @@ use function oihana\core\container\resolveDependency ;
  */
 trait MediaUsagesTrait
 {
+    use MediaResourceNameTrait ;
+
     /**
      * The option of the links between the media and the resources : a {@see MediaAttacher} instance, or its service in
      * the container — needed by {@see usages()}.
      */
     public const string ATTACHER = 'attacher' ;
-
-    /**
-     * The option of the types of resource that hold media : a {@see MediaResources} instance, or its service in the
-     * container — {@see usages()} reads with it the name of a resource.
-     */
-    public const string RESOURCES = 'resources' ;
 
     /**
      * The method that reads where a media is used, {@see usages()} : the method of its route.
@@ -67,11 +55,6 @@ trait MediaUsagesTrait
      * The links between the media and the resources, needed by {@see usages()}.
      */
     protected ?MediaAttacher $attacher = null ;
-
-    /**
-     * The types of resource that hold media.
-     */
-    protected ?MediaResources $resources = null ;
 
     /**
      * Reads where a media is used : `GET /medias/{id}/usages` — the links of the media to the resources, by type,
@@ -144,13 +127,11 @@ trait MediaUsagesTrait
      */
     protected function initializeUsages( Container $container , array $init ) :static
     {
-        $attacher  = resolveDependency( $init[ self::ATTACHER  ] ?? null , $container ) ;
-        $resources = resolveDependency( $init[ self::RESOURCES ] ?? null , $container ) ;
+        $attacher = resolveDependency( $init[ self::ATTACHER ] ?? null , $container ) ;
 
-        $this->attacher  = $attacher  instanceof MediaAttacher  ? $attacher  : null ;
-        $this->resources = $resources instanceof MediaResources ? $resources : null ;
+        $this->attacher = $attacher instanceof MediaAttacher ? $attacher : null ;
 
-        return $this ;
+        return $this->initializeResources( $container , $init ) ;
     }
 
     /**
@@ -176,81 +157,5 @@ trait MediaUsagesTrait
         }
 
         return null ;
-    }
-
-    /**
-     * The name of a resource, read by the model of its type with the field its type names ; null when the model cannot
-     * read one, or the resource is gone.
-     *
-     * @return string|array<mixed>|object|null A text, or the texts of its languages.
-     */
-    private function resourceName( MediaResource $resource , string $id ) :string|array|object|null
-    {
-        if ( $id === Char::EMPTY || !$this->container->has( $resource->model ) )
-        {
-            return null ;
-        }
-
-        $model = $this->container->get( $resource->model ) ;
-
-        if ( !$model instanceof GetModel )
-        {
-            return null ;
-        }
-
-        $document = $model->get( [ Arango::VALUE => $id , Arango::QUERY_FIELDS => [ $resource->name => Filter::DEFAULT ] ] ) ;
-        $name     = is_object( $document ) ? ( $document->{ $resource->name } ?? null ) : null ;
-
-        return is_string( $name ) || is_array( $name ) || is_object( $name ) ? $name : null ;
-    }
-
-    /**
-     * Adds to each link its resource — its type, its key, and its name when the caller may read it —, and the label and the
-     * path of this type ({@see MediaUsageField}). The right to read a type is asked once.
-     *
-     * @param list<object> $links The links of a media.
-     *
-     * @return list<object>
-     *
-     * @throws CasbinException When a right cannot be checked.
-     */
-    private function usedBy( ?Request $request , array $links ) :array
-    {
-        $userId   = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-        $readable = [] ;
-        $named    = [] ;
-
-        foreach ( $links as $link )
-        {
-            $type     = $link->{ Schema::ADDITIONAL_TYPE } ?? null ;
-            $from     = $link->{ Schema::_FROM } ?? null ;
-            $type     = is_string( $type ) ? $type : Char::EMPTY ;
-            $id       = is_string( $from ) && str_contains( $from , Char::SLASH ) ? substr( $from , strpos( $from , Char::SLASH ) + 1 ) : Char::EMPTY ;
-            $resource = $this->resources?->get( $type ) ;
-            $name     = null ;
-
-            if ( $resource !== null )
-            {
-                $readable[ $type ] ??= is_string( $userId ) && $userId !== Char::EMPTY
-                    && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $resource->path . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::GET ) ?? false ) ;
-
-                $name = $readable[ $type ] ? $this->resourceName( $resource , $id ) : null ;
-            }
-
-            $usage = (object) get_object_vars( $link ) ;
-
-            $usage->{ MediaUsageField::RESOURCE } =
-            [
-                Schema::ADDITIONAL_TYPE => $type ,
-                MediaUsageField::ID     => $id ,
-                MediaUsageField::NAME   => $name ,
-            ] ;
-
-            $usage->{ MediaUsageField::RESOURCE_TYPE } = $resource?->type() ;
-
-            $named[] = $usage ;
-        }
-
-        return $named ;
     }
 }

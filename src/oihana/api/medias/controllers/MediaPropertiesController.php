@@ -14,6 +14,7 @@ use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\controllers\traits\MediaPropertyRuleTrait ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPropertyRefusal ;
 use oihana\arango\controllers\DocumentsController ;
@@ -53,6 +54,12 @@ use function oihana\core\container\resolveDependency ;
  * catalogues ({@see MediaProperties::issues()}) — all archived, one not declared ; an empty list when nothing does.
  * Nothing turns it off.
  *
+ * The rule of a property is also asked without being written ({@see MediaPropertyRuleTrait}) :
+ *
+ * - {@see rule()} tells what it takes, to anyone who chooses a media — without the catalogues the caller does not read ;
+ * - {@see check()} tries another rule ;
+ * - {@see unadmitted()} lists the media its rule no longer takes.
+ *
  * ```php
  * new MediaPropertiesController
  * (
@@ -60,7 +67,10 @@ use function oihana\core\container\resolveDependency ;
  *     [
  *         Arango::MODEL                         => 'medias:properties' ,
  *         MediaPropertiesController::ATTACHER   => MediaAttacher::class ,
+ *         MediaPropertiesController::CATALOGUES => Catalogues::class ,
+ *         MediaPropertiesController::MEDIAS     => '/medias' ,
  *         MediaPropertiesController::PROPERTIES => MediaProperties::class ,
+ *         MediaPropertiesController::RESOURCES  => MediaResources::class ,
  *         MediaPropertiesController::REVIEW     => MediaPropertyReview::class ,
  *     ]
  * ) ;
@@ -76,8 +86,9 @@ class MediaPropertiesController extends DocumentsController
      *
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::PROPERTIES},
-     *                                       {@see self::ATTACHER} to keep a property that holds media, and
-     *                                       {@see self::REVIEW} to tell what a property holds.
+     *                                       {@see self::ATTACHER} to keep a property that holds media,
+     *                                       {@see self::REVIEW} to tell what a property holds, and those of
+     *                                       {@see initializeRules()}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -91,6 +102,7 @@ class MediaPropertiesController extends DocumentsController
         parent::__construct( $container , $init ) ;
 
         $this->initializeAccounts( $container , $init ) ;
+        $this->initializeRules( $container , $init ) ;
 
         $attacher   = resolveDependency( $init[ self::ATTACHER   ] ?? null , $container ) ;
         $properties = resolveDependency( $init[ self::PROPERTIES ] ?? null , $container ) ;
@@ -106,7 +118,8 @@ class MediaPropertiesController extends DocumentsController
         $this->review     = $review instanceof MediaPropertyReview ? $review : null ;
     }
 
-    use MediaAccountTrait ;
+    use MediaAccountTrait ,
+        MediaPropertyRuleTrait ;
 
     /**
      * The option of the links : a {@see MediaAttacher} instance, or its service in the container.
@@ -198,29 +211,14 @@ class MediaPropertiesController extends DocumentsController
      */
     public function patch( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
     {
-        $key  = $this->keyOf( $args ) ;
-        $body = $this->bodyOf( $request ) ;
-
-        if ( ( $body[ MediaPropertyField::ACTIVE ] ?? null ) === false && self::isSystem( $this->properties->find( $key ) ) )
-        {
-            return $this->refused( $request , $response , $key ) ;
-        }
-
-        try
-        {
-            $changed = $this->properties->change( $key , $body ) ;
-        }
-        catch ( InvalidArgumentException $exception )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
-        }
-
-        if ( $changed === null )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-
-        return $this->success( $request , $response , $this->readProperty( $request , $key ) ) ;
+        return $this->changed
+        (
+            $request ,
+            $response ,
+            $args ,
+            $this->properties->change( ... ) ,
+            fn( object $changed , string $key ) :mixed => $this->readProperty( $request , $key )
+        ) ;
     }
 
     /**
@@ -304,6 +302,46 @@ class MediaPropertiesController extends DocumentsController
         $body = $request?->getParsedBody() ;
 
         return is_array( $body ) ? $body : ( is_object( $body ) ? (array) $body : [] ) ;
+    }
+
+    /**
+     * Changes a property, or tries to : both refuse the same bodies, with the same answers.
+     *
+     * @template T of object
+     *
+     * @param Request|null                                   $request  The request.
+     * @param Response|null                                  $response The response.
+     * @param array<string,mixed>                            $args     The arguments of the route : `id`, the key of the property.
+     * @param callable(string, array<mixed, mixed>):(T|null) $change   The change : null when no property has this key.
+     * @param callable(T, string):mixed                      $answer   What the route answers once the change is taken.
+     *
+     * @return mixed
+     */
+    private function changed( ?Request $request , ?Response $response , array $args , callable $change , callable $answer ) :mixed
+    {
+        $key  = $this->keyOf( $args ) ;
+        $body = $this->bodyOf( $request ) ;
+
+        if ( ( $body[ MediaPropertyField::ACTIVE ] ?? null ) === false && self::isSystem( $this->properties->find( $key ) ) )
+        {
+            return $this->refused( $request , $response , $key ) ;
+        }
+
+        try
+        {
+            $changed = $change( $key , $body ) ;
+        }
+        catch ( InvalidArgumentException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+        }
+
+        if ( $changed === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
+        }
+
+        return $this->success( $request , $response , $answer( $changed , $key ) ) ;
     }
 
     /**

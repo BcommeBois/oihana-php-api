@@ -182,6 +182,34 @@ final readonly class MediaProperty
     ] ;
 
     /**
+     * Returns the types of file the property takes from a catalogue : those both take. A wildcard stays one only when both
+     * name it ; else the full types of the one that names them.
+     *
+     * ```php
+     * $catalogue->mimeTypes ;            // [ 'image/*' , 'application/pdf' ]
+     * $photos->mimeTypes ;               // [ 'image/webp' , 'image/png' ]
+     * $photos->accepts( $catalogue ) ;   // [ 'image/webp' , 'image/png' ]
+     * ```
+     *
+     * @param Catalogue $catalogue The catalogue.
+     *
+     * @return list<string> Empty when they share none ; those of the catalogue when the property names none.
+     */
+    public function accepts( Catalogue $catalogue ) :array
+    {
+        if ( $this->mimeTypes === [] )
+        {
+            return $catalogue->mimeTypes ;
+        }
+
+        return array_values( array_unique(
+        [
+            ...array_filter( $this->mimeTypes      , static fn( string $mimeType ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) ) ,
+            ...array_filter( $catalogue->mimeTypes , fn( string $mimeType ) :bool => self::takes( $this->mimeTypes , $mimeType ) ) ,
+        ])) ;
+    }
+
+    /**
      * Tells whether the property asks no more than its type and its catalogues allow ; throws the first rule it breaks.
      *
      * 1. its type of resource is declared ;
@@ -223,7 +251,7 @@ final readonly class MediaProperty
 
         foreach ( $this->mimeTypes as $mimeType )
         {
-            if ( !array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue , $mimeType ) ) )
+            if ( !array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) ) )
             {
                 throw new InvalidArgumentException( sprintf( 'The property "%s" takes a type of file none of its catalogues takes : "%s".' , $label , $mimeType ) ) ;
             }
@@ -390,7 +418,7 @@ final readonly class MediaProperty
         $mimeTypes = array_values( array_filter
         (
             $this->mimeTypes ,
-            static fn( string $mimeType ) :bool => array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue , $mimeType ) )
+            static fn( string $mimeType ) :bool => array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) )
         )) ;
 
         if ( $this->mimeTypes !== [] && $mimeTypes === [] )
@@ -549,18 +577,18 @@ final readonly class MediaProperty
     }
 
     /**
-     * Tells whether a catalogue takes a type of file of a property : a full type by its rules, a wildcard only when the
-     * catalogue names the same one.
+     * Tells whether a list of types of file takes a type : a full type by the rules of the list ({@see matchesMimeType()}), a
+     * wildcard only when the list names the same one.
      *
-     * @param Catalogue $catalogue The catalogue.
-     * @param string    $mimeType  The type of the property.
+     * @param list<string> $mimeTypes The types of the list.
+     * @param string       $mimeType  The type.
      *
      * @return bool
      */
-    private static function takes( Catalogue $catalogue , string $mimeType ) :bool
+    private static function takes( array $mimeTypes , string $mimeType ) :bool
     {
         return str_ends_with( $mimeType , Char::SLASH . Char::ASTERISK )
-             ? in_array( $mimeType , $catalogue->mimeTypes , true )
-             : matchesMimeType( $mimeType , $catalogue->mimeTypes ) ;
+             ? in_array( $mimeType , $mimeTypes , true )
+             : matchesMimeType( $mimeType , $mimeTypes ) ;
     }
 }

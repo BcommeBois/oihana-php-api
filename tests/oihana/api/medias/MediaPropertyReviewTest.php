@@ -13,6 +13,7 @@ use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\models\interfaces\GetModel ;
 use oihana\models\interfaces\StreamModel ;
@@ -293,4 +294,23 @@ final class MediaPropertyReviewTest extends TestCase
         $this->assertSame( [ 'medias/2' , 'medias/3' , 'medias/4' , 'medias/5' , 'medias/7' ] , $refused ) ;
         $this->assertSame( $refused , array_column( self::told( $this->review( $catalogues )->unadmitted( $property ) ) , 1 ) ) ;
     }
+
+    /**
+     * The fields the rules ask win over those of the caller : a rule would be asked on another value.
+     */
+    public function testReadsMoreFieldsOfTheMediaWhenAsked() :void
+    {
+        $asked = [] ;
+        $links = $this->createStub( StreamModel::class ) ;
+
+        $links->method( 'stream' )->willReturnCallback( function( array $init = [] ) use ( &$asked ) :Generator { $asked[] = $init[ Arango::JOINS ][ 'media' ][ AQL::FIELDS ] ?? null ; yield from [] ; } ) ;
+
+        $review = new MediaPropertyReview( $links , 'models:medias' ) ;
+
+        $review->unadmitted( self::property() ) ;
+        $review->unadmitted( self::property() , [ 'name' => 'default' , 'width' => 'mine' ] ) ;
+
+        $this->assertEquals( [ MediaAttacher::MEDIA_FIELDS , [ 'name' => 'default' , ...MediaAttacher::MEDIA_FIELDS ] ] , $asked ) ;
+    }
+
 }

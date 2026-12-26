@@ -316,4 +316,21 @@ final class MediaPropertyTest extends TestCase
         $this->assertSame( MediaOnRemove::PURGE , $narrowed->onRemove ) ;
         $this->assertTrue( $narrowed->system ) ;
     }
+
+    /**
+     * A SVG is never taken by a wildcard, on either side.
+     */
+    public function testAcceptsFromACatalogueTheTypesBothTake() :void
+    {
+        $accepts = static fn( array $property , array $catalogue ) :array =>
+            self::property( [ MediaPropertyField::MIME_TYPES => $property ] )->accepts( new Catalogue( 'posters' , 'Posters' , $catalogue , 2097152 , maxPixels : 1000000 ) ) ;
+
+        $this->assertSame( [ 'image/*' , 'application/pdf' ] , $accepts( [] , [ 'image/*' , 'application/pdf' ] ) , 'no type given : those of the catalogue' ) ;
+        $this->assertSame( [ 'image/webp' ] , $accepts( [ 'image/webp' , 'application/pdf' ] , [ 'image/*' ] ) ) ;
+        $this->assertSame( [ 'image/webp' ] , $accepts( [ 'image/*' ] , [ 'image/webp' , 'image/svg+xml' ] ) ) ;
+        $this->assertSame( [ 'image/*' ] , $accepts( [ 'image/*' ] , [ 'image/*' ] ) , 'a wildcard both name, once' ) ;
+        $this->assertSame( [] , $accepts( [ 'application/pdf' ] , [ 'image/*' ] ) ) ;
+        $this->assertSame( [] , $accepts( [ 'image/svg+xml' ] , [ 'image/*' ] ) ) ;
+    }
+
 }

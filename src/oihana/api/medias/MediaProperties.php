@@ -188,17 +188,13 @@ final readonly class MediaProperties
      */
     public function change( string $key , array $fields ) :?object
     {
-        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
-        $current = $this->find( $key ) ;
+        $fields   = $this->read( $fields , self::CHANGE_FIELDS ) ;
+        $property = $this->preview( $key , $fields ) ;
 
-        if ( $current === null )
+        if ( $property === null )
         {
             return null ;
         }
-
-        $property = $this->checked( [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
-
-        self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
 
         return $this->writeObject( $this->model->update
         ([
@@ -415,6 +411,33 @@ final readonly class MediaProperties
         }
 
         return $changes ;
+    }
+
+    /**
+     * Returns a property as {@see change()} would make it, and writes nothing : a change is tried before it is made.
+     *
+     * @param string               $key    The key of the property.
+     * @param array<mixed, mixed>  $fields The fields to change.
+     *
+     * @return MediaProperty|null The property as it would be ; null when no property has this key.
+     *
+     * @throws InvalidArgumentException When {@see change()} would refuse the fields.
+     */
+    public function preview( string $key , array $fields ) :?MediaProperty
+    {
+        $fields  = $this->read( $fields , self::CHANGE_FIELDS ) ;
+        $current = $this->find( $key ) ;
+
+        if ( $current === null )
+        {
+            return null ;
+        }
+
+        $property = $this->checked( [ ...mediaDocumentFields( $current ) , ...$fields ] ) ;
+
+        self::keepShape( MediaProperty::fromArray( $current ) , $property ) ;
+
+        return $property ;
     }
 
     /**

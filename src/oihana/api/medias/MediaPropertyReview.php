@@ -158,18 +158,19 @@ final readonly class MediaPropertyReview
     /**
      * Returns the links of a property to the media it no longer takes.
      *
-     * @param MediaProperty $property The property, with the rules to ask.
+     * @param MediaProperty        $property The property, with the rules to ask.
+     * @param array<string, mixed> $fields   The fields of the media to read besides those the rules ask, by name.
      *
      * @return list<object> The links, with the fields of {@see self::FIELDS} and their {@see MediaLinkField::REASONS}, by resource
      *                      and position.
      *
      * @throws BindException
      */
-    public function unadmitted( MediaProperty $property ) :array
+    public function unadmitted( MediaProperty $property , array $fields = [] ) :array
     {
         $places = [] ;
 
-        foreach ( $this->read( [ $property ] ) as [ , $link , $media ] )
+        foreach ( $this->read( [ $property ] , $fields ) as [ , $link , $media ] )
         {
             if ( ( $media->{ MediaProp::TRASHED } ?? null ) === null )
             {
@@ -246,13 +247,14 @@ final readonly class MediaPropertyReview
     /**
      * Reads the links of several properties, one at a time, each with its property and its media.
      *
-     * @param list<MediaProperty> $properties The properties.
+     * @param list<MediaProperty>  $properties The properties.
+     * @param array<string, mixed> $fields     The fields of the media to read besides {@see MediaAttacher::MEDIA_FIELDS}.
      *
      * @return Generator<int, array{MediaProperty, object, object}>
      *
      * @throws BindException
      */
-    private function read( array $properties ) :Generator
+    private function read( array $properties , array $fields = [] ) :Generator
     {
         if ( $properties === [] )
         {
@@ -281,7 +283,7 @@ final readonly class MediaPropertyReview
                     AQL::MODEL     => $this->medias ,
                     AQL::KEY       => Schema::_ID ,
                     Arango::SOURCE => Schema::_TO ,
-                    AQL::FIELDS    => MediaAttacher::MEDIA_FIELDS ,
+                    AQL::FIELDS    => [ ...$fields , ...MediaAttacher::MEDIA_FIELDS ] ,
                 ] ,
             ] ,
         ]) ;

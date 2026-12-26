@@ -311,4 +311,20 @@ final class MediaPropertiesTest extends TestCase
     {
         $this->assertSame( [] , array_values( array_diff( MediaProperty::RULES , array_keys( MediaProperties::FIELDS ) ) ) ) ;
     }
+
+    public function testAPreviewGivesThePropertyChangedAndWritesNothing() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $before = $this->model->documents ;
+
+        $this->assertSame( 640 , $this->properties->preview( 'shops.photos' , [ 'minWidth' => 640 ] )?->minWidth ) ;
+        $this->assertSame( $before , $this->model->documents ) ;
+        $this->assertNull( $this->properties->preview( 'shops.gone' , [ 'minWidth' => 640 ] ) ) ;
+
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->properties->preview( 'shops.photos' , [ 'max' => 1 ] ) ;
+    }
+
 }
