@@ -106,9 +106,9 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
 
     /**
      * Asks where the first media is used, as a reader of the posters who may read the shops or not, with the type of
-     * the shops known to the controller or not ; the shops name a resource with `title`.
+     * the shops known to the controller or not, read without an account or not ; the shops name a resource with `title`.
      */
-    private function usages( GetModel $shops , bool $readsShops , bool $knowsShops = true ) :Response
+    private function usages( GetModel $shops , bool $readsShops , bool $knowsShops = true , bool $open = false ) :Response
     {
         $controller = $this->controller( [ 'catalogue.posters' ] ) ;
         $reflection = new ReflectionClass( MediasController::class ) ;
@@ -125,7 +125,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
             }
         ) ;
 
-        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , [ 'en' => 'Shops' ] , [ 'photos' => true ] ) ;
+        $named = new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , 'title' , [ 'en' => 'Shops' ] , [ 'photos' => true ] , open : $open ) ;
 
         $reflection->getProperty( 'attacher'           )->setValue( $controller , $this->attacher ) ;
         $reflection->getProperty( 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
@@ -224,6 +224,24 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         ) ;
 
         $this->assertSame( [ '/shops/:id' ] , array_unique( $this->checked ) , 'the right asked is the reading of a resource' ) ;
+    }
+
+    /**
+     * A type read without an account has no right to ask for : nobody holds one, and its name was told to nobody.
+     */
+    public function testTheNameOfAResourceReadWithoutAnAccountIsToldToEverybody() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , $this->record() ) ;
+
+        $shops = $this->createStub( GetModel::class ) ;
+
+        $shops->method( 'get' )->willReturn( (object) [ 'title' => 'Harbour shop' ] ) ;
+
+        $result = self::json( $this->usages( $shops , false , open : true ) )[ 'result' ] ?? null ;
+
+        $this->assertIsArray( $result ) ;
+        $this->assertSame( [ [ 'additionalType' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ] , array_column( $result , 'resource' ) ) ;
+        $this->assertSame( [] , $this->checked , 'no right is asked' ) ;
     }
 
     public function testTheLinksOfAMediaInTheTrashAreReadByItsManager() :void

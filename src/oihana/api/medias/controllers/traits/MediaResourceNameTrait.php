@@ -23,7 +23,8 @@ use function oihana\core\container\resolveDependency ;
  * Names the resources that hold media, in the links a controller answers : where a media is used
  * ({@see MediaUsagesTrait}), which media a property no longer takes ({@see MediaPropertyRuleTrait}).
  *
- * The name of a resource is read only for a caller who may read the resource.
+ * The name of a resource is read only for a caller who may read the resource — for everybody when its type is read without an
+ * account ({@see MediaResource::$open}).
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
@@ -63,7 +64,8 @@ trait MediaResourceNameTrait
 
     /**
      * Adds to each link its resource — its type, its key, and its name when the caller may read it —, and the label and the
-     * path of this type ({@see MediaUsageField}). The right to read a type is asked once.
+     * path of this type ({@see MediaUsageField}). The right to read a type is asked once, and never for one read without an
+     * account : its route asks for none, so nobody holds it.
      *
      * @param Request|null $request The request.
      * @param list<object> $links   The links, of one media or of several.
@@ -89,7 +91,7 @@ trait MediaResourceNameTrait
 
             if ( $resource !== null )
             {
-                $readable[ $type ] ??= is_string( $userId ) && $userId !== Char::EMPTY
+                $readable[ $type ] ??= $resource->open || is_string( $userId ) && $userId !== Char::EMPTY
                     && ( $this->capabilityEnforcer?->enforceObjectAction( $userId , $resource->path . Char::SLASH . Char::COLON . Arango::ID , HttpMethod::GET ) ?? false ) ;
 
                 $name = $readable[ $type ] ? $this->resourceName( $resource , $id ) : null ;

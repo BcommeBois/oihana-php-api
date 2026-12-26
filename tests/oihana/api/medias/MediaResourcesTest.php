@@ -75,6 +75,13 @@ final class MediaResourcesTest extends TestCase
         $this->assertSame( 'sku' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::IDENTIFIER => 'sku' ] )->identifier ) ;
     }
 
+    public function testATypeIsReadWithAnAccountUnlessItSaysOtherwise() :void
+    {
+        $this->assertFalse( MediaResource::fromArray( 'posters' , self::posters() )->open ) ;
+        $this->assertFalse( new MediaResource( 'posters' , 'posters' , 'models:posters' , '/posters' )->open ) ;
+        $this->assertTrue( MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::OPEN => true ] )->open ) ;
+    }
+
     /**
      * @return array<string, array{0: mixed}>
      */
@@ -128,6 +135,7 @@ final class MediaResourcesTest extends TestCase
             'a label not a text'       => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => 42 ] ] ,
             'an empty label'           => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => '' ] ] ,
             'a label of no language'   => [ 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => [ 'Posters' ] ] ] ,
+            'open neither true nor false' => [ 'posters' , [ ...self::posters() , MediaResource::OPEN => 'true' ] ] ,
             'fields not a table'       => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => 'image' ] ] ,
             'fields without a name'    => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'image' ] ] ] ,
             'a field that is no name'  => [ 'posters' , [ ...self::posters() , MediaResource::FIELDS => [ 'Image' => false ] ] ] ,

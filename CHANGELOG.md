@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A type of resource may be read without an account** (2026-12-26) — `GET /medias/{id}/usages` names a resource only for who may
+  read it, and asked for the right to read one resource of its type. A type whose route asks for no account has no such right :
+  its name was told to nobody, not even to who holds every permission.
+  - `MediaResource::OPEN`, optional, false unless told : no right is asked for, and the name is told to whoever reads the media.
+    The media that a property no longer takes are named the same way.
 - **A catalogue may be given to roles of its own** (2026-12-26) — every new catalogue is given to the same roles. One whose media show
   in the whole application had to be taken back from a role by hand. `MediaCatalogueRights` takes `givenToByCatalogue`, the roles by
   key of catalogue : `[ 'logos' => [ 'superadmin' ] ]`. `grant()` and `publish()` follow it ; the other catalogues keep the

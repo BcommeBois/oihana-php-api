@@ -28,6 +28,8 @@ use function oihana\api\medias\helpers\mediaIsLabel ;
  * from one database to another, a code given by another software does not. A media carried to another instance finds its
  * resources with it. A type that tells none keeps its links here.
  *
+ * A type whose resources are read without an account says so, `open` : there is no right to ask for before their name is told.
+ *
  * ```php
  * $products = MediaResource::fromArray( 'products' ,
  * [
@@ -38,6 +40,7 @@ use function oihana\api\medias\helpers\mediaIsLabel ;
  *     MediaResource::ALTERNATE_NAME => [ 'en' => 'Products' , 'fr' => 'Produits' ] , // optional
  *     MediaResource::FIELDS         => [ 'image' => false , 'photos' => true ] ,     // optional : true for a list
  *     MediaResource::IDENTIFIER     => 'sku' ,                                       // optional
+ *     MediaResource::OPEN           => false ,                                       // optional
  * ]) ;
  * ```
  *
@@ -61,6 +64,8 @@ final readonly class MediaResource
      *                                                         of media, false for a single one ; null when it does not tell.
      * @param string|null                       $identifier    The field that names the same resource in every instance, and one
      *                                                         resource only ; null when there is none.
+     * @param bool                              $open          Whether its resources are read without an account : their name
+     *                                                         is then told to whoever reads a media they use.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -73,7 +78,8 @@ final readonly class MediaResource
         public string            $name          = self::DEFAULT_NAME ,
         public string|array|null $alternateName = null ,
         public ?array            $fields        = null ,
-        public ?string           $identifier    = null
+        public ?string           $identifier    = null ,
+        public bool              $open          = false
     )
     {
         if ( preg_match( Catalogue::KEY_PATTERN , $key ) !== 1 )
@@ -167,6 +173,11 @@ final readonly class MediaResource
     public const string NAME_PATTERN = '/^[a-zA-Z_][a-zA-Z0-9_]*$/' ;
 
     /**
+     * Whether the resources of a type are read without an account — optional, false unless told.
+     */
+    public const string OPEN = 'open' ;
+
+    /**
      * The path of the routes of a type.
      */
     public const string PATH = 'path' ;
@@ -195,20 +206,21 @@ final readonly class MediaResource
         self::FIELDS         ,
         self::IDENTIFIER     ,
         self::NAME           ,
+        self::OPEN           ,
     ] ;
 
     /**
      * Creates a type of resource from its declaration.
      *
-     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS}, {@see self::IDENTIFIER} and
-     * {@see self::NAME}, and a key the type does not know is refused — a misspelled declaration would otherwise be dropped
-     * in silence.
+     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS}, {@see self::IDENTIFIER},
+     * {@see self::NAME} and {@see self::OPEN}, and a key the type does not know is refused — a misspelled declaration would
+     * otherwise be dropped in silence.
      *
      * @param string       $key        The identifier of the type.
      * @param array<mixed> $definition The declaration, with {@see self::COLLECTION}, {@see self::MODEL}, {@see self::PATH},
      *                                 {@see self::NAME} when the name of a resource is not held by `name`, and, when the type
-     *                                 tells them, {@see self::ALTERNATE_NAME}, {@see self::FIELDS} and
-     *                                 {@see self::IDENTIFIER}.
+     *                                 tells them, {@see self::ALTERNATE_NAME}, {@see self::FIELDS},
+     *                                 {@see self::IDENTIFIER} and {@see self::OPEN}.
      *
      * @return MediaResource
      *
@@ -265,11 +277,18 @@ final readonly class MediaResource
             throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives them, as a table : true for a list of media, false for a single one, by name.' , $key , self::FIELDS ) ) ;
         }
 
+        $open = $definition[ self::OPEN ] ?? false ;
+
+        if ( !is_bool( $open ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives it, as true or false.' , $key , self::OPEN ) ) ;
+        }
+
         /**
          * @var string|array<string, string>|null $label
          * @var array<string, bool>|null          $fields
          */
-        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields , $identifier ) ;
+        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields , $identifier , $open ) ;
     }
 
     /**
