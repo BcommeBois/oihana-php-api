@@ -13,7 +13,7 @@ use org\schema\constants\Schema ;
  *
  * | Group    | Fields                                                     |
  * |:---------|:-----------------------------------------------------------|
- * | Identity | `_key`, `url` (built on `$path`), `name`, `description`    |
+ * | Identity | `_key`, `url` (built on `$path`), `name`, `description`, `color` |
  * | Place    | `catalogue`, `isPartOf` — the key of its parent, null at the root of the catalogue ; `ancestors` — its path ; `closed` ; `closedIn` — the closed folder it lies in, itself when it is closed |
  * | Origin   | `author` — the user who made it ; `service` — the service (M2M) that made it |
  * | Dates    | `created`, `modified`                                      |
@@ -41,6 +41,7 @@ function mediaFolderFields( string $path ) :array
         Schema::URL          => [ Field::FILTER => Filter::URL , Field::PATH => $path ] ,
         Schema::NAME         => Filter::DEFAULT ,
         Schema::DESCRIPTION  => Filter::DEFAULT ,
+        MediaProp::COLOR     => Filter::DEFAULT ,
 
         MediaProp::CATALOGUE => Filter::DEFAULT ,
         Schema::IS_PART_OF   => Filter::DEFAULT ,

@@ -7,6 +7,7 @@ use JsonException ;
 use ZipArchive ;
 
 use oihana\api\medias\enums\MediaManifest ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\enums\Char ;
 use oihana\enums\HashAlgorithm ;
 use oihana\files\exceptions\FileException ;
@@ -27,7 +28,7 @@ use function oihana\files\formatFileSize ;
  * $archive = MediaExportArchive::open( '/srv/api/exports/posters.zip' ) ;
  *
  * $archive->catalogue ; // 'posters'
- * $archive->folders   ; // [ [ 'path' => [ 'Shows' ] , 'description' => null ] , … ]
+ * $archive->folders   ; // [ [ 'path' => [ 'Shows' ] , 'description' => null , 'color' => '#1565C0' ] , … ]
  * $archive->entries   ; // the media, as MediaExportEntry
  *
  * $archive->extract( $archive->entries[ 0 ]->sha256 , '/tmp/import/file' ) ;
@@ -41,10 +42,11 @@ final readonly class MediaExportArchive
     /**
      * Opens an archive.
      *
-     * @param ZipArchive                                               $zip       The archive.
-     * @param string                                                   $catalogue The key of the catalogue its media come from.
-     * @param list<array{path: list<string>, description: string|null}> $folders   Its folders, a parent before what it holds.
-     * @param list<MediaExportEntry>                                   $entries   Its media.
+     * @param ZipArchive             $zip       The archive.
+     * @param string                 $catalogue The key of the catalogue its media come from.
+     * @param list<array{path: list<string>, description: string|null, color: string|null}> $folders
+     *                                          Its folders, a parent before what it holds.
+     * @param list<MediaExportEntry> $entries   Its media.
      */
     private function __construct
     (
@@ -215,25 +217,31 @@ final readonly class MediaExportArchive
     }
 
     /**
-     * Reads what the description tells of a folder.
+     * Reads what the description tells of a folder. An archive written before the folders had a color tells none.
      *
      * @param array<array-key, mixed> $folder
      *
-     * @return array{path: list<string>, description: string|null}
+     * @return array{path: list<string>, description: string|null, color: string|null}
      *
      * @throws InvalidArgumentException
      */
     private static function folder( array $folder ) :array
     {
+        $color       = $folder[ MediaProp::COLOR ] ?? null ;
         $description = $folder[ Schema::DESCRIPTION ] ?? null ;
         $path        = MediaExportEntry::path( $folder[ MediaManifest::PATH ] ?? null ) ;
 
-        if ( $path === [] || ( $description !== null && !is_string( $description ) ) )
+        if
+        (
+            $path === []
+            || ( $description !== null && !is_string( $description ) )
+            || ( $color !== null && ( !is_string( $color ) || preg_match( Catalogue::COLOR_PATTERN , $color ) !== 1 ) )
+        )
         {
             throw new InvalidArgumentException( 'it holds a folder that cannot be read.' ) ;
         }
 
-        return [ MediaManifest::PATH => $path , Schema::DESCRIPTION => $description ] ;
+        return [ MediaManifest::PATH => $path , Schema::DESCRIPTION => $description , MediaProp::COLOR => $color ] ;
     }
 
     /**

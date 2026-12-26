@@ -61,11 +61,12 @@ final class MediaImportFolders
      *
      * @param list<string> $path        The names that lead to it, from the root ; none for the root.
      * @param string|null  $description Its description, when it is made.
+     * @param string|null  $color       Its color, when it is made.
      *
      * @return string|false|null Its key ; null for the root, and for a folder that is only counted ; false when it lies in a
      *                           closed folder, or is one.
      */
-    public function place( array $path , ?string $description = null ) :string|false|null
+    public function place( array $path , ?string $description = null , ?string $color = null ) :string|false|null
     {
         if ( $path === [] )
         {
@@ -76,7 +77,7 @@ final class MediaImportFolders
 
         if ( !array_key_exists( $id , $this->places ) )
         {
-            $this->places[ $id ] = $this->find( $path , $description ) ;
+            $this->places[ $id ] = $this->find( $path , $description , $color ) ;
         }
 
         return $this->places[ $id ] ;
@@ -114,7 +115,7 @@ final class MediaImportFolders
      *
      * @throws LogicException When the folder made cannot be read.
      */
-    private function find( array $path , ?string $description ) :string|false|null
+    private function find( array $path , ?string $description , ?string $color ) :string|false|null
     {
         $above  = array_slice( $path , 0 , -1 ) ;
         $name   = $path[ count( $path ) - 1 ] ;
@@ -145,6 +146,7 @@ final class MediaImportFolders
                 Schema::NAME         => $name ,
                 MediaProp::CATALOGUE => $this->catalogue ,
                 ...( $description === null || $description === Char::EMPTY ? [] : [ Schema::DESCRIPTION => $description ] ) ,
+                ...( $color === null ? [] : [ MediaProp::COLOR => $color ] ) ,
             ] ,
             $parent
         ) ;

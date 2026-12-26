@@ -447,7 +447,7 @@ final class MediaImporterTest extends TestCase
         (
             [ self::told( 'one' , 'One' , [ 'folder' => [ 'Shows' , 'Summer' ] ] ) , self::told( 'two' , 'Two' , [ 'folder' => [ 'Shows' ] ] ) ] ,
             [ 'one' , 'two' ] ,
-            [ 'folders' => [ [ 'path' => [ 'Shows' ] , 'description' => 'Another' ] , [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' ] , [ 'path' => [ 'Shows' , 'Summer' , 'Late' ] ] ] ]
+            [ 'folders' => [ [ 'path' => [ 'Shows' ] , 'description' => 'Another' , 'color' => '#000000' ] , [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' , 'color' => '#1565C0' ] , [ 'path' => [ 'Shows' , 'Summer' , 'Late' ] ] ] ]
         ) ;
 
         $this->assertSame( 2 , $done->folders ) ;
@@ -457,6 +457,9 @@ final class MediaImporterTest extends TestCase
 
         $this->assertArrayNotHasKey( 'description' , $found ) ;
         $this->assertArrayNotHasKey( 'description' , $late ) ;
+        $this->assertArrayNotHasKey( 'color' , $found , 'a folder found keeps what it has' ) ;
+        $this->assertArrayNotHasKey( 'color' , $late ) ;
+        $this->assertSame( '#1565C0' , $summer[ 'color' ] ?? null ) ;
         $this->assertSame( [ 'Outside' , 'posters' , $shows , [ $shows ] ] , [ $summer[ 'description' ] , $summer[ 'catalogue' ] , $summer[ 'isPartOf' ] , $summer[ 'ancestors' ] ] ) ;
         $this->assertSame( [ $shows , $summer[ '_key' ] ] , $this->medias->records[ 0 ][ 'ancestors' ] ) ;
         $this->assertSame( $shows , $this->medias->records[ 1 ][ 'isPartOf' ] ) ;

@@ -13,6 +13,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
@@ -64,7 +65,7 @@ use function oihana\core\date\now ;
  * The list, the count and the reading of one folder are those of a documents controller, under that rule. The writing :
  *
  * - {@see post()} makes a folder — a name, a catalogue, a parent ;
- * - {@see patch()} renames it, changes its description, or moves it under another parent of its catalogue ;
+ * - {@see patch()} renames it, changes its description or its color, or moves it under another parent of its catalogue ;
  * - {@see delete()} removes it, when it holds no folder and no media out of the trash.
  *
  * A folder is closed, and opened again, by `closed` ({@see post()}, {@see patch()}) : what it holds is then read and
@@ -210,11 +211,12 @@ class MediaFoldersController extends DocumentsController
     public const string SHARES = 'shares' ;
 
     /**
-     * The properties of a folder that change : its name, its description, its parent, and whether it is closed.
+     * The properties of a folder that change : its name, its description, its color, its parent, and whether it is closed.
      */
     public const array UPDATE_FIELDS =
     [
         MediaProp::CLOSED   ,
+        MediaProp::COLOR    ,
         Schema::DESCRIPTION ,
         Schema::IS_PART_OF  ,
         Schema::NAME        ,
@@ -293,10 +295,11 @@ class MediaFoldersController extends DocumentsController
     }
 
     /**
-     * Renames a folder, changes its description, or moves it : `PATCH /medias/folders/{id}`, a JSON body.
+     * Renames a folder, changes its description or its color, or moves it : `PATCH /medias/folders/{id}`, a JSON body.
      *
-     * 1. The body holds only `name`, `description` and `isPartOf`, each a text or null, and `closed`, true or false ;
-     *    anything else — its catalogue among them — answers `422`. A name is never empty.
+     * 1. The body holds only `name`, `description`, `color` and `isPartOf`, each a text or null, and `closed`, true or
+     *    false ; anything else — its catalogue among them — answers `422`. A name is never empty, a color is `#RRGGBB`
+     *    ({@see Catalogue::COLOR_PATTERN}).
      * 2. The folder : one that does not exist, or that the caller cannot read, answers `404` ; one he may not change
      *    ({@see MediaAccess::updates()}), `403`. To move it asks more : to take it from its parent
      *    ({@see MediaAccess::leaves()}), and to put it in the new one — without the capability of the catalogue, `404`
@@ -410,9 +413,9 @@ class MediaFoldersController extends DocumentsController
     /**
      * Makes a folder : `POST /medias/folders`, a JSON body.
      *
-     * 1. The body holds `name` (required, not empty), `catalogue` (required), and maybe `description`, `isPartOf`
-     *    — the key of its parent, null or absent at the root of the catalogue — and `closed`, to make it closed at once.
-     *    Anything else answers `422`.
+     * 1. The body holds `name` (required, not empty), `catalogue` (required), and maybe `description`, `color`
+     *    (`#RRGGBB`), `isPartOf` — the key of its parent, null or absent at the root of the catalogue — and `closed`, to
+     *    make it closed at once. Anything else answers `422`.
      * 2. The right : the capability {@see mediaManageCapability()} of the catalogue, or a share that lets the caller
      *    send into the parent. Without them, `403` — whether the catalogue exists or not —, or `404` for a parent he
      *    does not read. A closed parent asks for a share that lets him send into it ; a folder made closed, for the right
@@ -718,7 +721,7 @@ class MediaFoldersController extends DocumentsController
      * Writes a new folder — and closes it, when it is made closed.
      *
      * @param Request|null        $request The request.
-     * @param array<string,mixed> $fields  Its name, its catalogue, its description.
+     * @param array<string,mixed> $fields  Its name, its catalogue, its description, its color.
      * @param string|null         $parent  The key of its parent.
      * @param bool                $closed  Whether it is made closed.
      *
@@ -807,7 +810,7 @@ class MediaFoldersController extends DocumentsController
 
     /**
      * Reads the body of a request : only the properties given, each a text or null — an empty text is null —, a name
-     * never empty, and `closed` true or false.
+     * never empty, a color as `#RRGGBB`, and `closed` true or false.
      *
      * @param Request|null $request The request.
      * @param list<string> $allowed The properties the body may hold.
@@ -863,6 +866,12 @@ class MediaFoldersController extends DocumentsController
             if ( $field === Schema::NAME && $value === null )
             {
                 $error = 'The name of a folder is never empty.' ;
+                return null ;
+            }
+
+            if ( $field === MediaProp::COLOR && $value !== null && preg_match( Catalogue::COLOR_PATTERN , $value ) !== 1 )
+            {
+                $error = 'The color of a folder is written "#RRGGBB", or null.' ;
                 return null ;
             }
 

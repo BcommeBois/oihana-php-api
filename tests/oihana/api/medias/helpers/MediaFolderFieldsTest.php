@@ -21,7 +21,7 @@ final class MediaFolderFieldsTest extends TestCase
     {
         $this->assertSame
         (
-            [ '_key' , 'url' , 'name' , 'description' , 'catalogue' , 'isPartOf' , 'ancestors' , 'closed' , 'closedIn' , 'author' , 'service' , 'created' , 'modified' ] ,
+            [ '_key' , 'url' , 'name' , 'description' , 'color' , 'catalogue' , 'isPartOf' , 'ancestors' , 'closed' , 'closedIn' , 'author' , 'service' , 'created' , 'modified' ] ,
             array_keys( mediaFolderFields( '/medias/folders' ) )
         ) ;
     }

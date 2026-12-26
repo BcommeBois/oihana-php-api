@@ -139,6 +139,7 @@ final readonly class MediaExporter
         Schema::NAME         => Filter::DEFAULT ,
         MediaProp::ANCESTORS => Filter::DEFAULT ,
         MediaProp::CLOSED_IN => Filter::DEFAULT ,
+        MediaProp::COLOR     => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -404,6 +405,7 @@ final readonly class MediaExporter
             ([
                 MediaManifest::PATH => array_map( static fn( string $step ) :string => self::text( $open[ $step ] ?? null , Schema::NAME ) , [ ...$ancestors , $key ] ) ,
                 Schema::DESCRIPTION => $document->{ Schema::DESCRIPTION } ?? null ,
+                MediaProp::COLOR    => $document->{ MediaProp::COLOR } ?? null ,
             ]) ;
         }
 

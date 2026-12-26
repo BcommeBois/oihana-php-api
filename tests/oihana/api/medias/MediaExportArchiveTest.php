@@ -61,13 +61,20 @@ final class MediaExportArchiveTest extends TestCase
     {
         $archive = MediaExportArchive::open( self::archive( $this->file() ,
         [
-            'folders' => [ [ 'path' => [ 'Shows' ] ] , [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' ] ] ,
+            'folders' => [ [ 'path' => [ 'Shows' ] ] , [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' , 'color' => '#1565C0' ] ] ,
             'medias'  => [ self::told( 'one' , 'One' ) , self::told( 'two' , 'Two' ) ] ,
         ] ,
         [ 'one' , 'two' ] ) ) ;
 
         $this->assertSame( 'posters' , $archive->catalogue ) ;
-        $this->assertSame( [ [ 'path' => [ 'Shows' ] , 'description' => null ] , [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' ] ] , $archive->folders ) ;
+        $this->assertSame
+        (
+            [
+                [ 'path' => [ 'Shows' ]            , 'description' => null      , 'color' => null      ] ,
+                [ 'path' => [ 'Shows' , 'Summer' ] , 'description' => 'Outside' , 'color' => '#1565C0' ] ,
+            ] ,
+            $archive->folders
+        ) ;
         $this->assertSame( [ 'One' , 'Two' ] , array_map( static fn( MediaExportEntry $entry ) :string => $entry->label() , $archive->entries ) ) ;
     }
 
@@ -162,6 +169,8 @@ final class MediaExportArchiveTest extends TestCase
             'a folder no name'       => [ [ 'folders' => [ [ 'path' => [] ] ] ] , 'a folder' ] ,
             'a folder no path'       => [ [ 'folders' => [ [ 'description' => 'Outside' ] ] ] , '"path"' ] ,
             'a description no text'  => [ [ 'folders' => [ [ 'path' => [ 'Shows' ] , 'description' => 5 ] ] ] , 'a folder' ] ,
+            'a color no text'        => [ [ 'folders' => [ [ 'path' => [ 'Shows' ] , 'color' => 5 ] ] ] , 'a folder' ] ,
+            'a color by its name'    => [ [ 'folders' => [ [ 'path' => [ 'Shows' ] , 'color' => 'blue' ] ] ] , 'a folder' ] ,
             'media no list'          => [ [ 'medias' => [ 'one' => [] ] ] , '"medias"' ] ,
             'a media not read'       => [ [ 'medias' => [ [ 'nature' => 'remote' ] ] ] , '"nature"' ] ,
             'a file missing'         => [ [ 'medias' => [ self::told( 'one' , 'One' ) ] ] , 'which is missing' ] ,

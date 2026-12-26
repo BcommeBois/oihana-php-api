@@ -70,7 +70,7 @@ final class MediaExporterTest extends TestCase
         $this->folders = new MediaExporterModel
         ([
             [ '_key' => '102' , 'catalogue' => 'posters' , 'name' => 'Summer'  , 'ancestors' => [ '101' ] , 'description' => 'Outside' , 'closedIn' => null ] ,
-            [ '_key' => '101' , 'catalogue' => 'posters' , 'name' => 'Shows'   , 'ancestors' => []        , 'closedIn' => null  ] ,
+            [ '_key' => '101' , 'catalogue' => 'posters' , 'name' => 'Shows'   , 'ancestors' => []        , 'closedIn' => null  , 'color' => '#1565C0' ] ,
             [ '_key' => '103' , 'catalogue' => 'posters' , 'name' => 'Notes'   , 'ancestors' => []        , 'closedIn' => null  ] ,
             [ '_key' => '104' , 'catalogue' => 'posters' , 'name' => 'Private' , 'ancestors' => []        , 'closedIn' => '104' ] ,
             [ '_key' => '105' , 'catalogue' => 'sheets'  , 'name' => 'Sheets'  , 'ancestors' => []        , 'closedIn' => null  ] ,
@@ -258,7 +258,7 @@ final class MediaExporterTest extends TestCase
         (
             [
                 [ 'path' => [ 'Notes' ] ] ,
-                [ 'path' => [ 'Shows' ] ] ,
+                [ 'color' => '#1565C0' , 'path' => [ 'Shows' ] ] ,
                 [ 'description' => 'Outside' , 'path' => [ 'Shows' , 'Summer' ] ] ,
             ] ,
             $this->open( $this->file() )[ 0 ][ 'folders' ]
@@ -301,7 +301,7 @@ final class MediaExporterTest extends TestCase
         [ $manifest , $files ] = $this->open( $this->file() ) ;
 
         $this->assertSame( [ 'three' ] , array_values( $files ) ) ;
-        $this->assertSame( [ [ 'path' => [ 'Shows' ] ] , [ 'description' => 'Outside' , 'path' => [ 'Shows' , 'Summer' ] ] ] , $manifest[ 'folders' ] ) ;
+        $this->assertSame( [ [ 'color' => '#1565C0' , 'path' => [ 'Shows' ] ] , [ 'description' => 'Outside' , 'path' => [ 'Shows' , 'Summer' ] ] ] , $manifest[ 'folders' ] ) ;
         $this->assertSame( [ 1 , 2 , 0 , 0 ] , [ $export->medias , $export->folders , $export->trashed , $export->closed ] ) ;
 
         $export = $this->exporter()->export( 'posters' , $this->file( 'shows.zip' ) , '101' ) ;

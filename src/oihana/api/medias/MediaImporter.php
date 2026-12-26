@@ -165,7 +165,7 @@ final readonly class MediaImporter
 
         foreach ( $archive->folders as $folder )
         {
-            $folders->place( $folder[ MediaManifest::PATH ] , $folder[ Schema::DESCRIPTION ] ) ;
+            $folders->place( $folder[ MediaManifest::PATH ] , $folder[ Schema::DESCRIPTION ] , $folder[ MediaProp::COLOR ] ) ;
         }
 
         $directory = makePrivateTemporaryDirectory( self::TEMPORARY_PREFIX . bin2hex( random_bytes( 8 ) ) ) ;

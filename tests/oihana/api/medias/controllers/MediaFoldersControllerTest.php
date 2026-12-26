@@ -241,6 +241,49 @@ final class MediaFoldersControllerTest extends TestCase
         $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'PINE WOOD' ] , '101' )->getStatusCode() , 'its own name is not a brother' ) ;
     }
 
+    public function testAFolderHasAColor() :void
+    {
+        $color = fn( string $key ) :mixed => $this->folder( $key )[ MediaProp::COLOR ] ?? null ;
+
+        $made = $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'color' => ' #1565C0 ' ] ) ;
+
+        $this->assertSame( 201 , $made->getStatusCode() ) ;
+        $this->assertSame( '#1565C0' , $color( '105' ) ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'color' => '#9e9e9e' ] , '101' )->getStatusCode() , 'the color alone' ) ;
+        $this->assertSame( '#9e9e9e' , $color( '101' ) ) ;
+        $this->assertSame( 'Pine' , $this->folder( '101' )[ Schema::NAME ] ?? null ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'Pine wood' ] , '101' )->getStatusCode() ) ;
+        $this->assertSame( '#9e9e9e' , $color( '101' ) , 'a color not named stays' ) ;
+
+        $this->assertSame( 200 , $this->ask( 'patch' , self::MANAGER , [ 'color' => null ] , '101' )->getStatusCode() ) ;
+        $this->assertArrayHasKey( MediaProp::COLOR , (array) $this->folder( '101' ) , 'null is written' ) ;
+        $this->assertNull( $color( '101' ) ) ;
+    }
+
+    public function testAColorIsWrittenInHexadecimal() :void
+    {
+        foreach ( [ 'blue' , '1565C0' , '#FFF' , '#1565C0FF' , '#1565CG' , 42 , true , [ '#1565C0' ] ] as $color )
+        {
+            $label = json_encode( $color , JSON_THROW_ON_ERROR ) ;
+
+            $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'Larch' , 'color' => $color ] , '101' )->getStatusCode() , $label ) ;
+            $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'color' => $color ] )->getStatusCode() , $label ) ;
+        }
+
+        $this->assertSame( 'Pine' , $this->folder( '101' )[ Schema::NAME ] ?? null , 'nothing is written' ) ;
+        $this->assertNull( $this->folder( '105' ) ) ;
+    }
+
+    public function testTheColorAsksForTheRightToChangeTheFolder() :void
+    {
+        $this->assertSame( 403 , $this->ask( 'patch' , [ 'catalogue.posters' ] , [ 'color' => '#1565C0' ] , '103' )->getStatusCode() ) ;
+
+        $this->assertSame( 403 , $this->shared( [ 'role' => 'contribute' ] , 'patch' , '102' , [ 'color' => '#1565C0' ] )->getStatusCode() , 'a folder of another' ) ;
+        $this->assertSame( 200 , $this->shared( [ 'role' => 'manage'     ] , 'patch' , '101' , [ 'color' => '#1565C0' ] )->getStatusCode() , 'the folder shared itself' ) ;
+    }
+
     public function testARenamingNeverTakesTheNameOfABrother() :void
     {
         $this->assertSame( 409 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'decks' ] , '103' )->getStatusCode() ) ;
