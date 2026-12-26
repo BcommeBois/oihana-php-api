@@ -83,6 +83,8 @@ use function oihana\files\matchesMimeType ;
  * `author` ({@see mediaAutoPublication()}). A file received by a share link (`deposited`) never is : it comes from someone
  * without an account, and a person publishes it after having seen it.
  *
+ * {@see check()} runs the same checks and writes nothing : what a run tells before it is confirmed.
+ *
  * The data of the photo are read in the file, never an error : a data the file does not give, or cannot be read, is
  * left out. The file stored keeps them all, as it came.
  *
@@ -236,6 +238,68 @@ final class MediaRecorder
     private readonly string $timezone ;
 
     /**
+     * Tells whether a file may enter a catalogue, and what is read of it : the checks of {@see record()}, in the same order.
+     * Nothing is stored, no record is written, and the team is told nothing of a want of room.
+     *
+     * Several files that would enter together are checked one after the other : `entering` and `stored` hold the bytes of
+     * those already let in, so that the last is refused when there is no room for all.
+     *
+     * The room the picture takes on the storage is not counted, and a picture damaged after its header is only found when it
+     * is written again, by {@see record()}.
+     *
+     * ```php
+     * $entry = $recorder->check( 'posters' , '/tmp/upload-7f3a' , 'fair.png' , entering : $bytes , stored : $bytes ) ;
+     * $bytes += $entry->size ;
+     * ```
+     *
+     * @param string      $catalogue The key of the catalogue the file would enter.
+     * @param string      $file      The path of the file.
+     * @param string|null $filename  The name of the file where it comes from, with its extension : it tells the type of a text.
+     * @param string|null $closedIn  The key of the closed folder the file would enter ; null for none.
+     * @param string|null $thumbnail The path of the picture that shows a file that is not an image ; left aside for an image.
+     * @param int         $entering  The bytes that enter the catalogue before the file, and are not there yet.
+     * @param int         $stored    The bytes that enter its storage before the file, and are not there yet : a file the
+     *                               storage already holds counts for none.
+     *
+     * @return MediaEntry
+     *
+     * @throws MediaRejectedException   When the file breaks a rule of its catalogue.
+     * @throws InvalidArgumentException When the catalogue has no storage.
+     * @throws FileException            When the file, or its picture, does not exist or cannot be read.
+     * @throws StorageException         When the storage cannot be read.
+     */
+    public function check
+    (
+        string  $catalogue ,
+        string  $file ,
+        ?string $filename  = null ,
+        ?string $closedIn  = null ,
+        ?string $thumbnail = null ,
+        int     $entering  = 0 ,
+        int     $stored    = 0
+    )
+    :MediaEntry
+    {
+        $rules      = $this->catalogues->open( $catalogue ) ;
+        $storageKey = $this->storages->keyOf( $rules ) ;
+        $entry      = $this->inspect( $rules , $file , [ $filename ] , closedIn : $closedIn ) ;
+
+        if ( $entry->existing !== null )
+        {
+            return $entry ;
+        }
+
+        $this->assertRoom( $rules , $storageKey , $entry , entering : $entering , stored : $stored ) ;
+
+        if ( $thumbnail !== null && !mediaHasPixels( $entry->mimeType ) )
+        {
+            $this->thumbnailer->check( $catalogue , $thumbnail ) ;
+        }
+
+        return $entry ;
+    }
+
+    /**
      * Lets a file enter the media library, and returns its record.
      *
      * @param string                    $catalogue  The key of the catalogue the file enters.
@@ -291,103 +355,38 @@ final class MediaRecorder
         $storageKey = $this->storages->keyOf( $rules ) ;
         $storage    = $this->storages->forCatalogue( $rules ) ;
 
-        assertFile( $file ) ;
+        $entry = $this->inspect( $rules , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes , $fields[ MediaProp::CLOSED_IN ] ?? null , $reusable ) ;
 
-        clearstatcache( true , $file ) ;
-
-        $size = (int) filesize( $file ) ;
-
-        if ( $size === 0 )
+        if ( $entry->existing !== null )
         {
-            throw new MediaRejectedException( MediaRejection::EMPTY , $catalogue , 'The file holds nothing.' ) ;
+            $storage->put( $entry->sha256 , $file ) ;
+
+            $reused = true ;
+
+            return $entry->existing ;
         }
 
-        if ( $size > $rules->maxBytes )
-        {
-            throw new MediaRejectedException
-            (
-                MediaRejection::TOO_LARGE ,
-                $catalogue ,
-                sprintf( 'The file weighs %d bytes, the catalogue "%s" takes %d at most.' , $size , $catalogue , $rules->maxBytes )
-            ) ;
-        }
+        $this->assertRoom( $rules , $storageKey , $entry , $this->alerter ) ;
 
-        $mimeType = mediaMimeType( $rules , $this->types , $file , [ $filename , $fields[ Schema::NAME ] ?? null ] , $mimeTypes ) ;
+        $companion = $thumbnail === null || mediaHasPixels( $entry->mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
 
-        if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
-        {
-            throw new MediaRejectedException
-            (
-                MediaRejection::TYPE_NOT_ALLOWED ,
-                $catalogue ,
-                sprintf( 'The catalogue "%s" does not take the type "%s".' , $catalogue , $mimeType )
-            ) ;
-        }
-
-        if ( !$this->types->admits( $mimeType ) )
-        {
-            throw new MediaRejectedException
-            (
-                MediaRejection::TYPE_NOT_ALLOWED ,
-                $catalogue ,
-                sprintf( 'The media library does not take the type "%s".' , $mimeType )
-            ) ;
-        }
-
-        if ( $mimeType === ImageMimeType::SVG )
-        {
-            mediaAssertSafeSvg( $rules->key , getSvgThreats( $file ) ) ;
-        }
-
-        $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
-
-        $sha256 = fileChecksum( $file ) ;
-
-        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
-        {
-            $existing = $this->existing( $catalogue , $sha256 , $fields[ MediaProp::CLOSED_IN ] ?? null , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
-
-            if ( $existing !== null )
-            {
-                if ( $rules->duplicates === MediaDuplicates::REFUSE )
-                {
-                    throw new MediaRejectedException
-                    (
-                        MediaRejection::DUPLICATE ,
-                        $catalogue ,
-                        sprintf( 'The catalogue "%s" already holds this file.' , $catalogue )
-                    ) ;
-                }
-
-                $storage->put( $sha256 , $file ) ;
-
-                $reused = true ;
-
-                return $existing ;
-            }
-        }
-
-        $this->assertRoom( $rules , $storageKey , $sha256 , $size ) ;
-
-        $companion = $thumbnail === null || mediaHasPixels( $mimeType ) ? null : $this->thumbnailer->keep( $catalogue , $storageKey , $thumbnail ) ;
-
-        $storage->put( $sha256 , $file ) ;
+        $storage->put( $entry->sha256 , $file ) ;
 
         $now = $this->clock !== null ? ( $this->clock )() : now() ;
 
         $record =
         [
-            ...( mediaHasPixels( $mimeType ) ? $this->photoFields( $file , $kept , $fields ) : [] ) ,
+            ...( mediaHasPixels( $entry->mimeType ) ? $this->photoFields( $file , $kept , $fields ) : [] ) ,
             ...$fields ,
-            ...( $facts?->of( $mimeType ) ?? [] ) ,
+            ...( $facts?->of( $entry->mimeType ) ?? [] ) ,
             MediaProp::CATALOGUE    => $catalogue ,
             MediaProp::NATURE       => MediaNature::HOSTED ,
             MediaProp::PROVENANCE   => $provenance ,
             MediaProp::STORAGE      => $storageKey ,
-            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $mimeType , $this->types ) ,
-            Schema::ENCODING_FORMAT => $mimeType ,
-            Schema::CONTENT_SIZE    => $size ,
-            Schema::SHA256          => $sha256 ,
+            Schema::ADDITIONAL_TYPE => mediaAdditionalType( $entry->mimeType , $this->types ) ,
+            Schema::ENCODING_FORMAT => $entry->mimeType ,
+            Schema::CONTENT_SIZE    => $entry->size ,
+            Schema::SHA256          => $entry->sha256 ,
             Schema::UPLOAD_DATE     => $now ,
         ] ;
 
@@ -396,9 +395,9 @@ final class MediaRecorder
             $record[ MediaProp::COMPANIONS ] = [ $companion->toArray() ] ;
         }
 
-        if ( $dimensions !== null )
+        if ( $entry->dimensions !== null )
         {
-            [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $dimensions ;
+            [ $record[ Schema::WIDTH ] , $record[ Schema::HEIGHT ] ] = $entry->dimensions ;
         }
 
         if ( $source !== null )
@@ -444,24 +443,26 @@ final class MediaRecorder
     /**
      * Refuses a file there is no room for : in its catalogue, or on its storage.
      *
-     * @param Catalogue $rules      The catalogue.
-     * @param string    $storageKey The key of its storage ({@see mediaAssertStorageRoom()}).
-     * @param string    $sha256     The hash of the file.
-     * @param int       $size       The size of the file, in bytes.
+     * @param Catalogue             $rules      The catalogue.
+     * @param string                $storageKey The key of its storage ({@see mediaAssertStorageRoom()}).
+     * @param MediaEntry            $entry      The file.
+     * @param MediaRoomAlerter|null $alerter    Told of the refusal ; null : only the caller knows.
+     * @param int                   $entering   The bytes that enter the catalogue before the file, and are not there yet.
+     * @param int                   $stored     The bytes that enter the storage before the file, and are not there yet.
      *
      * @return void
      *
      * @throws MediaRejectedException When the catalogue or the storage has no room for the file.
      */
-    private function assertRoom( Catalogue $rules , string $storageKey , string $sha256 , int $size ) :void
+    private function assertRoom( Catalogue $rules , string $storageKey , MediaEntry $entry , ?MediaRoomAlerter $alerter = null , int $entering = 0 , int $stored = 0 ) :void
     {
         if ( $rules->maxTotalBytes !== null )
         {
-            $used = $this->catalogueBytes( $rules->key ) ;
+            $used = $this->catalogueBytes( $rules->key ) + $entering ;
 
-            if ( $used + $size > $rules->maxTotalBytes )
+            if ( $used + $entry->size > $rules->maxTotalBytes )
             {
-                $this->alerter?->refusedCatalogue( $rules->key , $used , $rules->maxTotalBytes ) ;
+                $alerter?->refusedCatalogue( $rules->key , $used , $rules->maxTotalBytes ) ;
 
                 throw new MediaRejectedException
                 (
@@ -473,13 +474,13 @@ final class MediaRecorder
                         $rules->key ,
                         formatFileSize( $used ) ,
                         formatFileSize( $rules->maxTotalBytes ) ,
-                        formatFileSize( $size )
+                        formatFileSize( $entry->size )
                     )
                 ) ;
             }
         }
 
-        mediaAssertStorageRoom( $this->storages , $storageKey , $rules->key , $sha256 , $size , $this->alerter ) ;
+        mediaAssertStorageRoom( $this->storages , $storageKey , $rules->key , $entry->sha256 , $entry->size , $alerter , $stored ) ;
     }
 
     /**
@@ -553,6 +554,98 @@ final class MediaRecorder
         }
 
         return $dimensions ;
+    }
+
+    /**
+     * Runs the checks of the way in that ask nothing of the room, and tells what is read of the file. Nothing is written.
+     *
+     * @param Catalogue                 $rules     The catalogue.
+     * @param string                    $file      The path of the file.
+     * @param list<mixed>               $names     The names that may tell the type of a text, the first with an extension first.
+     * @param list<string>              $mimeTypes The types the property the file is sent through takes ; none, any.
+     * @param mixed                     $closedIn  The key of the closed folder the file enters ; null for none.
+     * @param Closure(string):bool|null $reusable  Whether the rule `reuse` may return the record of a key ; null for any.
+     *
+     * @return MediaEntry
+     *
+     * @throws MediaRejectedException When the file breaks a rule of its catalogue.
+     * @throws FileException          When the file does not exist or cannot be read.
+     */
+    private function inspect( Catalogue $rules , string $file , array $names , array $mimeTypes = [] , mixed $closedIn = null , ?Closure $reusable = null ) :MediaEntry
+    {
+        assertFile( $file ) ;
+
+        clearstatcache( true , $file ) ;
+
+        $size = (int) filesize( $file ) ;
+
+        if ( $size === 0 )
+        {
+            throw new MediaRejectedException( MediaRejection::EMPTY , $rules->key , 'The file holds nothing.' ) ;
+        }
+
+        if ( $size > $rules->maxBytes )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TOO_LARGE ,
+                $rules->key ,
+                sprintf( 'The file weighs %d bytes, the catalogue "%s" takes %d at most.' , $size , $rules->key , $rules->maxBytes )
+            ) ;
+        }
+
+        $mimeType = mediaMimeType( $rules , $this->types , $file , $names , $mimeTypes ) ;
+
+        if ( !matchesMimeType( $mimeType , $rules->mimeTypes ) )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TYPE_NOT_ALLOWED ,
+                $rules->key ,
+                sprintf( 'The catalogue "%s" does not take the type "%s".' , $rules->key , $mimeType )
+            ) ;
+        }
+
+        if ( !$this->types->admits( $mimeType ) )
+        {
+            throw new MediaRejectedException
+            (
+                MediaRejection::TYPE_NOT_ALLOWED ,
+                $rules->key ,
+                sprintf( 'The media library does not take the type "%s".' , $mimeType )
+            ) ;
+        }
+
+        if ( $mimeType === ImageMimeType::SVG )
+        {
+            mediaAssertSafeSvg( $rules->key , getSvgThreats( $file ) ) ;
+        }
+
+        $dimensions = $this->dimensions( $rules , $file , $mimeType ) ;
+
+        $sha256 = fileChecksum( $file ) ;
+
+        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
+        {
+            $existing = $this->existing( $rules->key , $sha256 , $closedIn , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
+
+            if ( $existing !== null )
+            {
+                if ( $rules->duplicates === MediaDuplicates::REFUSE )
+                {
+                    throw new MediaRejectedException
+                    (
+                        MediaRejection::DUPLICATE ,
+                        $rules->key ,
+                        sprintf( 'The catalogue "%s" already holds this file.' , $rules->key )
+                    ) ;
+                }
+
+                return new MediaEntry( $mimeType , $size , $sha256 , $dimensions , $existing ) ;
+            }
+        }
+
+        return new MediaEntry( $mimeType , $size , $sha256 , $dimensions ) ;
     }
 
     /**

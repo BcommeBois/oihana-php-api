@@ -28,6 +28,7 @@ use function oihana\files\formatFileSize ;
  * @param string                $sha256    The hash of the file.
  * @param int                   $size      The size of the file, in bytes.
  * @param MediaRoomAlerter|null $alerter   Told of the refusal, to email the team ; null : only the caller knows.
+ * @param int                   $pending   The bytes that enter the storage before the file, and are not there yet.
  *
  * @return void
  *
@@ -37,7 +38,7 @@ use function oihana\files\formatFileSize ;
  * @author  Marc Alcaraz
  * @package oihana\api\medias\helpers
  */
-function mediaAssertStorageRoom( Storages $storages , string $storage , string $catalogue , string $sha256 , int $size , ?MediaRoomAlerter $alerter = null ) :void
+function mediaAssertStorageRoom( Storages $storages , string $storage , string $catalogue , string $sha256 , int $size , ?MediaRoomAlerter $alerter = null , int $pending = 0 ) :void
 {
     $files        = $storages->get( $storage ) ;
     $minFreeBytes = $storages->minFreeBytes( $storage ) ;
@@ -49,7 +50,14 @@ function mediaAssertStorageRoom( Storages $storages , string $storage , string $
 
     $free = $files->freeBytes() ;
 
-    if ( $free === null || $free - $size >= $minFreeBytes )
+    if ( $free === null )
+    {
+        return ;
+    }
+
+    $free = max( 0 , $free - $pending ) ;
+
+    if ( $free - $size >= $minFreeBytes )
     {
         return ;
     }

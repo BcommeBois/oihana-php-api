@@ -79,6 +79,18 @@ final class MediaAssertStorageRoomTest extends TestCase
         $this->assertFalse( $this->enters( 601 ) ) ;
     }
 
+    public function testTheFilesThatEnterBeforeTakeTheirRoom() :void
+    {
+        $storages = new Storages( [ 'disk' => $this->storage ] , minFreeBytes : [ 'disk' => 400 ] ) ;
+
+        mediaAssertStorageRoom( $storages , 'disk' , 'files' , self::UNKNOWN , 500 , pending : 100 ) ;
+
+        $this->expectException( MediaRejectedException::class ) ;
+        $this->expectExceptionMessage( 'has 899 B left' ) ;
+
+        mediaAssertStorageRoom( $storages , 'disk' , 'files' , self::UNKNOWN , 500 , pending : 101 ) ;
+    }
+
     public function testAStorageThatKeepsNothingFreeOrCannotTellItsRoomRefusesNothing() :void
     {
         $this->assertTrue( $this->enters( 5000 , null ) ) ;

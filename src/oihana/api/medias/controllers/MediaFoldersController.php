@@ -729,37 +729,14 @@ class MediaFoldersController extends DocumentsController
      */
     private function make( ?Request $request , array $fields , ?string $parent , bool $closed ) :mixed
     {
-        $account  = $this->account( $request ) ;
-        $closedIn = $this->folders->closedInOf( $parent ) ;
+        $account = $this->account( $request ) ;
+        $folder  = $this->folders->make( $fields , $parent , $account , $this->service() ) ;
+        $key     = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : null ;
 
-        $folder = $this->model->insert
-        ([
-            Arango::DOC =>
-            [
-                ...$fields ,
-                Schema::IS_PART_OF   => $parent ,
-                MediaProp::ANCESTORS => $this->folders->ancestorsOf( $parent ) ,
-                ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
-                Schema::AUTHOR       => $account ,
-                MediaProp::SERVICE   => $this->service() ,
-            ] ,
-        ]) ;
-
-        $key = is_object( $folder ) ? ( $folder->{ Schema::_KEY } ?? null ) : null ;
-
-        if ( !is_object( $folder ) || !is_string( $key ) )
-        {
-            return $folder ;
-        }
-
-        if ( $closed )
+        if ( $closed && is_object( $folder ) && is_string( $key ) )
         {
             $this->hold( $folder , $account ) ;
             $this->model->update( [ Arango::DOC => [ MediaProp::CLOSED => true , MediaProp::CLOSED_DATE => now() , MediaProp::CLOSED_IN => $key ] , Arango::VALUE => $key ] ) ;
-        }
-        else
-        {
-            $this->folders->settle( MediaShareObject::FOLDER , $key , $parent , $closedIn ) ;
         }
 
         return $folder ;

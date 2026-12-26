@@ -96,6 +96,46 @@ final readonly class MediaThumbnailer
     public const string TEMPORARY_PREFIX = 'media-thumbnail-' ;
 
     /**
+     * Refuses a picture that is too heavy, is not an image the media library takes, or has too many pixels — before
+     * anything decodes it. Nothing is written.
+     *
+     * @param string $catalogue The key of the catalogue of the media.
+     * @param string $file      The path of the picture.
+     *
+     * @return void
+     *
+     * @throws FileException          When the picture does not exist or cannot be read.
+     * @throws MediaRejectedException When the picture cannot be used.
+     */
+    public function check( string $catalogue , string $file ) :void
+    {
+        assertFile( $file ) ;
+
+        clearstatcache( true , $file ) ;
+
+        $bytes = (int) filesize( $file ) ;
+
+        if ( $bytes > self::MAX_BYTES )
+        {
+            throw self::refusal( $catalogue , sprintf( 'The thumbnail weighs %s, %s at most is taken.' , formatFileSize( $bytes ) , formatFileSize( self::MAX_BYTES ) ) ) ;
+        }
+
+        $mimeType = $bytes === 0 ? Char::EMPTY : normalizeMimeType( getMimeType( $file ) ?? Char::EMPTY ) ;
+
+        if ( !mediaHasPixels( $mimeType ) || !$this->types->admits( $mimeType ) )
+        {
+            throw self::refusal( $catalogue , sprintf( 'The thumbnail must be an image made of pixels, "%s" given.' , $mimeType ) ) ;
+        }
+
+        [ $width , $height ] = getImageDimensions( $file ) ?? throw self::refusal( $catalogue , 'The thumbnail cannot be read.' ) ;
+
+        if ( $width * $height > self::MAX_PIXELS )
+        {
+            throw self::refusal( $catalogue , sprintf( 'The thumbnail has %d × %d pixels, %d at most are taken.' , $width , $height , self::MAX_PIXELS ) ) ;
+        }
+    }
+
+    /**
      * Checks a picture, writes it again and stores it.
      *
      * @param string $catalogue The key of the catalogue of the media, for the refusals.
@@ -172,46 +212,6 @@ final readonly class MediaThumbnailer
     public function storageOf( Catalogue $catalogue ) :string
     {
         return $this->storages->keyOf( $catalogue ) ;
-    }
-
-    /**
-     * Refuses a picture that is too heavy, is not an image the media library takes, or has too many pixels — before
-     * anything decodes it.
-     *
-     * @param string $catalogue The key of the catalogue of the media.
-     * @param string $file      The path of the picture.
-     *
-     * @return void
-     *
-     * @throws FileException          When the picture does not exist or cannot be read.
-     * @throws MediaRejectedException When the picture cannot be used.
-     */
-    private function check( string $catalogue , string $file ) :void
-    {
-        assertFile( $file ) ;
-
-        clearstatcache( true , $file ) ;
-
-        $bytes = (int) filesize( $file ) ;
-
-        if ( $bytes > self::MAX_BYTES )
-        {
-            throw self::refusal( $catalogue , sprintf( 'The thumbnail weighs %s, %s at most is taken.' , formatFileSize( $bytes ) , formatFileSize( self::MAX_BYTES ) ) ) ;
-        }
-
-        $mimeType = $bytes === 0 ? Char::EMPTY : normalizeMimeType( getMimeType( $file ) ?? Char::EMPTY ) ;
-
-        if ( !mediaHasPixels( $mimeType ) || !$this->types->admits( $mimeType ) )
-        {
-            throw self::refusal( $catalogue , sprintf( 'The thumbnail must be an image made of pixels, "%s" given.' , $mimeType ) ) ;
-        }
-
-        [ $width , $height ] = getImageDimensions( $file ) ?? throw self::refusal( $catalogue , 'The thumbnail cannot be read.' ) ;
-
-        if ( $width * $height > self::MAX_PIXELS )
-        {
-            throw self::refusal( $catalogue , sprintf( 'The thumbnail has %d × %d pixels, %d at most are taken.' , $width , $height , self::MAX_PIXELS ) ) ;
-        }
     }
 
     /**

@@ -61,6 +61,57 @@ final class MediaFoldersTest extends TestCase
         $this->assertSame( [ '999' ] , $tree->ancestorsOf( '999' ) , 'no folder : its key alone' ) ;
     }
 
+    public function testAFolderIsFoundByTheNamesThatLeadToIt() :void
+    {
+        $tree = $this->tree() ;
+
+        $this->assertSame( '100' , $tree->childOf( 'posters'  , null  , 'Decks' ) ) ;
+        $this->assertSame( '101' , $tree->childOf( 'posters'  , '100' , ' PINE ' ) , 'as a name taken : case and edge spaces ignored' ) ;
+        $this->assertSame( '104' , $tree->childOf( 'invoices' , null  , 'Pine' ) , 'the one of this catalogue' ) ;
+        $this->assertNull( $tree->childOf( 'posters' , null  , 'Pine'  ) , 'it lies lower' ) ;
+        $this->assertNull( $tree->childOf( 'posters' , '103' , 'Decks' ) ) ;
+    }
+
+    public function testAFolderIsMadeWithItsPathAndWhoMakesIt() :void
+    {
+        $folder = $this->tree()->make( [ Schema::NAME => 'New' , MediaProp::CATALOGUE => 'posters' ] , '101' , '7' , '9' ) ;
+
+        $this->assertIsObject( $folder ) ;
+        $this->assertEquals
+        (
+            [
+                Schema::_KEY         => '105' ,
+                Schema::NAME         => 'New' ,
+                Schema::AUTHOR       => '7' ,
+                Schema::IS_PART_OF   => '101' ,
+                MediaProp::ANCESTORS => [ '100' , '101' ] ,
+                MediaProp::CATALOGUE => 'posters' ,
+                MediaProp::SERVICE   => '9' ,
+            ] ,
+            $this->folders->folders[ 5 ] ,
+            'no mark of a closed folder'
+        ) ;
+    }
+
+    public function testAFolderMadeAtTheRootHasNoPathAndMayHaveNoAuthor() :void
+    {
+        $this->tree()->make( [ Schema::NAME => 'New' , MediaProp::CATALOGUE => 'posters' ] ) ;
+
+        $folder = $this->folders->folders[ 5 ] ;
+
+        $this->assertSame( [ [] , null , null , null ] , [ $folder[ MediaProp::ANCESTORS ] , $folder[ Schema::IS_PART_OF ] , $folder[ Schema::AUTHOR ] , $folder[ MediaProp::SERVICE ] ] ) ;
+    }
+
+    public function testAFolderMadeInAClosedOneLiesInIt() :void
+    {
+        $this->folders->folders[ 0 ][ MediaProp::CLOSED_IN ] = '100' ;
+        $this->folders->folders[ 1 ][ MediaProp::CLOSED_IN ] = '100' ;
+
+        $this->tree()->make( [ Schema::NAME => 'New' , MediaProp::CATALOGUE => 'posters' ] , '101' ) ;
+
+        $this->assertSame( '100' , $this->folders->folders[ 5 ][ MediaProp::CLOSED_IN ] ?? null ) ;
+    }
+
     public function testAFolderWithoutItsPathClimbsToTheRoot() :void
     {
         foreach ( $this->folders->folders as $index => $folder )

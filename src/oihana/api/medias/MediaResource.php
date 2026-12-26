@@ -24,6 +24,10 @@ use function oihana\api\medias\helpers\mediaIsLabel ;
  * It may also tell its label, and the properties its resources show : a property the data makes and the code never shows
  * holds media nobody sees.
  *
+ * And it may tell the field that names the same resource in every instance, `identifier` : the key of a resource changes
+ * from one database to another, a code given by another software does not. A media carried to another instance finds its
+ * resources with it. A type that tells none keeps its links here.
+ *
  * ```php
  * $products = MediaResource::fromArray( 'products' ,
  * [
@@ -33,6 +37,7 @@ use function oihana\api\medias\helpers\mediaIsLabel ;
  *     MediaResource::NAME           => 'name' ,                                      // optional
  *     MediaResource::ALTERNATE_NAME => [ 'en' => 'Products' , 'fr' => 'Produits' ] , // optional
  *     MediaResource::FIELDS         => [ 'image' => false , 'photos' => true ] ,     // optional : true for a list
+ *     MediaResource::IDENTIFIER     => 'sku' ,                                       // optional
  * ]) ;
  * ```
  *
@@ -54,6 +59,8 @@ final readonly class MediaResource
      *                                                         when it tells none.
      * @param array<string, bool>|null          $fields        The properties its resources show, by name : true for a list
      *                                                         of media, false for a single one ; null when it does not tell.
+     * @param string|null                       $identifier    The field that names the same resource in every instance, and one
+     *                                                         resource only ; null when there is none.
      *
      * @throws InvalidArgumentException If a value cannot be read.
      */
@@ -65,7 +72,8 @@ final readonly class MediaResource
         public string            $path ,
         public string            $name          = self::DEFAULT_NAME ,
         public string|array|null $alternateName = null ,
-        public ?array            $fields        = null
+        public ?array            $fields        = null ,
+        public ?string           $identifier    = null
     )
     {
         if ( preg_match( Catalogue::KEY_PATTERN , $key ) !== 1 )
@@ -91,6 +99,11 @@ final readonly class MediaResource
         if ( preg_match( self::NAME_PATTERN , $name ) !== 1 )
         {
             throw new InvalidArgumentException( sprintf( 'The type of resource "%s" names the field of its name with what is no field : "%s".' , $key , $name ) ) ;
+        }
+
+        if ( $identifier !== null && preg_match( self::NAME_PATTERN , $identifier ) !== 1 )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource "%s" names the field that identifies a resource with what is no field : "%s".' , $key , $identifier ) ) ;
         }
 
         if ( $alternateName !== null && ( $alternateName === Char::EMPTY || !mediaIsLabel( $alternateName ) ) )
@@ -133,6 +146,11 @@ final readonly class MediaResource
     public const string FIELDS = 'fields' ;
 
     /**
+     * The field that names the same resource in every instance — optional.
+     */
+    public const string IDENTIFIER = 'identifier' ;
+
+    /**
      * The service of the model of the resources of a type.
      */
     public const string MODEL = 'model' ;
@@ -143,7 +161,8 @@ final readonly class MediaResource
     public const string NAME = 'name' ;
 
     /**
-     * The pattern of the field of the name : a letter or an underscore, then letters, digits and underscores.
+     * The pattern of the field of the name, and of the one that identifies : a letter or an underscore, then letters, digits
+     * and underscores.
      */
     public const string NAME_PATTERN = '/^[a-zA-Z_][a-zA-Z0-9_]*$/' ;
 
@@ -174,19 +193,22 @@ final readonly class MediaResource
     [
         self::ALTERNATE_NAME ,
         self::FIELDS         ,
+        self::IDENTIFIER     ,
         self::NAME           ,
     ] ;
 
     /**
      * Creates a type of resource from its declaration.
      *
-     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS} and {@see self::NAME}, and a key the type
-     * does not know is refused — a misspelled declaration would otherwise be dropped in silence.
+     * Every key is required but {@see self::ALTERNATE_NAME}, {@see self::FIELDS}, {@see self::IDENTIFIER} and
+     * {@see self::NAME}, and a key the type does not know is refused — a misspelled declaration would otherwise be dropped
+     * in silence.
      *
      * @param string       $key        The identifier of the type.
      * @param array<mixed> $definition The declaration, with {@see self::COLLECTION}, {@see self::MODEL}, {@see self::PATH},
      *                                 {@see self::NAME} when the name of a resource is not held by `name`, and, when the type
-     *                                 tells them, {@see self::ALTERNATE_NAME} and {@see self::FIELDS}.
+     *                                 tells them, {@see self::ALTERNATE_NAME}, {@see self::FIELDS} and
+     *                                 {@see self::IDENTIFIER}.
      *
      * @return MediaResource
      *
@@ -222,6 +244,13 @@ final readonly class MediaResource
             throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives it, as a string.' , $key , self::NAME ) ) ;
         }
 
+        $identifier = $definition[ self::IDENTIFIER ] ?? null ;
+
+        if ( $identifier !== null && !is_string( $identifier ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The type of resource "%s" must give its "%s", when it gives it, as a string.' , $key , self::IDENTIFIER ) ) ;
+        }
+
         $label = $definition[ self::ALTERNATE_NAME ] ?? null ;
 
         if ( $label !== null && !is_string( $label ) && !is_array( $label ) )
@@ -240,7 +269,7 @@ final readonly class MediaResource
          * @var string|array<string, string>|null $label
          * @var array<string, bool>|null          $fields
          */
-        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields ) ;
+        return new MediaResource( $key , $values[ self::COLLECTION ] , $values[ self::MODEL ] , $values[ self::PATH ] , $name , $label , $fields , $identifier ) ;
     }
 
     /**

@@ -86,6 +86,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A file is checked without entering the media library** (2026-12-26) — the way in checked a file and stored it in one go, so
+  a run could not tell what would be refused before it is confirmed. `MediaRecorder::check()` runs the checks of `record()`, in
+  the same order, and returns what is read of the file, a `MediaEntry` : its type, its size, its hash, its dimensions. Nothing is
+  stored, and the team gets no email for a want of room.
+  - Several files are checked one after the other : `entering` and `stored` hold the bytes of those already let in, so that the
+    last is refused when there is no room for all. `mediaAssertStorageRoom()` takes these bytes too, `pending`.
+  - `MediaEmbedRecorder::check()` does the same for a media of another site. It asks the site, as the way in does.
+  - `MediaThumbnailer::check()` is public : it tells whether a picture can be used, before it is written again.
+- **A folder is found by the names that lead to it, and made outside a request** (2026-12-26) — `MediaFolders::childOf()` returns
+  the folder of a parent that has a name, case and edge spaces ignored. `MediaFolders::make()` writes a new folder with its path,
+  its closed folder and who makes it : the controller of the folders now uses it, and a command may.
+
+  ⚠️ The model given to `MediaFolders` must implement `InsertModel` too. `Documents` does.
+- **A type of resource tells the field that names the same resource in every instance** (2026-12-26) — the key of a resource changes
+  from one database to another. `MediaResource::IDENTIFIER`, optional, names a field that does not : a code given by another
+  software, or a name taken once.
 - **The rule of a property tells its label, and what becomes of a media it lets go** (2026-12-26) — `rule()` of
   `MediaPropertiesController` gives two more fields : `alternateName`, null for a property without a label, and `onRemove`, so
   that who removes a media is warned before its file is erased.

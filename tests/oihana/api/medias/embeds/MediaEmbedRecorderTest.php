@@ -3,6 +3,7 @@
 namespace tests\oihana\api\medias\embeds ;
 
 use InvalidArgumentException ;
+use LogicException ;
 
 use GuzzleHttp\Client ;
 use GuzzleHttp\Handler\MockHandler ;
@@ -15,6 +16,8 @@ use PHPUnit\Framework\TestCase ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\MediaFacts ;
+use oihana\api\medias\MediaThumbnailer ;
+use oihana\api\medias\Storages ;
 use oihana\api\medias\embeds\MediaEmbedReader ;
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\embeds\MediaEmbeds ;
@@ -31,6 +34,7 @@ use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\GuzzleOption ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\files\storage\DiskStorage ;
 
 use org\schema\constants\Schema ;
 
@@ -38,6 +42,8 @@ use tests\oihana\api\medias\MediaRecordsModel ;
 
 use xyz\oihana\schema\medias\AudioObject ;
 use xyz\oihana\schema\medias\VideoObject ;
+
+use function oihana\files\deleteDirectory ;
 
 final class MediaEmbedRecorderTest extends TestCase
 {
@@ -84,7 +90,7 @@ final class MediaEmbedRecorderTest extends TestCase
         $this->site  = new MockHandler() ;
     }
 
-    private function recorder( string $duplicates = MediaDuplicates::ALLOW , MediaEmbeds $embeds = new MediaEmbeds() ) :MediaEmbedRecorder
+    private function recorder( string $duplicates = MediaDuplicates::ALLOW , MediaEmbeds $embeds = new MediaEmbeds() , ?MediaThumbnailer $thumbnailer = null ) :MediaEmbedRecorder
     {
         return new MediaEmbedRecorder
         (
@@ -98,7 +104,8 @@ final class MediaEmbedRecorderTest extends TestCase
             $this->model ,
             $embeds ,
             new MediaEmbedReader( new Client( [ GuzzleOption::HANDLER => HandlerStack::create( $this->site ) ] ) ) ,
-            static fn() :string => self::NOW
+            static fn() :string => self::NOW ,
+            $thumbnailer
         ) ;
     }
 
@@ -119,6 +126,20 @@ final class MediaEmbedRecorderTest extends TestCase
         }
 
         $this->fail( 'The media should be refused.' ) ;
+    }
+
+    private function checked( MediaEmbedRecorder $recorder , string $catalogue , string $address , ?string $thumbnail = null ) :MediaRejectedException
+    {
+        try
+        {
+            $recorder->check( $catalogue , $address , thumbnail : $thumbnail ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $rejection ;
+        }
+
+        $this->fail( 'The check should refuse the media.' ) ;
     }
 
     public function testAVideoEntersWithWhatItsSiteTells() :void
@@ -283,6 +304,83 @@ final class MediaEmbedRecorderTest extends TestCase
 
         $this->assertCount( 2 , $this->model->records ) ;
         $this->assertSame( [] , $this->model->lists ) ;
+    }
+
+    public function testAMediaIsCheckedWithoutBeingWritten() :void
+    {
+        $this->answer() ;
+
+        $embed = $this->recorder()->check( self::VIDEOS , self::SHORT ) ;
+
+        $this->assertSame( [ YouTube::NAME , 'jNQXAC9IVRw' ] , [ $embed->service->name , $embed->identifier ] ) ;
+        $this->assertCount( 0 , $this->site , 'the site is asked' ) ;
+        $this->assertSame( [] , $this->model->records ) ;
+    }
+
+    #[ DataProvider( 'refusals' ) ]
+    public function testTheCheckRefusesWhatTheWayInRefuses( string $catalogue , string $address , string $reason ) :void
+    {
+        $this->assertSame( $reason , $this->checked( $this->recorder() , $catalogue , $address )->reason ) ;
+    }
+
+    public function testTheCheckRefusesAMediaItsSiteDoesNotHave() :void
+    {
+        $this->answer( 'Not Found' , HttpStatusCode::NOT_FOUND ) ;
+
+        $this->assertSame( MediaRejection::EMBED_NOT_FOUND , $this->checked( $this->recorder() , self::VIDEOS , self::PAGE )->reason ) ;
+    }
+
+    public function testTheCheckFollowsTheRuleOfTheDuplicates() :void
+    {
+        $this->answer() ;
+        $this->answer() ;
+
+        $this->recorder()->record( self::VIDEOS , self::PAGE , MediaProvenance::UPLOADED ) ;
+
+        $this->recorder( MediaDuplicates::REUSE )->check( self::VIDEOS , self::SHORT ) ;
+
+        $this->assertCount( 1 , $this->site , 'the site is not asked again' ) ;
+        $this->assertSame( MediaRejection::DUPLICATE , $this->checked( $this->recorder( MediaDuplicates::REFUSE ) , self::VIDEOS , self::SHORT )->reason ) ;
+
+        $this->recorder( MediaDuplicates::REFUSE )->check( self::VIDEOS , self::SHORT , '101' ) ;
+
+        $this->assertCount( 0 , $this->site , 'a closed folder has its own' ) ;
+        $this->assertCount( 1 , $this->model->records ) ;
+    }
+
+    public function testTheCheckReadsThePicture() :void
+    {
+        $directory = sys_get_temp_dir() . '/media-embed-check-' . bin2hex( random_bytes( 6 ) ) ;
+        $picture   = $directory . '/picture.png' ;
+
+        mkdir( $directory . '/storage' , 0700 , true ) ;
+        file_put_contents( $picture , base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' ) ) ;
+
+        try
+        {
+            $recorder = $this->recorder( thumbnailer : new MediaThumbnailer( new Storages( [ 'disk' => new DiskStorage( $directory . '/storage' ) ] ) ) ) ;
+
+            $this->answer() ;
+            $this->answer() ;
+
+            $recorder->check( self::VIDEOS , self::PAGE , thumbnail : $picture ) ;
+
+            $this->assertSame( [ '.' , '..' ] , scandir( $directory . '/storage' ) , 'nothing is stored' ) ;
+            $this->assertSame( MediaRejection::THUMBNAIL , $this->checked( $recorder , self::VIDEOS , self::PAGE , __FILE__ )->reason ) ;
+        }
+        finally
+        {
+            deleteDirectory( $directory ) ;
+        }
+    }
+
+    public function testTheCheckOfAPictureNeedsItsKeeper() :void
+    {
+        $this->answer() ;
+
+        $this->expectException( LogicException::class ) ;
+
+        $this->recorder()->check( self::VIDEOS , self::PAGE , thumbnail : __FILE__ ) ;
     }
 
     /**

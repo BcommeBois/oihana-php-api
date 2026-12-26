@@ -69,6 +69,29 @@ final class MediaResourcesTest extends TestCase
         $this->assertSame( 'Posters' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::ALTERNATE_NAME => 'Posters' ] )->type()->alternateName ) ;
     }
 
+    public function testATypeTellsTheFieldThatNamesTheSameResourceEverywhere() :void
+    {
+        $this->assertNull( MediaResource::fromArray( 'posters' , self::posters() )->identifier , 'none unless told' ) ;
+        $this->assertSame( 'sku' , MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::IDENTIFIER => 'sku' ] )->identifier ) ;
+    }
+
+    /**
+     * @return array<string, array{0: mixed}>
+     */
+    public static function unreadableIdentifiers() :array
+    {
+        return [ 'empty' => [ '' ] , 'a path' => [ 'offer.sku' ] , 'a number' => [ 12 ] , 'a list' => [ [ 'sku' ] ] ] ;
+    }
+
+    #[DataProvider( 'unreadableIdentifiers' )]
+    public function testAFieldThatCannotIdentifyIsRefused( mixed $identifier ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessageMatches( '/posters.*identif/' ) ;
+
+        MediaResource::fromArray( 'posters' , [ ...self::posters() , MediaResource::IDENTIFIER => $identifier ] ) ;
+    }
+
     public function testNoTypeIsAValidRegister() :void
     {
         $this->assertSame( [] , MediaResources::fromArray( [] )->keys() ) ;

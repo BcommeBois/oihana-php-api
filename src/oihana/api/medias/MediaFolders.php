@@ -15,6 +15,7 @@ use oihana\arango\enums\Filter ;
 use oihana\exceptions\BindException ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
 use oihana\models\interfaces\ListModel ;
 use oihana\models\interfaces\UpdateManyModel ;
 
@@ -45,14 +46,15 @@ use function oihana\core\strings\key ;
  * - {@see belongsTo()} — whether a key names a folder of a catalogue (null : the root, always) ;
  * - {@see isWithin()} — whether a folder lies under another, or is that one : a folder never goes under itself ;
  * - {@see nameTaken()} — whether a name is already taken among the folders of a parent, case and edge spaces ignored ;
+ *   {@see childOf()} — the folder that has it ;
  * - {@see isEmpty()} — whether a folder holds no folder and no media out of the trash ;
  * - {@see closedInOf()} — the closed folder what lies in a folder lies in ; {@see enclosed()} — what closing it closes ;
  *   {@see isTrashing()} — whether the trash holds media of it ; {@see misplaced()} — what is wrongly marked ;
  * - {@see closed()} — the closed folders and the folders they hold ; {@see weigh()} — how much each holds.
  *
- * And three writes : {@see carry()} — the path of everything a folder holds, once the folder has moved, was closed or was
- * opened —, {@see settle()} — the mark of what was written while its folder was closed or opened —, and
- * {@see sweep()} — the media of a closed folder put in the trash.
+ * And four writes : {@see make()} — a new folder —, {@see carry()} — the path of everything a folder holds, once the
+ * folder has moved, was closed or was opened —, {@see settle()} — the mark of what was written while its folder was
+ * closed or opened —, and {@see sweep()} — the media of a closed folder put in the trash.
  *
  * ```php
  * $folders = new MediaFolders( $foldersModel , $mediasModel ) ;
@@ -69,7 +71,7 @@ final class MediaFolders
     /**
      * Creates the tree.
      *
-     * @param CountModel&GetModel&ListModel&UpdateManyModel $model  The model of the folders.
+     * @param CountModel&GetModel&InsertModel&ListModel&UpdateManyModel $model The model of the folders.
      * @param (CountModel&ListModel&UpdateManyModel)|null     $medias The model of the media ; needed by {@see isEmpty()} and {@see carry()} only.
      * @param (Closure(Closure():mixed):mixed)|null            $atomic Runs a work in one transaction, all or none, and
      *                                                                 returns what the work returns ; needed to close or
@@ -84,9 +86,9 @@ final class MediaFolders
      */
     public function __construct
     (
-        private readonly CountModel&GetModel&ListModel&UpdateManyModel   $model ,
-        private readonly ( CountModel&ListModel&UpdateManyModel )|null   $medias = null ,
-        private readonly ?Closure                                         $atomic = null
+        private readonly CountModel&GetModel&InsertModel&ListModel&UpdateManyModel $model ,
+        private readonly ( CountModel&ListModel&UpdateManyModel )|null             $medias = null ,
+        private readonly ?Closure                                                  $atomic = null
     )
     {
     }
@@ -249,6 +251,42 @@ final class MediaFolders
     }
 
     /**
+     * Returns the key of the folder of a parent that has a name, in a catalogue — case and edge spaces ignored, as
+     * {@see nameTaken()} compares them.
+     *
+     * A name is taken once in a parent : a folder is known by the names that lead to it, whatever its key.
+     *
+     * ```php
+     * $works  = $folders->childOf( 'products' , null   , 'Works'  ) ; // '100'
+     * $photos = $folders->childOf( 'products' , $works , 'Photos' ) ; // '200', or null when it is to be made
+     * ```
+     *
+     * @param string      $catalogue The key of the catalogue.
+     * @param string|null $parent    The key of the parent ; null for the root of the catalogue.
+     * @param string      $name      The name.
+     *
+     * @return string|null Null when the parent holds no such folder.
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    public function childOf( string $catalogue , ?string $parent , string $name ) :?string
+    {
+        $binds = [] ;
+
+        $folders = $this->model->list
+        ([
+            Arango::CONDITIONS   => self::namedConditions( $catalogue , $parent , $name , $binds ) ,
+            Arango::BINDS        => $binds ,
+            Arango::LIMIT        => 1 ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+        ]) ;
+
+        $folder = $folders[ 0 ] ?? null ;
+
+        return is_object( $folder ) ? self::textOf( $folder , Schema::_KEY ) : null ;
+    }
+
+    /**
      * Returns the folders that lie in a closed folder, the closed ones among them, each with its path named
      * ({@see self::CLOSED_FIELDS}).
      *
@@ -404,6 +442,48 @@ final class MediaFolders
     }
 
     /**
+     * Writes a new folder, with its path and the closed folder it lies in ({@see settle()}). Nothing is checked : the caller
+     * knows that the parent is of the catalogue ({@see belongsTo()}), and that the name is free ({@see nameTaken()}).
+     *
+     * ```php
+     * $folders->make( [ 'name' => 'Photos' , 'catalogue' => 'products' ] , $works , $account ) ;
+     * ```
+     *
+     * @param array<string,mixed> $fields  Its name, its catalogue, its description.
+     * @param string|null         $parent  The key of its parent ; null for the root of the catalogue.
+     * @param string|null         $author  The key of the user who makes it ; null for none.
+     * @param string|null         $service The key of the service that makes it ; null for none.
+     *
+     * @return mixed The folder.
+     */
+    public function make( array $fields , ?string $parent = null , ?string $author = null , ?string $service = null ) :mixed
+    {
+        $closedIn = $this->closedInOf( $parent ) ;
+
+        $folder = $this->model->insert
+        ([
+            Arango::DOC =>
+            [
+                ...$fields ,
+                Schema::IS_PART_OF   => $parent ,
+                MediaProp::ANCESTORS => $this->ancestorsOf( $parent ) ,
+                ...( $closedIn === null ? [] : [ MediaProp::CLOSED_IN => $closedIn ] ) ,
+                Schema::AUTHOR       => $author ,
+                MediaProp::SERVICE   => $service ,
+            ] ,
+        ]) ;
+
+        $key = is_object( $folder ) ? self::textOf( $folder , Schema::_KEY ) : null ;
+
+        if ( $key !== null )
+        {
+            $this->settle( MediaShareObject::FOLDER , $key , $parent , $closedIn ) ;
+        }
+
+        return $folder ;
+    }
+
+    /**
      * Whether a name is already taken among the folders of a parent, in a catalogue — case and edge spaces ignored.
      *
      * @param string      $catalogue The key of the catalogue.
@@ -417,14 +497,8 @@ final class MediaFolders
      */
     public function nameTaken( string $catalogue , ?string $parent , string $name , ?string $except = null ) :bool
     {
-        $binds = [] ;
-
-        $conditions =
-        [
-            equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
-            mediaFolderCondition( $parent , $binds , self::BIND_PARENT ) ,
-            equal( lower( key( Schema::NAME , AQL::DOC ) ) , aqlBind( mb_strtolower( trim( $name ) ) , $binds , self::BIND_NAME ) ) ,
-        ] ;
+        $binds      = [] ;
+        $conditions = self::namedConditions( $catalogue , $parent , $name , $binds ) ;
 
         if ( $except !== null )
         {
@@ -761,6 +835,28 @@ final class MediaFolders
         }
 
         return $value ;
+    }
+
+    /**
+     * Returns the conditions of the folder of a parent that has a name, in a catalogue : case and edge spaces ignored.
+     *
+     * @param string       $catalogue The key of the catalogue.
+     * @param string|null  $parent    The key of the parent ; null for the root of the catalogue.
+     * @param string       $name      The name.
+     * @param array<mixed> $binds     The bind variables of the query, by reference.
+     *
+     * @return list<string>
+     *
+     * @throws BindException If a bind variable is already bound to another value.
+     */
+    private static function namedConditions( string $catalogue , ?string $parent , string $name , array &$binds ) :array
+    {
+        return
+        [
+            equal( key( MediaProp::CATALOGUE , AQL::DOC ) , aqlBind( $catalogue , $binds , self::BIND_CATALOGUE ) ) ,
+            mediaFolderCondition( $parent , $binds , self::BIND_PARENT ) ,
+            equal( lower( key( Schema::NAME , AQL::DOC ) ) , aqlBind( mb_strtolower( trim( $name ) ) , $binds , self::BIND_NAME ) ) ,
+        ] ;
     }
 
     /**

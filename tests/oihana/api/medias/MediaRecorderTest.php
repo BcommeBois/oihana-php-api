@@ -663,6 +663,97 @@ final class MediaRecorderTest extends TestCase
         $this->assertSame( MediaRejection::UNREADABLE_IMAGE , $this->rejection( 'posters' , $this->file( $empty , 'empty.png' ) ) ) ;
     }
 
+    public function testAFileIsCheckedWithoutBeingWritten() :void
+    {
+        $file  = $this->png() ;
+        $entry = $this->recorder()->check( 'posters' , $file ) ;
+
+        $this->assertSame
+        (
+            [ 'image/png' , filesize( $file ) , self::hash( $file ) , [ 20 , 10 ] , null ] ,
+            [ $entry->mimeType , $entry->size , $entry->sha256 , $entry->dimensions , $entry->existing ]
+        ) ;
+        $this->assertSame( [] , $this->model->records ) ;
+        $this->assertSame( [] , array_diff( scandir( $this->root ) ?: [] , [ '.' , '..' ] ) , 'nothing is stored' ) ;
+        $this->assertNull( $this->recorder()->check( 'datasheets' , $this->pdf() )->dimensions ) ;
+    }
+
+    public function testTheCheckRefusesWhatTheWayInRefuses() :void
+    {
+        $files =
+        [
+            'empty'     => [ 'posters'    , $this->file( '' , 'empty.png' ) ] ,
+            'heavy'     => [ 'posters'    , $this->file( str_repeat( 'a' , 5000 ) , 'heavy.png' ) ] ,
+            'type'      => [ 'posters'    , $this->pdf() ] ,
+            'pixels'    => [ 'posters'    , $this->png( 200 , 100 , 'large.png' ) ] ,
+            'unsafe'    => [ 'datasheets' , $this->file( '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>' , 'unsafe.svg' ) ] ,
+            'archived'  => [ 'drafts'     , $this->pdf() ] ,
+            'catalogue' => [ 'unknown'    , $this->pdf() ] ,
+        ] ;
+
+        foreach ( $files as $case => [ $catalogue , $file ] )
+        {
+            try
+            {
+                $this->recorder()->check( $catalogue , $file ) ;
+                $this->fail( sprintf( 'The check lets in "%s".' , $case ) ) ;
+            }
+            catch ( MediaRejectedException $exception )
+            {
+                $this->assertSame( $this->rejection( $catalogue , $file ) , $exception->reason , $case ) ;
+            }
+        }
+    }
+
+    public function testTheCheckFollowsTheRuleOfTheDuplicates() :void
+    {
+        $file = $this->png() ;
+
+        $this->recorder()->record( 'posters' , $file , MediaProvenance::UPLOADED ) ;
+
+        $this->assertNull( $this->recorder()->check( 'posters' , $file )->existing , 'allow : a second record' ) ;
+        $this->assertNotNull( $this->recorder( MediaDuplicates::REUSE )->check( 'posters' , $file )->existing ) ;
+        $this->assertNull( $this->recorder( MediaDuplicates::REUSE )->check( 'posters' , $file , closedIn : '100' )->existing , 'a closed folder has its own' ) ;
+
+        try
+        {
+            $this->recorder( MediaDuplicates::REFUSE )->check( 'posters' , $file ) ;
+            $this->fail( 'A duplicate is refused.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::DUPLICATE , $exception->reason ) ;
+        }
+
+        $this->assertCount( 1 , $this->model->records ) ;
+    }
+
+    public function testTheCheckReadsThePictureOfAFileThatIsNotAnImage() :void
+    {
+        $broken = $this->file( 'no picture' , 'broken.png' ) ;
+
+        $this->assertSame( 'image/png'       , $this->recorder()->check( 'posters'    , $this->png() , thumbnail : $broken )->mimeType , 'an image needs none' ) ;
+        $this->assertSame( 'application/pdf' , $this->recorder()->check( 'datasheets' , $this->pdf() , thumbnail : $this->png() )->mimeType ) ;
+        $this->assertSame( [] , array_diff( scandir( $this->root ) ?: [] , [ '.' , '..' ] ) , 'nothing is stored' ) ;
+
+        try
+        {
+            $this->recorder()->check( 'datasheets' , $this->pdf() , thumbnail : $broken ) ;
+            $this->fail( 'A picture that cannot be used refuses the file.' ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            $this->assertSame( MediaRejection::THUMBNAIL , $exception->reason ) ;
+        }
+    }
+
+    public function testTheCheckReadsTheNameOfAText() :void
+    {
+        $file = $this->file( "# Title\n\nA text.\n" , 'upload' ) ;
+
+        $this->assertSame( 'text/markdown' , $this->texts()->check( 'docs' , $file , 'readme.md' )->mimeType ) ;
+    }
+
     public function testNothingIsStoredWhenAFileIsRefused() :void
     {
         $this->rejection( 'posters' , $this->png( 40 , 30 ) ) ;

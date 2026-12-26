@@ -70,21 +70,7 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
      */
     public function count( array $init = [] ) :int
     {
-        $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
-        $parent = $binds[ MediaFolders::BIND_PARENT ] ?? null ;
-
-        return count
-        (
-            array_filter
-            (
-                $this->folders ,
-                fn( array $folder ) :bool =>
-                    ( $folder[ Schema::IS_PART_OF ] ?? null ) === $parent
-                    && ( !array_key_exists( MediaFolders::BIND_CATALOGUE , $binds ) || $folder[ 'catalogue' ] === $binds[ MediaFolders::BIND_CATALOGUE ] )
-                    && ( !array_key_exists( MediaFolders::BIND_NAME      , $binds ) || mb_strtolower( is_string( $folder[ Schema::NAME ] ) ? $folder[ Schema::NAME ] : '' ) === $binds[ MediaFolders::BIND_NAME ] )
-                    && ( !array_key_exists( MediaFolders::BIND_EXCEPT    , $binds ) || $folder[ Schema::_KEY ] !== $binds[ MediaFolders::BIND_EXCEPT ] )
-            )
-        ) ;
+        return count( $this->children( (array) ( $init[ Arango::BINDS ] ?? [] ) ) ) ;
     }
 
     /**
@@ -201,12 +187,19 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
     }
 
     /**
-     * Returns what a folder holds at any depth.
+     * Returns what a folder holds at any depth, or the folder of a parent that has a name.
      *
      * @param array<mixed> $init
      */
     public function list( array $init = [] ) :array
     {
+        $binds = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
+
+        if ( array_key_exists( MediaFolders::BIND_NAME , $binds ) )
+        {
+            return array_map( $this->document( ... ) , $this->children( $binds ) ) ;
+        }
+
         return array_map( $this->document( ... ) , MediaRecordsModel::heldBy( $this->folders , $init ) ) ;
     }
 
@@ -220,6 +213,31 @@ final class MediaFoldersModel implements CountModel , DeleteModel , GetModel , I
         $this->folders = MediaRecordsModel::updatedMany( $this->folders , $init ) ;
 
         return [] ;
+    }
+
+    /**
+     * Returns the folders of a parent — with a name, out of a key, in a catalogue, when the binds say so.
+     *
+     * @param array<mixed> $binds
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function children( array $binds ) :array
+    {
+        $parent = $binds[ MediaFolders::BIND_PARENT ] ?? null ;
+
+        return array_values
+        (
+            array_filter
+            (
+                $this->folders ,
+                fn( array $folder ) :bool =>
+                    ( $folder[ Schema::IS_PART_OF ] ?? null ) === $parent
+                    && ( !array_key_exists( MediaFolders::BIND_CATALOGUE , $binds ) || $folder[ 'catalogue' ] === $binds[ MediaFolders::BIND_CATALOGUE ] )
+                    && ( !array_key_exists( MediaFolders::BIND_NAME      , $binds ) || mb_strtolower( is_string( $folder[ Schema::NAME ] ) ? $folder[ Schema::NAME ] : '' ) === $binds[ MediaFolders::BIND_NAME ] )
+                    && ( !array_key_exists( MediaFolders::BIND_EXCEPT    , $binds ) || $folder[ Schema::_KEY ] !== $binds[ MediaFolders::BIND_EXCEPT ] )
+            )
+        ) ;
     }
 
     /**

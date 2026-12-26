@@ -75,6 +75,20 @@ final class MediaRecorderRoomTest extends TestCase
     }
 
     /**
+     * The one that tells the team of a refusal, by a mailer of the test.
+     */
+    private static function alerter( MediaRoomMailer $mailer ) :MediaRoomAlerter
+    {
+        return new MediaRoomAlerter
+        (
+            new MediaHistory( new MediaHistoryModel() ) ,
+            $mailer ,
+            alerts : [ Config::ENABLED => true , Config::ENVIRONMENT => 'test' , Config::EMAILS => [ 'team@example.com' ] ] ,
+            sender : [ Config::FROM => 'api@example.com' ]
+        ) ;
+    }
+
+    /**
      * A text file of the test, of a given size.
      */
     private function note( int $size , string $letter = 'a' ) :string
@@ -102,6 +116,23 @@ final class MediaRecorderRoomTest extends TestCase
         $this->fail( 'The file entered.' ) ;
     }
 
+    /**
+     * Runs the check of the way in, and returns the reason it refuses the file.
+     */
+    private function checked( MediaRecorder $recorder , string $file , int $entering = 0 , int $stored = 0 ) :string
+    {
+        try
+        {
+            $recorder->check( 'notes' , $file , entering : $entering , stored : $stored ) ;
+        }
+        catch ( MediaRejectedException $exception )
+        {
+            return $exception->reason ;
+        }
+
+        $this->fail( 'The check lets the file in.' ) ;
+    }
+
     public function testAFileEntersWhileTheCatalogueHasRoom() :void
     {
         $recorder = $this->recorder() ;
@@ -123,6 +154,36 @@ final class MediaRecorderRoomTest extends TestCase
         $this->assertSame( MediaRejection::CATALOGUE_FULL , $this->reason( $recorder , $file ) ) ;
         $this->assertCount( 1 , $this->model->records ) ;
         $this->assertFalse( $this->storage->has( hash_file( 'sha256' , $file ) ?: '' ) , 'nothing is stored' ) ;
+    }
+
+    public function testTheCheckCountsTheFilesThatEnterBefore() :void
+    {
+        $recorder = $this->recorder() ;
+
+        $recorder->record( 'notes' , $this->note( 30 , 'a' ) , MediaProvenance::UPLOADED ) ;
+
+        $this->assertSame( 40 , $recorder->check( 'notes' , $this->note( 40 , 'b' ) , entering : 30 )->size , 'exactly the room of the catalogue' ) ;
+        $this->assertSame( MediaRejection::CATALOGUE_FULL , $this->checked( $recorder , $this->note( 41 , 'c' ) , 30 ) ) ;
+
+        $kept     = $this->note( 50 , 'd' ) ;
+        $recorder = $this->recorder( 999_900 , maxTotalBytes : null ) ;
+
+        $this->assertSame( 50 , $recorder->check( 'notes' , $kept , stored : 50 )->size , 'exactly the room of the storage' ) ;
+        $this->assertSame( MediaRejection::STORAGE_FULL , $this->checked( $recorder , $this->note( 51 , 'e' ) , stored : 50 ) ) ;
+
+        $this->storage->put( hash_file( 'sha256' , $kept ) ?: '' , $kept ) ;
+
+        $this->assertSame( 50 , $recorder->check( 'notes' , $kept , stored : 5000 )->size , 'a file the storage holds takes no more room' ) ;
+    }
+
+    public function testTheCheckTellsTheTeamNothing() :void
+    {
+        $mailer  = new MediaRoomMailer() ;
+        $alerter = self::alerter( $mailer ) ;
+
+        $this->assertSame( MediaRejection::CATALOGUE_FULL , $this->checked( $this->recorder( alerter : $alerter ) , $this->note( 60 ) , 60 ) ) ;
+        $this->assertSame( MediaRejection::STORAGE_FULL   , $this->checked( $this->recorder( 999_990 , maxTotalBytes : null , alerter : $alerter ) , $this->note( 60 ) ) ) ;
+        $this->assertSame( [] , $mailer->subjects ) ;
     }
 
     public function testTheTrashTakesRoomUntilThePurge() :void
@@ -185,13 +246,7 @@ final class MediaRecorderRoomTest extends TestCase
     public function testARefusalForWantOfRoomIsToldToTheAlerter() :void
     {
         $mailer  = new MediaRoomMailer() ;
-        $alerter = new MediaRoomAlerter
-        (
-            new MediaHistory( new MediaHistoryModel() ) ,
-            $mailer ,
-            alerts : [ Config::ENABLED => true , Config::ENVIRONMENT => 'test' , Config::EMAILS => [ 'team@example.com' ] ] ,
-            sender : [ Config::FROM => 'api@example.com' ]
-        ) ;
+        $alerter = self::alerter( $mailer ) ;
 
         $recorder = $this->recorder( minFreeBytes : 960 , maxTotalBytes : 60 , alerter : $alerter ) ;
 

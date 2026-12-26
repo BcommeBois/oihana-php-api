@@ -132,6 +132,40 @@ final class MediaEmbedRecorder
     private $clock ;
 
     /**
+     * Tells whether a media of another site may enter a catalogue : the checks of {@see record()}, in the same order, its
+     * site asked too. No record is written, and no picture is stored.
+     *
+     * @param string      $catalogue The key of the catalogue it would enter.
+     * @param string      $address   The address of the media.
+     * @param string|null $closedIn  The key of the closed folder it would enter ; null for none.
+     * @param string|null $thumbnail The path of the picture that shows it ; null for none.
+     *
+     * @return MediaEmbed The media.
+     *
+     * @throws BindException
+     * @throws FileException            When the picture does not exist, or cannot be read.
+     * @throws InvalidArgumentException When a picture is given and the catalogue has no storage.
+     * @throws LogicException           When a picture is given and nothing keeps it.
+     * @throws MediaRejectedException   When the media breaks a rule of its catalogue, its site does not have it, or its picture cannot be used.
+     */
+    public function check( string $catalogue , string $address , ?string $closedIn = null , ?string $thumbnail = null ) :MediaEmbed
+    {
+        $rules = $this->catalogues->open( $catalogue ) ;
+
+        [ $embed , , $existing ] = $this->inspect( $rules , $address , $closedIn ) ;
+
+        if ( $existing === null && $thumbnail !== null )
+        {
+            $thumbnailer = $this->thumbnailer() ;
+
+            $thumbnailer->storageOf( $rules ) ;
+            $thumbnailer->check( $catalogue , $thumbnail ) ;
+        }
+
+        return $embed ;
+    }
+
+    /**
      * Lets a media of another site enter the media library, and returns its record.
      *
      * @param string                    $catalogue  The key of the catalogue it enters.
@@ -171,37 +205,14 @@ final class MediaEmbedRecorder
         MediaRecorder::assertEntry( $provenance , $fields , self::COMPUTED ) ;
 
         $rules = $this->catalogues->open( $catalogue ) ;
-        $embed = $this->embedOf( $rules , $address ) ;
 
-        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
+        [ $embed , $told , $existing ] = $this->inspect( $rules , $address , $fields[ MediaProp::CLOSED_IN ] ?? null , $reusable ) ;
+
+        if ( $existing !== null )
         {
-            $existing = $this->existing( $catalogue , $embed , $fields[ MediaProp::CLOSED_IN ] ?? null , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
+            $reused = true ;
 
-            if ( $existing !== null )
-            {
-                if ( $rules->duplicates === MediaDuplicates::REFUSE )
-                {
-                    throw new MediaRejectedException
-                    (
-                        MediaRejection::DUPLICATE ,
-                        $catalogue ,
-                        sprintf( 'The catalogue "%s" already holds the media %s.' , $catalogue , $embed->label() )
-                    ) ;
-                }
-
-                $reused = true ;
-
-                return $existing ;
-            }
-        }
-
-        try
-        {
-            $told = $this->reader->read( $embed ) ;
-        }
-        catch ( MediaEmbedNotFoundException $exception )
-        {
-            throw new MediaRejectedException( MediaRejection::EMBED_NOT_FOUND , $catalogue , $exception->getMessage() , $exception ) ;
+            return $existing ;
         }
 
         $kind  = [ Schema::ADDITIONAL_TYPE => $embed->service->additionalType ] ;
@@ -312,6 +323,55 @@ final class MediaEmbedRecorder
     }
 
     /**
+     * Runs the checks of the way in, but those of the picture, and asks the site what it tells of the media. Nothing is
+     * written.
+     *
+     * @param Catalogue                 $rules    The catalogue.
+     * @param string                    $address  The address of the media.
+     * @param mixed                     $closedIn The key of the closed folder the media enters ; null for none.
+     * @param Closure(string):bool|null $reusable Whether the rule `reuse` may return the record of a key ; null for any.
+     *
+     * @return array{0: MediaEmbed, 1: MediaEmbedFacts, 2: object|null} The media, what its site tells — nothing when it is
+     *                                                                   not asked —, and the record the rule `reuse` returns.
+     *
+     * @throws BindException
+     * @throws MediaRejectedException When the media breaks a rule of its catalogue, or its site does not have it.
+     */
+    private function inspect( Catalogue $rules , string $address , mixed $closedIn = null , ?Closure $reusable = null ) :array
+    {
+        $embed = $this->embedOf( $rules , $address ) ;
+
+        if ( $rules->duplicates !== MediaDuplicates::ALLOW )
+        {
+            $existing = $this->existing( $rules->key , $embed , $closedIn , $rules->duplicates === MediaDuplicates::REUSE ? $reusable : null ) ;
+
+            if ( $existing !== null )
+            {
+                if ( $rules->duplicates === MediaDuplicates::REFUSE )
+                {
+                    throw new MediaRejectedException
+                    (
+                        MediaRejection::DUPLICATE ,
+                        $rules->key ,
+                        sprintf( 'The catalogue "%s" already holds the media %s.' , $rules->key , $embed->label() )
+                    ) ;
+                }
+
+                return [ $embed , new MediaEmbedFacts() , $existing ] ;
+            }
+        }
+
+        try
+        {
+            return [ $embed , $this->reader->read( $embed ) , null ] ;
+        }
+        catch ( MediaEmbedNotFoundException $exception )
+        {
+            throw new MediaRejectedException( MediaRejection::EMBED_NOT_FOUND , $rules->key , $exception->getMessage() , $exception ) ;
+        }
+    }
+
+    /**
      * Keeps the picture of a media in the storage of its catalogue, and returns what its record tells of it.
      *
      * @param Catalogue $rules     The catalogue.
@@ -328,14 +388,25 @@ final class MediaEmbedRecorder
      */
     private function keep( Catalogue $rules , string $thumbnail ) :array
     {
-        $thumbnailer = $this->thumbnailer ?? throw new LogicException( 'The way in of the media of the other sites needs the keeper of the pictures to take a thumbnail.' ) ;
-
-        $storage = $thumbnailer->storageOf( $rules ) ;
+        $thumbnailer = $this->thumbnailer() ;
+        $storage     = $thumbnailer->storageOf( $rules ) ;
 
         return
         [
             MediaProp::COMPANIONS => [ $thumbnailer->keep( $rules->key , $storage , $thumbnail )->toArray() ] ,
             MediaProp::STORAGE    => $storage ,
         ] ;
+    }
+
+    /**
+     * Returns the keeper of the pictures.
+     *
+     * @return MediaThumbnailer
+     *
+     * @throws LogicException When there is none.
+     */
+    private function thumbnailer() :MediaThumbnailer
+    {
+        return $this->thumbnailer ?? throw new LogicException( 'The way in of the media of the other sites needs the keeper of the pictures to take a thumbnail.' ) ;
     }
 }
