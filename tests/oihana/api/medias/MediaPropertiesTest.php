@@ -6,6 +6,8 @@ use InvalidArgumentException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaPropertyRefusal ;
+use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaResource ;
@@ -174,9 +176,12 @@ final class MediaPropertiesTest extends TestCase
             $this->properties->change( 'shops.photos' , [ 'max' => $changed ] ) ;
             $this->fail( 'The change should be refused.' ) ;
         }
-        catch ( InvalidArgumentException $exception )
+        catch ( MediaPropertyRefusedException $exception )
         {
             $this->assertStringContainsString( $reason , $exception->getMessage() ) ;
+            $this->assertSame( MediaPropertyRefusal::SHAPE  , $exception->reason ) ;
+            $this->assertSame( 'shops.photos'               , $exception->property ) ;
+            $this->assertSame( [ 'max' => $changed ]        , $exception->details , 'the value refused' ) ;
             $this->assertSame( $writes , $this->model->writes ) ;
             $this->assertSame( $max , $this->model->documents[ 'shops.photos' ][ 'max' ] ) ;
         }

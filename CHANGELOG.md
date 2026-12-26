@@ -127,6 +127,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Every file is checked against its hash, and an archive that names a file it does not hold is refused as a whole.
   - `MediaResourceIdentifiers::keyOf()` finds a resource by its identifier, `MediaAttacher::propertyFor()` asks a property about
     a media that is not there yet, `MediaSubtitler::check()` checks subtitles without storing them.
+- **A property refused tells why, with the values at fault** (2026-12-26) — making, changing or trying a property that asks more
+  than its catalogues allow answered `422` with a sentence, in English, that a client could only show as it is. The answer now
+  carries a `reason`, a value of `MediaPropertyRefusal`, and the values : `"reason" : "maxBytes" , "maxBytes" : 5242880 , "limit" : 1048576`.
+  - Six reasons : `unknownResource`, `unknownCatalogue`, `mimeTypes`, `maxBytes`, `images`, `shape`. The first rule broken is told.
+  - `catalogues` and `mimeTypes` list every value at fault : the message named the first alone.
+  - `MediaPropertyRefusedException` carries them. It is an `InvalidArgumentException`, as before : who catches one has nothing to change.
+  - A body that cannot be read still answers `422` without a reason.
 - **The rule of a property tells its label, and what becomes of a media it lets go** (2026-12-26) — `rule()` of
   `MediaPropertiesController` gives two more fields : `alternateName`, null for a property without a label, and `onRemove`, so
   that who removes a media is warned before its file is erased.

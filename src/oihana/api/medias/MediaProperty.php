@@ -8,8 +8,11 @@ use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPhotoData ;
 use oihana\api\medias\enums\MediaPhotoRule ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaPropertyRefusal ;
 use oihana\api\medias\enums\MediaUnadmittedReason ;
+use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\enums\Char ;
+use oihana\enums\Output ;
 use oihana\files\enums\ImageMimeType ;
 
 use function oihana\api\medias\helpers\mediaHasPixels ;
@@ -235,49 +238,94 @@ final readonly class MediaProperty
      *
      * @return void
      *
-     * @throws InvalidArgumentException When the property breaks a rule : the message says which.
+     * @throws MediaPropertyRefusedException When the property breaks a rule : its reason says which, its details give the
+     *                                       values at fault — every catalogue, every type of file of this rule.
      */
     public function check( MediaResources $resources , Catalogues $catalogues ) :void
     {
-        $label = $this->key() ;
+        $key = $this->key() ;
 
         if ( !$resources->has( $this->resource ) )
         {
-            throw new InvalidArgumentException( sprintf( 'The property "%s" names a type of resource that receives no media : "%s".' , $label , $this->resource ) ) ;
+            throw new MediaPropertyRefusedException
+            (
+                MediaPropertyRefusal::UNKNOWN_RESOURCE ,
+                $key ,
+                sprintf( 'The property "%s" names a type of resource that receives no media : "%s".' , $key , $this->resource ) ,
+                [ MediaPropertyField::RESOURCE => $this->resource ]
+            ) ;
         }
 
         $declared = [] ;
+        $unknown  = [] ;
 
-        foreach ( $this->catalogues as $key )
+        foreach ( $this->catalogues as $name )
         {
-            $catalogue = $catalogues->get( $key ) ;
+            $catalogue = $catalogues->get( $name ) ;
 
             if ( $catalogue === null )
             {
-                throw new InvalidArgumentException( sprintf( 'The property "%s" names a catalogue that is not declared : "%s".' , $label , $key ) ) ;
+                $unknown[] = $name ;
+                continue ;
             }
 
             $declared[] = $catalogue ;
         }
 
-        foreach ( $this->mimeTypes as $mimeType )
+        if ( $unknown !== [] )
         {
-            if ( !array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) ) )
-            {
-                throw new InvalidArgumentException( sprintf( 'The property "%s" takes a type of file none of its catalogues takes : "%s".' , $label , $mimeType ) ) ;
-            }
+            throw new MediaPropertyRefusedException
+            (
+                MediaPropertyRefusal::UNKNOWN_CATALOGUE ,
+                $key ,
+                sprintf( 'The property "%s" names a catalogue that is not declared : "%s".' , $key , implode( '", "' , $unknown ) ) ,
+                [ MediaPropertyField::CATALOGUES => $unknown ]
+            ) ;
+        }
+
+        $refused = array_values( array_filter
+        (
+            $this->mimeTypes ,
+            static fn( string $mimeType ) :bool => !array_any( $declared , static fn( Catalogue $catalogue ) :bool => self::takes( $catalogue->mimeTypes , $mimeType ) )
+        )) ;
+
+        if ( $refused !== [] )
+        {
+            throw new MediaPropertyRefusedException
+            (
+                MediaPropertyRefusal::MIME_TYPES ,
+                $key ,
+                sprintf( 'The property "%s" takes a type of file none of its catalogues takes : "%s".' , $key , implode( '", "' , $refused ) ) ,
+                [ MediaPropertyField::MIME_TYPES => $refused ]
+            ) ;
         }
 
         $largest = array_reduce( $declared , static fn( int $largest , Catalogue $catalogue ) :int => max( $largest , $catalogue->maxBytes ) , 0 ) ;
 
         if ( $this->maxBytes !== null && $this->maxBytes > $largest )
         {
-            throw new InvalidArgumentException( sprintf( 'The property "%s" takes files of %d bytes, larger than its catalogues take : %d.' , $label , $this->maxBytes , $largest ) ) ;
+            throw new MediaPropertyRefusedException
+            (
+                MediaPropertyRefusal::MAX_BYTES ,
+                $key ,
+                sprintf( 'The property "%s" takes files of %d bytes, larger than its catalogues take : %d.' , $key , $this->maxBytes , $largest ) ,
+                [ MediaPropertyField::MAX_BYTES => $this->maxBytes , Output::LIMIT => $largest ]
+            ) ;
         }
 
         if ( $this->asksImages() && !array_any( $declared , static fn( Catalogue $catalogue ) :bool => $catalogue->takesImages() ) )
         {
-            throw new InvalidArgumentException( sprintf( 'The property "%s" sets a smallest image, but none of its catalogues takes images.' , $label ) ) ;
+            throw new MediaPropertyRefusedException
+            (
+                MediaPropertyRefusal::IMAGES ,
+                $key ,
+                sprintf( 'The property "%s" sets a smallest image, but none of its catalogues takes images.' , $key ) ,
+                array_filter
+                (
+                    [ MediaPropertyField::MIN_WIDTH => $this->minWidth , MediaPropertyField::MIN_HEIGHT => $this->minHeight ] ,
+                    static fn( ?int $value ) :bool => $value !== null
+                )
+            ) ;
         }
     }
 

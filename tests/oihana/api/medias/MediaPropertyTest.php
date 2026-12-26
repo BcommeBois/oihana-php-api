@@ -8,6 +8,8 @@ use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaOnRemove ;
 use oihana\api\medias\enums\MediaPropertyField ;
+use oihana\api\medias\enums\MediaPropertyRefusal ;
+use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
@@ -25,6 +27,7 @@ use PHPUnit\Framework\TestCase ;
  * @author  Marc Alcaraz
  */
 #[CoversClass( MediaProperty::class )]
+#[CoversClass( MediaPropertyRefusedException::class )]
 final class MediaPropertyTest extends TestCase
 {
     private static function catalogues() :Catalogues
@@ -210,6 +213,88 @@ final class MediaPropertyTest extends TestCase
         $this->expectExceptionMessage( $reason ) ;
 
         self::property( $fields )->check( self::resources() , self::catalogues() ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string, 2: array<string, mixed>, 3: string}>
+     */
+    public static function refusals() :array
+    {
+        return
+        [
+            'an undeclared type' =>
+            [
+                [ MediaPropertyField::RESOURCE => 'customers' ] ,
+                MediaPropertyRefusal::UNKNOWN_RESOURCE ,
+                [ 'resource' => 'customers' ] ,
+                'The property "customers.photos" names a type of resource that receives no media : "customers".' ,
+            ] ,
+            'every undeclared catalogue, not the first alone' =>
+            [
+                [ MediaPropertyField::CATALOGUES => [ 'logos' , 'posters' , 'badges' ] ] ,
+                MediaPropertyRefusal::UNKNOWN_CATALOGUE ,
+                [ 'catalogues' => [ 'logos' , 'badges' ] ] ,
+                'The property "shops.photos" names a catalogue that is not declared : "logos", "badges".' ,
+            ] ,
+            'every type no catalogue takes, as a list' =>
+            [
+                [ MediaPropertyField::MIME_TYPES => [ 'image/png' , 'application/pdf' , 'text/csv' ] ] ,
+                MediaPropertyRefusal::MIME_TYPES ,
+                [ 'mimeTypes' => [ 'application/pdf' , 'text/csv' ] ] ,
+                'The property "shops.photos" takes a type of file none of its catalogues takes : "application/pdf", "text/csv".' ,
+            ] ,
+            'larger files, with the largest its catalogues take' =>
+            [
+                [ MediaPropertyField::CATALOGUES => [ 'sheets' , 'posters' ] , MediaPropertyField::MAX_BYTES => 4194305 ] ,
+                MediaPropertyRefusal::MAX_BYTES ,
+                [ 'maxBytes' => 4194305 , 'limit' => 4194304 ] ,
+                'The property "shops.photos" takes files of 4194305 bytes, larger than its catalogues take : 4194304.' ,
+            ] ,
+            'a smallest height alone, without images' =>
+            [
+                [ MediaPropertyField::CATALOGUES => [ 'sheets' ] , MediaPropertyField::MIN_HEIGHT => 600 ] ,
+                MediaPropertyRefusal::IMAGES ,
+                [ 'minHeight' => 600 ] ,
+                'The property "shops.photos" sets a smallest image, but none of its catalogues takes images.' ,
+            ] ,
+            'a smallest width and height, without images' =>
+            [
+                [ MediaPropertyField::CATALOGUES => [ 'sheets' ] , MediaPropertyField::MIN_WIDTH => 800 , MediaPropertyField::MIN_HEIGHT => 600 ] ,
+                MediaPropertyRefusal::IMAGES ,
+                [ 'minWidth' => 800 , 'minHeight' => 600 ] ,
+                'The property "shops.photos" sets a smallest image, but none of its catalogues takes images.' ,
+            ] ,
+            'the first rule broken alone' =>
+            [
+                [ MediaPropertyField::CATALOGUES => [ 'logos' ] , MediaPropertyField::MIME_TYPES => [ 'text/csv' ] , MediaPropertyField::MAX_BYTES => 99999999 ] ,
+                MediaPropertyRefusal::UNKNOWN_CATALOGUE ,
+                [ 'catalogues' => [ 'logos' ] ] ,
+                'The property "shops.photos" names a catalogue that is not declared : "logos".' ,
+            ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $details
+     */
+    #[DataProvider( 'refusals' )]
+    public function testARefusalTellsItsReasonAndTheValuesAtFault( array $fields , string $reason , array $details , string $message ) :void
+    {
+        $property = self::property( $fields ) ;
+
+        try
+        {
+            $property->check( self::resources() , self::catalogues() ) ;
+            $this->fail( 'The property should be refused.' ) ;
+        }
+        catch ( MediaPropertyRefusedException $exception )
+        {
+            $this->assertSame( $reason          , $exception->reason       ) ;
+            $this->assertSame( $property->key() , $exception->property     ) ;
+            $this->assertSame( $details         , $exception->details      ) ;
+            $this->assertSame( $message         , $exception->getMessage() ) ;
+        }
     }
 
     public function testNarrowedLeavesOutWhatItsCataloguesNoLongerTake() :void

@@ -331,6 +331,98 @@ final class MediaPropertiesControllerRulesTest extends TestCase
         $this->assertSame( 404 , $this->ask( 'check' , 'shops.logo' , [ 'max' => 2 ] )[ 0 ] ) ;
     }
 
+    /**
+     * What a refused writing answers besides the envelope of every error.
+     *
+     * @param array<mixed> $json The body of the answer.
+     *
+     * @return array<mixed>
+     */
+    private static function told( array $json ) :array
+    {
+        return array_diff_key( $json , array_flip( [ 'status' , 'url' , 'code' , 'message' , 'details' ] ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}>
+     */
+    public static function provideRefusals() :array
+    {
+        return
+        [
+            'catalogues not declared' => [ [ 'catalogues' => [ 'logos' , 'posters' , 'badges' ] ]   , [ 'reason' => 'unknownCatalogue' , 'catalogues' => [ 'logos' , 'badges' ] ] ] ,
+            'types no catalogue has'  => [ [ 'mimeTypes' => [ 'image/webp' , 'text/csv' ] ]         , [ 'reason' => 'mimeTypes' , 'mimeTypes' => [ 'text/csv' ] ] ] ,
+            'files too large'         => [ [ 'maxBytes' => 9000001 ]                                , [ 'reason' => 'maxBytes' , 'maxBytes' => 9000001 , 'limit' => 9000000 ] ] ,
+            'no catalogue of images'  => [ [ 'catalogues' => [ 'sheets' ] , 'minWidth' => 800 ]     , [ 'reason' => 'images' , 'minWidth' => 800 ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $told
+     */
+    #[DataProvider( 'provideRefusals' )]
+    public function testEveryWritingTellsWhyItIsRefusedWithTheValuesAtFault( array $body , array $told ) :void
+    {
+        $before = $this->documents->documents ;
+
+        foreach ( [ 'patch' , 'check' ] as $method )
+        {
+            [ $status , $json ] = $this->ask( $method , body : $body ) ;
+
+            $this->assertSame( 422   , $status , $method ) ;
+            $this->assertSame( $told , self::told( $json ) , $method ) ;
+            $this->assertStringContainsString( 'shops.photos' , (string) json_encode( $json[ 'details' ] ?? null ) , 'its message stays' ) ;
+        }
+
+        [ $status , $json ] = $this->ask( 'post' , body : [ 'resource' => 'shops' , 'name' => 'covers' , 'catalogues' => [ 'posters' , 'sheets' ] , ...$body ] ) ;
+
+        $this->assertSame( 422   , $status ) ;
+        $this->assertSame( $told , self::told( $json ) , 'post' ) ;
+        $this->assertSame( $before , $this->documents->documents , 'nothing is written' ) ;
+    }
+
+    public function testAPropertyOfATypeNotDeclaredTellsItsType() :void
+    {
+        $told = [ 'reason' => 'unknownResource' , 'resource' => 'customers' ] ;
+
+        $this->assertSame( $told , self::told( $this->ask( 'post' , body : [ 'resource' => 'customers' , 'name' => 'logo' , 'catalogues' => [ 'posters' ] ] )[ 1 ] ) ) ;
+
+        $this->documents->documents[ 'shops.photos' ][ 'resource' ] = 'customers' ;
+
+        $this->assertSame( $told , self::told( $this->ask( 'patch' , body : [ 'max' => 4 ] )[ 1 ] ) , 'the type was removed from the code since' ) ;
+    }
+
+    public function testAChangeOfShapeTellsTheMaxRefused() :void
+    {
+        foreach ( [ 'patch' , 'check' ] as $method )
+        {
+            $this->assertSame( [ 'reason' => 'shape' , 'max' => 1 ] , self::told( $this->ask( $method , body : [ 'max' => 1 ] )[ 1 ] ) , $method ) ;
+        }
+    }
+
+    public function testTheValueAtFaultMayBeOneThePropertyAlreadyHas() :void
+    {
+        $this->assertSame( 200 , $this->ask( 'patch' , body : [ 'mimeTypes' => [ 'image/webp' , 'application/pdf' ] ] )[ 0 ] ) ;
+
+        $this->assertSame( [ 'reason' => 'mimeTypes' , 'mimeTypes' => [ 'application/pdf' ] ] , self::told( $this->ask( 'patch' , body : [ 'catalogues' => [ 'posters' ] ] )[ 1 ] ) ) ;
+    }
+
+    public function testABodyThatCannotBeReadHasNoReason() :void
+    {
+        foreach ( [ [] , [ 'name' => 'Gallery' ] , [ 'author' => 'u7' ] , [ 'max' => 'four' ] , [ 'maxBytes' => 0 ] , [ 'catalogues' => [] ] , [ 'mimeTypes' => [ 'webp' ] ] , [ 'onRemove' => 'erase' ] ] as $body )
+        {
+            foreach ( [ 'post' , 'patch' , 'check' ] as $method )
+            {
+                [ $status , $json ] = $this->ask( $method , body : $method === 'post' && $body !== [] ? [ 'resource' => 'shops' , 'name' => 'covers' , 'catalogues' => [ 'posters' ] , ...$body ] : $body ) ;
+
+                $this->assertSame( 422 , $status , $method . (string) json_encode( $body ) ) ;
+                $this->assertSame( []  , self::told( $json ) ) ;
+                $this->assertArrayHasKey( 'details' , $json , 'its message says what' ) ;
+            }
+        }
+    }
+
     public function testListsTheMediaTheRuleRefusesPageByPage() :void
     {
         $this->linkFourPosters() ;

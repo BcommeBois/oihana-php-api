@@ -7,6 +7,8 @@ use InvalidArgumentException ;
 use oihana\api\medias\enums\MediaPropertyChange ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPropertyIssue ;
+use oihana\api\medias\enums\MediaPropertyRefusal ;
+use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\models\interfaces\GetModel ;
@@ -482,7 +484,7 @@ final readonly class MediaProperties
      *
      * @return void
      *
-     * @throws InvalidArgumentException When the property would change its shape.
+     * @throws MediaPropertyRefusedException When the property would change its shape.
      */
     private static function keepShape( MediaProperty $current , MediaProperty $property ) :void
     {
@@ -491,13 +493,21 @@ final readonly class MediaProperties
             return ;
         }
 
-        throw new InvalidArgumentException( sprintf
+        $key = $property->key() ;
+
+        throw new MediaPropertyRefusedException
         (
-            $current->isList()
-                ? 'The property "%s" holds a list of media : its max cannot be 1. To hold one media, make another property.'
-                : 'The property "%s" holds one media : its max cannot be more than 1. To hold a list, make another property.' ,
-            $property->key()
-        )) ;
+            MediaPropertyRefusal::SHAPE ,
+            $key ,
+            sprintf
+            (
+                $current->isList()
+                    ? 'The property "%s" holds a list of media : its max cannot be 1. To hold one media, make another property.'
+                    : 'The property "%s" holds one media : its max cannot be more than 1. To hold a list, make another property.' ,
+                $key
+            ) ,
+            [ MediaPropertyField::MAX => $property->max ]
+        ) ;
     }
 
     /**

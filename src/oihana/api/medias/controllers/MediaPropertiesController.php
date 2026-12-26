@@ -17,6 +17,7 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\controllers\traits\MediaPropertyRuleTrait ;
 use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPropertyRefusal ;
+use oihana\api\medias\exceptions\MediaPropertyRefusedException ;
 use oihana\arango\controllers\DocumentsController ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
@@ -47,8 +48,9 @@ use function oihana\core\container\resolveDependency ;
  * - {@see patch()} changes its rules or its label ; its type and its name never change ;
  * - {@see delete()} removes it — never while a resource holds a media through it : `409`.
  *
- * A property never asks more than its catalogues allow ({@see \oihana\api\medias\MediaProperty::check()}) : `422`.
- * Two properties of a type never share a name : `409`.
+ * A property never asks more than its catalogues allow ({@see \oihana\api\medias\MediaProperty::check()}) : `422`, with
+ * the reason ({@see MediaPropertyRefusal}) and the values at fault. A body that cannot be read answers `422` without a
+ * reason. Two properties of a type never share a name : `409`.
  *
  * A property read — listed, read alone, written — carries its `issues` : what goes wrong with it, worked out from its
  * catalogues ({@see MediaProperties::issues()}) — all archived, one not declared ; an empty list when nothing does.
@@ -247,7 +249,7 @@ class MediaPropertiesController extends DocumentsController
         }
         catch ( InvalidArgumentException $exception )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+            return $this->unwritten( $request , $response , $exception ) ;
         }
 
         if ( $created === null )
@@ -333,7 +335,7 @@ class MediaPropertiesController extends DocumentsController
         }
         catch ( InvalidArgumentException $exception )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() ) ;
+            return $this->unwritten( $request , $response , $exception ) ;
         }
 
         if ( $changed === null )
@@ -500,6 +502,32 @@ class MediaPropertiesController extends DocumentsController
             HttpStatusCode::FORBIDDEN ,
             sprintf( 'The application needs the property "%s" : it is neither removed nor stopped.' , $key ) ,
             [ Output::REASON => MediaPropertyRefusal::SYSTEM ]
+        ) ;
+    }
+
+    /**
+     * Refuses to write a property : `422`. A property whose fields can be read tells why, and gives the values at fault ; a
+     * body that cannot be read only has its message.
+     *
+     * ```json
+     * { "status" : "error" , "code" : 422 , "reason" : "maxBytes" , "maxBytes" : 5242880 , "limit" : 1048576 , "details" : "…" }
+     * ```
+     *
+     * @param Request|null             $request   The request.
+     * @param Response|null            $response  The response.
+     * @param InvalidArgumentException $exception The refusal.
+     *
+     * @return mixed
+     */
+    private function unwritten( ?Request $request , ?Response $response , InvalidArgumentException $exception ) :mixed
+    {
+        return $this->fail
+        (
+            $request ,
+            $response ,
+            HttpStatusCode::UNPROCESSABLE_ENTITY ,
+            $exception->getMessage() ,
+            $exception instanceof MediaPropertyRefusedException ? [ Output::REASON => $exception->reason , ...$exception->details ] : []
         ) ;
     }
 }
