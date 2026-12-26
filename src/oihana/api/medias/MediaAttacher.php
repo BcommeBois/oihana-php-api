@@ -297,11 +297,13 @@ final readonly class MediaAttacher
      * $attacher->replace( $shops , '12' , 'logo' , '1048576' ) ;           // after
      * ```
      *
-     * @param MediaResource $resource The type of the resource.
-     * @param string|null   $id       The key of the resource ; null when it is about to be created : it holds no media yet.
-     * @param string        $property The name of the property, of one media.
-     * @param string|null   $media    The key of the media ; null to empty the property.
-     * @param string        $origin   Who replaces it.
+     * @param MediaResource     $resource   The type of the resource.
+     * @param string|null       $id         The key of the resource ; null when it is about to be created : it holds no media yet.
+     * @param string            $property   The name of the property, of one media.
+     * @param string|null       $media      The key of the media ; null to empty the property.
+     * @param string            $origin     Who replaces it.
+     * @param list<string>|null $catalogues The catalogues the caller reads ; null for all. A new media of another one is refused
+     *                                      as one that does not exist.
      *
      * @return void
      *
@@ -309,7 +311,16 @@ final readonly class MediaAttacher
      * @throws InvalidArgumentException When the key of the resource, or the document of the property, cannot be read.
      * @throws MediaRejectedException   When the media would be refused.
      */
-    public function assertReplaceable( MediaResource $resource , ?string $id , string $property , ?string $media , string $origin = MediaOrigin::MANUAL ) :void
+    public function assertReplaceable
+    (
+        MediaResource $resource ,
+        ?string       $id ,
+        string        $property ,
+        ?string       $media ,
+        string        $origin     = MediaOrigin::MANUAL ,
+        ?array        $catalogues = null
+    )
+    :void
     {
         if ( $media === null )
         {
@@ -317,7 +328,7 @@ final readonly class MediaAttacher
         }
         else
         {
-            $this->replacement( $resource , $id , $property , $media , $origin ) ;
+            $this->replacement( $resource , $id , $property , $media , $origin , $catalogues ) ;
         }
     }
 
@@ -929,10 +940,12 @@ final readonly class MediaAttacher
      * Refuses a media a property does not take : the property takes no new media, the media is not there, its catalogue or the
      * property refuses it.
      *
+     * @param list<string>|null $catalogues The catalogues the caller reads ; null for all.
+     *
      * @throws BindException
      * @throws MediaRejectedException
      */
-    private function assertAdmitted( MediaProperty $rules , string $media ) :void
+    private function assertAdmitted( MediaProperty $rules , string $media , ?array $catalogues = null ) :void
     {
         self::assertActive( $rules ) ;
 
@@ -943,7 +956,14 @@ final readonly class MediaAttacher
             Arango::VALUE        => $media ,
         ]) ;
 
-        if ( !is_object( $record ) || ( $record->{ MediaProp::TRASHED } ?? null ) !== null )
+        $catalogue = self::text( is_object( $record ) ? ( $record->{ MediaProp::CATALOGUE } ?? null ) : null ) ;
+
+        if
+        (
+            !is_object( $record )
+            || ( $record->{ MediaProp::TRASHED } ?? null ) !== null
+            || ( $catalogues !== null && !in_array( $catalogue , $catalogues , true ) )
+        )
         {
             throw self::reject( MediaRejection::UNKNOWN_MEDIA , sprintf( 'No media "%s" can be linked.' , $media ) ) ;
         }
@@ -953,8 +973,7 @@ final readonly class MediaAttacher
             throw self::reject( MediaRejection::CLOSED , sprintf( 'The media "%s" lies in a closed folder : it is not linked to a resource.' , $media ) ) ;
         }
 
-        $catalogue = self::text( $record->{ MediaProp::CATALOGUE } ?? null ) ;
-        $mimeType  = mediaFormat( $record ) ;
+        $mimeType = mediaFormat( $record ) ;
 
         if ( $this->catalogues?->get( $catalogue )?->takes( $record ) === false )
         {
@@ -1264,6 +1283,8 @@ final readonly class MediaAttacher
      * The property holds one link at most, but for two replacements that crossed : every other link goes, so that the media
      * asked is the one shown.
      *
+     * @param list<string>|null $catalogues The catalogues the caller reads ; null for all.
+     *
      * @return array{ object|null , list<object> } The link of the media, null when it is still to come ; the links that go.
      *
      * @throws BindException
@@ -1271,7 +1292,7 @@ final readonly class MediaAttacher
      * @throws MediaRejectedException   When the property is unknown or holds a list, the media is refused, or a link that goes
      *                                  was set by another origin.
      */
-    private function replacement( MediaResource $resource , ?string $id , string $property , string $media , string $origin ) :array
+    private function replacement( MediaResource $resource , ?string $id , string $property , string $media , string $origin , ?array $catalogues = null ) :array
     {
         $rules = $this->known( $resource , $property ) ;
 
@@ -1286,7 +1307,7 @@ final readonly class MediaAttacher
 
         if ( $kept === null )
         {
-            $this->assertAdmitted( $rules , $media ) ;
+            $this->assertAdmitted( $rules , $media , $catalogues ) ;
         }
 
         $leaving = array_values( array_filter( $links , static fn( object $link ) :bool => $link !== $kept ) ) ;

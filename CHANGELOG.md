@@ -86,6 +86,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media is chosen in the request that changes its resource** (2026-12-26) — to change the colour of a shop and its logo, an
+  application had to send two requests, to two routes. A field of a payload now takes a media by its key, or `null` to take it
+  out : `PATCH /shops/12 { "color" : "#22C55E" , "logo" : "1048576" }`.
+  - The type of the field is `MediaFieldType::MEDIA`, its name the one of the property, of one media. The controller uses
+    `MediaPropertyWriteTrait`, with the options `ATTACHER`, `RESOURCE`, `RESOURCES` and `RELEASER` of `MediaRelation`.
+  - A media that is refused leaves the whole resource as it was. The answer gives `reason` and `property` ; a media or a property
+    that is not there answers `422`, for a `404` says that the resource does not exist.
+  - A media the caller does not read is answered as one that does not exist : `MediaAttacher::assertReplaceable()` takes the
+    catalogues the caller reads.
+  - `PATCH` leaves a media it does not name ; `PUT`, which writes the whole resource, takes it out ; `POST` gives one to a new
+    resource. The media that left follows the rule of its property, `onRemove`.
 - **A media can be checked before its resource is written, and taken out without its link** (2026-12-26) — to write a shop and its
   logo in one go, one had to write the shop first, then learn that the logo was refused : half of the request was done. And to
   take the logo out, one had to know the key of its link.

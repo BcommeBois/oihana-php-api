@@ -583,6 +583,23 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( MediaRejection::MANAGED_BY_SOURCE , $this->refusal( '14' , 'logo'   , null  ) ) ;
     }
 
+    public function testAMediaTheCallerDoesNotReadIsUnknown() :void
+    {
+        $check = function( array $catalogues ) :void
+        {
+            $this->attacher->assertReplaceable( $this->shops , '12' , 'logo' , '1' , catalogues : $catalogues ) ;
+        } ;
+
+        $this->refused( MediaRejection::UNKNOWN_MEDIA , static fn() => $check( [] ) ) ;
+        $this->refused( MediaRejection::UNKNOWN_MEDIA , static fn() => $check( [ 'elsewhere' ] ) ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+
+        $check( [] ) ;
+
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'logo' ) , 'the one it holds is never refused' ) ;
+    }
+
     public function testAResourceAboutToBeCreatedHoldsNoMediaYet() :void
     {
         $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;

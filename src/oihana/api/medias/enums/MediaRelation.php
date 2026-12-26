@@ -7,7 +7,8 @@ use oihana\reflect\traits\ConstantsTrait ;
 /**
  * The names a resource uses to show its media in its own record — one field by property, read through the links
  * ({@see \oihana\api\medias\helpers\mediaPropertyRelation()}) : the bind variable of the readable catalogues, and the
- * options of a controller that uses {@see \oihana\api\medias\controllers\traits\MediaRelationTrait}.
+ * options of a controller that uses {@see \oihana\api\medias\controllers\traits\MediaRelationTrait}, or
+ * {@see \oihana\api\medias\controllers\traits\MediaPropertyWriteTrait} to write them.
  *
  * ```php
  * new ShopsController( $container ,
@@ -24,6 +25,11 @@ use oihana\reflect\traits\ConstantsTrait ;
 class MediaRelation
 {
     use ConstantsTrait ;
+
+    /**
+     * The option of the links a controller writes : a {@see \oihana\api\medias\MediaAttacher}, or its service in the container.
+     */
+    public const string ATTACHER = 'mediaAttacher' ;
 
     /**
      * The bind variable that holds the catalogues the caller reads, in the rule of every media relation.
@@ -52,4 +58,21 @@ class MediaRelation
      * keeps its token.
      */
     public const string PUBLIC_URL = 'mediaRelationPublicUrl' ;
+
+    /**
+     * The option of what becomes of a media that leaves its resource : a {@see \oihana\api\medias\MediaReleaser}, or its
+     * service in the container. Optional : without it, every media stays in the media library.
+     */
+    public const string RELEASER = 'mediaReleaser' ;
+
+    /**
+     * The option of the type of the resource a controller writes : a {@see \oihana\api\medias\MediaResource}, or its key in
+     * the register given under {@see self::RESOURCES}.
+     */
+    public const string RESOURCE = 'mediaResource' ;
+
+    /**
+     * The option of the register of the types of resource : an instance, or its service in the container.
+     */
+    public const string RESOURCES = 'mediaResources' ;
 }
