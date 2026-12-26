@@ -16,6 +16,7 @@ use oihana\reflect\traits\ConstantsTrait ;
  *     MediaRelation::CATALOGUES => Catalogues::class ,
  *     MediaRelation::FIELDS     => [ 'cover' , 'photos' ] ,
  *     MediaRelation::OBJECT     => '/medias' ,
+ *     MediaRelation::SHORT      => [ 'category.icon' ] ,
  * ]) ;
  * ```
  *
@@ -42,7 +43,8 @@ class MediaRelation
     public const string CATALOGUES = 'mediaCatalogues' ;
 
     /**
-     * The option of the fields of the record that hold media : a list of names.
+     * The option of the fields of the record that hold media : a list of names. The media of a record held by another one
+     * is given by its path, `category.icon` — through an object or a list of them.
      */
     public const string FIELDS = 'mediaRelationFields' ;
 
@@ -75,4 +77,10 @@ class MediaRelation
      * The option of the register of the types of resource : an instance, or its service in the container.
      */
     public const string RESOURCES = 'mediaResources' ;
+
+    /**
+     * The option of the fields whose media are shown in their short form ({@see \oihana\api\medias\helpers\mediaShortForm()}) :
+     * a list of names or of paths, as {@see self::FIELDS}. A field named in both is short. Optional.
+     */
+    public const string SHORT = 'mediaRelationShort' ;
 }

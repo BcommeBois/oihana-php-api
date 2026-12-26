@@ -21,6 +21,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
 
 use PHPUnit\Framework\Attributes\CoversTrait ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ServerRequestInterface as Request ;
@@ -177,6 +178,107 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertEquals( (object) [ '_key' => '12' ] , $shop ) ;
     }
 
+    public function testTheMediaOfARecordHeldByAnotherGetTheirCopies() :void
+    {
+        $image = static fn() :stdClass => (object) [ ...(array) self::image() , 'companions' => [ [ 'name' => 'a' ] ] , 'expires' => '2099-01-01T00:00:00Z' ] ;
+
+        $object = (object) [ '_key' => '1' , 'category' => (object) [ 'name' => 'Tea' , 'icon' => $image() ] ] ;
+        $array  = (object) [ '_key' => '2' , 'category' => [ 'name' => 'Tea' , 'icon' => (array) $image() ] ] ;
+        $list   = (object) [ '_key' => '3' , 'category' => [ (object) [ 'icon' => $image() ] , [ 'icon' => (array) $image() ] , [ 'icon' => null ] , [ 'name' => 'bare' ] ] ] ;
+        $deep   = (object) [ '_key' => '4' , 'report' => [ 'moods' => [ [ 'icon' => [ (array) $image() , (array) $image() ] ] ] ] ] ;
+
+        $this->after( $this->controller( fields : [ 'category.icon' , 'report.moods.icon' ] ) , [ $object , $array , $list , $deep ] ) ;
+
+        $medias =
+        [
+            $object->category->icon ,
+            $array->category[ 'icon' ] ,
+            $list->category[ 0 ]->icon ,
+            $list->category[ 1 ][ 'icon' ] ,
+            ...$deep->report[ 'moods' ][ 0 ][ 'icon' ] ,
+        ] ;
+
+        $this->assertCount( 6 , $medias ) ;
+
+        foreach ( $medias as $index => $media )
+        {
+            $media = (array) $media ;
+
+            $this->assertCount( 1 , (array) ( $media[ 'thumbnail' ] ?? [] ) , "media $index" ) ;
+            $this->assertSame( 640 , $media[ 'width' ] ?? null , "media $index is whole" ) ;
+            $this->assertArrayNotHasKey( 'companions' , $media ) ;
+            $this->assertArrayNotHasKey( 'expires'    , $media ) ;
+        }
+
+        $this->assertSame( 'Tea' , $object->category->name ) ;
+        $this->assertSame( [ 'icon' => null   ] , $list->category[ 2 ] ) ;
+        $this->assertSame( [ 'name' => 'bare' ] , $list->category[ 3 ] ) ;
+    }
+
+    public function testThePathOfAFieldThatHoldsNoRecordIsLeftAsItIs() :void
+    {
+        $record = static fn() :stdClass => (object) [ '_key' => '1' , 'category' => 'tea' , 'report' => null , 'tags' => [] ] ;
+        $given  = $record() ;
+
+        $this->after( $this->controller( fields : [ 'category.icon' , 'report.mood.icon' , 'tags.icon' , 'other.icon' ] ) , [ $given ] ) ;
+
+        $this->assertEquals( $record() , $given ) ;
+    }
+
+    public function testAFieldMayShowItsMediaInTheirShortForm() :void
+    {
+        $shop = (object)
+        [
+            '_key'     => '12' ,
+            'cover'    => self::image() ,
+            'category' => [ [ 'name' => 'Tea' , 'icon' => [ ...(array) self::image() , '_key' => '42' ] ] ] ,
+        ] ;
+
+        $this->after( $this->controller( fields : [ 'cover' ] , short : [ 'category.icon' ] ) , [ $shop ] ) ;
+
+        $icon = $shop->category[ 0 ][ 'icon' ] ;
+
+        $this->assertEqualsCanonicalizing( [ '_key' , 'contentUrl' , 'encodingFormat' , 'thumbnail' ] , array_keys( $icon ) ) ;
+        $this->assertCount( 1 , $icon[ 'thumbnail' ] ) ;
+        $this->assertSame( 'Tea' , $shop->category[ 0 ][ 'name' ] ) ;
+        $this->assertSame( 640 , $shop->cover->width , 'the other field stays whole' ) ;
+    }
+
+    /**
+     * Read twice, a media would have lost the end of its rights the second time, and would look public.
+     *
+     * @param list<string> $fields
+     * @param list<string> $short
+     */
+    #[DataProvider( 'provideTwice' )]
+    public function testAFieldNamedTwiceIsPresentedOnce( array $fields , array $short , bool $whole ) :void
+    {
+        $this->container->set( Catalogues::class , new Catalogues
+        ([
+            new Catalogue( 'photos' , 'Photos' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000 , sizes : [ new MediaSize( 'thumb' , 160 , 160 ) ] ) ,
+        ])) ;
+
+        $shop = (object) [ '_key' => '12' , 'cover' => (object) [ ...(array) self::image() , '_key' => '42' , 'datePublished' => '2020-01-01T00:00:00Z' , 'expires' => '2020-06-01T00:00:00Z' ] ] ;
+
+        $this->after( $this->controller( fields : $fields , short : $short , publicUrl : 'https://api.example.org/files' ) , [ $shop ] ) ;
+
+        $this->assertStringContainsString( '/medias/42/content?size=thumb' , (string) json_encode( $shop->cover->thumbnail , JSON_UNESCAPED_SLASHES ) , 'its rights have ended' ) ;
+        $this->assertSame( $whole , isset( $shop->cover->width ) ) ;
+    }
+
+    /**
+     * @return array<string,array{0:list<string>,1:list<string>,2:bool}>
+     */
+    public static function provideTwice() :array
+    {
+        return
+        [
+            'whole' => [ [ 'cover' , 'cover' ] , []                    , true  ] ,
+            'short' => [ []                    , [ 'cover' , 'cover' ] , false ] ,
+            'both'  => [ [ 'cover' ]           , [ 'cover' ]           , false ] ,
+        ] ;
+    }
+
     public function testTheRegisterOfTheCataloguesIsRequired() :void
     {
         $this->expectException( InvalidArgumentException::class ) ;
@@ -198,7 +300,57 @@ final class MediaRelationTraitTest extends TestCase
         $this->controller( fields : [ 'cover' , 12 ] ) ;
     }
 
+    public function testTheFieldsAreAList() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->controller( fields : 'cover' ) ;
+    }
+
+    #[DataProvider( 'provideWrongPaths' )]
+    public function testAPathWithAMissingNameIsRefused( mixed $path ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->controller( fields : [ $path ] ) ;
+    }
+
+    #[DataProvider( 'provideWrongPaths' )]
+    public function testAPathOfTheShortFormWithAMissingNameIsRefused( mixed $path ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->controller( short : [ $path ] ) ;
+    }
+
+    /**
+     * @return array<string,array{0:mixed}>
+     */
+    public static function provideWrongPaths() :array
+    {
+        return
+        [
+            'empty'          => [ ''               ] ,
+            'no first name'  => [ '.icon'          ] ,
+            'no last name'   => [ 'category.'      ] ,
+            'no middle name' => [ 'category..icon' ] ,
+            'not a text'     => [ 12               ] ,
+        ] ;
+    }
+
     // ---- helpers -----------------------------------------------------------
+
+    /**
+     * Calls `afterModelCall()` of a controller.
+     *
+     * @param list<object> $result
+     */
+    private function after( ShopsMediaController $controller , array $result ) :void
+    {
+        $init = [] ;
+
+        new ReflectionMethod( ShopsMediaController::class , 'afterModelCall' )->invokeArgs( $controller , [ $this->request() , &$init , &$result ] ) ;
+    }
 
     /**
      * Calls `beforeModelCall()` of a controller.
@@ -215,7 +367,8 @@ final class MediaRelationTraitTest extends TestCase
      * given catalogues to `u42` on an object.
      *
      * @param list<string> $granted
-     * @param array<mixed> $fields
+     * @param mixed        $fields
+     * @param array<mixed> $short
      */
     private function controller
     (
@@ -223,8 +376,9 @@ final class MediaRelationTraitTest extends TestCase
         string  $object      = '/medias' ,
         ?string $catalogues  = Catalogues::class ,
         string  $mediaObject = '/medias' ,
-        array   $fields      = [ 'cover' , 'photos' ] ,
-        ?string $publicUrl   = null
+        mixed   $fields      = [ 'cover' , 'photos' ] ,
+        ?string $publicUrl   = null ,
+        array   $short       = []
     )
     :ShopsMediaController
     {
@@ -236,6 +390,7 @@ final class MediaRelationTraitTest extends TestCase
             MediaRelation::FIELDS     => $fields      ,
             MediaRelation::OBJECT     => $mediaObject ,
             MediaRelation::PUBLIC_URL => $publicUrl   ,
+            MediaRelation::SHORT      => $short       ,
         ]) ;
 
         $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;

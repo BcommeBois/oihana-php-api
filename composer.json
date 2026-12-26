@@ -100,6 +100,7 @@
             "src/oihana/api/medias/helpers/mediaRightsLeft.php" ,
             "src/oihana/api/medias/helpers/mediaShareLinkStateCondition.php" ,
             "src/oihana/api/medias/helpers/mediaShareLinkStateExpression.php" ,
+            "src/oihana/api/medias/helpers/mediaShortForm.php" ,
             "src/oihana/api/medias/helpers/mediaSubtitleVersion.php" ,
             "src/oihana/api/medias/helpers/mediaSubtitles.php" ,
             "src/oihana/api/medias/helpers/mediaSubtitlesCondition.php" ,

@@ -21,6 +21,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaShortForm ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 use function oihana\core\container\resolveDependency ;
 
@@ -30,6 +31,9 @@ use function oihana\core\container\resolveDependency ;
  *
  * - before a query, {@see bindMediaRelations()} binds {@see MediaRelation::BIND} to the catalogues the caller reads ;
  * - after it, {@see presentMediaRelations()} gives the media of the record their copies, `thumbnail`.
+ *
+ * A record may hold another one that shows media too : the category of a product, and its icon. The field is then given by
+ * its path, `category.icon`, and its media may be shown in a short form ({@see MediaRelation::SHORT}).
  *
  * The capabilities of the catalogues are those of the media library, read on its object ({@see MediaRelation::OBJECT}),
  * whatever the object of the controller of the resource.
@@ -72,7 +76,7 @@ trait MediaRelationTrait
     protected Catalogues $mediaCatalogues ;
 
     /**
-     * The fields of a record that hold media.
+     * The fields of a record that hold media, shown whole — names or paths.
      *
      * @var list<string>
      */
@@ -87,6 +91,13 @@ trait MediaRelationTrait
      * The absolute address of the route that reads a file without a token ; null keeps every address with a token.
      */
     protected ?string $mediaRelationPublicUrl = null ;
+
+    /**
+     * The fields of a record that hold media, shown in their short form — names or paths.
+     *
+     * @var list<string>
+     */
+    protected array $mediaRelationShort = [] ;
 
     /**
      * Returns the keys of the catalogues the caller of a request reads, on the object of the media library.
@@ -142,7 +153,7 @@ trait MediaRelationTrait
 
     /**
      * Sets the options of the media of the records : {@see MediaRelation::CATALOGUES}, {@see MediaRelation::FIELDS},
-     * {@see MediaRelation::OBJECT} and, optional, {@see MediaRelation::PUBLIC_URL}.
+     * {@see MediaRelation::OBJECT} and, optional, {@see MediaRelation::PUBLIC_URL} and {@see MediaRelation::SHORT}.
      *
      * @param Container               $container The DI container.
      * @param array<array-key, mixed> $init      The options of the controller.
@@ -150,16 +161,17 @@ trait MediaRelationTrait
      * @return static
      *
      * @throws ContainerExceptionInterface
-     * @throws InvalidArgumentException    If the register of the catalogues or the object is missing, a field is not a
-     *                                     name, or the public address is not a text.
+     * @throws InvalidArgumentException    If the register of the catalogues or the object is missing, a field is neither
+     *                                     a name nor a path, or the public address is not a text.
      * @throws NotFoundExceptionInterface
      */
     protected function initializeMediaRelations( Container $container , array $init ) :static
     {
         $catalogues = resolveDependency( $init[ MediaRelation::CATALOGUES ] ?? null , $container ) ;
-        $fields     = $init[ MediaRelation::FIELDS ] ?? [] ;
+        $fields     = $this->mediaRelationPaths( $init[ MediaRelation::FIELDS ] ?? [] ) ;
         $object     = $init[ MediaRelation::OBJECT ] ?? null ;
         $publicUrl  = $init[ MediaRelation::PUBLIC_URL ] ?? null ;
+        $short      = $this->mediaRelationPaths( $init[ MediaRelation::SHORT ] ?? [] ) ;
 
         if ( !$catalogues instanceof Catalogues )
         {
@@ -171,22 +183,16 @@ trait MediaRelationTrait
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the object the capabilities of the catalogues are given on.' , static::class ) ) ;
         }
 
-        $names = is_array( $fields ) ? array_values( array_filter( $fields , static fn( mixed $field ) :bool => is_string( $field ) && $field !== '' ) ) : [] ;
-
-        if ( !is_array( $fields ) || count( $names ) !== count( $fields ) )
-        {
-            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the fields that hold them must be a list of names.' , static::class ) ) ;
-        }
-
         if ( $publicUrl !== null && ( !is_string( $publicUrl ) || $publicUrl === Char::EMPTY ) )
         {
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the address of their public route must be a text.' , static::class ) ) ;
         }
 
-        $this->mediaCatalogues         = $catalogues ;
-        $this->mediaRelationFields     = $names ;
-        $this->mediaRelationObject     = $object ;
-        $this->mediaRelationPublicUrl  = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
+        $this->mediaCatalogues        = $catalogues ;
+        $this->mediaRelationFields    = array_values( array_diff( $fields , $short ) ) ;
+        $this->mediaRelationObject    = $object ;
+        $this->mediaRelationPublicUrl = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
+        $this->mediaRelationShort     = $short ;
 
         return $this ;
     }
@@ -196,6 +202,8 @@ trait MediaRelationTrait
      * in each field of {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
      * Then takes out of them the end of their rights of use, `expires` : it is read to tell whether a media is public, and
      * shown by the media library only.
+     *
+     * The fields of {@see MediaRelation::SHORT} are then shown in their short form ({@see mediaShortForm()}).
      *
      * @param mixed $result A record, a list of records, or anything else, left as it is.
      *
@@ -212,12 +220,12 @@ trait MediaRelationTrait
 
             foreach ( $this->mediaRelationFields as $field )
             {
-                if ( isset( $record->{ $field } ) )
-                {
-                    mediaThumbnails( $this->mediaCatalogues , $record->{ $field } , $this->mediaRelationPublicUrl ) ;
+                $this->presentMediaAt( $record , explode( Char::DOT , $field ) ) ;
+            }
 
-                    $this->hideRightsEnd( $record->{ $field } ) ;
-                }
+            foreach ( $this->mediaRelationShort as $field )
+            {
+                $this->presentMediaAt( $record , explode( Char::DOT , $field ) , short : true ) ;
             }
         }
     }
@@ -256,5 +264,81 @@ trait MediaRelationTrait
         }
 
         unset( $media ) ;
+    }
+
+    /**
+     * Returns the fields that hold media, each once.
+     *
+     * @param mixed $fields The option of the controller : a list of names or of paths.
+     *
+     * @return list<string>
+     *
+     * @throws InvalidArgumentException If it is not a list, or if one of them is neither a name nor a path.
+     */
+    private function mediaRelationPaths( mixed $fields ) :array
+    {
+        $paths = [] ;
+
+        foreach ( is_array( $fields ) ? $fields : [ null ] as $field )
+        {
+            if ( !is_string( $field ) || in_array( Char::EMPTY , explode( Char::DOT , $field ) , true ) )
+            {
+                throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the fields that hold them must be a list of names or of paths.' , static::class ) ) ;
+            }
+
+            $paths[] = $field ;
+        }
+
+        return array_values( array_unique( $paths ) ) ;
+    }
+
+    /**
+     * Presents the media found at the end of a path — in a record, in the records it holds, or in each record of a list. A
+     * path that leads nowhere is left as it is.
+     *
+     * @param mixed        $node  A record, a list of records or, at the end of the path, the media (by reference).
+     * @param list<string> $path  The names left to follow.
+     * @param bool         $short Whether the media are shown in their short form.
+     *
+     * @return void
+     */
+    private function presentMediaAt( mixed &$node , array $path , bool $short = false ) :void
+    {
+        if ( $path === [] )
+        {
+            mediaThumbnails( $this->mediaCatalogues , $node , $this->mediaRelationPublicUrl ) ;
+
+            $this->hideRightsEnd( $node ) ;
+
+            if ( $short )
+            {
+                mediaShortForm( $node ) ;
+            }
+
+            return ;
+        }
+
+        if ( is_array( $node ) && array_is_list( $node ) )
+        {
+            foreach ( $node as &$record )
+            {
+                $this->presentMediaAt( $record , $path , $short ) ;
+            }
+
+            unset( $record ) ;
+
+            return ;
+        }
+
+        $name = array_shift( $path ) ;
+
+        if ( is_object( $node ) && isset( $node->{ $name } ) )
+        {
+            $this->presentMediaAt( $node->{ $name } , $path , $short ) ;
+        }
+        elseif ( is_array( $node ) && isset( $node[ $name ] ) )
+        {
+            $this->presentMediaAt( $node[ $name ] , $path , $short ) ;
+        }
     }
 }

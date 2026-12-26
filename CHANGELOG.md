@@ -86,6 +86,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A record shows the media of the records it holds** (2026-12-26) — a resource gave their copies to its own media only. The icon
+  of a category, read in a product, had neither copies nor public address, and showed the fields that decide of them.
+  - `MediaRelation::FIELDS` takes a path too, `category.icon` : through an object, an array, or a list of them. A path that leads
+    nowhere is left as it is ; one with a missing name, `category.`, is refused when the controller is made.
+  - `MediaRelation::SHORT`, a new option, names the fields whose media are shown in their short form : `_key`, `encodingFormat`,
+    `contentUrl` and `thumbnail`. A field named in both options is short. `mediaShortForm()` does it.
+
+  A controller that gives names alone shows its media as before.
 - **The command of the properties installs, shows and removes them** (2026-12-26) — `command:medias:properties` only carried the
   properties from an instance to another : a new server had them made by hand, and a property used by many resources was emptied
   one resource at a time. It has four new actions.
