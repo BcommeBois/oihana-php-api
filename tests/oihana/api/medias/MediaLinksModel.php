@@ -114,7 +114,7 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
     }
 
     /**
-     * Returns the edges the binds name, in the order they were written.
+     * Returns the edges the binds name, in the order they were written, with the fields asked.
      *
      * @param array<mixed> $init
      *
@@ -167,7 +167,9 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
             }
         ) ;
 
-        return array_values( array_map( fn( array $edge ) :object => $this->document( $edge ) , $edges ) ) ;
+        $fields = (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ;
+
+        return array_values( array_map( fn( array $edge ) :object => $this->document( $fields === [] ? $edge : array_intersect_key( $edge , $fields ) ) , $edges ) ) ;
     }
 
     /**

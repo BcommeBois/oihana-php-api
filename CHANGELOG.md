@@ -102,6 +102,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A type of resource tells the field that names the same resource in every instance** (2026-12-26) — the key of a resource changes
   from one database to another. `MediaResource::IDENTIFIER`, optional, names a field that does not : a code given by another
   software, or a name taken once.
+- **The media of a catalogue are written in one archive** (2026-12-26) — the export of the catalogues carries their settings, not
+  their media : a catalogue prepared on an instance had to be sent again, file by file, to another. `MediaExporter::export()`
+  writes a ZIP another instance can read : a description, `manifest.json`, and each file once, named by its hash, in `files`.
+  - Carried : the file, its picture, its subtitles, what the record tells of it, its folder, whether it is published, and the
+    resources that use it when their type tells its `IDENTIFIER`. Not carried : the keys, the people, the shares, the journal,
+    the trash, the closed folders. The `MediaExport` returned counts what stayed out.
+  - One folder may be written alone, with all it holds ; it keeps its path. An archive holds 4 GiB at most.
+  - Nothing is written while a file is missing, nor over a file already there. Only the account that writes the archive reads it.
+  - `MediaResourceIdentifiers::of()` reads the identifiers of several resources of a type at once, and
+    `MediaAttacher::uses()` gives the place of each link too, `position`.
 - **The rule of a property tells its label, and what becomes of a media it lets go** (2026-12-26) — `rule()` of
   `MediaPropertiesController` gives two more fields : `alternateName`, null for a property without a label, and `onRemove`, so
   that who removes a media is warned before its file is erased.

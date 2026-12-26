@@ -193,6 +193,7 @@ final readonly class MediaAttacher
         Schema::_FROM            => Filter::DEFAULT ,
         Schema::_TO              => Filter::DEFAULT ,
         Schema::ADDITIONAL_TYPE  => Filter::DEFAULT ,
+        MediaLinkField::POSITION => Filter::NUMBER  ,
         MediaLinkField::PROPERTY => Filter::DEFAULT ,
     ] ;
 
