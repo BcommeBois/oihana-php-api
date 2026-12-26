@@ -21,6 +21,7 @@ use oihana\models\interfaces\GetModel ;
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
@@ -182,7 +183,7 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $shops->method( 'get' )->willReturnCallback
         (
             fn( array $init = [] ) :?object => ( $init[ Arango::VALUE ] ?? null ) === '12'
-                && ( $init[ Arango::QUERY_FIELDS ] ?? null ) === [ 'title' => Filter::DEFAULT ]
+                && ( $init[ Arango::QUERY_FIELDS ] ?? null ) === [ 'title' => Filter::DEFAULT , 'name' => Filter::DEFAULT ]
                 ? (object) [ 'title' => 'Harbour shop' ]
                 : null
         ) ;
@@ -242,6 +243,46 @@ final class MediasControllerUsagesTest extends MediasControllerTestCase
         $this->assertIsArray( $result ) ;
         $this->assertSame( [ [ 'additionalType' => 'shops' , 'id' => '12' , 'name' => 'Harbour shop' ] ] , array_column( $result , 'resource' ) ) ;
         $this->assertSame( [] , $this->checked , 'no right is asked' ) ;
+    }
+
+    /**
+     * What a shop holds, and the name told.
+     *
+     * @return array<string, array{array<string, mixed>, mixed}>
+     */
+    public static function labels() :array
+    {
+        return
+        [
+            'a label'                => [ [ 'title' => 'Harbour shop' , 'name' => 'harbour' ] , 'Harbour shop' ] ,
+            'a translated label'     => [ [ 'title' => (object) [ 'en' => 'Harbour shop' , 'fr' => null ] , 'name' => 'harbour' ] , [ 'en' => 'Harbour shop' , 'fr' => null ] ] ,
+            'no label'               => [ [ 'name' => 'harbour' ] , 'harbour' ] ,
+            'a label taken out'      => [ [ 'title' => null , 'name' => 'harbour' ] , 'harbour' ] ,
+            'a blank label'          => [ [ 'title' => ' ' , 'name' => 'harbour' ] , 'harbour' ] ,
+            'an empty label'         => [ [ 'title' => [] , 'name' => 'harbour' ] , 'harbour' ] ,
+            'a label without a text' => [ [ 'title' => [ 'en' => null , 'fr' => '' ] , 'name' => 'harbour' ] , 'harbour' ] ,
+            'neither'                => [ [ 'title' => null , 'name' => null ] , null ] ,
+        ] ;
+    }
+
+    /**
+     * The label of a resource may be left out. Its name was then null, which says that the caller may not read it.
+     *
+     * @param array<string, mixed> $shop
+     */
+    #[DataProvider( 'labels' )]
+    public function testAResourceWithoutALabelIsToldByItsName( array $shop , mixed $expected ) :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , $this->record() ) ;
+
+        $shops = $this->createStub( GetModel::class ) ;
+
+        $shops->method( 'get' )->willReturn( (object) $shop ) ;
+
+        $name = static fn( mixed $result ) :mixed => is_array( $result ) && is_array( $result[ 0 ] ?? null ) ? ( $result[ 0 ][ 'resource' ][ 'name' ] ?? null ) : $result ;
+
+        $this->assertSame( $expected , $name( self::json( $this->usages( $shops , true ) )[ 'result' ] ?? 'no answer' ) ) ;
+        $this->assertNull( $name( self::json( $this->usages( $shops , false ) )[ 'result' ] ?? 'no answer' ) , 'the name is told only to who may read the resource' ) ;
     }
 
     public function testTheLinksOfAMediaInTheTrashAreReadByItsManager() :void

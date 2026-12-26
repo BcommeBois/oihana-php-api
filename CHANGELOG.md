@@ -2093,6 +2093,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A resource without a label is told by its `name`** (2026-12-26) — `GET /medias/{id}/usages` reads the label its type names,
+  `alternateName` for a role or a catalogue. It may be left out : the name was then `null`, which says that the caller may not read the
+  resource. `null` is now kept for that, and for a resource that is gone. The media a property no longer takes are named the same way.
 - **What a rule no longer names is gone** (2026-12-26) — the base merges an object with the one that is there. A catalogue that kept the
   author and the place of its photos, sent back `photoData` with the author alone, went on keeping the place : the answer to the
   request, and every photo after it, still did. `MediaProperties`, `MediaCatalogues` and `MediaStorages` now write an object in place

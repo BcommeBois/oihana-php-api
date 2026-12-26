@@ -24,7 +24,8 @@ use function oihana\core\container\resolveDependency ;
  * ({@see MediaUsagesTrait}), which media a property no longer takes ({@see MediaPropertyRuleTrait}).
  *
  * The name of a resource is read only for a caller who may read the resource — for everybody when its type is read without an
- * account ({@see MediaResource::$open}).
+ * account ({@see MediaResource::$open}). A resource without a label is told by its `name` : null says that the caller may not
+ * read it, or that it is gone.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
@@ -115,8 +116,18 @@ trait MediaResourceNameTrait
     }
 
     /**
-     * The name of a resource, read by the model of its type with the field its type names ; null when the model cannot
-     * read one, or the resource is gone.
+     * Tells whether a value names a resource : a text, or the texts of its languages, one of them at least.
+     */
+    private function isResourceName( mixed $value ) :bool
+    {
+        $texts = is_object( $value ) ? get_object_vars( $value ) : (array) $value ;
+
+        return array_any( $texts , static fn( mixed $text ) :bool => is_string( $text ) && trim( $text ) !== Char::EMPTY ) ;
+    }
+
+    /**
+     * The name of a resource, read by the model of its type with the field its type names, else with its `name` : a label may
+     * be left out. Null when the model cannot read one, or the resource is gone.
      *
      * @return string|array<mixed>|object|null A text, or the texts of its languages.
      */
@@ -134,9 +145,19 @@ trait MediaResourceNameTrait
             return null ;
         }
 
-        $document = $model->get( [ Arango::VALUE => $id , Arango::QUERY_FIELDS => [ $resource->name => Filter::DEFAULT ] ] ) ;
-        $name     = is_object( $document ) ? ( $document->{ $resource->name } ?? null ) : null ;
+        $fields   = [ $resource->name => Filter::DEFAULT , MediaResource::DEFAULT_NAME => Filter::DEFAULT ] ;
+        $document = $model->get( [ Arango::VALUE => $id , Arango::QUERY_FIELDS => $fields ] ) ;
 
-        return is_string( $name ) || is_array( $name ) || is_object( $name ) ? $name : null ;
+        foreach ( is_object( $document ) ? array_keys( $fields ) : [] as $field )
+        {
+            $name = $document->{ $field } ?? null ;
+
+            if ( ( is_string( $name ) || is_array( $name ) || is_object( $name ) ) && $this->isResourceName( $name ) )
+            {
+                return $name ;
+            }
+        }
+
+        return null ;
     }
 }
