@@ -86,6 +86,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A catalogue may be given to roles of its own** (2026-12-26) — every new catalogue is given to the same roles. One whose media show
+  in the whole application had to be taken back from a role by hand. `MediaCatalogueRights` takes `givenToByCatalogue`, the roles by
+  key of catalogue : `[ 'logos' => [ 'superadmin' ] ]`. `grant()` and `publish()` follow it ; the other catalogues keep the
+  roles of `givenTo`.
+
+  ⚠️ `MediaCatalogueRights::check()` takes the key of the catalogue first, then the policies.
 - **An address may be public for one method** (2026-12-26) — the list of the addresses read without a token holds paths. An address given
   to be read by everybody was then open to every method : its `PATCH` passed without a token, nor any permission. An entry may now
   name its method : `GET /settings/interface` opens the reading alone. `AuthPassthroughTrait`, the rate limiter and

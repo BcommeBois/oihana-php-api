@@ -88,12 +88,15 @@ final readonly class MediaCatalogueRights
      * @param string               $object               The object of the capabilities : the path of the media
      *                                                   controller (`/medias`).
      * @param string               $resource             What the subject of a capability starts with (`medias`).
-     * @param list<string>         $givenTo              The names of the roles every new catalogue is given to.
+     * @param list<string>         $givenTo              The names of the roles every new catalogue is given to, but those
+     *                                                   `$givenToByCatalogue` names.
      * @param Edges|null           $userHasPermissions    The edges from a user to its permissions : without them, no
      *                                                    user is read as a holder, nor freed of a catalogue destroyed.
      * @param Edges|null           $serviceHasPermissions The edges from a service to its permissions, the same.
      * @param Edges|null           $serviceHasPolicies    The edges from a service to its policies : the services a
      *                                                    policy holder is carried by.
+     * @param array<string, list<string>> $givenToByCatalogue The names of the roles of the catalogues that are not given
+     *                                                    to those of `$givenTo`, by key : `[ 'logos' => [ 'superadmin' ] ]`.
      */
     public function __construct
     (
@@ -107,7 +110,8 @@ final readonly class MediaCatalogueRights
         private array                $givenTo               = [ RoleName::SUPERADMIN ] ,
         private ?Edges               $userHasPermissions    = null ,
         private ?Edges               $serviceHasPermissions = null ,
-        private ?Edges               $serviceHasPolicies    = null
+        private ?Edges               $serviceHasPolicies    = null ,
+        private array                $givenToByCatalogue    = []
     )
     {
     }
@@ -171,17 +175,18 @@ final readonly class MediaCatalogueRights
      * Finds the roles and every policy the capabilities of a catalogue would be given to — before anything is
      * written, a catalogue included.
      *
+     * @param string       $key      The key of the catalogue : it may be given to roles of its own.
      * @param list<string> $policies The keys of the policies.
      *
      * @return list<string> The keys of the roles.
      *
      * @throws InvalidArgumentException When a role, or a policy, is not in the base.
      */
-    public function check( array $policies = [] ) :array
+    public function check( string $key , array $policies = [] ) :array
     {
         $roles = [] ;
 
-        foreach ( $this->givenTo as $name )
+        foreach ( $this->rolesOf( $key ) as $name )
         {
             $role = $this->roles->get( [ Arango::KEY => Schema::NAME , Arango::VALUE => $name ] ) ;
             $role = is_object( $role ) ? ( $role->{ Schema::_KEY } ?? null ) : null ;
@@ -242,7 +247,7 @@ final readonly class MediaCatalogueRights
      */
     public function grant( Catalogue $catalogue , array $policies = [] ) :array
     {
-        $roles   = $this->check( $policies ) ;
+        $roles   = $this->check( $catalogue->key , $policies ) ;
         $written = [] ;
 
         foreach ( $this->capabilities( $catalogue->key ) as $kind => $capability )
@@ -381,7 +386,7 @@ final readonly class MediaCatalogueRights
             return [] ;
         }
 
-        $roles    = array_combine( $this->givenTo , $this->check() ) ;
+        $roles    = array_combine( $this->rolesOf( $catalogue->key ) , $this->check( $catalogue->key ) ) ;
         $reads    = $this->permission( $this->subjects( $catalogue->key )[ MediaProp::CATALOGUE ] ) ;
         $vertices = $reads === null ? [] : self::holding( $this->roleHasPermissions , $reads ) ;
         $readers  = [] ;
@@ -636,6 +641,18 @@ final readonly class MediaCatalogueRights
         $this->permissions->delete( [ Arango::VALUE => $permission ] ) ;
 
         return true ;
+    }
+
+    /**
+     * Returns the names of the roles a catalogue is given to : its own, or those of every catalogue.
+     *
+     * @param string $key The key of the catalogue.
+     *
+     * @return list<string>
+     */
+    private function rolesOf( string $key ) :array
+    {
+        return $this->givenToByCatalogue[ $key ] ?? $this->givenTo ;
     }
 
     /**

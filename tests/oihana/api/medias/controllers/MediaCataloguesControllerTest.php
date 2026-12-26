@@ -195,8 +195,10 @@ final class MediaCataloguesControllerTest extends TestCase
 
     /**
      * Gives the controller the rights of a catalogue : the role `superadmin`, the policy `readers`.
+     *
+     * @param array<string, list<string>> $byCatalogue The roles of the catalogues that have their own.
      */
-    private function rights() :void
+    private function rights( array $byCatalogue = [] ) :void
     {
         $roles  = [ 'r1' => [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN , Schema::ALTERNATE_NAME => [ 'fr' => 'Super administrateur' , 'en' => 'Super administrator' ] , Schema::COLOR => '#7C3AED' ] ] ;
         $linked = [] ;
@@ -230,7 +232,8 @@ final class MediaCataloguesControllerTest extends TestCase
             $edges ,
             $edges ,
             '/medias' ,
-            'medias'
+            'medias' ,
+            givenToByCatalogue : $byCatalogue
         ) ;
     }
 
@@ -522,6 +525,17 @@ final class MediaCataloguesControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => 'readers' ] )[ 0 ] ) ;
         $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
         $this->assertSame( [] , $this->permissions->documents ) ;
+    }
+
+    /**
+     * The roles of the catalogue itself are looked for before it is written : found missing after, it would stay without its rights.
+     */
+    public function testPostWritesNothingWhenARoleOfTheCatalogueIsMissing() :void
+    {
+        $this->rights( [ 'sheets' => [ 'librarian' ] ] ) ;
+
+        $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] ) ;
+        $this->assertArrayNotHasKey( 'sheets' , $this->model->documents , 'nothing is written' ) ;
     }
 
     public function testPostRefusesAReservedKeyWithItsReason() :void

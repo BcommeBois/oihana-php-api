@@ -613,7 +613,7 @@ class MediaCataloguesController extends DocumentsController
 
         try
         {
-            $this->rights->check( $policies ) ;
+            $this->rights->check( $key , $policies ) ;
 
             $created = $this->catalogues->create( $key , $fields , $this->account( $request ) ) ;
 

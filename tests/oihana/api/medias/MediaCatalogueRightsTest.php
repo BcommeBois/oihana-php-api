@@ -146,8 +146,10 @@ final class MediaCatalogueRightsTest extends TestCase
 
     /**
      * Rights whose role edges are read back, given to the superadmin and the admin.
+     *
+     * @param array<string, list<string>> $byCatalogue The roles of the catalogues that have their own.
      */
-    private function readRights() :MediaCatalogueRights
+    private function readRights( array $byCatalogue = [] ) :MediaCatalogueRights
     {
         return new MediaCatalogueRights
         (
@@ -158,7 +160,8 @@ final class MediaCatalogueRightsTest extends TestCase
             $this->edges( $this->policyEdges ) ,
             '/medias' ,
             'medias' ,
-            [ RoleName::SUPERADMIN , 'admin' ]
+            [ RoleName::SUPERADMIN , 'admin' ] ,
+            givenToByCatalogue : $byCatalogue
         ) ;
     }
 
@@ -236,11 +239,37 @@ final class MediaCatalogueRightsTest extends TestCase
             [ RoleName::SUPERADMIN , RoleName::ADMIN ]
         ) ;
 
-        $this->assertSame( [ 'r1' , 'r2' ] , $rights->check() ) ;
+        $this->assertSame( [ 'r1' , 'r2' ] , $rights->check( 'posters' ) ) ;
 
         $rights->grant( self::posters() ) ;
 
         $this->assertSame( [ 'r1 → p1' , 'r2 → p1' , 'r1 → p2' , 'r2 → p2' , 'r1 → p3' , 'r2 → p3' , 'r1 → p4' , 'r2 → p4' ] , $this->roleEdges ) ;
+    }
+
+    /**
+     * The logos change the whole application : they are of the superadmin alone, though the other catalogues go to the admin too.
+     */
+    public function testACatalogueMayBeGivenToRolesOfItsOwn() :void
+    {
+        $rights = new MediaCatalogueRights
+        (
+            $this->permissions ,
+            $this->roles ,
+            $this->policies ,
+            $this->edges( $this->roleEdges ) ,
+            $this->edges( $this->policyEdges ) ,
+            '/medias' ,
+            'medias' ,
+            [ RoleName::SUPERADMIN , RoleName::ADMIN ] ,
+            givenToByCatalogue : [ 'logos' => [ RoleName::SUPERADMIN ] ]
+        ) ;
+
+        $this->assertSame( [ 'r1' ]        , $rights->check( 'logos'   ) ) ;
+        $this->assertSame( [ 'r1' , 'r2' ] , $rights->check( 'posters' ) , 'the others keep the roles of every catalogue' ) ;
+
+        $rights->grant( new Catalogue( 'logos' , 'Logos' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+
+        $this->assertSame( [ 'r1 → p1' , 'r1 → p2' , 'r1 → p3' ] , $this->roleEdges ) ;
     }
 
     public function testNothingIsWrittenWhenARoleNamedIsMissing() :void
@@ -538,6 +567,18 @@ final class MediaCatalogueRightsTest extends TestCase
 
         $this->assertSame( [ RoleName::SUPERADMIN , 'admin' ] , $rights->publish( self::posters() ) ) ;
         $this->assertContains( 'r2 → p4' , $this->roleEdges ) ;
+    }
+
+    /**
+     * A catalogue with roles of its own, made public, is published by them alone — even when another role reads it.
+     */
+    public function testPublishGivesItToTheRolesOfTheCatalogueAlone() :void
+    {
+        $this->readRights()->grant( new Catalogue( 'posters' , 'posters' , [ 'image/webp' ] , 1024 , maxPixels : 1000000 ) ) ;
+
+        $this->assertContains( 'r2 → p1' , $this->roleEdges , 'the admin reads it' ) ;
+        $this->assertSame( [ RoleName::SUPERADMIN ] , $this->readRights( [ 'posters' => [ RoleName::SUPERADMIN ] ] )->publish( self::posters() ) ) ;
+        $this->assertNotContains( 'r2 → p4' , $this->roleEdges ) ;
     }
 
     public function testPublishWritesNothingForACatalogueThatIsNotPublic() :void
