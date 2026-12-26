@@ -112,6 +112,15 @@ final class MediaPropertyReviewTest extends TestCase
         ) ;
     }
 
+    public function testTheResourcesThatShowAMediaAreEachToldOnce() :void
+    {
+        $this->link( 'places/7' , 'photos' , '4' , 0 ) ;
+
+        $this->assertSame( [ 'places/12' , 'places/2' ] , $this->review()->holders( self::property() ) , 'the one of places/7 is in the trash' ) ;
+        $this->assertSame( [ 'places/2' ] , $this->review()->holders( self::property( 'logo' ) ) ) ;
+        $this->assertSame( [] , $this->review()->holders( self::property( 'plan' ) ) ) ;
+    }
+
     public function testNoPropertyAsksNothing() :void
     {
         $links = $this->createMock( StreamModel::class ) ;

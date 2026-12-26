@@ -4,20 +4,31 @@ namespace oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\ContainerInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
+
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
 use oihana\exceptions\BindException ;
+use oihana\models\interfaces\CountModel ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\notIn ;
+use function oihana\core\strings\key ;
+
 /**
  * The diagnosis of the properties of media : those that are missing, those that no longer hold, the links to a property that
- * is gone, and what each property holds.
+ * is gone, the resources without a media their property needs, and what each property holds.
  *
  * - {@see alerts()} says what must be looked at ; {@see MediaDoctor} tells it with the rest of the media library ;
  * - {@see measures()} counts the media of each property, and those it no longer takes — a rule made stricter refuses media
  *   on purpose : it is a number, never an alert.
  *
  * ```php
- * $doctor = new MediaPropertyDoctor( $properties , $resources , $attacher , $review , InstanceProperties::DEFAULTS ) ;
+ * $doctor = new MediaPropertyDoctor( $properties , $resources , $attacher , $review , InstanceProperties::DEFAULTS , $container ) ;
  *
  * $doctor->alerts() ; // [ 'The property of media "shops.logo" is missing : ...' ]
  * ```
@@ -37,17 +48,26 @@ final readonly class MediaPropertyDoctor
      * @param MediaPropertyReview|null   $review     The review, which counts the media ; null counts none.
      * @param list<array<string, mixed>> $expected   The properties of the instance, those the `init` of the command makes : one is
      *                                               missed when it is not there.
+     * @param ContainerInterface|null    $container  The container that holds the models the types of resource name : with the
+     *                                               review, they tell the resources without a media their property needs ; null
+     *                                               does not tell them.
      */
     public function __construct
     (
         private MediaProperties      $properties ,
         private MediaResources       $resources  ,
         private MediaAttacher        $attacher   ,
-        private ?MediaPropertyReview $review   = null ,
-        private array                $expected = []
+        private ?MediaPropertyReview $review    = null ,
+        private array                $expected  = [] ,
+        private ?ContainerInterface  $container = null
     )
     {
     }
+
+    /**
+     * The bind variable of the resources that hold a media.
+     */
+    public const string BIND_HOLDERS = 'mediaPropertyDoctorHolders' ;
 
     /**
      * Returns what goes wrong with the properties, one sentence each. Empty when all is well.
@@ -55,11 +75,16 @@ final readonly class MediaPropertyDoctor
      * - a property of the instance, or one a type of resource shows, that is not there ;
      * - a property that cannot be read, or that no longer holds ({@see MediaProperties::issues()}) : its catalogues take no file
      *   any longer, its type is gone or shows it with another shape ;
+     * - resources without the media their property needs ({@see MediaProperty::$required}) : nothing takes the last one out, but
+     *   nothing puts the first one in either. A property turned off is not asked : it takes no media ;
      * - links to a property that is no longer there : their media are shown nowhere.
      *
      * @return list<string>
      *
-     * @throws InvalidArgumentException When a property of the instance cannot be read.
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws InvalidArgumentException    When a property of the instance cannot be read.
+     * @throws NotFoundExceptionInterface
      */
     public function alerts() :array
     {
@@ -81,7 +106,7 @@ final readonly class MediaPropertyDoctor
         {
             try
             {
-                MediaProperty::fromArray( $document ) ;
+                $property = MediaProperty::fromArray( $document ) ;
             }
             catch ( InvalidArgumentException $exception )
             {
@@ -94,6 +119,13 @@ final readonly class MediaPropertyDoctor
             if ( $issues !== [] )
             {
                 $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
+            }
+
+            $empty = $this->withoutMedia( $property ) ;
+
+            if ( $empty > 0 )
+            {
+                $alerts[] = sprintf( 'The property of media "%s" needs its media : %d resource(s) without one, choose it.' , $key , $empty ) ;
             }
         }
 
@@ -190,5 +222,41 @@ final readonly class MediaPropertyDoctor
         ksort( $missing ) ;
 
         return $missing ;
+    }
+
+    /**
+     * Counts the resources that show no media in a property that needs one.
+     *
+     * @param MediaProperty $property The property.
+     *
+     * @return int 0 for a property that needs none or is turned off, and when nothing can tell : without the review or the
+     *             container, or when no model counts the resources of its type.
+     *
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    private function withoutMedia( MediaProperty $property ) :int
+    {
+        if ( !$property->required || !$property->active || $this->review === null )
+        {
+            return 0 ;
+        }
+
+        $service = $this->resources->get( $property->resource )?->model ;
+        $model   = $service !== null && $this->container?->has( $service ) === true ? $this->container->get( $service ) : null ;
+
+        if ( !$model instanceof CountModel )
+        {
+            return 0 ;
+        }
+
+        $binds = [] ;
+
+        return $model->count
+        ([
+            Arango::CONDITIONS => [ notIn( key( Schema::_ID , AQL::DOC ) , aqlBind( $this->review->holders( $property ) , $binds , self::BIND_HOLDERS ) ) ] ,
+            Arango::BINDS      => $binds ,
+        ]) ;
     }
 }

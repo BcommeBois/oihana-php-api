@@ -94,6 +94,110 @@ final class MediaRelationTraitTest extends TestCase
         $this->assertSame( [ MediaRelation::BIND => [ 'secrets' ] ] , $init[ Arango::BINDS ] ) ;
     }
 
+    /**
+     * A visitor reads no catalogue : only those the controller opens.
+     */
+    public function testAnOpenCatalogueIsReadByEverybody() :void
+    {
+        $visitor = [] ;
+        $account = [] ;
+
+        $this->before( $this->controller( [ 'catalogue.photos' , 'catalogue.posters' ] , open : [ 'posters' ] ) , $visitor , null ) ;
+        $this->before( $this->controller( [ 'catalogue.photos' , 'catalogue.posters' ] , open : [ 'posters' ] ) , $account ) ;
+
+        $this->assertSame( [ 'posters' ]            , $visitor[ Arango::BINDS ][ MediaRelation::BIND ] ) ;
+        $this->assertSame( [ 'photos' , 'posters' ] , $account[ Arango::BINDS ][ MediaRelation::BIND ] , 'each once' ) ;
+    }
+
+    /**
+     * The records are open, not the media library : the media are chosen among the catalogues the caller reads.
+     */
+    public function testAnOpenCatalogueGivesNoRightOnTheMediaLibrary() :void
+    {
+        $controller = $this->controller( [ 'catalogue.photos' ] , open : [ 'posters' ] ) ;
+
+        $this->assertSame( [ 'photos' ] , $controller->mediaRelationCatalogues( $this->request() ) ) ;
+        $this->assertSame( []           , $controller->mediaRelationCatalogues( $this->request( null ) ) ) ;
+    }
+
+    /**
+     * What is not public in an open catalogue is told to nobody, not even by its name ; the other catalogues are as before.
+     */
+    public function testOnlyThePublicMediaOfAnOpenCatalogueAreShown() :void
+    {
+        $this->container->set( Catalogues::class , new Catalogues
+        ([
+            new Catalogue( 'photos'  , 'Photos'  , [ 'image/*' ] , 1024 , maxPixels : 1000 ) ,
+            new Catalogue( 'posters' , 'Posters' , [ 'image/*' ] , 1024 , public : true , maxPixels : 1000 ) ,
+            new Catalogue( 'secrets' , 'Secrets' , [ 'image/*' ] , 1024 , maxPixels : 1000 ) ,
+        ])) ;
+
+        $media = static fn( string $key , string $catalogue , ?string $published , ?string $expires = null ) :stdClass =>
+            (object) [ ...(array) self::image( $catalogue ) , '_key' => $key , 'datePublished' => $published , 'expires' => $expires ] ;
+
+        $day  = '2026-01-02T10:00:00Z' ;
+        $shop = (object)
+        [
+            '_key'   => '12' ,
+            'cover'  => $media( '1' , 'posters' , null ) ,
+            'logo'   => $media( '2' , 'posters' , $day ) ,
+            'plan'   => (array) $media( '3' , 'secrets' , $day ) ,
+            'badge'  => (array) $media( '4' , 'posters' , $day , '2026-02-01T00:00:00Z' ) ,
+            'photos' => [ $media( '5' , 'posters' , null ) , $media( '6' , 'photos' , null ) , (array) $media( '7' , 'posters' , $day ) ] ,
+            'empty'  => null ,
+        ] ;
+
+        $this->after
+        (
+            $this->controller
+            (
+                fields    : [ 'cover' , 'logo' , 'plan' , 'photos' , 'empty' ] ,
+                publicUrl : 'https://api.example.org/files' ,
+                short     : [ 'badge' ] ,
+                open      : [ 'posters' , 'secrets' , 'gone' ]
+            ) ,
+            [ $shop ]
+        ) ;
+
+        $this->assertNull( $shop->cover , 'it is not published' ) ;
+        $this->assertNull( $shop->plan  , 'its catalogue is not public' ) ;
+        $this->assertNull( $shop->badge , 'its rights have ended' ) ;
+        $this->assertNull( $shop->empty ) ;
+        $this->assertSame( 'https://api.example.org/files/2' , $shop->logo->contentUrl ) ;
+        $this->assertSame( [ 0 , 1 ]     , array_keys( $shop->photos ) , 'a list stays a list' ) ;
+        $this->assertSame( [ '6' , '7' ] , array_map( static fn( array|object $photo ) :mixed => ( (array) $photo )[ '_key' ] , $shop->photos ) ) ;
+    }
+
+    public function testWithoutAnOpenCatalogueAMediaThatIsNotPublicIsShown() :void
+    {
+        $shop = (object) [ '_key' => '12' , 'cover' => self::image( 'posters' ) ] ;
+
+        $this->after( $this->controller() , [ $shop ] ) ;
+
+        $this->assertIsObject( $shop->cover ) ;
+    }
+
+    #[DataProvider( 'provideWrongOpen' )]
+    public function testTheOpenCataloguesAreAListOfKeys( mixed $open ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        $this->controller( open : $open ) ;
+    }
+
+    /**
+     * @return array<string,array{0:mixed}>
+     */
+    public static function provideWrongOpen() :array
+    {
+        return
+        [
+            'a text'       => [ 'posters' ] ,
+            'a number'     => [ [ 'posters' , 12 ] ] ,
+            'an empty key' => [ [ '' ] ] ,
+        ] ;
+    }
+
     public function testTheMediaOfTheRecordsGetTheirCopies() :void
     {
         $shop = (object) [ '_key' => '12' , 'cover' => self::image() , 'photos' => [ self::image() , self::image( 'posters' ) ] , 'logo' => self::image() ] ;
@@ -357,9 +461,9 @@ final class MediaRelationTraitTest extends TestCase
      *
      * @param array<string,mixed> $init
      */
-    private function before( ShopsMediaController $controller , array &$init ) :void
+    private function before( ShopsMediaController $controller , array &$init , ?string $userId = 'u42' ) :void
     {
-        new ReflectionMethod( ShopsMediaController::class , 'beforeModelCall' )->invokeArgs( $controller , [ $this->request() , &$init ] ) ;
+        new ReflectionMethod( ShopsMediaController::class , 'beforeModelCall' )->invokeArgs( $controller , [ $this->request( $userId ) , &$init ] ) ;
     }
 
     /**
@@ -378,7 +482,8 @@ final class MediaRelationTraitTest extends TestCase
         string  $mediaObject = '/medias' ,
         mixed   $fields      = [ 'cover' , 'photos' ] ,
         ?string $publicUrl   = null ,
-        array   $short       = []
+        array   $short       = [] ,
+        mixed   $open        = []
     )
     :ShopsMediaController
     {
@@ -389,6 +494,7 @@ final class MediaRelationTraitTest extends TestCase
             MediaRelation::CATALOGUES => $catalogues  ,
             MediaRelation::FIELDS     => $fields      ,
             MediaRelation::OBJECT     => $mediaObject ,
+            MediaRelation::OPEN       => $open        ,
             MediaRelation::PUBLIC_URL => $publicUrl   ,
             MediaRelation::SHORT      => $short       ,
         ]) ;

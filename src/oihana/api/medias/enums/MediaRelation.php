@@ -55,6 +55,13 @@ class MediaRelation
     public const string OBJECT = 'mediaRelationObject' ;
 
     /**
+     * The option of the catalogues everybody reads in the records of this controller, a visitor without an account too : a list
+     * of keys. Only their public media are shown ({@see \oihana\api\medias\helpers\mediaIsPublic()}), the same to everybody.
+     * It opens these records only : neither the media library, nor the choice of a media. Optional.
+     */
+    public const string OPEN = 'mediaRelationOpen' ;
+
+    /**
      * The absolute address of the route that reads a file without a token — `https://api.example.org/files` — : a
      * published media of a public catalogue is shown with its public addresses. Optional : without it, every address
      * keeps its token.

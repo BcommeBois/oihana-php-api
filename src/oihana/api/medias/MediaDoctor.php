@@ -222,7 +222,7 @@ final class MediaDoctor
      * - a storage whose document cannot be read ({@see Storages::unreadable()}) : its media cannot be read ;
      * - a catalogue whose document cannot be read ({@see Catalogues::unreadable()}) : it takes no media, its media are
      *   not served ;
-     * - a property of media that is missing, or no longer holds, and the links to one that is gone
+     * - a property of media that is missing, no longer holds, or lacks a media it needs, and the links to one that is gone
      *   ({@see MediaPropertyDoctor::alerts()}) — without that diagnosis, only one whose catalogues no longer take a file, or are
      *   not declared ({@see mediaPropertyIssues()}) ;
      * - an entry of `[medias] types` or `[[medias.extraTypes]]` left out ({@see MediaTypes::$issues}), and a catalogue

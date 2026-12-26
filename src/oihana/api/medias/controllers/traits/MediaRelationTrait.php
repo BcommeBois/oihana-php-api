@@ -9,6 +9,7 @@ use Casbin\Exceptions\CasbinException ;
 use DI\Container ;
 
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\Char ;
@@ -21,6 +22,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\api\medias\helpers\mediaCatalogueCapability ;
+use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaShortForm ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 use function oihana\core\container\resolveDependency ;
@@ -37,6 +39,9 @@ use function oihana\core\container\resolveDependency ;
  *
  * The capabilities of the catalogues are those of the media library, read on its object ({@see MediaRelation::OBJECT}),
  * whatever the object of the controller of the resource.
+ *
+ * A record a visitor reads without an account shows no media, since a visitor reads no catalogue. The controller names those
+ * everybody reads in its records ({@see MediaRelation::OPEN}) : their public media are then shown to all.
  *
  * ```php
  * class ShopsController extends DocumentsController
@@ -88,6 +93,13 @@ trait MediaRelationTrait
     protected string $mediaRelationObject = '' ;
 
     /**
+     * The keys of the catalogues everybody reads in the records, whatever the rights of the caller.
+     *
+     * @var list<string>
+     */
+    protected array $mediaRelationOpen = [] ;
+
+    /**
      * The absolute address of the route that reads a file without a token ; null keeps every address with a token.
      */
     protected ?string $mediaRelationPublicUrl = null ;
@@ -129,8 +141,8 @@ trait MediaRelationTrait
     }
 
     /**
-     * Binds {@see MediaRelation::BIND} to the catalogues the caller reads ({@see mediaRelationCatalogues()}), in the
-     * init array of a query — unless it is already bound.
+     * Binds {@see MediaRelation::BIND} to the catalogues the caller reads ({@see mediaRelationCatalogues()}) and to those
+     * everybody reads here ({@see MediaRelation::OPEN}), in the init array of a query — unless it is already bound.
      *
      * @param Request|null         $request The current request.
      * @param array<string, mixed> $init    The init array forwarded to the model (by reference).
@@ -145,7 +157,7 @@ trait MediaRelationTrait
 
         if ( !array_key_exists( MediaRelation::BIND , $binds ) )
         {
-            $binds[ MediaRelation::BIND ] = $this->mediaRelationCatalogues( $request ) ;
+            $binds[ MediaRelation::BIND ] = array_values( array_unique( [ ...$this->mediaRelationCatalogues( $request ) , ...$this->mediaRelationOpen ] ) ) ;
         }
 
         $init[ Arango::BINDS ] = $binds ;
@@ -153,7 +165,8 @@ trait MediaRelationTrait
 
     /**
      * Sets the options of the media of the records : {@see MediaRelation::CATALOGUES}, {@see MediaRelation::FIELDS},
-     * {@see MediaRelation::OBJECT} and, optional, {@see MediaRelation::PUBLIC_URL} and {@see MediaRelation::SHORT}.
+     * {@see MediaRelation::OBJECT} and, optional, {@see MediaRelation::OPEN}, {@see MediaRelation::PUBLIC_URL} and
+     * {@see MediaRelation::SHORT}.
      *
      * @param Container               $container The DI container.
      * @param array<array-key, mixed> $init      The options of the controller.
@@ -162,7 +175,7 @@ trait MediaRelationTrait
      *
      * @throws ContainerExceptionInterface
      * @throws InvalidArgumentException    If the register of the catalogues or the object is missing, a field is neither
-     *                                     a name nor a path, or the public address is not a text.
+     *                                     a name nor a path, or the open catalogues or the public address cannot be read.
      * @throws NotFoundExceptionInterface
      */
     protected function initializeMediaRelations( Container $container , array $init ) :static
@@ -170,6 +183,7 @@ trait MediaRelationTrait
         $catalogues = resolveDependency( $init[ MediaRelation::CATALOGUES ] ?? null , $container ) ;
         $fields     = $this->mediaRelationPaths( $init[ MediaRelation::FIELDS ] ?? [] ) ;
         $object     = $init[ MediaRelation::OBJECT ] ?? null ;
+        $open       = $init[ MediaRelation::OPEN ] ?? [] ;
         $publicUrl  = $init[ MediaRelation::PUBLIC_URL ] ?? null ;
         $short      = $this->mediaRelationPaths( $init[ MediaRelation::SHORT ] ?? [] ) ;
 
@@ -183,6 +197,11 @@ trait MediaRelationTrait
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : it needs the object the capabilities of the catalogues are given on.' , static::class ) ) ;
         }
 
+        if ( !is_array( $open ) || !array_all( $open , static fn( mixed $key ) :bool => is_string( $key ) && $key !== Char::EMPTY ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the catalogues everybody reads must be a list of keys.' , static::class ) ) ;
+        }
+
         if ( $publicUrl !== null && ( !is_string( $publicUrl ) || $publicUrl === Char::EMPTY ) )
         {
             throw new InvalidArgumentException( sprintf( 'The controller %s shows media : the address of their public route must be a text.' , static::class ) ) ;
@@ -191,6 +210,7 @@ trait MediaRelationTrait
         $this->mediaCatalogues        = $catalogues ;
         $this->mediaRelationFields    = array_values( array_diff( $fields , $short ) ) ;
         $this->mediaRelationObject    = $object ;
+        $this->mediaRelationOpen      = array_values( array_unique( $open ) ) ;
         $this->mediaRelationPublicUrl = $publicUrl === null ? null : rtrim( $publicUrl , Char::SLASH ) ;
         $this->mediaRelationShort     = $short ;
 
@@ -202,6 +222,9 @@ trait MediaRelationTrait
      * in each field of {@see MediaRelation::FIELDS}, one media or a list — objects or arrays, as the relation gives them.
      * Then takes out of them the end of their rights of use, `expires` : it is read to tell whether a media is public, and
      * shown by the media library only.
+     *
+     * A media of a catalogue everybody reads here ({@see MediaRelation::OPEN}) that is not public is taken out first, whoever
+     * reads : `null` for one media, one less in a list.
      *
      * The fields of {@see MediaRelation::SHORT} are then shown in their short form ({@see mediaShortForm()}).
      *
@@ -267,6 +290,54 @@ trait MediaRelationTrait
     }
 
     /**
+     * Takes out the media of the catalogues everybody reads that are not public : their record would tell their name.
+     *
+     * @param mixed $medias One media or a list — objects or arrays (by reference).
+     *
+     * @return void
+     */
+    private function hideUnpublished( mixed &$medias ) :void
+    {
+        if ( $this->mediaRelationOpen === [] || ( !is_array( $medias ) && !is_object( $medias ) ) )
+        {
+            return ;
+        }
+
+        if ( is_array( $medias ) && array_is_list( $medias ) )
+        {
+            $medias = array_values( array_filter( $medias , fn( mixed $media ) :bool => !$this->isUnpublished( $media ) ) ) ;
+
+            return ;
+        }
+
+        if ( $this->isUnpublished( $medias ) )
+        {
+            $medias = null ;
+        }
+    }
+
+    /**
+     * Whether a media comes from a catalogue everybody reads, and is not public.
+     *
+     * @param mixed $media A media — an object or an array —, or anything else.
+     *
+     * @return bool
+     */
+    private function isUnpublished( mixed $media ) :bool
+    {
+        if ( !is_array( $media ) && !is_object( $media ) )
+        {
+            return false ;
+        }
+
+        $catalogue = ( is_object( $media ) ? get_object_vars( $media ) : $media )[ MediaProp::CATALOGUE ] ?? null ;
+
+        return is_string( $catalogue )
+            && in_array( $catalogue , $this->mediaRelationOpen , true )
+            && !mediaIsPublic( $this->mediaCatalogues->get( $catalogue ) , $media ) ;
+    }
+
+    /**
      * Returns the fields that hold media, each once.
      *
      * @param mixed $fields The option of the controller : a list of names or of paths.
@@ -306,6 +377,8 @@ trait MediaRelationTrait
     {
         if ( $path === [] )
         {
+            $this->hideUnpublished( $node ) ;
+
             mediaThumbnails( $this->mediaCatalogues , $node , $this->mediaRelationPublicUrl ) ;
 
             $this->hideRightsEnd( $node ) ;

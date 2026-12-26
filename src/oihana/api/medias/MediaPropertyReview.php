@@ -30,6 +30,7 @@ use function oihana\core\strings\key ;
  * The rules of a property, or those of a catalogue, may change while resources use it : the media already linked stay. This
  * says how many there are, and which ones the rules of today refuse :
  *
+ * - {@see holders()} returns the resources that show a media of a property ;
  * - {@see measure()} counts, for several properties in one reading ;
  * - {@see unadmitted()} returns the links of a property to the media it no longer takes, each with its reasons.
  *
@@ -79,6 +80,30 @@ final readonly class MediaPropertyReview
         MediaLinkField::OWN      => Filter::DEFAULT ,
         MediaLinkField::MEDIA    => Filter::JOIN    ,
     ] ;
+
+    /**
+     * Returns the resources that show a media in a property : one of the trash, or one of a closed folder, is shown by none.
+     *
+     * @param MediaProperty $property The property.
+     *
+     * @return list<string> The ids of the resources, each once.
+     *
+     * @throws BindException
+     */
+    public function holders( MediaProperty $property ) :array
+    {
+        $holders = [] ;
+
+        foreach ( $this->read( [ $property ] ) as [ , $link , $media ] )
+        {
+            if ( ( $media->{ MediaProp::TRASHED } ?? null ) === null && ( $media->{ MediaProp::CLOSED_IN } ?? null ) === null )
+            {
+                $holders[ self::text( $link->{ Schema::_FROM } ?? null ) ] = true ;
+            }
+        }
+
+        return array_keys( $holders ) ;
+    }
 
     /**
      * Counts the media of several properties, those of the trash, and those the properties no longer take.

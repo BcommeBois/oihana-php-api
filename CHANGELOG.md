@@ -86,6 +86,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The diagnosis tells the resources without the media they need** (2026-12-26) — a property that needs its media (`required`)
+  is never emptied, but nothing told that it was never filled. `MediaPropertyDoctor` now does :
+  `The property of media "shops.logo" needs its media : 2 resource(s) without one, choose it.`
+  - A media of the trash or of a closed folder does not count : no resource shows it. A property turned off is not asked.
+  - It is an alert, so `command:medias:doctor` ends on a failure until the media is chosen. `command:medias:properties list`
+    shows it too.
+  - `MediaPropertyReview::holders()` returns the resources that show a media of a property.
+
+  ⚠️ Nothing changes until the project gives the container to `MediaPropertyDoctor` (`container`).
+- **A record read without an account shows its public media** (2026-12-26) — a visitor reads no catalogue, so a record given
+  to everybody showed no media, even published. `MediaRelation::OPEN` names the catalogues everybody reads in the records of a controller.
+  - Only their public media are shown. One that is not published, or whose rights have ended, is taken out for everybody : `null`,
+    or one less in a list. Not even its name is told.
+  - The option opens these records only. It gives no right on the media library, nor to choose a media the caller does not read.
 - **A permission tells who holds it** (2026-12-26) — nothing answered « who can delete an account ? » : one had to open every role,
   every policy and every account. `PermissionsController::access()`, for `GET /permissions/{id}/access`, gives the roles, the
   policies, the services and the users that hold a permission. `PermissionHolders` reads them.
