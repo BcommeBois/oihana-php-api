@@ -7,8 +7,19 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\arango\auth\traits\CasbinSyncTrait;
+use oihana\arango\clients\exceptions\ArangoException;
+use oihana\api\auth\enums\PermissionAccess;
+use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\traits\ApiResolverTrait;
 use oihana\arango\controllers\DocumentsController;
+use oihana\arango\enums\Arango;
+use oihana\auth\enums\PermissionEffect;
+use oihana\enums\http\HttpStatusCode;
+use oihana\exceptions\BindException;
+use oihana\exceptions\ValidationException;
+use oihana\reflect\exceptions\ConstantException;
+
+use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -17,6 +28,10 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 use Throwable;
+
+use xyz\oihana\schema\constants\Oihana;
+
+use function oihana\core\container\resolveDependency;
 
 /**
  * Permissions controller with automatic resolution of `isPartOf`.
@@ -39,6 +54,8 @@ use Throwable;
  * `_key` when the resolution succeeds, or an unknown value that fails
  * validation with a clear 400 error.
  *
+ * {@see access()} reads who holds a permission ({@see PermissionHolders}).
+ *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
  */
@@ -56,6 +73,10 @@ class PermissionsController extends DocumentsController
      *                               permissions model `beforeDelete` signal — see
      *                               `CasbinPolicySync::registerPermissionDelete`. Kept here so future
      *                               consumers of the trait can resolve the service if needed.
+     *                             - {@see self::HOLDERS}: the {@see PermissionHolders}, as an instance or a service of
+     *                               the container, needed by {@see access()} only
+     *                             - {@see self::REQUIRES}: the subject of the permission that shows each list of
+     *                               {@see access()}, in place of {@see self::READERS}
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -69,15 +90,138 @@ class PermissionsController extends DocumentsController
 
         $this->initializeApiResolver( $init , $container ) ;
         $this->initializeCasbinSync ( $init , $container ) ;
+
+        $holders  = resolveDependency( $init[ self::HOLDERS ] ?? null , $container ) ;
+        $requires = $init[ self::REQUIRES ] ?? null ;
+        $requires = is_array( $requires ) ? $requires : [] ;
+
+        $this->holders = $holders instanceof PermissionHolders ? $holders : null ;
+
+        foreach( self::READERS as $list => $subject )
+        {
+            $named = $requires[ $list ] ?? null ;
+
+            $this->requires[ $list ] = is_string( $named ) ? $named : $subject ;
+        }
     }
 
     use ApiResolverTrait,
         CasbinSyncTrait  ;
 
     /**
+     * The method that reads who holds a permission, the one its route calls.
+     */
+    public const string ACCESS = 'access' ;
+
+    /**
+     * The option of the holders of a permission : a {@see PermissionHolders} instance, or its service in the container.
+     */
+    public const string HOLDERS = 'holders' ;
+
+    /**
+     * How many users {@see access()} gives when neither the request nor the controller tells.
+     */
+    public const int LIMIT = 50 ;
+
+    /**
+     * The subject of the permission that shows each list of {@see access()} : the one that lists the resource itself.
+     *
+     * @var array<string, string>
+     */
+    public const array READERS =
+    [
+        Oihana::ROLES    => 'roles:list'    ,
+        Oihana::POLICIES => 'policies:list' ,
+        Oihana::SERVICES => 'services:list' ,
+        Oihana::USERS    => 'users:list'    ,
+    ] ;
+
+    /**
+     * The option that names other subjects than {@see self::READERS}, by list.
+     */
+    public const string REQUIRES = 'requires' ;
+
+    /**
      * Name of the body field that carries the parent API reference.
      */
     protected const string FIELD_IS_PART_OF = 'isPartOf' ;
+
+    /**
+     * Reads who holds a permission ; null when the project declares none.
+     */
+    protected ?PermissionHolders $holders = null ;
+
+    /**
+     * The subject of the permission that shows each list of {@see access()}.
+     *
+     * @var array<string, string>
+     */
+    protected array $requires = self::READERS ;
+
+    /**
+     * Reads who holds a permission : `GET /permissions/{id}/access` — the roles, the policies, the services and the
+     * users, each told whether it is given the permission itself and through what it comes
+     * ({@see PermissionHolders::read()}).
+     *
+     * The users come by page : `?limit=` and `?offset=`, `users.total` telling how many they are.
+     *
+     * A list the caller has no right to read is **absent** : without `users:list`, no `users`. It is so for every list
+     * when the rights cannot be asked — no request, no account, no enforcer.
+     *
+     * A permission that does not exist answers `404`.
+     *
+     * @param Request|null        $request  The request.
+     * @param Response|null       $response The response.
+     * @param array<string,mixed> $args     The arguments of the route : `id`, the key of the permission.
+     * @param array<string,mixed> $init     Unused, kept for the signature of a route.
+     *
+     * @return mixed The response, or the holders without a response.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ConstantException
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
+     */
+    public function access( ?Request $request = null , ?Response $response = null , array $args = [] , array $init = [] ) :mixed
+    {
+        if( $this->holders === null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'The holders of a permission are not configured' ) ;
+        }
+
+        $id         = $args[ Schema::ID ] ?? null ;
+        $permission = is_string( $id ) && $id !== '' ? $this->model->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $id ]) : null ;
+
+        if( !is_object( $permission ) )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'Permission not found' ) ;
+        }
+
+        $authorizer = $this->buildPermissionAuthorizer( $request ) ;
+        $shown      = $authorizer === null ? [] : array_keys( array_filter( $this->requires , $authorizer ) ) ;
+
+        return $this->success( $request , $response ,
+        [
+            PermissionAccess::PERMISSION =>
+            [
+                Schema::_KEY    => $id ,
+                Oihana::SUBJECT => $permission->{ Oihana::SUBJECT } ?? null ,
+                Oihana::EFFECT  => $permission->{ Oihana::EFFECT  } ?? PermissionEffect::ALLOW ,
+            ] ,
+            ...$this->holders->read
+            (
+                permission : $id ,
+                shown      : $shown ,
+                limit      : $this->prepareLimit ( $request , defaultValue : self::LIMIT ) ,
+                offset     : $this->prepareOffset( $request ) ,
+            )
+        ]) ;
+    }
 
     /**
      * Creates a new permission. Normalizes the body's `isPartOf` field and then

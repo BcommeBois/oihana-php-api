@@ -86,6 +86,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A permission tells who holds it** (2026-12-26) — nothing answered « who can delete an account ? » : one had to open every role,
+  every policy and every account. `PermissionsController::access()`, for `GET /permissions/{id}/access`, gives the roles, the
+  policies, the services and the users that hold a permission. `PermissionHolders` reads them.
+  - Each one tells whether it is given the permission itself (`direct`), and through which role or policy it comes. Both may be
+    true. A blocked account stays in the list, its `status` — `active` for a service — telling it.
+  - `everyone` is true when the base role holds the permission : every role inherits it. The users are then only those who hold it
+    by another way.
+  - The users come by page, 50 by default, `?limit=` and `?offset=` ; `users.total` counts them all.
+  - A list the caller cannot read is **absent**, never empty, and is not named anywhere else : it asks for `roles:list`,
+    `policies:list`, `services:list` or `users:list`. The option `REQUIRES` names other permissions.
+
+  ⚠️ Nothing changes until the project declares it : a `PermissionHolders` under `PermissionsController::HOLDERS`, and the route.
 - **A file is checked without entering the media library** (2026-12-26) — the way in checked a file and stored it in one go, so
   a run could not tell what would be refused before it is confirmed. `MediaRecorder::check()` runs the checks of `record()`, in
   the same order, and returns what is read of the file, a `MediaEntry` : its type, its size, its hash, its dimensions. Nothing is

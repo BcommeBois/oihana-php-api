@@ -2,10 +2,14 @@
 
 namespace tests\oihana\api\controllers\auth;
 
+use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\PermissionsController;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\auth\CapabilityEnforcerInterface;
+use oihana\auth\PermissionSubjectResolverInterface;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\http\RequestAttribute;
 use oihana\models\enums\ModelParam;
 
 use org\schema\constants\Schema;
@@ -14,21 +18,35 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\MockObject\Rule\InvocationOrder;
 use PHPUnit\Framework\TestCase;
 
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+
+use ReflectionProperty;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
+use tests\oihana\api\auth\HoldersFixtureTrait;
 use tests\oihana\api\controllers\ControllerContainer;
 
 /**
  * Essays `POST /permissions` : the `isPartOf` of the body is resolved to the
  * `_key` of its API — from an identifier, or from the default API when the body
  * names none — before the generic creation writes it.
+ *
+ * Essays `GET /permissions/{id}/access` too : who holds a permission, each list
+ * shown to who may read it.
  */
 #[CoversClass( PermissionsController::class )]
 final class PermissionsControllerTest extends TestCase
 {
+    use HoldersFixtureTrait ;
+
+    /**
+     * The subjects that show every list of the access of a permission.
+     */
+    private const array ALL_LISTS = [ 'roles:list' , 'policies:list' , 'services:list' , 'users:list' ] ;
+
     /**
      * The body field carrying the parent API reference.
      */
@@ -77,9 +95,111 @@ final class PermissionsControllerTest extends TestCase
         $this->assertArrayNotHasKey( self::IS_PART_OF , $written ?? [] ) ;
     }
 
+    public function testAccessReadsWhoHoldsThePermission() :void
+    {
+        [ $status , $access ] = $this->access( 'quotes' , self::ALL_LISTS ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $status ) ;
+        $this->assertSame( [ '_key' => 'quotes' , 'subject' => 'quotes:list' , 'effect' => 'allow' ] , $access[ 'permission' ] ) ;
+        $this->assertSame( [ 'permission' , 'everyone' , 'roles' , 'policies' , 'services' , 'users' ] , array_keys( $access ) ) ;
+        $this->assertSame( 4 , $access[ 'users' ][ 'total' ] ) ;
+        $this->assertCount( 4 , $access[ 'users' ][ 'items' ] ) ;
+    }
+
+    /**
+     * Each list asks for the permission that lists the resource itself : without it, the list is absent.
+     */
+    public function testAListTheCallerCannotReadIsAbsent() :void
+    {
+        $this->assertSame( [ 'permission' , 'everyone' , 'roles' ] , array_keys( $this->access( 'quotes' , [ 'roles:list' ] )[ 1 ] ) ) ;
+        $this->assertSame( [ 'permission' , 'everyone' , 'users' ] , array_keys( $this->access( 'quotes' , [ 'users:list' ] )[ 1 ] ) ) ;
+        $this->assertSame( [ 'permission' , 'everyone' ]           , array_keys( $this->access( 'quotes' , [] )[ 1 ] ) ) ;
+        $this->assertSame( [ 'permission' , 'everyone' ]           , array_keys( $this->access( 'quotes' , self::ALL_LISTS , user : null )[ 1 ] ) , 'nobody is told : nothing is shown' ) ;
+    }
+
+    public function testTheSubjectOfAListCanBeAnother() :void
+    {
+        $requires = [ PermissionsController::REQUIRES => [ 'users' => 'accounts:list' ] ] ;
+
+        $this->assertArrayNotHasKey( 'users' , $this->access( 'quotes' , [ 'users:list'    ] , init : $requires )[ 1 ] ) ;
+        $this->assertArrayHasKey   ( 'users' , $this->access( 'quotes' , [ 'accounts:list' ] , init : $requires )[ 1 ] ) ;
+        $this->assertArrayHasKey   ( 'roles' , $this->access( 'quotes' , [ 'roles:list'    ] , init : $requires )[ 1 ] , 'the others keep theirs' ) ;
+    }
+
+    public function testTheUsersComeByPage() :void
+    {
+        $users = $this->access( 'quotes' , self::ALL_LISTS , query : [ 'limit' => '1' , 'offset' => '2' ] )[ 1 ][ 'users' ] ;
+
+        $this->assertSame( 4 , $users[ 'total' ] ) ;
+        $this->assertSame( [ '73005' ] , array_column( $users[ 'items' ] , '_key' ) ) ;
+    }
+
+    public function testAPermissionThatIsNotThereIsNotFound() :void
+    {
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $this->access( 'nothing' , self::ALL_LISTS )[ 0 ] ) ;
+    }
+
+    public function testAccessNeedsTheHolders() :void
+    {
+        $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->access( 'quotes' , self::ALL_LISTS , init : [ PermissionsController::HOLDERS => null ] )[ 0 ] ) ;
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
+
+    /**
+     * Reads who holds a permission, and answers the status with the result.
+     *
+     * @param string                $permission The key of the permission.
+     * @param list<string>          $granted    The subjects of the permissions of the caller.
+     * @param array<string, string> $query      The parameters of the query.
+     * @param array<string, mixed>  $init       The options of the controller, over those of the test.
+     * @param string|null           $user       The account of the caller.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function access( string $permission , array $granted , array $query = [] , array $init = [] , ?string $user = 'u42' ) :array
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+
+        $model->method( 'get' )->willReturnCallback
+        (
+            fn( array $init ) :?object => ( $init[ Arango::VALUE ] ?? null ) === 'quotes' && ( $init[ Arango::KEY ] ?? null ) === Schema::_KEY
+                ? (object) [ Schema::_KEY => 'quotes' , 'subject' => 'quotes:list' ]
+                : null
+        ) ;
+
+        // The subject stands for the object : the catalog resolves one into the other.
+        $resolver = $this->createStub( PermissionSubjectResolverInterface::class ) ;
+        $resolver->method( 'resolve' )->willReturnCallback( fn( string $subject ) :array => [ 'object' => $subject , 'action' => 'GET' ] ) ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+        $enforcer->method( 'enforceObjectAction' )->willReturnCallback( fn( string $userId , string $object ) :bool => $userId === 'u42' && in_array( $object , $granted , true ) ) ;
+
+        $controller = new PermissionsController
+        (
+            ControllerContainer::create( [ PermissionHolders::class => $this->holders() ] ) ,
+            [
+                ModelParam::MODEL              => $model ,
+                PermissionsController::HOLDERS => PermissionHolders::class ,
+                ...$init
+            ]
+        ) ;
+
+        new ReflectionProperty( $controller , 'capabilityEnforcer'        )->setValue( $controller , $enforcer ) ;
+        new ReflectionProperty( $controller , 'permissionSubjectResolver' )->setValue( $controller , $resolver ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'GET' , "/permissions/$permission/access" )->withQueryParams( $query )->withAttribute( RequestAttribute::USER_ID , $user ) ;
+        $response = $controller->access( $request , new Response() , [ Schema::ID => $permission ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+
+        $body   = json_decode( (string) $response->getBody() , true ) ;
+        $result = is_array( $body ) ? ( $body[ 'result' ] ?? null ) : null ;
+
+        return [ $response->getStatusCode() , is_array( $result ) ? $result : [] ] ;
+    }
 
     /**
      * An apis model knowing the fictional API by its key and its identifier.
