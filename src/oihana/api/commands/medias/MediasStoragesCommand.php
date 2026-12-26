@@ -5,7 +5,6 @@ namespace oihana\api\commands\medias ;
 use InvalidArgumentException ;
 use JsonException ;
 use ReflectionException ;
-use Throwable ;
 
 use Devium\Toml\TomlError ;
 
@@ -13,7 +12,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
-use oihana\api\enums\AuditResource ;
+use oihana\api\commands\medias\traits\MediaTraceTrait ;
 use oihana\api\medias\enums\MediaStorageChange ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\exceptions\MediaStorageRefusedException ;
@@ -21,8 +20,6 @@ use oihana\api\medias\MediaStorageMove ;
 use oihana\api\medias\MediaStorageMover ;
 use oihana\api\medias\MediaStorages ;
 use oihana\api\medias\Storages ;
-use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
-use oihana\arango\enums\Arango ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
 use oihana\commands\traits\LockCommandTrait ;
@@ -43,13 +40,11 @@ use Symfony\Component\Console\Input\InputOption ;
 use Symfony\Component\Console\Output\OutputInterface ;
 use Symfony\Component\Console\Style\SymfonyStyle ;
 
-use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\enumerations\AuditActionType ;
 use xyz\oihana\schema\medias\MediaStorage ;
 
 use function oihana\api\medias\helpers\mediaTrashLabel ;
 use function oihana\core\container\resolveDependency ;
-use function oihana\core\env\processUserName ;
 use function oihana\files\deleteDirectory ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getFileContent ;
@@ -153,8 +148,8 @@ class MediasStoragesCommand extends Kernel
         $this->initializeAuditLogsModel( $init , $container ) ;
     }
 
-    use AuditLogsModelTrait ,
-        LockCommandTrait    ;
+    use LockCommandTrait ,
+        MediaTraceTrait  ;
 
     /**
      * The action that closes a storage to the catalogues.
@@ -373,21 +368,6 @@ class MediasStoragesCommand extends Kernel
      * The option of the storages : a {@see MediaStorages} instance, or its service in the container.
      */
     public const string STORAGES = 'storages' ;
-
-    /**
-     * The field of the trace that names who ran the command.
-     */
-    private const string AUDIT_ACTOR = 'actor' ;
-
-    /**
-     * The field of the trace that names what happened.
-     */
-    private const string AUDIT_EVENT = 'event' ;
-
-    /**
-     * The `method` of the trace : the change goes through the console, not through HTTP.
-     */
-    private const string AUDIT_METHOD = 'CLI' ;
 
     /**
      * The options that give a number of bytes.
@@ -1442,39 +1422,5 @@ class MediasStoragesCommand extends Kernel
         $io->success( sprintf( $action === self::ACTION_ARCHIVE ? 'The storage "%s" is archived : its files are still read, no catalogue may name it.' : 'The storage "%s" is open again.' , $key ) ) ;
 
         return true ;
-    }
-
-    /**
-     * Writes the trace of a change in the audit. Never throws : the change is done.
-     */
-    private function trace( string $action , string $type , string $key , ?object $before , ?object $after ) :void
-    {
-        if ( $this->auditLogsModel === null )
-        {
-            return ;
-        }
-
-        try
-        {
-            $this->auditLogsModel->insert
-            ([
-                Arango::DOC =>
-                [
-                    Schema::ADDITIONAL_TYPE => $type ,
-                    self::AUDIT_EVENT       => self::EVENT_PREFIX . $action ,
-                    self::AUDIT_ACTOR       => [ Schema::NAME => processUserName() ] ,
-                    Oihana::METHOD          => self::AUDIT_METHOD ,
-                    Oihana::PATH            => trim( $this->getName() . ' ' . $action ) ,
-                    Oihana::RESOURCE        => AuditResource::MEDIAS ,
-                    Oihana::RESOURCE_ID     => $key ,
-                    Schema::OBJECT          => $before ,
-                    Schema::RESULT          => $after ,
-                ] ,
-            ]) ;
-        }
-        catch ( Throwable )
-        {
-            // The trace failed : the change is done all the same.
-        }
     }
 }

@@ -10,6 +10,10 @@ use oihana\api\medias\MediaProperties ;
 use oihana\api\medias\MediaProperty ;
 use oihana\api\medias\MediaResource ;
 use oihana\api\medias\MediaResources ;
+use oihana\models\interfaces\GetModel ;
+use oihana\models\interfaces\InsertModel ;
+use oihana\models\interfaces\ListModel ;
+use oihana\models\interfaces\UpdateModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
@@ -327,4 +331,27 @@ final class MediaPropertiesTest extends TestCase
         $this->properties->preview( 'shops.photos' , [ 'max' => 1 ] ) ;
     }
 
+    public function testTheFlagIsSetAloneAndCleared() :void
+    {
+        $this->properties->create( self::photos() ) ;
+
+        $before = $this->model->documents[ 'shops.photos' ] ;
+
+        $this->assertTrue( $this->properties->system( 'shops.photos' , true )->system ?? null ) ;
+        $this->assertSame( [ ...$before , 'system' => true ] , $this->model->documents[ 'shops.photos' ] ) ;
+
+        $this->assertFalse( $this->properties->system( 'shops.photos' , false )->system ?? null ) ;
+        $this->assertNull( $this->properties->system( 'shops.plan' , true ) ) ;
+        $this->assertSame( [ 'shops.photos' ] , array_keys( $this->model->documents ) ) ;
+    }
+
+    public function testTheFlagOfAPropertyThatIsNotThereIsNotWritten() :void
+    {
+        $model = $this->createMockForIntersectionOfInterfaces( [ GetModel::class , InsertModel::class , ListModel::class , UpdateModel::class ] ) ;
+
+        $model->method( 'get' )->willReturn( null ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $this->assertNull( new MediaProperties( $model , new MediaResources() , new Catalogues( [] ) )->system( 'shops.plan' , true ) ) ;
+    }
 }

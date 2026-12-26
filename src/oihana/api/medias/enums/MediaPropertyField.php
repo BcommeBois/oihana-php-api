@@ -129,7 +129,8 @@ class MediaPropertyField
 
     /**
      * Whether the application needs the property : no route removes it, nor stops it from taking new media
-     * ({@see MediaPropertyRefusal::SYSTEM}). Its limits still change. False by default ; only an import sets it.
+     * ({@see MediaPropertyRefusal::SYSTEM}). Its limits still change. False by default ; only an import or the command of the properties
+     * sets it.
      */
     public const string SYSTEM = 'system' ;
 

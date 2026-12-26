@@ -11,6 +11,8 @@ use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaPropertyDoctor ;
+use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
@@ -743,5 +745,51 @@ final class MediaDoctorTest extends TestCase
         $this->assertIsString( $records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
         $this->assertNull( $records->find( '2' )[ MediaProp::TRASHED ] ?? null , 'chosen in the media library' ) ;
         $this->assertSame( [] , $links->edges ) ;
+    }
+
+    /**
+     * The diagnosis of the properties tells more than the model of the properties, which is then not asked.
+     */
+    public function testTheDiagnosisOfThePropertiesIsToldWithTheRest() :void
+    {
+        $model = new MediaPropertiesModel() ;
+        $links = new MediaLinksModel() ;
+
+        $model->documents = [ 'shops.logo' => [ Schema::_KEY => 'shops.logo' , 'resource' => 'shops' , 'name' => 'logo' , MediaPropertyField::CATALOGUES => [ 'invoices' ] ] ] ;
+
+        $links->insert( [ Arango::DOC => [ Schema::_FROM => 'places/12' , Schema::ADDITIONAL_TYPE => 'shops' , Schema::_TO => 'medias/1' , 'property' => 'plan' , 'position' => 0 ] ] ) ;
+
+        $catalogues = new Catalogues( [ new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 50 , storage : 'disk' ) ] ) ;
+        $resources  = new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , fields : [ 'logo' => false , 'photos' => true ] ) ] ) ;
+        $properties = new MediaProperties( $model , $resources , $catalogues ) ;
+
+        $doctor = new MediaDoctor
+        (
+            $catalogues ,
+            new Storages( [ 'disk' => $this->storage ] ) ,
+            $this->model ,
+            properties     : $model ,
+            propertyDoctor : new MediaPropertyDoctor
+            (
+                $properties ,
+                $resources ,
+                new MediaAttacher( $links , $this->createStub( GetModel::class ) , $properties , 'medias' ) ,
+                new MediaPropertyReview( $links , 'models:medias' , $catalogues )
+            )
+        ) ;
+
+        $diagnosis = $doctor->diagnose() ;
+
+        $this->assertSame
+        (
+            [
+                'The property of media "shops.photos" is missing : its type of resource shows it, make it.' ,
+                'The property of media "shops.logo" : unknownCatalogue.' ,
+                '1 link(s) to the property of media "shops.plan", which is no longer there : destroy removes them.' ,
+            ] ,
+            $doctor->alerts( $diagnosis )
+        ) ;
+
+        $this->assertSame( [ 'shops.logo' ] , array_keys( $diagnosis->measures ?? [] ) ) ;
     }
 }

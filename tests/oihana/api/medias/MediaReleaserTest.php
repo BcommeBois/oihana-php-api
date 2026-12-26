@@ -312,4 +312,33 @@ final class MediaReleaserTest extends TestCase
         $this->assertNull( $this->record( '2' , MediaProp::TRASHED ) ) ;
         $this->assertCount( 1 , $this->logged , 'a key that cannot be read is told' ) ;
     }
+
+    /**
+     * Before the links are removed, they are still in the base : they keep no media by themselves.
+     */
+    public function testTheLinksAboutToGoAreNoUseOfTheirMedia() :void
+    {
+        $this->attacher->attach( $this->visits , '7' , 'photos' , '1' , own : true ) ;
+        $this->attacher->attach( $this->visits , '7' , 'photos' , '2' , own : true ) ;
+        $this->attacher->attach( $this->visits , '8' , 'icons'  , '2' ) ;
+
+        $links = $this->attacher->links( $this->visits , '7' ) ;
+
+        $this->assertSame( [ '1' ] , array_map( strval( ... ) , array_keys( $this->releaser()->releasable( $links ) ) ) , 'the visit 8 still uses the media 2' ) ;
+    }
+
+    public function testAMediaIsNotErasedWhenOnlyTheTrashIsAllowed() :void
+    {
+        $this->attacher->attach( $this->visits , '7' , 'papers' , '1' , own : true ) ;
+
+        $links = $this->attacher->links( $this->visits , '7' ) ;
+
+        $this->assertSame( [ 1 => MediaOnRemove::PURGE ] , $this->releaser()->releasable( $links ) ) ;
+        $this->assertSame( [ 1 => MediaOnRemove::TRASH ] , $this->releaser()->releasable( $links , erase : false ) ) ;
+
+        $this->attacher->discard( $links ) ;
+
+        $this->assertSame( [ 1 => MediaOnRemove::TRASH ] , $this->releaser()->release( $links , erase : false ) ) ;
+        $this->assertIsString( $this->record( '1' , MediaProp::TRASHED ) ) ;
+    }
 }

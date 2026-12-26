@@ -86,6 +86,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The command of the properties installs, shows and removes them** (2026-12-26) — `command:medias:properties` only carried the
+  properties from an instance to another : a new server had them made by hand, and a property used by many resources was emptied
+  one resource at a time. It has four new actions.
+  - `list` shows each property : its media, those in the trash, those it no longer takes, its state, what goes wrong.
+  - `init` makes the properties of the instance that are not there, and never touches the others. Give them in the option
+    `DEFAULT_PROPERTIES`. A catalogue that is missing stops it before anything is made.
+  - `system <key> <true|false>` sets the flag of a property the application needs.
+  - `destroy <key>` tells how many links would go ; `--yes` asks for the key again, writes the property and its links in a JSON
+    file, then removes them. The media sent for these resources alone go to the trash, and are never erased, whatever the rule of
+    the property says. It also cleans the links of a property that is gone, and refuses one the application needs.
+  - `MediaPropertyDestroyer` does it ; `MediaAttacher` gives `held()`, `discard()` and `counts()`, `MediaProperties` gives
+    `system()`. `MediaReleaser` takes `erase : false` to send to the trash at most.
+  - `init`, `system` and `destroy` leave their trace in the audit.
+- **The diagnosis of the media library looks at the properties** (2026-12-26) — it only told a property whose catalogues took no
+  file any longer. With `MediaPropertyDoctor`, its new argument `propertyDoctor`, it alerts on a property that is missing, whether
+  the instance declares it or a type of resource shows it ; on one whose type is gone, or shows it with another shape ; and on
+  links to a property that is no longer there.
+  - `command:medias:doctor` also counts the media their property no longer takes. This is no alert : a rule made stricter refuses
+    them on purpose, and they stay.
 - **The rule of a property is asked before it is written, and read by who chooses a media** (2026-12-26) — a rule was known only to
   who may change it : an application offered any file, then showed a refusal. And nothing told, before a rule was made stricter, how
   many media it would refuse. `MediaPropertiesController` has three new methods, each for a route of its own :
@@ -1529,6 +1548,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The second argument of `command:medias:properties` is named `key`** (2026-12-26) — it was `file`. Nothing changes in a
+  terminal ; code that runs the command by the names of its arguments must follow, and `ARGUMENT_FILE` is now `ARGUMENT_KEY`.
 - ⚠️ **`MediaProperties::issues()` takes the whole property** (2026-12-26) — it took the catalogues of a property, and now takes
   its document, for an issue may come from its type of resource : `issues( $property )`, no longer its list of
   catalogues.

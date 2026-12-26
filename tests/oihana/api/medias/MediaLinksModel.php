@@ -24,7 +24,7 @@ use function oihana\arango\db\operators\notEqual ;
 /**
  * The model of the links, in memory : it reads the edges whose start, end, type or property the binds name, the way
  * the links ask for them — and, when the condition of the broken links is given, only those whose start or end is gone ;
- * with that of the uses, only those whose start is there.
+ * with that of the uses, only those whose start is there ; a reading that groups them gives their count.
  */
 final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , ListModel , StreamModel , UpdateModel
 {
@@ -122,6 +122,11 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
      */
     public function list( array $init = [] ) :array
     {
+        if ( isset( $init[ Arango::COLLECT ] ) )
+        {
+            return $this->grouped() ;
+        }
+
         $binds  = (array) ( $init[ Arango::BINDS ] ?? [] ) ;
         $broken = in_array( mediaBrokenLinkCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
         $kept   = in_array( notEqual( document( 'doc._from' ) , 'null' ) , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
@@ -163,6 +168,26 @@ final class MediaLinksModel implements CountModel , DeleteModel , InsertModel , 
         ) ;
 
         return array_values( array_map( fn( array $edge ) :object => $this->document( $edge ) , $edges ) ) ;
+    }
+
+    /**
+     * Returns the count of the edges of each type and property, as the base groups them : plain rows.
+     *
+     * @return list<object>
+     */
+    private function grouped() :array
+    {
+        $groups = [] ;
+
+        foreach ( $this->edges as $edge )
+        {
+            $group = json_encode( [ $edge[ Schema::ADDITIONAL_TYPE ] ?? null , $edge[ 'property' ] ?? null ] , JSON_THROW_ON_ERROR ) ;
+
+            $groups[ $group ] ??= (object) [ Schema::ADDITIONAL_TYPE => $edge[ Schema::ADDITIONAL_TYPE ] ?? null , 'property' => $edge[ 'property' ] ?? null , MediaAttacher::COUNT => 0 ] ;
+            $groups[ $group ]->{ MediaAttacher::COUNT }++ ;
+        }
+
+        return array_values( $groups ) ;
     }
 
     /**

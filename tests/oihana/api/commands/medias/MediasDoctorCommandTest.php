@@ -13,6 +13,8 @@ use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaHistory ;
 use oihana\api\medias\MediaProperties ;
+use oihana\api\medias\MediaPropertyDoctor ;
+use oihana\api\medias\MediaPropertyReview ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaReleaser ;
 use oihana\api\medias\MediaResource ;
@@ -149,18 +151,19 @@ final class MediasDoctorCommandTest extends TestCase
         ] ;
     }
 
-    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null , ?MediaReleaser $releaser = null ) :CommandTester
+    private function tester( ?int $alertFreeBytes = 25 * 1024 ** 3 , ?MediaAttacher $attacher = null , ?MediaRoomAlerter $alerter = null , ?MediaShareLinks $shareLinks = null , ?MediaReleaser $releaser = null , ?MediaPropertyDoctor $propertyDoctor = null ) :CommandTester
     {
         $doctor = new MediaDoctor
         (
             new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 , maxTotalBytes : 5 * 1024 ** 3 ) ] ) ,
             new Storages( [ 'disk' => $this->storage ] , alertFreeBytes : $alertFreeBytes === null ? [] : [ 'disk' => $alertFreeBytes ] ) ,
             $this->model ,
-            clock      : fn() :int => 1_800_000_000 ,
-            attacher   : $attacher ,
-            alerter    : $alerter ,
-            shareLinks : $shareLinks ,
-            releaser   : $releaser
+            clock          : fn() :int => 1_800_000_000 ,
+            attacher       : $attacher ,
+            alerter        : $alerter ,
+            shareLinks     : $shareLinks ,
+            releaser       : $releaser ,
+            propertyDoctor : $propertyDoctor
         ) ;
 
         return new CommandTester
@@ -428,5 +431,48 @@ final class MediasDoctorCommandTest extends TestCase
         $this->assertSame( 0 , $tester->execute( [ '--prune' => true , '--only' => 'links' , '--yes' => true ] ) ) ;
         $this->assertStringContainsString( '1 media went to the trash, 0 were erased' , (string) preg_replace( '/\s+/' , ' ' , $tester->getDisplay() ) ) ;
         $this->assertIsString( $records->find( '1' )[ MediaProp::TRASHED ] ?? null ) ;
+    }
+
+    /**
+     * A rule changed on purpose : the media it no longer takes are told, and the diagnosis ends well. A property that is
+     * missing is a failure : the task sends its alert.
+     */
+    public function testTheMediaTheirPropertyNoLongerTakesAreCountedAndAreNoFailure() :void
+    {
+        $links      = new MediaLinksModel() ;
+        $model      = new MediaPropertiesModel() ;
+        $catalogues = new Catalogues( [ new Catalogue( 'posters' , 'Posters' , [ 'text/plain' ] , 1048576 ) ] ) ;
+        $resources  = new MediaResources( [ new MediaResource( 'shops' , 'places' , 'models:shops' , '/shops' , fields : [ 'notices' => true ] ) ] ) ;
+        $properties = new MediaProperties( $model , $resources , $catalogues ) ;
+        $doctor     = new MediaPropertyDoctor( $properties , $resources , new MediaAttacher( $links , new MediaRecordsModel() , $properties , 'medias' ) , new MediaPropertyReview( $links , 'models:medias' , $catalogues ) ) ;
+
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'notices' , 'catalogues' => [ 'posters' ] , 'max' => 5 , 'maxBytes' => 10 ] ) ;
+        $properties->create( [ 'resource' => 'shops' , 'name' => 'plan' , 'catalogues' => [ 'posters' ] ] ) ;
+
+        foreach ( [ '1' => 5 , '2' => 50 ] as $key => $bytes )
+        {
+            $links->medias[ $key ] = [ '_key' => (string) $key , 'catalogue' => 'posters' , 'nature' => 'hosted' , 'encodingFormat' => 'text/plain' , 'contentSize' => $bytes ] ;
+            $links->insert( [ Arango::DOC => [ '_from' => 'places/12' , '_to' => 'medias/' . $key , 'additionalType' => 'shops' , 'property' => 'notices' , 'position' => $key - 1 ] ] ) ;
+        }
+
+        $tester = $this->tester( propertyDoctor : $doctor ) ;
+
+        $this->assertSame( 0 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'Media their property no longer takes — they stay : 1' , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'shops.notices · 1 of 2 — maxBytes 1' , $tester->getDisplay() ) ;
+        $this->assertStringNotContainsString( 'shops.plan' , $tester->getDisplay() , 'it refuses none' ) ;
+
+        $model->documents = [] ;
+        $links->edges     = [] ;
+
+        $tester = $this->tester( propertyDoctor : $doctor ) ;
+
+        $this->assertSame( 1 , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'The property of media "shops.notices" is missing' , $tester->getDisplay() ) ;
+
+        $without = $this->tester() ;
+
+        $this->assertSame( 0 , $without->execute( [] ) ) ;
+        $this->assertStringNotContainsString( 'Media their property' , $without->getDisplay() ) ;
     }
 }

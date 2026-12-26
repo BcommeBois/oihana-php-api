@@ -113,6 +113,9 @@ final class MediaDoctor
      *                                                           name another, are alerts.
      * @param MediaReleaser|null                 $releaser       What becomes of the media of the broken links removed ; null
      *                                                           keeps them all.
+     * @param MediaPropertyDoctor|null           $propertyDoctor The diagnosis of the properties of media : those missing, those
+     *                                                           that no longer hold, the links to one that is gone. With it,
+     *                                                           `$properties` is not asked ; null leaves it aside.
      *
      * @throws InvalidArgumentException When the days before a prune are fewer than one.
      */
@@ -133,7 +136,8 @@ final class MediaDoctor
         private readonly ?MediaShareLinks                 $shareLinks     = null ,
         private readonly ?MediaDepositDoctor              $deposits       = null ,
         private readonly MediaEmbeds                      $embeds         = new MediaEmbeds() ,
-        private readonly ?MediaReleaser                   $releaser       = null
+        private readonly ?MediaReleaser                   $releaser       = null ,
+        private readonly ?MediaPropertyDoctor             $propertyDoctor = null
     )
     {
         if ( $pruneAfterDays < 1 )
@@ -218,7 +222,9 @@ final class MediaDoctor
      * - a storage whose document cannot be read ({@see Storages::unreadable()}) : its media cannot be read ;
      * - a catalogue whose document cannot be read ({@see Catalogues::unreadable()}) : it takes no media, its media are
      *   not served ;
-     * - a property of media whose catalogues no longer take a file, or are not declared ({@see mediaPropertyIssues()}) ;
+     * - a property of media that is missing, or no longer holds, and the links to one that is gone
+     *   ({@see MediaPropertyDoctor::alerts()}) — without that diagnosis, only one whose catalogues no longer take a file, or are
+     *   not declared ({@see mediaPropertyIssues()}) ;
      * - an entry of `[medias] types` or `[[medias.extraTypes]]` left out ({@see MediaTypes::$issues}), and a catalogue
      *   that names a type of file the media library does not take — it admits no file of that type ;
      * - an entry of `[medias.embeds] services` left out ({@see MediaEmbeds::$issues}), and a catalogue that names a site
@@ -258,7 +264,7 @@ final class MediaDoctor
             $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
         }
 
-        array_push( $alerts , ...$this->types->issues , ...$this->embeds->issues ) ;
+        array_push( $alerts , ...( $diagnosis->properties ?? [] ) , ...$this->types->issues , ...$this->embeds->issues ) ;
 
         foreach ( $this->catalogues->values() as $catalogue )
         {
@@ -431,7 +437,9 @@ final class MediaDoctor
             unmanaged  : $this->closed?->orphans() ,
             lost       : $this->shareLinks?->orphans() ,
             deposits   : $this->deposits?->alerts() ,
-            unsafe     : $unsafe
+            unsafe     : $unsafe ,
+            properties : $this->propertyDoctor?->alerts() ,
+            measures   : $this->propertyDoctor?->measures()
         ) ;
     }
 
@@ -668,7 +676,7 @@ final class MediaDoctor
 
     /**
      * Returns what goes wrong with each property of media, by key : those whose catalogues no longer take a file, or
-     * are not declared.
+     * are not declared. Empty with the diagnosis of the properties, which tells more.
      *
      * @return array<string, list<string>>
      */
@@ -676,7 +684,7 @@ final class MediaDoctor
     {
         $issues = [] ;
 
-        foreach ( $this->properties?->list() ?? [] as $document )
+        foreach ( $this->propertyDoctor === null ? ( $this->properties?->list() ?? [] ) : [] as $document )
         {
             $fields = is_array( $document ) || is_object( $document ) ? toAssociativeArray( $document ) : [] ;
             $key    = $fields[ Schema::_KEY ] ?? null ;

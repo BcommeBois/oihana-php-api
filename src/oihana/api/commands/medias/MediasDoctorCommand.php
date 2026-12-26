@@ -12,6 +12,7 @@ use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\enums\MediaLinkField ;
 use oihana\api\medias\enums\MediaOnRemove ;
+use oihana\api\medias\enums\MediaPropertyField ;
 use oihana\api\medias\enums\MediaPruneTarget ;
 use oihana\api\medias\diagnosis\FileIssue ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
@@ -38,7 +39,7 @@ use function oihana\files\formatFileSize ;
 /**
  * The diagnosis of the media library ({@see MediaDoctor}) : the room of each storage, of its copies, and of each catalogue, the records
  * without their file, the files that changed, the SVGs that are not safe, the files no record holds, the broken links to the
- * resources.
+ * resources, the media their property no longer takes.
  *
  * - it reads, and writes nothing — but the journal of the media library, when its doctor has an alerter ;
  * - `--verify` reads every file again and compares its hash : as long as reading the whole storage ;
@@ -47,8 +48,9 @@ use function oihana\files\formatFileSize ;
  *   `--except` name what the prune touches, separated by commas ; `--type` keeps the links of one type of resource.
  *
  * It ends on a failure when something must be looked at — a storage short of room, a record without its file, a file
- * that changed, a SVG that is not safe, a catalogue near its room — so that the task that runs it sends its alert. A file no record holds, and
- * a broken link, are reported, and are no failure.
+ * that changed, a SVG that is not safe, a catalogue near its room, a property of media that is missing or no longer holds — so
+ * that the task that runs it sends its alert. A file no record holds, a broken link, and a media its property no longer takes,
+ * are reported, and are no failure.
  *
  * When its doctor has a {@see \oihana\api\medias\MediaRoomAlerter}, the room goes by the email of the media library
  * instead — readable, with its trend — and is no failure : one email a problem. It is a failure again when that email
@@ -252,6 +254,11 @@ class MediasDoctorCommand extends Kernel
         if ( $diagnosis->links !== null )
         {
             $this->links( $io , 'Broken links — their resource or their media is gone' , $diagnosis->links ) ;
+        }
+
+        if ( $diagnosis->measures !== null )
+        {
+            $this->unadmitted( $io , $diagnosis->measures ) ;
         }
 
         if ( $diagnosis->misplaced !== null )
@@ -623,5 +630,35 @@ class MediasDoctorCommand extends Kernel
         }
 
         return $targets ;
+    }
+
+    /**
+     * Prints the media a property no longer takes : they stay, and are shown — a rule changed after them, on purpose.
+     *
+     * @param array<string, array{mediaCount: int, trashCount: int, unadmittedCount: int, unadmittedReasons: array<string, int>}> $measures
+     *        What each property holds, by key.
+     */
+    private function unadmitted( SymfonyStyle $io , array $measures ) :void
+    {
+        $refused = array_filter( $measures , static fn( array $measure ) :bool => $measure[ MediaPropertyField::UNADMITTED_COUNT ] > 0 ) ;
+        $total   = array_sum( array_column( $refused , MediaPropertyField::UNADMITTED_COUNT ) ) ;
+
+        $io->section( sprintf( 'Media their property no longer takes — they stay : %d' , $total ) ) ;
+
+        foreach ( array_slice( $refused , 0 , self::LINES , true ) as $key => $measure )
+        {
+            $reasons = $measure[ MediaPropertyField::UNADMITTED_REASONS ] ;
+
+            $io->writeln( sprintf
+            (
+                '  %s · %d of %d — %s' ,
+                $key ,
+                $measure[ MediaPropertyField::UNADMITTED_COUNT ] ,
+                $measure[ MediaPropertyField::MEDIA_COUNT ] ,
+                implode( ', ' , array_map( static fn( string $reason , int $count ) :string => sprintf( '%s %d' , $reason , $count ) , array_keys( $reasons ) , $reasons ) )
+            )) ;
+        }
+
+        $this->more( $io , count( $refused ) ) ;
     }
 }

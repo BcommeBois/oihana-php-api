@@ -5,6 +5,7 @@ namespace oihana\api\medias\diagnosis ;
 use oihana\api\medias\MediaClosedFolders ;
 use oihana\api\medias\MediaDoctor ;
 use oihana\api\medias\MediaFolders ;
+use oihana\api\medias\MediaPropertyDoctor ;
 use oihana\api\medias\MediaShareLinks ;
 
 /**
@@ -54,6 +55,12 @@ final readonly class MediaDiagnosis
      * @param list<FileIssue>              $unsafe     The records whose SVG carries code, loads something from elsewhere, or
      *                                                 cannot be read — entered before the way in looked into it. The trash is
      *                                                 left out. Never a disagreement : the file is the one its record says.
+     * @param list<string>|null            $properties What must be looked at in the properties of media
+     *                                                 ({@see MediaPropertyDoctor::alerts()}) ; null when it was not looked for.
+     * @param array<string, array{mediaCount: int, trashCount: int, unadmittedCount: int, unadmittedReasons: array<string, int>}>|null $measures
+     *                                                 What each property of media holds ({@see MediaPropertyDoctor::measures()}) ;
+     *                                                 null when it was not counted. The media a property no longer takes are
+     *                                                 counted, never a disagreement : a rule changed, on purpose.
      */
     public function __construct
     (
@@ -71,7 +78,9 @@ final readonly class MediaDiagnosis
         public ?array $unmanaged  = null ,
         public ?array $lost       = null ,
         public ?array $deposits   = null ,
-        public array  $unsafe     = []
+        public array  $unsafe     = [] ,
+        public ?array $properties = null ,
+        public ?array $measures   = null
     )
     {
     }

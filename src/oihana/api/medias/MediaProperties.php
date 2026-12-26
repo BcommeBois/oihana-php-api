@@ -441,6 +441,21 @@ final readonly class MediaProperties
     }
 
     /**
+     * Sets or clears the flag of a property the application needs ({@see MediaPropertyField::SYSTEM}) : no route does.
+     *
+     * @param string $key   The key of the property.
+     * @param bool   $value The flag.
+     *
+     * @return object|null The property ; null when no property has this key.
+     */
+    public function system( string $key , bool $value ) :?object
+    {
+        return $this->find( $key ) === null
+             ? null
+             : $this->writeObject( $this->model->update( [ Arango::DOC => [ MediaPropertyField::SYSTEM => $value ] , Arango::VALUE => $key ] ) ) ;
+    }
+
+    /**
      * Reads a property, and checks it against its type and its catalogues.
      *
      * @param array<string, mixed> $fields The fields of the property.

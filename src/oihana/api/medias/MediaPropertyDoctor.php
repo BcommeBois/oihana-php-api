@@ -1,0 +1,194 @@
+<?php
+
+namespace oihana\api\medias ;
+
+use InvalidArgumentException ;
+
+use oihana\exceptions\BindException ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * The diagnosis of the properties of media : those that are missing, those that no longer hold, the links to a property that
+ * is gone, and what each property holds.
+ *
+ * - {@see alerts()} says what must be looked at ; {@see MediaDoctor} tells it with the rest of the media library ;
+ * - {@see measures()} counts the media of each property, and those it no longer takes — a rule made stricter refuses media
+ *   on purpose : it is a number, never an alert.
+ *
+ * ```php
+ * $doctor = new MediaPropertyDoctor( $properties , $resources , $attacher , $review , InstanceProperties::DEFAULTS ) ;
+ *
+ * $doctor->alerts() ; // [ 'The property of media "shops.logo" is missing : ...' ]
+ * ```
+ *
+ * @author  Marc Alcaraz
+ * @package oihana\api\medias
+ */
+final readonly class MediaPropertyDoctor
+{
+    /**
+     * Creates the diagnosis.
+     *
+     * @param MediaProperties            $properties The properties.
+     * @param MediaResources             $resources  The register of the types of resource : a property a type shows is missed when
+     *                                               it is not there.
+     * @param MediaAttacher              $attacher   The links between the media and the resources.
+     * @param MediaPropertyReview|null   $review     The review, which counts the media ; null counts none.
+     * @param list<array<string, mixed>> $expected   The properties of the instance, those the `init` of the command makes : one is
+     *                                               missed when it is not there.
+     */
+    public function __construct
+    (
+        private MediaProperties      $properties ,
+        private MediaResources       $resources  ,
+        private MediaAttacher        $attacher   ,
+        private ?MediaPropertyReview $review   = null ,
+        private array                $expected = []
+    )
+    {
+    }
+
+    /**
+     * Returns what goes wrong with the properties, one sentence each. Empty when all is well.
+     *
+     * - a property of the instance, or one a type of resource shows, that is not there ;
+     * - a property that cannot be read, or that no longer holds ({@see MediaProperties::issues()}) : its catalogues take no file
+     *   any longer, its type is gone or shows it with another shape ;
+     * - links to a property that is no longer there : their media are shown nowhere.
+     *
+     * @return list<string>
+     *
+     * @throws InvalidArgumentException When a property of the instance cannot be read.
+     */
+    public function alerts() :array
+    {
+        $documents = $this->documents() ;
+        $alerts    = [] ;
+
+        foreach ( $this->missing( $documents ) as $key => $expected )
+        {
+            $alerts[] = sprintf
+            (
+                $expected
+                    ? 'The property of media "%s" is missing : run init of the properties.'
+                    : 'The property of media "%s" is missing : its type of resource shows it, make it.' ,
+                $key
+            ) ;
+        }
+
+        foreach ( $documents as $key => $document )
+        {
+            try
+            {
+                MediaProperty::fromArray( $document ) ;
+            }
+            catch ( InvalidArgumentException $exception )
+            {
+                $alerts[] = sprintf( 'The property of media "%s" cannot be read : %s' , $key , $exception->getMessage() ) ;
+                continue ;
+            }
+
+            $issues = $this->properties->issues( $document ) ;
+
+            if ( $issues !== [] )
+            {
+                $alerts[] = sprintf( 'The property of media "%s" : %s.' , $key , implode( ', ' , $issues ) ) ;
+            }
+        }
+
+        foreach ( array_diff_key( $this->attacher->counts() , $documents ) as $key => $count )
+        {
+            $alerts[] = sprintf( '%d link(s) to the property of media "%s", which is no longer there : destroy removes them.' , $count , $key ) ;
+        }
+
+        return $alerts ;
+    }
+
+    /**
+     * Counts what each property holds ({@see MediaPropertyReview::measure()}). A property that cannot be read is left aside.
+     *
+     * @return array<string, array{mediaCount: int, trashCount: int, unadmittedCount: int, unadmittedReasons: array<string, int>}>|null
+     *         By key of property ; null without the review.
+     *
+     * @throws BindException
+     */
+    public function measures() :?array
+    {
+        if ( $this->review === null )
+        {
+            return null ;
+        }
+
+        $properties = [] ;
+
+        foreach ( $this->documents() as $document )
+        {
+            try
+            {
+                $properties[] = MediaProperty::fromArray( $document ) ;
+            }
+            catch ( InvalidArgumentException )
+            {
+                continue ;
+            }
+        }
+
+        return $this->review->measure( $properties ) ;
+    }
+
+    /**
+     * Returns the documents of the properties, by key.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function documents() :array
+    {
+        $documents = [] ;
+
+        foreach ( $this->properties->all() as $document )
+        {
+            $key = $document[ Schema::_KEY ] ?? null ;
+
+            if ( is_string( $key ) )
+            {
+                $documents[ $key ] = $document ;
+            }
+        }
+
+        return $documents ;
+    }
+
+    /**
+     * Returns the properties that are not there, by key : those of the instance, and those a type of resource shows.
+     *
+     * @param array<string, array<string, mixed>> $documents The documents of the properties, by key.
+     *
+     * @return array<string, bool> Whether the instance declares it — `init` makes it —, by key.
+     *
+     * @throws InvalidArgumentException When a property of the instance cannot be read.
+     */
+    private function missing( array $documents ) :array
+    {
+        $missing = [] ;
+
+        foreach ( $this->resources->values() as $resource )
+        {
+            foreach ( array_keys( $resource->fields ?? [] ) as $name )
+            {
+                $missing[ $resource->key . MediaProperty::SEPARATOR . $name ] = false ;
+            }
+        }
+
+        foreach ( $this->expected as $property )
+        {
+            $missing[ MediaProperty::fromArray( $property )->key() ] = true ;
+        }
+
+        $missing = array_diff_key( $missing , $documents ) ;
+
+        ksort( $missing ) ;
+
+        return $missing ;
+    }
+}

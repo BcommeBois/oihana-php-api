@@ -121,24 +121,29 @@ final readonly class MediaReleaser
     }
 
     /**
-     * Tells which media would leave the media library, and how, writing nothing. The links given are removed, or are those of
-     * a resource that is gone.
+     * Tells which media would leave the media library, and how, writing nothing. The links given are no use of a media : they
+     * are removed, about to be, or those of a resource that is gone.
      *
      * @param list<object> $links The links, with the fields of {@see MediaAttacher::FIELDS}.
+     * @param bool         $erase Whether a media may be erased ; false sends to the trash the one its property would erase.
      *
      * @return array<array-key, string> {@see MediaOnRemove::TRASH} or {@see MediaOnRemove::PURGE}, by key of media ; a media
      *                                  that stays is not named, nor one already in the trash that would go there.
      *
      * @throws BindException
      */
-    public function releasable( array $links ) :array
+    public function releasable( array $links , bool $erase = true ) :array
     {
+        $given = [] ;
         $rules = [] ;
 
         foreach ( $links as $link )
         {
             $media = self::mediaOf( $link ) ;
             $rule  = ( $link->{ MediaLinkField::OWN } ?? null ) === true ? $this->ruleOf( $link ) : MediaOnRemove::KEEP ;
+            $rule  = $rule === MediaOnRemove::PURGE && !$erase ? MediaOnRemove::TRASH : $rule ;
+
+            $given[] = $link->{ Schema::_KEY } ?? null ;
 
             if ( $media !== null && $rule !== MediaOnRemove::KEEP && ( $rules[ $media ] ?? null ) !== MediaOnRemove::TRASH )
             {
@@ -148,7 +153,10 @@ final readonly class MediaReleaser
 
         foreach ( $this->attacher->uses( array_map( strval( ... ) , array_keys( $rules ) ) ) as $use )
         {
-            unset( $rules[ self::mediaOf( $use ) ?? Char::EMPTY ] ) ;
+            if ( !in_array( $use->{ Schema::_KEY } ?? null , $given , true ) )
+            {
+                unset( $rules[ self::mediaOf( $use ) ?? Char::EMPTY ] ) ;
+            }
         }
 
         foreach ( $rules as $media => $rule )
@@ -170,15 +178,16 @@ final readonly class MediaReleaser
      * @param list<object> $links   The links removed, with the fields of {@see MediaAttacher::FIELDS}.
      * @param string|null  $account The key of the user who removed them, written on a media that goes to the trash ; null when
      *                              nobody is known.
+     * @param bool         $erase   Whether a media may be erased ({@see releasable()}).
      *
      * @return array<array-key, string> What became of each media that left, by key : {@see MediaOnRemove::TRASH} or
      *                                  {@see MediaOnRemove::PURGE}.
      */
-    public function release( array $links , ?string $account = null ) :array
+    public function release( array $links , ?string $account = null , bool $erase = true ) :array
     {
         try
         {
-            $rules = $this->releasable( $links ) ;
+            $rules = $this->releasable( $links , $erase ) ;
         }
         catch ( Throwable $exception )
         {

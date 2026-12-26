@@ -4,7 +4,6 @@ namespace oihana\api\commands\medias ;
 
 use InvalidArgumentException ;
 use JsonException ;
-use Throwable ;
 
 use Devium\Toml\TomlError ;
 
@@ -12,7 +11,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
-use oihana\api\enums\AuditResource ;
+use oihana\api\commands\medias\traits\MediaTraceTrait ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\embeds\MediaEmbeds ;
@@ -31,8 +30,6 @@ use oihana\api\medias\MediaMover ;
 use oihana\api\medias\MediaTypes ;
 use oihana\exceptions\BindException ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
-use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
-use oihana\arango\enums\Arango ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
 use oihana\files\exceptions\DirectoryException ;
@@ -56,7 +53,6 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\api\medias\helpers\mediaTrashLabel ;
 use function oihana\core\container\resolveDependency ;
-use function oihana\core\env\processUserName ;
 use function oihana\files\formatFileSize ;
 use function oihana\files\getFileContent ;
 use function oihana\files\toml\resolveTomlConfig ;
@@ -187,7 +183,7 @@ class MediasCataloguesCommand extends Kernel
         $this->initializeAuditLogsModel( $init , $container ) ;
     }
 
-    use AuditLogsModelTrait ;
+    use MediaTraceTrait ;
 
     /**
      * The action that closes a catalogue to new media.
@@ -479,21 +475,6 @@ class MediasCataloguesCommand extends Kernel
      * the container ; every type the media library knows when absent.
      */
     public const string TYPES = 'types' ;
-
-    /**
-     * The actor of a trace : who ran the command.
-     */
-    private const string AUDIT_ACTOR = 'actor' ;
-
-    /**
-     * The event of a trace.
-     */
-    private const string AUDIT_EVENT = 'event' ;
-
-    /**
-     * The method of a trace : the console.
-     */
-    private const string AUDIT_METHOD = 'CLI' ;
 
     /**
      * The permissions a grant writes, in its trace.
@@ -1835,40 +1816,6 @@ class MediasCataloguesCommand extends Kernel
         $io->success( sprintf( $action === self::ACTION_ARCHIVE ? 'The catalogue "%s" is archived : its media are still read, it takes no new one.' : 'The catalogue "%s" is open again.' , $key ) ) ;
 
         return true ;
-    }
-
-    /**
-     * Writes the trace of a change in the audit. Never throws : the change is done.
-     */
-    private function trace( string $action , string $type , string $key , ?object $before , ?object $after ) :void
-    {
-        if ( $this->auditLogsModel === null )
-        {
-            return ;
-        }
-
-        try
-        {
-            $this->auditLogsModel->insert
-            ([
-                Arango::DOC =>
-                [
-                    Schema::ADDITIONAL_TYPE => $type ,
-                    self::AUDIT_EVENT       => self::EVENT_PREFIX . $action ,
-                    self::AUDIT_ACTOR       => [ Schema::NAME => processUserName() ] ,
-                    Oihana::METHOD          => self::AUDIT_METHOD ,
-                    Oihana::PATH            => trim( $this->getName() . ' ' . $action ) ,
-                    Oihana::RESOURCE        => AuditResource::MEDIAS ,
-                    Oihana::RESOURCE_ID     => $key ,
-                    Schema::OBJECT          => $before ,
-                    Schema::RESULT          => $after ,
-                ] ,
-            ]) ;
-        }
-        catch ( Throwable )
-        {
-            // The trace failed : the change is done all the same.
-        }
     }
 
     /**

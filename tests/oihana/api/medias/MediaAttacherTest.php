@@ -18,6 +18,7 @@ use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaSource ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
 use oihana\models\interfaces\GetModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -703,5 +704,51 @@ final class MediaAttacherTest extends TestCase
     {
         $this->assertNull( $this->refusal( '12' , 'banner' , null ) ) ;
         $this->assertSame( [] , $this->attacher->clear( $this->shops , '12' , 'banner' ) ) ;
+    }
+
+    public function testCountsTheLinksOfEachPropertyEvenOneThatIsGone() :void
+    {
+        $this->assertSame( [] , $this->attacher->counts() ) ;
+
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '13' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+
+        $this->links->insert( [ Arango::DOC => [ '_from' => 'places/12' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'plan' , 'position' => 0 ] ] ) ;
+
+        $this->assertSame( [ 'shops.logo' => 1 , 'shops.photos' => 2 , 'shops.plan' => 1 ] , $this->attacher->counts() ) ;
+    }
+
+    public function testReadsEveryLinkOfAPropertyByResourceThenByPosition() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '2'  , 'photos' , '3' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' , 0 ) ;
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+
+        $this->links->insert( [ Arango::DOC => [ '_from' => 'events/7' , '_to' => 'medias/1' , 'additionalType' => 'visits' , 'property' => 'photos' , 'position' => 0 ] ] ) ;
+
+        $held = $this->attacher->held( 'shops' , 'photos' ) ;
+
+        $this->assertSame
+        (
+            [ [ 'places/2' , 'medias/3' ] , [ 'places/12' , 'medias/2' ] , [ 'places/12' , 'medias/1' ] ] ,
+            array_map( static fn( object $link ) :array => [ self::field( $link , '_from' ) , self::field( $link , '_to' ) ] , $held )
+        ) ;
+
+        $this->attacher->discard( $held ) ;
+
+        $this->assertSame( [] , $this->attacher->held( 'shops' , 'photos' ) ) ;
+        $this->assertSame( [ 'shops.logo' => 1 , 'visits.photos' => 1 ] , $this->attacher->counts() ) ;
+    }
+
+    /**
+     * What is written in a file is what the base holds : the key of the user, not a person.
+     */
+    public function testTheAuthorOfALinkHeldIsAKey() :void
+    {
+        $this->assertSame( array_keys( MediaAttacher::FIELDS ) , array_keys( MediaAttacher::HELD_FIELDS ) ) ;
+        $this->assertSame( Filter::JOIN    , MediaAttacher::FIELDS[ Schema::AUTHOR ] ) ;
+        $this->assertSame( Filter::DEFAULT , MediaAttacher::HELD_FIELDS[ Schema::AUTHOR ] ) ;
     }
 }

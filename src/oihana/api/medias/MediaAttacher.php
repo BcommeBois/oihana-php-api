@@ -28,6 +28,7 @@ use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
 use function oihana\api\medias\helpers\mediaFormat ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\functions\document ;
+use function oihana\arango\db\functions\length ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\in ;
 use function oihana\arango\db\operators\notEqual ;
@@ -44,7 +45,9 @@ use function oihana\core\strings\key ;
  * - {@see uses()} reads the links of several media to the resources still there, {@see assertReleasable()} refuses to take
  *   away media a resource uses ;
  * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged ;
- * - {@see broken()} reads the links whose resource or media is gone, {@see detachBroken()} removes them.
+ * - {@see broken()} reads the links whose resource or media is gone, {@see detachBroken()} removes them ;
+ * - {@see held()} reads every link of a property, {@see discard()} removes them at once, {@see counts()} counts those of each
+ *   property, even one that is no longer there.
  *
  * Every link names who set it (`origin`) : {@see MediaOrigin::MANUAL} through the routes, or the name of a source. A
  * link is moved or removed only by its own origin : else {@see MediaRejection::MANAGED_BY_SOURCE}. The positions of a
@@ -121,6 +124,11 @@ final readonly class MediaAttacher
     public const string BIND_TYPE = 'mediaLinksType' ;
 
     /**
+     * The variable of the count of the links, in what {@see counts()} reads.
+     */
+    public const string COUNT = 'count' ;
+
+    /**
      * The fields of a link read. Its `author` is a join : the model of the links spreads
      * {@see \oihana\api\medias\helpers\mediaAccountJoins()} in its `AQL::JOINS`.
      */
@@ -137,6 +145,15 @@ final readonly class MediaAttacher
         Schema::AUTHOR           => Filter::JOIN     ,
         Schema::CREATED          => Filter::DATETIME ,
         Schema::MODIFIED         => Filter::DATETIME ,
+    ] ;
+
+    /**
+     * The fields of a link as it is written, to keep it in a file : those of {@see self::FIELDS}, its `author` the key of a user.
+     */
+    public const array HELD_FIELDS =
+    [
+        ...self::FIELDS ,
+        Schema::AUTHOR => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -491,6 +508,44 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Counts the links of each property, on every resource of its type — a property that is no longer there too, when it has
+     * links left.
+     *
+     * @return array<string, int> The links, by key of property ; a property without a link is not named.
+     */
+    public function counts() :array
+    {
+        $rows = $this->links->list
+        ([
+            Arango::COLLECT =>
+            [
+                AQL::ASSIGN =>
+                [
+                    Schema::ADDITIONAL_TYPE  => key( Schema::ADDITIONAL_TYPE  , AQL::DOC ) ,
+                    MediaLinkField::PROPERTY => key( MediaLinkField::PROPERTY , AQL::DOC ) ,
+                ] ,
+                AQL::AGGREGATE => [ self::COUNT => length( 1 ) ] ,
+            ] ,
+        ]) ;
+
+        $counts = [] ;
+
+        foreach ( $rows as $row )
+        {
+            if ( is_object( $row ) )
+            {
+                $key = self::text( $row->{ Schema::ADDITIONAL_TYPE } ?? null ) . MediaProperty::SEPARATOR . self::text( $row->{ MediaLinkField::PROPERTY } ?? null ) ;
+
+                $counts[ $key ] = self::integer( $row->{ self::COUNT } ?? null ) ?? 0 ;
+            }
+        }
+
+        ksort( $counts ) ;
+
+        return $counts ;
+    }
+
+    /**
      * Removes a link of a property of a resource, the links after it move up. The media stays in the media library : what
      * becomes of it is asked after, with the link removed ({@see MediaReleaser::release()}).
      *
@@ -586,6 +641,55 @@ final readonly class MediaAttacher
         $links = $this->links( $resource , $id ) ;
 
         $this->remove( $links ) ;
+
+        return $links ;
+    }
+
+    /**
+     * Removes links at once, whatever set them, those of a property that needs its media too : the whole of a property that
+     * goes ({@see held()}). The links that stay are not counted again.
+     *
+     * @param list<object> $links The links.
+     *
+     * @return void
+     */
+    public function discard( array $links ) :void
+    {
+        $this->delete( $links ) ;
+    }
+
+    /**
+     * Returns every link of a property, on every resource of its type, by resource then by position. The property may be gone.
+     *
+     * @param string $resource The key of the type of resource.
+     * @param string $property The name of the property.
+     *
+     * @return list<object> The links, with the fields of {@see self::HELD_FIELDS}.
+     *
+     * @throws BindException
+     */
+    public function held( string $resource , string $property ) :array
+    {
+        $binds = [] ;
+
+        $links = $this->read
+        ([
+            Arango::CONDITIONS =>
+            [
+                equal( key( Schema::ADDITIONAL_TYPE  , AQL::DOC ) , aqlBind( $resource , $binds , self::BIND_TYPE     ) ) ,
+                equal( key( MediaLinkField::PROPERTY , AQL::DOC ) , aqlBind( $property , $binds , self::BIND_PROPERTY ) ) ,
+            ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::HELD_FIELDS ,
+        ]) ;
+
+        usort
+        (
+            $links ,
+            static fn( object $a , object $b ) :int =>
+                strnatcmp( self::text( $a->{ Schema::_FROM } ?? null ) , self::text( $b->{ Schema::_FROM } ?? null ) )
+                ?: self::number( $a->{ MediaLinkField::POSITION } ?? null ) <=> self::number( $b->{ MediaLinkField::POSITION } ?? null )
+        ) ;
 
         return $links ;
     }
