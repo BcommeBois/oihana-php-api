@@ -86,6 +86,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A media can be checked before its resource is written, and taken out without its link** (2026-12-26) — to write a shop and its
+  logo in one go, one had to write the shop first, then learn that the logo was refused : half of the request was done. And to
+  take the logo out, one had to know the key of its link.
+  - `MediaAttacher::assertReplaceable()` refuses what `replace()`, or `clear()`, would refuse, and writes nothing. It takes no key
+    for a resource about to be created.
+  - `MediaAttacher::clear()` empties a property and gives back the links removed, for `MediaReleaser::release()`. A property that
+    needs its media, or whose media a source set, is not emptied ; one that is empty already is left as it is.
+  - `mediaRelationBinds()` gives the default binds of a model whose records show media : `AQL::BINDS => mediaRelationBinds()`.
+    Without it, what reads the model on its own, as a command, is refused by the base ; with it, the record is read and its media
+    are `null`.
 - **A share says whether its catalogue publishes a file as soon as it enters** (2026-12-26) — whoever sends a file into a folder
   shared with him may not read its catalogue : he only has what the share says of it. Nothing there told that his file would be
   public at once, so an application could not warn him. The `catalogue` of a share now carries `autoPublish`, next to
@@ -1471,6 +1481,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The media a property already holds is never refused** (2026-12-26) — once the rules of a property became stricter, giving it again
+  the media it holds was refused : a form that sends the whole of a resource could no longer be saved without another media.
+  `MediaAttacher::replace()`, so `PUT /{type}/{id}/medias/{property}`, now leaves it as it is without checking it. Another media is
+  checked as before.
+  - `replace()` checks everything before it removes a link.
 - **A smallest width or height no longer refuses a SVG** (2026-12-25) — a property with a `minWidth` or a `minHeight` refused
   every SVG, as it does a video. These limits keep a blurred image out, and a SVG is never blurred : `MediaProperty::refusal()`
   now takes it, whatever its dimensions. Its catalogue, its type and its weight are still checked.

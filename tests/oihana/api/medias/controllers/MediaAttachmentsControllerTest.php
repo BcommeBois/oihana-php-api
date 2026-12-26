@@ -352,6 +352,17 @@ final class MediaAttachmentsControllerTest extends TestCase
         $this->assertSame( 422 , $this->ask( 'put' , [ 'id' => '12' , 'property' => 'photos' ] , [ 'media' => '1' ] )->getStatusCode() ) ;
     }
 
+    public function testTheSameMediaIsTakenAgainWhateverTheRulesBecame() :void
+    {
+        $this->ask( 'put' , [ 'id' => '12' , 'property' => 'logo' ] , [ 'media' => '1' ] ) ;
+
+        $this->properties->change( 'shops.logo' , [ 'maxBytes' => 100 ] ) ;
+
+        $this->assertSame( 200 , $this->ask( 'put' , [ 'id' => '12' , 'property' => 'logo' ] , [ 'media' => '1' ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->ask( 'put' , [ 'id' => '12' , 'property' => 'logo' ] , [ 'media' => '2' ] )->getStatusCode() ) ;
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+    }
+
     public function testMovesAndRemovesALink() :void
     {
         $this->attacher->attach( $this->shops , '12' , 'photos' , '1' ) ;

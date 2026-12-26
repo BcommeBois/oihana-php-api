@@ -27,6 +27,7 @@ use function oihana\arango\db\binds\aqlBindRef ;
  * - it sorts them by their place, then by the key of the link.
  *
  * ```php
+ * AQL::BINDS => mediaRelationBinds() ,
  * AQL::EDGES =>
  * [
  *     'cover'  => mediaPropertyRelation( 'shopHasMedia' , 'cover'  , '/medias' ) ,
@@ -42,7 +43,8 @@ use function oihana\arango\db\binds\aqlBindRef ;
  * ```
  *
  * The controller of the resource binds the catalogues and gives the media their copies
- * ({@see \oihana\api\medias\controllers\traits\MediaRelationTrait}).
+ * ({@see \oihana\api\medias\controllers\traits\MediaRelationTrait}). What reads the model without it needs the default of
+ * {@see mediaRelationBinds()} : else the base refuses the query.
  *
  * @param string                    $edges    The model of the links — an instance, or its service in the container.
  * @param string                    $property The name of the property : `photos`.

@@ -540,4 +540,151 @@ final class MediaAttacherTest extends TestCase
         $this->assertSame( [ 'places/14' ] , array_column( $this->links->edges , '_from' ) ) ;
         $this->assertSame( [] , $this->attacher->detachResource( $this->shops , '12' ) ) ;
     }
+
+    /**
+     * Whether a replacement is refused : the reason, or null.
+     */
+    private function refusal( ?string $id , string $property , ?string $media ) :?string
+    {
+        $before = $this->links->edges ;
+
+        try
+        {
+            $this->attacher->assertReplaceable( $this->shops , $id , $property , $media ) ;
+        }
+        catch ( MediaRejectedException $rejection )
+        {
+            return $rejection->reason ;
+        }
+        finally
+        {
+            $this->assertSame( $before , $this->links->edges , 'nothing is written' ) ;
+        }
+
+        return null ;
+    }
+
+    public function testAReplacementIsCheckedWithoutWritingAnything() :void
+    {
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+        $this->attacher->replace( $this->shops , '14' , 'logo' , '1' , 'catalog' ) ;
+
+        $this->assertNull( $this->refusal( '12' , 'logo' , '2' ) ) ;
+        $this->assertNull( $this->refusal( '12' , 'logo' , null ) ) ;
+        $this->assertSame( MediaRejection::UNKNOWN_PROPERTY  , $this->refusal( '12' , 'banner' , '2'   ) ) ;
+        $this->assertSame( MediaRejection::INACTIVE_PROPERTY , $this->refusal( '12' , 'notice' , '6'   ) ) ;
+        $this->assertSame( MediaRejection::UNKNOWN_MEDIA     , $this->refusal( '12' , 'logo'   , '404' ) ) ;
+        $this->assertSame( MediaRejection::UNKNOWN_MEDIA     , $this->refusal( '12' , 'logo'   , ''    ) ) ;
+        $this->assertSame( MediaRejection::UNKNOWN_MEDIA     , $this->refusal( '12' , 'logo'   , '9'   ) ) ;
+        $this->assertSame( MediaRejection::CLOSED            , $this->refusal( '12' , 'logo'   , '8'   ) ) ;
+        $this->assertSame( MediaRejection::NOT_ADMITTED      , $this->refusal( '12' , 'logo'   , '6'   ) ) ;
+        $this->assertSame( MediaRejection::NOT_ADMITTED      , $this->refusal( '12' , 'photos' , '2'   ) , 'a list' ) ;
+        $this->assertSame( MediaRejection::MANAGED_BY_SOURCE , $this->refusal( '14' , 'logo'   , '2'   ) ) ;
+        $this->assertSame( MediaRejection::MANAGED_BY_SOURCE , $this->refusal( '14' , 'logo'   , null  ) ) ;
+    }
+
+    public function testAResourceAboutToBeCreatedHoldsNoMediaYet() :void
+    {
+        $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;
+
+        $this->assertNull( $this->refusal( null , 'logo' , '1' ) ) ;
+        $this->assertNull( $this->refusal( null , 'logo' , null ) , 'nothing to take out' ) ;
+        $this->assertSame( MediaRejection::NOT_ADMITTED , $this->refusal( null , 'logo' , '6' ) ) ;
+    }
+
+    /**
+     * The rules of a property became stricter after a media was put in it : the media given again stays, another one is refused.
+     */
+    public function testTheSameMediaIsNeverRefusedWhateverTheRulesBecame() :void
+    {
+        $link = self::field( $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) , '_key' ) ;
+
+        foreach ( [ 'lighter' => [ 'maxBytes' => 100 ] , 'inactive' => [ 'active' => false ] ] as $case => $rules )
+        {
+            $removed = [] ;
+
+            $this->properties->change( 'shops.logo' , $rules ) ;
+
+            $this->assertNull( $this->refusal( '12' , 'logo' , '1' ) , $case ) ;
+            $this->assertSame( $link , self::field( $this->attacher->replace( $this->shops , '12' , 'logo' , '1' , removed : $removed ) , '_key' ) , $case ) ;
+            $this->assertSame( [] , $removed , $case ) ;
+            $this->assertNotNull( $this->refusal( '12' , 'logo' , '2' ) , $case ) ;
+            $this->assertNotNull( $this->refusal( '14' , 'logo' , '1' ) , $case . ' : new for another resource' ) ;
+        }
+    }
+
+    /**
+     * Puts two media in a property of one media, as two replacements that cross do.
+     */
+    private function crossed( string $first , string $second , string $origin = 'manual' ) :void
+    {
+        $this->attacher->replace( $this->shops , '12' , 'logo' , $first ) ;
+
+        $this->links->insert( [ Arango::DOC =>
+        [
+            '_from'          => 'places/12' ,
+            '_to'            => 'medias/' . $second ,
+            'additionalType' => 'shops' ,
+            'property'       => 'logo' ,
+            'position'       => 1 ,
+            'origin'         => $origin ,
+        ] ]) ;
+    }
+
+    public function testTheMediaAskedIsTheOneShownAfterTwoReplacementsThatCrossed() :void
+    {
+        $removed = [] ;
+
+        $this->crossed( '1' , '2' ) ;
+
+        $link = $this->attacher->replace( $this->shops , '12' , 'logo' , '2' , removed : $removed ) ;
+
+        $this->assertSame( [ 'medias/1' ] , self::ends( $removed ) ) ;
+        $this->assertSame( [ '0:medias/2' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+        $this->assertSame( 0 , ( (array) $link )[ 'position' ] ?? null ) ;
+    }
+
+    public function testNothingIsRemovedWhenOneOfTheLinksIsHeldByASource() :void
+    {
+        $this->crossed( '1' , '2' , 'catalog' ) ;
+
+        $this->refused( MediaRejection::MANAGED_BY_SOURCE , fn() => $this->attacher->replace( $this->shops , '12' , 'logo' , '3' ) ) ;
+        $this->refused( MediaRejection::MANAGED_BY_SOURCE , fn() => $this->attacher->clear( $this->shops , '12' , 'logo' ) ) ;
+
+        $this->assertSame( [ '0:medias/1' , '1:medias/2' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+    }
+
+    public function testEmptiesAProperty() :void
+    {
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+        $this->attacher->replace( $this->shops , '14' , 'logo' , '1' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '2' ) ;
+        $this->attacher->attach( $this->shops , '12' , 'photos' , '3' ) ;
+
+        $this->assertSame( [ 'medias/1' ] , self::ends( $this->attacher->clear( $this->shops , '12' , 'logo' ) ) ) ;
+        $this->assertSame( [] , $this->links->order( 'places/12' , 'logo' ) ) ;
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/14' , 'logo' ) , 'another resource' ) ;
+        $this->assertSame( [ '0:medias/2' , '1:medias/3' ] , $this->links->order( 'places/12' , 'photos' ) , 'another property' ) ;
+
+        $this->assertSame( [ 'medias/2' , 'medias/3' ] , self::ends( $this->attacher->clear( $this->shops , '12' , 'photos' ) ) ) ;
+    }
+
+    public function testAPropertyThatNeedsItsMediaIsNotEmptied() :void
+    {
+        $this->properties->change( 'shops.logo' , [ 'required' => true ] ) ;
+
+        $this->assertSame( [] , $this->attacher->clear( $this->shops , '12' , 'logo' ) , 'empty already' ) ;
+
+        $this->attacher->replace( $this->shops , '12' , 'logo' , '1' ) ;
+
+        $this->assertSame( MediaRejection::REQUIRED_PROPERTY , $this->refusal( '12' , 'logo' , null ) ) ;
+        $this->refused( MediaRejection::REQUIRED_PROPERTY , fn() => $this->attacher->clear( $this->shops , '12' , 'logo' ) ) ;
+        $this->assertSame( [ '0:medias/1' ] , $this->links->order( 'places/12' , 'logo' ) ) ;
+    }
+
+    public function testAPropertyThatIsNotThereIsEmptyAlready() :void
+    {
+        $this->assertNull( $this->refusal( '12' , 'banner' , null ) ) ;
+        $this->assertSame( [] , $this->attacher->clear( $this->shops , '12' , 'banner' ) ) ;
+    }
 }
