@@ -428,7 +428,7 @@ final class MediaSharesTest extends TestCase
 
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
-        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'embeds' => [] ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
+        $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'embeds' => [] , 'autoPublish' => false ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
 
@@ -438,6 +438,37 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( [ YouTube::NAME ] , $shares->present( [ $toSellers ] )[ 0 ][ MediaProp::CATALOGUE ][ MediaCatalogue::EMBEDS ] ?? null , 'whoever sends into it reads its sites' ) ;
 
         $this->assertSame( [ 'location' => 'drop' ] , $shares->present( [ $toSellers ] )[ 0 ][ 'catalogue' ][ 'photoData' ] ?? null , 'its own rule, and that of the position only' ) ;
+    }
+
+    public function testAShareSaysWhetherItsCataloguePublishesAFileAsSoonAsItEnters() :void
+    {
+        $records    = new MediaPropertiesModel( MediaCatalogue::class ) ;
+        $catalogues = new MediaCatalogues( $records , new MediaCatalogueRecordsModel() , new Storages( [ 'disk' => new DiskStorage( sys_get_temp_dir() ) ] ) ) ;
+
+        $catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::PUBLIC => true ] ) ;
+
+        $shares = new MediaShares
+        (
+            $this->edges ,
+            [ 'folder' => $this->folders , 'media' => $this->medias , 'user' => $this->users , 'role' => $this->roles ] ,
+            [ 'folder' => 'medias_folders' , 'media' => 'medias' , 'user' => 'users' , 'role' => 'roles' ] ,
+            new MediaShareEndsModel( edges : [] ) ,
+            static fn() :string => self::NOW ,
+            catalogues : $catalogues
+        ) ;
+
+        $share = $this->shareDecks( $shares , 'role' , 'sellers' ) ;
+        $says  = static fn() :mixed => $shares->present( [ $share ] )[ 0 ][ MediaProp::CATALOGUE ][ MediaCatalogue::AUTO_PUBLISH ] ?? null ;
+
+        $this->assertFalse( $says() , 'a public catalogue does not publish by itself' ) ;
+
+        $catalogues->update( 'posters' , [ MediaCatalogue::AUTO_PUBLISH => true ] , rules : true ) ;
+
+        $this->assertTrue( $says() ) ;
+
+        unset( $records->documents[ 'posters' ][ MediaCatalogue::AUTO_PUBLISH ] ) ;
+
+        $this->assertFalse( $says() , 'a catalogue older than the rule' ) ;
     }
 
     public function testTheAddressOfTheRecipientIsThatOfAUserStillActive() :void

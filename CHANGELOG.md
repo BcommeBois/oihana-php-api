@@ -86,6 +86,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A share says whether its catalogue publishes a file as soon as it enters** (2026-12-26) — whoever sends a file into a folder
+  shared with him may not read its catalogue : he only has what the share says of it. Nothing there told that his file would be
+  public at once, so an application could not warn him. The `catalogue` of a share now carries `autoPublish`, next to
+  `captures` and `embeds` : always `true` or `false`.
+  - The rights do not change : a catalogue that publishes at once still asks for the capability that publishes its media, but
+    in a closed folder.
 - **A SVG gives its width and its height** (2026-12-25) — only an image made of pixels was measured, so a page did not know how
   much wider than high a SVG is, and kept it a square. `MediaRecorder` now writes the `width` and the `height` its file tells,
   read by `getSvgDimensions()` of `oihana/php-files` : `<svg viewBox="0 0 246 80">` gives `246` and `80`. They give its shape,
