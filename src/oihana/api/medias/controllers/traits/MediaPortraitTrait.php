@@ -9,6 +9,7 @@ use DI\Container ;
 
 use oihana\api\medias\MediaPortraits ;
 use oihana\api\medias\enums\MediaRelation ;
+use oihana\enums\Char ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -74,15 +75,34 @@ trait MediaPortraitTrait
      * Gives a person, or each person of a list, the photo to show. A reading that fails never keeps a person from being shown :
      * the logger tells why.
      *
-     * @param mixed $result What is about to be shown (by reference).
+     * ```php
+     * $this->showMediaPortraits( $user ) ;                   // the person, or the list, itself
+     * $this->showMediaPortraits( $access , 'users.items' ) ; // the persons at the end of a path
+     * ```
+     *
+     * @param mixed       $result What is about to be shown (by reference).
+     * @param string|null $path   The path that leads to the persons, through arrays ; null when they are what is shown. A path
+     *                            that leads nowhere reads nothing.
      *
      * @return void
      */
-    protected function showMediaPortraits( mixed &$result ) :void
+    protected function showMediaPortraits( mixed &$result , ?string $path = null ) :void
     {
+        $persons = &$result ;
+
+        foreach ( $path === null ? [] : explode( Char::DOT , $path ) as $name )
+        {
+            if ( !is_array( $persons ) || !isset( $persons[ $name ] ) )
+            {
+                return ;
+            }
+
+            $persons = &$persons[ $name ] ;
+        }
+
         try
         {
-            $this->mediaPortraits?->show( $result ) ;
+            $this->mediaPortraits?->show( $persons ) ;
         }
         catch ( Throwable $error )
         {

@@ -86,6 +86,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The photo of a person is shown beside his name elsewhere** (2026-12-27) — only the answers about the persons themselves
+  held their photo : a list of shares, or of who has access to something, gave a name alone. `MediaRelation::PORTRAITS` is now
+  read by four more controllers, and adds `image` to the users they name, as it is in `/users`.
+  - `MediaSharesController` : the user a folder or a media is shared with (`recipient`), in the list as in the answer to a share
+    made, changed or whose mail is sent again.
+  - `MediaShareRecipientsController` : the users found. Only the photos of the users served are read.
+  - `MediaCataloguesController` and `PermissionsController` : the users of `GET /medias/catalogues/{id}/access` and of
+    `GET /permissions/{id}/access`.
+  - `MediaRecipientTrait` tells a user from a role by its type : a role never has the photo of the user of the same key.
+
+  The photos of a list are read at once. A reading that fails is logged, and the list is still shown. The shares a user
+  receives, the page of a share link and the mails hold no photo. Nothing changes for a project that does not give the option.
 - **A person without a photo shows that of his Zitadel account** (2026-12-27) — a user who had put a photo in Zitadel was
   shown without one until he sent it again to the media library. `AccountPhotos` gives its address. The photo is not copied,
   and nothing is written in Zitadel.

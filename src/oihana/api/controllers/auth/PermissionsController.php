@@ -12,10 +12,12 @@ use oihana\api\auth\enums\PermissionAccess;
 use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\traits\ApiResolverTrait;
 use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\controllers\traits\MediaPortraitTrait;
 use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\auth\enums\PermissionEffect;
+use oihana\enums\Char;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
 use oihana\exceptions\ValidationException;
@@ -57,7 +59,7 @@ use function oihana\core\container\resolveDependency;
  * validation with a clear 400 error.
  *
  * {@see access()} reads who holds a permission ({@see PermissionHolders}). With {@see MediaRelation::HELD}, the roles and the
- * policies it lists have their icon.
+ * policies it lists have their icon ; with {@see MediaRelation::PORTRAITS}, the users have their photo.
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
@@ -82,6 +84,7 @@ class PermissionsController extends DocumentsController
      *                               {@see access()}, in place of {@see self::READERS}
      *                             - {@see MediaRelation::HELD} and {@see MediaRelation::HELD_READER}: the media of the
      *                               records {@see access()} lists, by path — `roles`, `policies`
+     *                             - {@see MediaRelation::PORTRAITS}: the photo of the users {@see access()} lists
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -93,9 +96,10 @@ class PermissionsController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeApiResolver( $init , $container ) ;
-        $this->initializeCasbinSync ( $init , $container ) ;
-        $this->initializeMediaHeld  ( $container , $init ) ;
+        $this->initializeApiResolver   ( $init , $container ) ;
+        $this->initializeCasbinSync    ( $init , $container ) ;
+        $this->initializeMediaHeld     ( $container , $init ) ;
+        $this->initializeMediaPortraits( $container , $init ) ;
 
         $holders  = resolveDependency( $init[ self::HOLDERS ] ?? null , $container ) ;
         $requires = $init[ self::REQUIRES ] ?? null ;
@@ -111,9 +115,10 @@ class PermissionsController extends DocumentsController
         }
     }
 
-    use ApiResolverTrait,
-        CasbinSyncTrait  ,
-        MediaHeldTrait   ;
+    use ApiResolverTrait   ,
+        CasbinSyncTrait    ,
+        MediaHeldTrait     ,
+        MediaPortraitTrait ;
 
     /**
      * The method that reads who holds a permission, the one its route calls.
@@ -230,6 +235,7 @@ class PermissionsController extends DocumentsController
         ] ;
 
         $this->showMediaHeld( $request , $access ) ;
+        $this->showMediaPortraits( $access , Oihana::USERS . Char::DOT . PermissionAccess::ITEMS ) ;
 
         return $this->success( $request , $response , $access ) ;
     }

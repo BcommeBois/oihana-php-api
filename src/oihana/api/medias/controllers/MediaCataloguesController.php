@@ -14,6 +14,7 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\MediaHeldTrait ;
+use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\api\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
@@ -50,6 +51,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use xyz\oihana\schema\constants\Oihana ;
 use xyz\oihana\schema\constants\Write ;
 use xyz\oihana\schema\medias\MediaCatalogue ;
 
@@ -77,7 +79,7 @@ use function oihana\core\container\resolveDependency ;
  *   capability `manage.<key>` ; a system catalogue is never archived ;
  * - {@see access()} reads who holds the capabilities of the catalogue ({@see MediaCatalogueRights::holders()}) — the
  *   right of the route, and the capability `manage.<key>` ; with {@see MediaRelation::HELD}, its roles and its policies
- *   have their icon.
+ *   have their icon ; with {@see MediaRelation::PORTRAITS}, its users have their photo.
  *
  * A caller reads a catalogue with its capability `catalogue.<key>`, checked on the object of the media controller
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
@@ -116,7 +118,8 @@ class MediaCataloguesController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::MEDIAS} and {@see self::RIGHTS}, to make a catalogue ; those of
-     *                                       {@see MediaRelation}, for catalogues with an icon.
+     *                                       {@see MediaRelation}, for catalogues with an icon, and for the photo of the users
+     *                                       {@see access()} lists.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -156,6 +159,7 @@ class MediaCataloguesController extends DocumentsController
         $rights = resolveDependency( $init[ self::RIGHTS ] ?? null , $container ) ;
 
         $this->initializeMediaHeld( $container , $init ) ;
+        $this->initializeMediaPortraits( $container , $init ) ;
 
         $this->catalogues = $catalogues ;
         $this->medias     = $medias ;
@@ -163,6 +167,7 @@ class MediaCataloguesController extends DocumentsController
     }
 
     use MediaHeldTrait          ,
+        MediaPortraitTrait      ,
         MediaPropertyWriteTrait ;
 
     /**
@@ -322,6 +327,7 @@ class MediaCataloguesController extends DocumentsController
         $access = $this->rights->holders( $catalogue , fn( object $role ) :bool => $this->reads( $role ) ) ;
 
         $this->showMediaHeld( $request , $access ) ;
+        $this->showMediaPortraits( $access , Oihana::USERS ) ;
 
         return $this->success( $request , $response , $access ) ;
     }

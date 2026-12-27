@@ -15,10 +15,12 @@ use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\controllers\traits\MediaRecipientTrait ;
 use oihana\api\medias\controllers\traits\MediaShareJournalTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaClosedChange ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRelation ;
 use oihana\api\medias\enums\MediaShareCan ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
@@ -67,6 +69,9 @@ use function oihana\core\container\resolveDependency ;
  * The mail of a new share leaves after the response with the option {@see self::AFTER_RESPONSE}, when PHP can hand the
  * response over ({@see AfterResponse}) : the share is then answered with `mailStatus` at `pending`. Else the response
  * waits for the mail. A mail sent again always leaves before the response, which says whether it did.
+ *
+ * With {@see MediaRelation::PORTRAITS}, the user a share is made to has his photo, under `image`, in every answer that gives
+ * a share.
  *
  * Who may share an object, and up to which role :
  *
@@ -117,7 +122,8 @@ class MediaSharesController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::SHARES} and {@see self::TYPE} ; {@see self::NOTIFIER} to tell a
-     *                                       recipient by mail, {@see self::AFTER_RESPONSE} to do it after the response.
+     *                                       recipient by mail, {@see self::AFTER_RESPONSE} to do it after the response ;
+     *                                       {@see MediaRelation::PORTRAITS} for the photo of the users shared with.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -133,6 +139,7 @@ class MediaSharesController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeMediaPortraits( $container , $init ) ;
 
         $shares = resolveDependency( $init[ self::SHARES ] ?? null , $container ) ;
 
@@ -162,6 +169,7 @@ class MediaSharesController extends DocumentsController
 
     use CatalogueRuleTrait ,
         MediaAccountTrait ,
+        MediaRecipientTrait ,
         MediaShareJournalTrait ;
 
     /**
@@ -687,7 +695,7 @@ class MediaSharesController extends DocumentsController
      * @param Request|null $request The request.
      * @param list<object> $shares  The shares.
      *
-     * @return list<array<string, mixed>>
+     * @return array<array-key, mixed>
      *
      * @throws BindException
      * @throws CasbinException
@@ -703,6 +711,8 @@ class MediaSharesController extends DocumentsController
         {
             $served[ $index ][ MediaProp::CAN ] = [ MediaShareCan::EVENTS => $this->readsJournalOf( $request , $share , $objects , $owners , $readers ) ] ;
         }
+
+        $this->showMediaRecipients( $served , MediaShareField::RECIPIENT ) ;
 
         return $served ;
     }

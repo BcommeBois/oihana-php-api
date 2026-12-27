@@ -14,6 +14,8 @@ use DI\NotFoundException ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
+use oihana\api\medias\controllers\traits\MediaRecipientTrait ;
+use oihana\api\medias\enums\MediaRelation ;
 use oihana\api\medias\enums\MediaShareRecipient ;
 use oihana\api\medias\MediaShareRights ;
 use oihana\api\medias\MediaShares ;
@@ -45,7 +47,8 @@ use function oihana\core\strings\lower ;
  *
  * It serves the names and nothing else : a user, `{ "additionalType" : "user" , "_key" , "givenName" , "familyName" }` ;
  * a role, `{ "additionalType" : "role" , "_key" , "name" , "alternateName" }` — no address, no right, no state. Left out :
- * the caller, the disabled users, and the roles named in {@see self::HIDDEN_ROLES}.
+ * the caller, the disabled users, and the roles named in {@see self::HIDDEN_ROLES}. With {@see MediaRelation::PORTRAITS}, a
+ * user has his photo too, under `image` : only that of the users served is read.
  *
  * Only whoever may share something reads it : a capability to send into a catalogue or to manage one
  * ({@see mediaUploadCapability()}, {@see mediaManageCapability()}), a share that lets him share in turn, or a media he
@@ -80,7 +83,8 @@ class MediaShareRecipientsController extends DocumentsController
      * @param Container           $container The DI container.
      * @param array<string,mixed> $init      The options of a documents controller — its model, the users —,
      *                                       {@see self::CATALOGUES}, {@see self::ROLES}, {@see self::HIDDEN_ROLES}
-     *                                       and {@see self::SHARES}.
+     *                                       and {@see self::SHARES} ; {@see MediaRelation::PORTRAITS} for the photo of the
+     *                                       users.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -95,6 +99,7 @@ class MediaShareRecipientsController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
+        $this->initializeMediaPortraits( $container , $init ) ;
         $this->initializeReadShares( $container , $init , self::SHARES ) ;
 
         $roles = resolveDependency( $init[ self::ROLES ] ?? null , $container ) ;
@@ -111,7 +116,8 @@ class MediaShareRecipientsController extends DocumentsController
     }
 
     use CatalogueRuleTrait ,
-        MediaAccountTrait ;
+        MediaAccountTrait ,
+        MediaRecipientTrait ;
 
     /**
      * The option of the register of the catalogues : a {@see Catalogues} instance, or its service in the container.
@@ -262,7 +268,11 @@ class MediaShareRecipientsController extends DocumentsController
             $found = [ ...$found , ...$this->rolesFound( $needle ) ] ;
         }
 
-        return $this->success( $request , $response , array_slice( $found , 0 , $limit ) ) ;
+        $found = array_slice( $found , 0 , $limit ) ;
+
+        $this->showMediaRecipients( $found ) ;
+
+        return $this->success( $request , $response , $found ) ;
     }
 
     /**
