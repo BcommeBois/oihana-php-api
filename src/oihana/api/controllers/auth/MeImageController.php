@@ -5,17 +5,17 @@ namespace oihana\api\controllers\auth;
 use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
-use ReflectionException;
-use Throwable;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
-use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
+use oihana\medias\controllers\traits\MediaPortraitWriteTrait;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use ReflectionException;
+use Throwable;
 
 /**
  * The photo of the currently authenticated user, changed by himself.
@@ -41,7 +41,7 @@ class MeImageController extends Controller
      * @param array<string, mixed> $init      Accepts :
      *                                        - {@see self::USERS_MODEL}
      *                                        - {@see self::ACCOUNT_PHOTOS} (optional) : the photo of the accounts, for `PATCH`
-     *                                        - {@see \oihana\api\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
+     *                                        - {@see \oihana\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
      *                                        - {@see self::SERVICE_CALL} (optional)
      *
      * @throws ContainerExceptionInterface

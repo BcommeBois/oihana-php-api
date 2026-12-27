@@ -2,10 +2,10 @@
 
 namespace tests\oihana\api\medias ;
 
-use oihana\api\medias\Catalogue ;
-use oihana\api\medias\Catalogues ;
-use oihana\api\medias\MediaHeldReader ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\medias\Catalogue ;
+use oihana\medias\Catalogues ;
+use oihana\medias\MediaHeldReader ;
 
 /**
  * What a controller needs to give the records it holds their icon : a role `7` and a policy `21` that have one, and a reader

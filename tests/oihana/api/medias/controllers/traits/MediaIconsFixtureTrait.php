@@ -2,21 +2,21 @@
 
 namespace tests\oihana\api\medias\controllers\traits ;
 
-use oihana\api\medias\Catalogue ;
-use oihana\api\medias\Catalogues ;
-use oihana\api\medias\MediaAttacher ;
-use oihana\api\medias\MediaProperties ;
-use oihana\api\medias\MediaResource ;
-use oihana\api\medias\MediaResources ;
-use oihana\api\medias\controllers\MediaDocumentsController ;
-use oihana\api\medias\enums\MediaFieldType ;
-use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\controllers\enums\AQLType ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\RequestAttribute ;
+use oihana\medias\Catalogue ;
+use oihana\medias\Catalogues ;
+use oihana\medias\controllers\MediaDocumentsController ;
+use oihana\medias\enums\MediaFieldType ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\MediaAttacher ;
+use oihana\medias\MediaProperties ;
+use oihana\medias\MediaResource ;
+use oihana\medias\MediaResources ;
 
 use org\schema\constants\Schema ;
 

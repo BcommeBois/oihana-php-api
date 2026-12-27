@@ -2196,6 +2196,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **The media library, now `oihana/php-medias`** (2026-12-27) — it was half of this package, and nobody could use it without
+  the rest. This package now requires `oihana/php-medias`, and uses it for the photo of an account and for the icon of a role or
+  of a policy. Nothing changes in the routes, the answers, the data or the commands. The entries above that speak of the media
+  library tell what went with it.
+  - `oihana\api\medias\…` is now `oihana\medias\…`, and `oihana\api\commands\medias\…` is now `oihana\medias\commands\…` : a
+    class, a function or a constant keeps its name.
+  - `helpers\alerts\alertOrigin()` is gone too : it is `oihana\commands\helpers\alertOrigin()`, of `oihana/php-commands`.
+  - `ext-zip` and `ext-zlib` are no longer required by this package, nor `ext-imagick` suggested : `oihana/php-medias` asks for
+    them.
+
+  ⚠️ **BREAKING** — an application renames these namespaces in its code and its definitions when it updates, and requires
+  `oihana/php-medias` itself when it names it. An option keeps its value : a configuration has nothing to change.
 - **What moved with the media library, or to the library it belongs to** (2026-12-27) :
   - `mail\helpers\maskEmailsIn()` is now `oihana\masking\maskEmailsIn()`, of `oihana/php-masking` ;
   - `http\GeneratorStream` is now `medias\http\GeneratorStream` ;

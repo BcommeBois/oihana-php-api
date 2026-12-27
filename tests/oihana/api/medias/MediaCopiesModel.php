@@ -4,8 +4,8 @@ namespace tests\oihana\api\medias ;
 
 use Generator ;
 
-use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
+use oihana\medias\enums\MediaProp ;
 use oihana\models\interfaces\StreamModel ;
 
 /**

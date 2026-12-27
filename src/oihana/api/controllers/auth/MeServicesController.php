@@ -8,7 +8,6 @@ use DI\NotFoundException;
 
 use Exception;
 
-use oihana\arango\clients\exceptions\ArangoException;
 use oihana\api\controllers\auth\traits\ApiResolverTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\ExpirationResolverTrait;
@@ -19,8 +18,7 @@ use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
 use oihana\api\http\Refusal;
-use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
-use oihana\api\medias\enums\MediaRelation;
+use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\db\enums\AQL;
@@ -28,6 +26,8 @@ use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
+use oihana\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\medias\enums\MediaRelation;
 
 use oihana\exceptions\ValidationException;
 use function oihana\arango\db\binds\aqlBind;

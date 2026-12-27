@@ -4,8 +4,8 @@ namespace tests\oihana\api\medias ;
 
 use Generator ;
 
-use oihana\api\medias\MediaAttacher ;
 use oihana\arango\enums\Arango ;
+use oihana\medias\MediaAttacher ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\InsertModel ;
@@ -17,9 +17,9 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaAttachment ;
 
-use function oihana\api\medias\helpers\mediaBrokenLinkCondition ;
 use function oihana\arango\db\functions\document ;
 use function oihana\arango\db\operators\notEqual ;
+use function oihana\medias\helpers\mediaBrokenLinkCondition ;
 
 /**
  * The model of the links, in memory : it reads the edges whose start, end, type or property the binds name, the way

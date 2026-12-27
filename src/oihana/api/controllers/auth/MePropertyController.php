@@ -9,8 +9,6 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
-use oihana\api\medias\controllers\traits\MediaHeldTrait;
-use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -19,6 +17,8 @@ use oihana\controllers\enums\Skin;
 use oihana\controllers\traits\prepare\PrepareSkin;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
+use oihana\medias\controllers\traits\MediaHeldTrait;
+use oihana\medias\enums\MediaRelation;
 
 use org\schema\constants\Schema;
 

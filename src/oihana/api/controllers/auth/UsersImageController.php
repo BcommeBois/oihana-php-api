@@ -8,31 +8,31 @@ use DI\DependencyException;
 use DI\NotFoundException;
 use InvalidArgumentException;
 use LogicException;
-use ReflectionException;
-use Throwable;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SuperadminGuardTrait;
-use oihana\api\medias\Catalogues;
-use oihana\api\medias\MediaCopier;
-use oihana\api\medias\Storages;
-use oihana\api\medias\controllers\traits\MediaFileTrait;
-use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait;
-use oihana\api\medias\enums\MediaProp;
-use oihana\api\medias\enums\MediaQuery;
 use oihana\api\middlewares\ConditionalRequest;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
 use oihana\files\exceptions\FileException;
+use oihana\medias\Catalogues;
+use oihana\medias\controllers\traits\MediaFileTrait;
+use oihana\medias\controllers\traits\MediaPortraitWriteTrait;
+use oihana\medias\enums\MediaProp;
+use oihana\medias\enums\MediaQuery;
+use oihana\medias\MediaCopier;
+use oihana\medias\Storages;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
-use function oihana\api\medias\helpers\mediaLargestSize;
+use ReflectionException;
+use Throwable;
 use function oihana\core\container\resolveDependency;
+use function oihana\medias\helpers\mediaLargestSize;
 
 /**
  * The photo of a user : read by whoever sees the users, changed by who manages the account.
@@ -66,7 +66,7 @@ class UsersImageController extends Controller
      *                                        - {@see self::USERS_MODEL}, {@see self::ROLES_MODEL} and {@see self::USER_HAS_ROLES} : to know who may change it
      *                                        - {@see self::ACCOUNT_PHOTOS} (optional) : the photo of the accounts, for `PATCH`
      *                                        - {@see self::SERVICE_CALL} (optional)
-     *                                        - {@see \oihana\api\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
+     *                                        - {@see \oihana\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException

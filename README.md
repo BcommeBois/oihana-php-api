@@ -16,6 +16,9 @@ Requires [PHP 8.4+](https://php.net/releases/). Install via [Composer](https://g
 composer require oihana/php-api
 ```
 
+The media library is a package of its own, [`oihana/php-medias`](https://github.com/BcommeBois/oihana-php-medias), installed with
+this one.
+
 ## 🧪 Tests
 
 ```bash

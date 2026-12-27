@@ -6,21 +6,21 @@ use Imagick ;
 use ImagickPixel ;
 use ReflectionClass ;
 
-use oihana\api\medias\Catalogue ;
-use oihana\api\medias\Catalogues ;
-use oihana\api\medias\controllers\MediasController ;
-use oihana\api\medias\embeds\MediaEmbedRecorder ;
-use oihana\api\medias\enums\MediaDuplicates ;
-use oihana\api\medias\enums\MediaProp ;
-use oihana\api\medias\MediaFolders ;
-use oihana\api\medias\MediaPurger ;
-use oihana\api\medias\MediaRecorder ;
-use oihana\api\medias\Storages ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\enums\CapabilityAction ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\files\storage\DiskStorage ;
+use oihana\medias\Catalogue ;
+use oihana\medias\Catalogues ;
+use oihana\medias\controllers\MediasController ;
+use oihana\medias\embeds\MediaEmbedRecorder ;
+use oihana\medias\enums\MediaDuplicates ;
+use oihana\medias\enums\MediaProp ;
+use oihana\medias\MediaFolders ;
+use oihana\medias\MediaPurger ;
+use oihana\medias\MediaRecorder ;
+use oihana\medias\Storages ;
 use oihana\models\interfaces\DocumentsModel ;
 
 use org\schema\constants\Schema ;
@@ -36,8 +36,8 @@ use Slim\Psr7\Response as SlimResponse ;
 use tests\oihana\api\medias\MediaFoldersModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 
-use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
+use function oihana\medias\helpers\mediaTrashCondition ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 

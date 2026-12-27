@@ -4,13 +4,13 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\PermissionsController;
-use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\auth\CapabilityEnforcerInterface;
 use oihana\auth\PermissionSubjectResolverInterface;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
+use oihana\medias\enums\MediaRelation;
 use oihana\models\enums\ModelParam;
 
 use org\schema\constants\Schema;

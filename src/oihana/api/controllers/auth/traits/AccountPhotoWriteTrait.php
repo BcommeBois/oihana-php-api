@@ -6,9 +6,9 @@ use LogicException ;
 use Throwable ;
 
 use oihana\api\auth\AccountPhotos ;
-use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
+use oihana\medias\controllers\traits\MediaPortraitTrait ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;

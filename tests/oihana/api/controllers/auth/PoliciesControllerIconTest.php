@@ -3,10 +3,10 @@
 namespace tests\oihana\api\controllers\auth ;
 
 use oihana\api\controllers\auth\PoliciesController ;
-use oihana\api\medias\enums\MediaRejection ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\medias\enums\MediaRejection ;
 
 use org\schema\constants\Schema ;
 

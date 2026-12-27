@@ -5,15 +5,15 @@ namespace tests\oihana\api\controllers\auth ;
 use InvalidArgumentException ;
 
 use oihana\api\auth\AccountPhotos ;
-use oihana\api\controllers\auth\UsersImageController ;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
-use oihana\api\medias\MediaCopier ;
-use oihana\api\medias\MediaPortraits ;
-use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
-use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait ;
-use oihana\api\medias\enums\MediaRelation ;
+use oihana\api\controllers\auth\UsersImageController ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
+use oihana\medias\controllers\traits\MediaPortraitTrait ;
+use oihana\medias\controllers\traits\MediaPortraitWriteTrait ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\MediaCopier ;
+use oihana\medias\MediaPortraits ;
 
 use org\schema\constants\Schema ;
 

@@ -4,18 +4,18 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
-use oihana\api\medias\MediaCatalogueDestroyer ;
-use oihana\api\medias\MediaCompanion ;
-use oihana\api\medias\MediaFolders ;
-use oihana\api\medias\MediaImporter ;
-use oihana\api\medias\MediaPortraits ;
-use oihana\api\medias\MediaPurger ;
-use oihana\api\medias\MediaRecorder ;
-use oihana\api\medias\embeds\MediaEmbedRecorder ;
-use oihana\api\medias\enums\MediaProp ;
-use oihana\api\medias\enums\MediaSource ;
 use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
+use oihana\medias\embeds\MediaEmbedRecorder ;
+use oihana\medias\enums\MediaProp ;
+use oihana\medias\enums\MediaSource ;
+use oihana\medias\MediaCatalogueDestroyer ;
+use oihana\medias\MediaCompanion ;
+use oihana\medias\MediaFolders ;
+use oihana\medias\MediaImporter ;
+use oihana\medias\MediaPortraits ;
+use oihana\medias\MediaPurger ;
+use oihana\medias\MediaRecorder ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;
@@ -28,7 +28,7 @@ use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\medias\MediaObject ;
 
-use function oihana\api\medias\helpers\mediaTrashCondition ;
+use function oihana\medias\helpers\mediaTrashCondition ;
 
 /**
  * The model of the records, in memory : it keeps what it is given, finds a record by its catalogue and its hash the

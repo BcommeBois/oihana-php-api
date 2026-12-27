@@ -6,22 +6,22 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
-use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
-use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
+use oihana\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\medias\enums\MediaRelation;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
-use ReflectionException;
 use org\schema\constants\Schema;
+use ReflectionException;
 
 /**
  * Read-only admin view of the M2M Service Accounts owned by a given user.

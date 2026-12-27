@@ -6,11 +6,11 @@ use RuntimeException ;
 
 use oihana\api\controllers\auth\MeController ;
 use oihana\api\controllers\auth\UsersController ;
-use oihana\api\medias\MediaPortraits ;
-use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
-use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
+use oihana\medias\controllers\traits\MediaPortraitTrait ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\MediaPortraits ;
 use oihana\models\interfaces\ListModel ;
 use oihana\zitadel\ZitadelClient ;
 

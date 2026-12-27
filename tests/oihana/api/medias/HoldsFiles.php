@@ -2,13 +2,13 @@
 
 namespace tests\oihana\api\medias ;
 
-use oihana\api\medias\enums\MediaProp ;
+use oihana\medias\enums\MediaProp ;
 
 use org\schema\constants\Schema ;
 
 /**
  * Tells, for a model in memory, whether a record holds a file of a storage — as its own, or kept with it —, the way the
- * base answers {@see \oihana\api\medias\helpers\mediaHolderConditions()}.
+ * base answers {@see \oihana\medias\helpers\mediaHolderConditions()}.
  */
 trait HoldsFiles
 {

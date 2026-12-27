@@ -2,10 +2,10 @@
 
 namespace tests\oihana\api\medias ;
 
-use oihana\api\medias\controllers\MediaFoldersController ;
-use oihana\api\medias\MediaFolders ;
-use oihana\api\medias\enums\MediaProp ;
 use oihana\arango\enums\Arango ;
+use oihana\medias\controllers\MediaFoldersController ;
+use oihana\medias\enums\MediaProp ;
+use oihana\medias\MediaFolders ;
 use oihana\models\interfaces\CountModel ;
 use oihana\models\interfaces\DeleteModel ;
 use oihana\models\interfaces\GetModel ;

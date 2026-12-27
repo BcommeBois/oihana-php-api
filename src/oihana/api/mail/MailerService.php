@@ -2,7 +2,7 @@
 
 namespace oihana\api\mail;
 
-use oihana\api\medias\interfaces\MediaMailer;
+use oihana\medias\interfaces\MediaMailer;
 
 use Psr\Log\LoggerInterface;
 

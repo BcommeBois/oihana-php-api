@@ -10,16 +10,16 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
-use oihana\arango\auth\CasbinPolicySync;
-use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\traits\DeletedIdsTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
 use oihana\api\http\Refusal;
-use oihana\api\medias\controllers\MediaDocumentsController;
-use oihana\api\medias\enums\MediaRelation;
+use oihana\arango\auth\CasbinPolicySync;
+use oihana\arango\auth\traits\CasbinSyncTrait;
+use oihana\medias\controllers\MediaDocumentsController;
+use oihana\medias\enums\MediaRelation;
 
 use oihana\arango\controllers\enums\ModelOperation;
 use oihana\arango\enums\Arango;

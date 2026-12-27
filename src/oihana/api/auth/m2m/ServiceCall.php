@@ -2,7 +2,7 @@
 
 namespace oihana\api\auth\m2m ;
 
-use oihana\api\medias\interfaces\MediaCaller ;
+use oihana\medias\interfaces\MediaCaller ;
 /**
  * Tells which service account (M2M) the current request comes from.
  *

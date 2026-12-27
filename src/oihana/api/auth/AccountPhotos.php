@@ -5,13 +5,13 @@ namespace oihana\api\auth ;
 use Throwable ;
 
 use oihana\api\init\AfterResponse ;
-use oihana\api\medias\MediaPortraitFallback ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
 use oihana\arango\models\Documents ;
 use oihana\enums\http\UriScheme ;
 use oihana\exceptions\BindException ;
+use oihana\medias\MediaPortraitFallback ;
 use oihana\zitadel\ZitadelClient ;
 
 use org\schema\constants\Schema ;

@@ -9,19 +9,19 @@ use RecursiveDirectoryIterator ;
 use RecursiveIteratorIterator ;
 use SplFileInfo ;
 
-use oihana\api\medias\Catalogue ;
-use oihana\api\medias\Catalogues ;
-use oihana\api\medias\MediaAttacher ;
-use oihana\api\medias\MediaPortraits ;
-use oihana\api\medias\MediaProperties ;
-use oihana\api\medias\MediaReleaser ;
-use oihana\api\medias\MediaResource ;
-use oihana\api\medias\MediaResources ;
-use oihana\api\medias\MediaSize ;
-use oihana\api\medias\Storages ;
-use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\files\enums\ImageFit ;
 use oihana\files\storage\DiskStorage ;
+use oihana\medias\Catalogue ;
+use oihana\medias\Catalogues ;
+use oihana\medias\enums\MediaDuplicates ;
+use oihana\medias\MediaAttacher ;
+use oihana\medias\MediaPortraits ;
+use oihana\medias\MediaProperties ;
+use oihana\medias\MediaReleaser ;
+use oihana\medias\MediaResource ;
+use oihana\medias\MediaResources ;
+use oihana\medias\MediaSize ;
+use oihana\medias\Storages ;
 
 use Slim\Psr7\UploadedFile ;
 

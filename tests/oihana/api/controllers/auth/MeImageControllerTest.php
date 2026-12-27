@@ -5,9 +5,9 @@ namespace tests\oihana\api\controllers\auth ;
 use oihana\api\auth\AccountPhotos ;
 use oihana\api\controllers\auth\MeImageController ;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
-use oihana\api\medias\MediaPortraits ;
-use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait ;
-use oihana\api\medias\enums\MediaRelation ;
+use oihana\medias\controllers\traits\MediaPortraitWriteTrait ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\MediaPortraits ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\CoversTrait ;

@@ -4,9 +4,9 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
-use oihana\api\medias\MediaHeldReader ;
-use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\enums\Arango ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\MediaHeldReader ;
 use oihana\models\interfaces\ListModel ;
 
 /**

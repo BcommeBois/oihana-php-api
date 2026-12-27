@@ -12,10 +12,10 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 
-use oihana\api\medias\controllers\traits\MediaHeldTrait;
-use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\PropertyController;
 use oihana\exceptions\http\Error404;
+use oihana\medias\controllers\traits\MediaHeldTrait;
+use oihana\medias\enums\MediaRelation;
 
 /**
  * Serves one property of a document as a sub-resource, and refuses an address

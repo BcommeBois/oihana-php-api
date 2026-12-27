@@ -13,7 +13,6 @@ use Throwable;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
-use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\controllers\auth\traits\SuperadminGuardTrait;
@@ -22,10 +21,11 @@ use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
 use oihana\api\controllers\auth\traits\UsersRoleAssignmentTrait;
 use oihana\api\controllers\auth\traits\UsersZitadelSyncTrait;
 use oihana\api\enums\ApiReason;
-use oihana\api\medias\controllers\traits\MediaHeldTrait;
-use oihana\api\medias\controllers\traits\MediaPortraitTrait;
-use oihana\api\medias\enums\MediaRelation;
+use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\enums\http\RequestAttribute;
+use oihana\medias\controllers\traits\MediaHeldTrait;
+use oihana\medias\controllers\traits\MediaPortraitTrait;
+use oihana\medias\enums\MediaRelation;
 
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\db\enums\AQL;

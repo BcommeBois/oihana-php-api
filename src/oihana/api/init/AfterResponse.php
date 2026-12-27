@@ -5,7 +5,7 @@ namespace oihana\api\init ;
 use Closure ;
 use Throwable ;
 
-use oihana\api\medias\interfaces\MediaDeferrer ;
+use oihana\medias\interfaces\MediaDeferrer ;
 
 use Psr\Log\LoggerInterface ;
 

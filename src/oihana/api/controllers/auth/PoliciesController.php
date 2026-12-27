@@ -12,12 +12,12 @@ use oihana\api\controllers\traits\DeletedIdsTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
 use oihana\api\http\Refusal;
-use oihana\api\medias\controllers\MediaDocumentsController;
-use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
+use oihana\medias\controllers\MediaDocumentsController;
+use oihana\medias\enums\MediaRelation;
 
 use org\schema\constants\Schema;
 

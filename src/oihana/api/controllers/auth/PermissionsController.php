@@ -6,14 +6,11 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
-use oihana\arango\auth\traits\CasbinSyncTrait;
-use oihana\arango\clients\exceptions\ArangoException;
 use oihana\api\auth\enums\PermissionAccess;
 use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\traits\ApiResolverTrait;
-use oihana\api\medias\controllers\traits\MediaHeldTrait;
-use oihana\api\medias\controllers\traits\MediaPortraitTrait;
-use oihana\api\medias\enums\MediaRelation;
+use oihana\arango\auth\traits\CasbinSyncTrait;
+use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\auth\enums\PermissionEffect;
@@ -21,6 +18,9 @@ use oihana\enums\Char;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
 use oihana\exceptions\ValidationException;
+use oihana\medias\controllers\traits\MediaHeldTrait;
+use oihana\medias\controllers\traits\MediaPortraitTrait;
+use oihana\medias\enums\MediaRelation;
 use oihana\reflect\exceptions\ConstantException;
 
 use org\schema\constants\Schema;
