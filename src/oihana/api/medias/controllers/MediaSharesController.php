@@ -414,7 +414,7 @@ class MediaSharesController extends DocumentsController
 
         if ( !$this->tell( $share , is_string( $message ) ? $message : null ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share did not leave.' , [ Output::REASON => MediaShareRefusal::MAIL ] ) ;
         }
 
         return $this->success( $request , $response , $this->presented( $request , [ $this->shares->get( $this->keyOf( $args ) ) ?? $share ] )[ 0 ] ?? null ) ;

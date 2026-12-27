@@ -92,7 +92,7 @@ final class MediasControllerMoveTest extends MediasControllerTestCase
         $key = $this->record( 'invoices' , $this->pdf() ) ;
 
         $this->assertSame( 403 , $this->move( [ 'catalogue.invoices' , 'upload.datasheets' ] , $key , [ MediaProp::CATALOGUE => 'datasheets' ] )->getStatusCode() , 'without manage.invoices' ) ;
-        $this->assertSame( 403 , $this->move( [ 'catalogue.invoices' , 'manage.invoices' ] , $key , [ MediaProp::CATALOGUE => 'datasheets' ] )->getStatusCode() , 'without upload.datasheets' ) ;
+        $this->assertRefused( 403 , 'upload' , $this->move( [ 'catalogue.invoices' , 'manage.invoices' ] , $key , [ MediaProp::CATALOGUE => 'datasheets' ] ) , 'without upload.datasheets' ) ;
         $this->assertSame( 404 , $this->move( self::MOVER , '999' , [ MediaProp::CATALOGUE => 'datasheets' ] )->getStatusCode() ) ;
         $this->assertSame( 'invoices' , $this->records->find( $key )[ MediaProp::CATALOGUE ] ?? null ) ;
     }

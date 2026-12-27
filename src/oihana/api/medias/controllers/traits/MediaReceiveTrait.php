@@ -5,8 +5,11 @@ namespace oihana\api\medias\controllers\traits ;
 use LogicException ;
 
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaRefusal ;
+use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
@@ -24,8 +27,8 @@ use Psr\Http\Message\UploadedFileInterface ;
 trait MediaReceiveTrait
 {
     /**
-     * Answers a file PHP could not receive : `413` when it is larger than what PHP takes, `400` when only a part of it came,
-     * `500` else.
+     * Answers a file PHP could not receive : `413` when it is larger than what PHP takes ({@see MediaRejection::TOO_LARGE}),
+     * `400` when only a part of it came ({@see MediaRefusal::PARTIAL}), `500` else.
      *
      * @param Request|null  $request  The request.
      * @param Response|null $response The response.
@@ -38,8 +41,8 @@ trait MediaReceiveTrait
         return match ( $error )
         {
             UPLOAD_ERR_INI_SIZE ,
-            UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' ) ,
-            UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' ) ,
+            UPLOAD_ERR_FORM_SIZE => $this->fail( $request , $response , HttpStatusCode::PAYLOAD_TOO_LARGE , 'The file is larger than what the server takes.' , [ Output::REASON => MediaRejection::TOO_LARGE ] ) ,
+            UPLOAD_ERR_PARTIAL   => $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'The file was only partly received.' , [ Output::REASON => MediaRefusal::PARTIAL ] ) ,
             default              => $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , sprintf( 'The file could not be received (error %d).' , $error ) ) ,
         } ;
     }

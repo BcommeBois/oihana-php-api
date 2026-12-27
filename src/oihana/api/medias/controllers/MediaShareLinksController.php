@@ -503,7 +503,7 @@ class MediaShareLinksController extends DocumentsController
 
         if ( !$this->tell( $link , $message ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share link did not leave.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'The mail of the share link did not leave.' , [ Output::REASON => MediaShareRefusal::MAIL ] ) ;
         }
 
         return $this->served( $request , $response , $this->links->get( $this->keyOf( $args ) ) ?? $link ) ;
@@ -635,7 +635,7 @@ class MediaShareLinksController extends DocumentsController
 
         if ( $type === MediaShareObject::FOLDER && ( $body[ MediaShareLinkField::ROLE ] ?? null ) === MediaShareRole::DEPOSIT && !$this->sendsInto( $request , $object , $access ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who sends files into the folder makes a link that takes some.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who sends files into the folder makes a link that takes some.' , [ Output::REASON => MediaShareRefusal::TOO_MUCH ] ) ;
         }
 
         $notify = $body[ MediaShareField::NOTIFY ] ?? false ;
@@ -722,7 +722,7 @@ class MediaShareLinksController extends DocumentsController
 
         if ( $account === null || !self::governs( $access ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who manages the folder resumes its share links.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Only who manages the folder resumes its share links.' , [ Output::REASON => MediaShareRefusal::MANAGE ] ) ;
         }
 
         try

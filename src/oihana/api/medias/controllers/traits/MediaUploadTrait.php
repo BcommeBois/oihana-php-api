@@ -17,6 +17,7 @@ use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaProvenance ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -305,12 +306,22 @@ trait MediaUploadTrait
 
         if ( $denial !== null )
         {
+            $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
             $failure = $this->fail
             (
                 $request ,
                 $response ,
                 $denial ,
-                $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue )
+                $foreign ? self::FOREIGN_FOLDER : sprintf( 'Sending into the catalogue "%s" is not allowed.' , $catalogue ) ,
+                [
+                    Output::REASON => match ( true )
+                    {
+                        $foreign         => MediaRefusal::FOREIGN_FOLDER ,
+                        $folder === null => MediaRefusal::UPLOAD ,
+                        default          => MediaRefusal::PLACE ,
+                    } ,
+                ]
             ) ;
 
             return null ;
@@ -318,7 +329,7 @@ trait MediaUploadTrait
 
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_FOLDER ) ;
+            $failure = $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_FOLDER , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
             return null ;
         }
 
@@ -326,7 +337,7 @@ trait MediaUploadTrait
 
         if ( !$this->publishesInto( $request , $catalogue , $closedIn !== null ) )
         {
-            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) ) ;
+            $failure = $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) , [ Output::REASON => MediaRefusal::PUBLISH ] ) ;
             return null ;
         }
 

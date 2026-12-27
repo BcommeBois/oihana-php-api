@@ -242,7 +242,7 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
     {
         $key = $this->record( 'leaflets' , $this->pdf() ) ;
 
-        $this->assertSame( 403 , $this->patch( $key , [ 'published' => true ] , [ 'catalogue.leaflets' , 'manage.leaflets' ] )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'publish' , $this->patch( $key , [ 'published' => true ] , [ 'catalogue.leaflets' , 'manage.leaflets' ] ) ) ;
         $this->assertArrayNotHasKey( Schema::DATE_PUBLISHED , $this->stored( $key ) ) ;
     }
 
@@ -561,7 +561,7 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
     {
         $key = $this->record( 'gallery' , $this->png() ) ;
 
-        $this->assertSame( 403 , $this->link( $key )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'original' , $this->link( $key ) ) ;
         $this->assertSame( 201 , $this->link( $key , [ ...self::PUBLISHER , 'FIELDS:content.original' ] )->getStatusCode() ) ;
     }
 
@@ -576,8 +576,8 @@ final class MediasControllerPublicTest extends MediasControllerTestCase
         $this->assertSame( 'tooLong' , self::json( $tooLong )[ 'reason' ] ?? null ) ;
 
         $this->assertSame( 201 , $this->link( $leaflet , body : [ 'expires' => gmdate( 'c' , time() + 600 ) ] )->getStatusCode() ) ;
-        $this->assertSame( 422 , $this->link( $leaflet , body : [ 'expires' => gmdate( 'c' , time() - 60 ) ] )->getStatusCode() , 'a past date' ) ;
-        $this->assertSame( 422 , $this->link( $leaflet , body : [ 'expires' => 'soon' ] )->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'expires' , $this->link( $leaflet , body : [ 'expires' => gmdate( 'c' , time() - 60 ) ] ) , 'a past date' ) ;
+        $this->assertRefused( 422 , 'expires' , $this->link( $leaflet , body : [ 'expires' => 'soon' ] ) ) ;
         $this->assertSame( 422 , $this->link( $leaflet , body : [ 'owner' => 'u7' ] )->getStatusCode() ) ;
 
         $unknown = $this->link( $gallery , body : [ 'size' => 'huge' ] ) ;

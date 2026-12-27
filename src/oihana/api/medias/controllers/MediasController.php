@@ -37,6 +37,7 @@ use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaUploadField ;
@@ -538,24 +539,27 @@ class MediasController extends DocumentsController
             return $this->fail( $request , $response , $denial ?? HttpStatusCode::NOT_FOUND ) ;
         }
 
-        $filed = array_key_exists( Schema::IS_PART_OF , $fields ) && $fields[ Schema::IS_PART_OF ] !== self::text( $media , Schema::IS_PART_OF ) ;
-        $ruled = $published !== null || array_intersect( $names , self::RIGHTS_FIELDS ) !== [] ;
+        $filed   = array_key_exists( Schema::IS_PART_OF , $fields ) && $fields[ Schema::IS_PART_OF ] !== self::text( $media , Schema::IS_PART_OF ) ;
+        $manages = $access?->manages === true ;
 
-        if
-        (
-               $access === null
-            || ( $ruled && !$access->manages )
-            || ( $filed && !$access->leaves() )
-            || ( array_key_exists( Schema::OWNER , $accounts ) && !$access->transfers() )
-            || ( array_diff( array_keys( $accounts ) , [ Schema::OWNER ] ) !== [] && !$access->credits() )
-        )
+        $refused = match ( true )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing these properties of the media is not allowed.' ) ;
+            $published !== null && !$manages                                                                 => MediaRefusal::PUBLISH ,
+            array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$manages                              => MediaRefusal::RIGHTS_OF_USE ,
+            $filed && $access?->leaves() !== true                                                            => MediaRefusal::PLACE ,
+            array_key_exists( Schema::OWNER , $accounts ) && $access?->transfers() !== true ,
+            array_diff( array_keys( $accounts ) , [ Schema::OWNER ] ) !== [] && $access?->credits() !== true => MediaRefusal::ACCOUNTS ,
+            default                                                                                          => null ,
+        } ;
+
+        if ( $refused !== null )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing these properties of the media is not allowed.' , [ Output::REASON => $refused ] ) ;
         }
 
         if ( array_intersect( $names , self::RIGHTS_FIELDS ) !== [] && !$this->granted( $request , MediaCapability::RIGHTS_UPDATE , CapabilityAction::FIELDS ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Changing the rights of use of a media is not allowed.' , [ Output::REASON => MediaRefusal::RIGHTS_OF_USE ] ) ;
         }
 
         $foreign = $facts->foreignTo( mediaFormat( $media ) ) ;
@@ -582,7 +586,7 @@ class MediasController extends DocumentsController
 
             if ( ( $published || $public ) && !$this->granted( $request , mediaPublishCapability( $catalogue ) ) )
             {
-                return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Publishing the media of this catalogue is not allowed.' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Publishing the media of this catalogue is not allowed.' , [ Output::REASON => MediaRefusal::PUBLISH ] ) ;
             }
 
             if ( $published && !$public )
@@ -673,18 +677,27 @@ class MediasController extends DocumentsController
 
         if ( $filed )
         {
-            $capable = $access->manages || $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) ;
+            $capable = $manages || $this->granted( $request , mediaManageCapability( $catalogue ) ) || $this->granted( $request , mediaUploadCapability( $catalogue ) ) ;
             $denial  = $folder === null && $capable ? null : $this->folderDenial( $request , $this->tree() , $folder , $capable ) ;
 
             if ( $denial !== null )
             {
-                return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PLACE : 'Filing the media there is not allowed.' ) ;
+                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    $denial ,
+                    $foreign ? self::FOREIGN_PLACE : 'Filing the media there is not allowed.' ,
+                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+                ) ;
             }
         }
 
         if ( !$this->inFolderOf( $fields , $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
         }
 
         $closedIn = $filed && $folder !== null ? $this->tree()->closedInOf( $folder ) : null ;

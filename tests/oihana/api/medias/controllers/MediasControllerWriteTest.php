@@ -171,19 +171,19 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
 
     public function testAFileIsSentNowhereElse() :void
     {
-        $send = fn( array $form ) :int => $this->ask( 'post' , body : [ 'catalogue' => 'posters' , ...$form ] , file : $this->png() )->getStatusCode() ;
+        $send = fn( array $form ) :Response => $this->ask( 'post' , body : [ 'catalogue' => 'posters' , ...$form ] , file : $this->png() ) ;
 
-        $this->assertSame( 403 , $send( [] ) , 'the root of the catalogue' ) ;
-        $this->assertSame( 404 , $send( [ 'isPartOf' => '100' ] ) , 'above the share' ) ;
-        $this->assertSame( 404 , $send( [ 'isPartOf' => '103' ] ) , 'beside the share' ) ;
-        $this->assertSame( 404 , $send( [ 'isPartOf' => '999' ] ) , 'no such folder' ) ;
-        $this->assertSame( 422 , $send( [ 'catalogue' => 'invoices' , 'isPartOf' => '102' ] ) , 'a folder of another catalogue' ) ;
+        $this->assertRefused( 403 , 'upload' , $send( [] ) , 'the root of the catalogue' ) ;
+        $this->assertSame( 404 , $send( [ 'isPartOf' => '100' ] )->getStatusCode() , 'above the share' ) ;
+        $this->assertSame( 404 , $send( [ 'isPartOf' => '103' ] )->getStatusCode() , 'beside the share' ) ;
+        $this->assertSame( 404 , $send( [ 'isPartOf' => '999' ] )->getStatusCode() , 'no such folder' ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $send( [ 'catalogue' => 'invoices' , 'isPartOf' => '102' ] ) , 'a folder of another catalogue' ) ;
 
         $this->receive( 'view' ) ;
-        $this->assertSame( 403 , $send( [ 'isPartOf' => '102' ] ) , 'a share to see' ) ;
+        $this->assertRefused( 403 , 'place' , $send( [ 'isPartOf' => '102' ] ) , 'a share to see' ) ;
 
         $this->receive( 'manage' , [ 'expires' => '2020-01-01T00:00:00Z' ] ) ;
-        $this->assertSame( 404 , $send( [ 'isPartOf' => '102' ] ) , 'a share that ended' ) ;
+        $this->assertSame( 404 , $send( [ 'isPartOf' => '102' ] )->getStatusCode() , 'a share that ended' ) ;
 
         $this->assertSame( [] , $this->records->records ) ;
     }
@@ -297,7 +297,7 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
         $key = $this->photo( self::USER , '103' ) ;
 
         $this->assertSame( 200 , $this->answer( 'patch'  , $key , [ 'name' => 'Mine' , 'contributor' => [ self::OTHER_USER ] ] ) , 'without a share nor a capability' ) ;
-        $this->assertSame( 403 , $this->answer( 'patch'  , $key , [ 'owner' => self::OTHER_USER ] ) ) ;
+        $this->assertRefused( 403 , 'accounts' , $this->ask( 'patch'  , $key , [ 'owner' => self::OTHER_USER ] ) ) ;
         $this->assertSame( 204 , $this->answer( 'delete' , $key ) ) ;
         $this->assertSame( 204 , $this->answer( 'purge'  , $key ) ) ;
     }
@@ -313,8 +313,8 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
             $this->records->update( [ Arango::VALUE => $key , Arango::DOC => $accounts ] ) ;
 
             $this->assertSame( 200 , $this->answer( 'patch'  , $key , [ 'caption' => 'The front' , 'isPartOf' => '103' ] ) , 'the folder it is already in changes nothing' ) ;
-            $this->assertSame( 403 , $this->answer( 'patch'  , $key , [ 'isPartOf' => null ] ) ) ;
-            $this->assertSame( 403 , $this->answer( 'patch'  , $key , [ 'contributor' => [] ] ) ) ;
+            $this->assertRefused( 403 , 'place' , $this->ask( 'patch'  , $key , [ 'isPartOf' => null ] ) ) ;
+            $this->assertRefused( 403 , 'accounts' , $this->ask( 'patch'  , $key , [ 'contributor' => [] ] ) ) ;
             $this->assertSame( 403 , $this->answer( 'delete' , $key ) ) ;
         }
     }
@@ -325,9 +325,9 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
 
         $this->assertSame( 200 , $this->answer( 'patch' , $key , [ 'isPartOf' => '101' ] ) ) ;
         $this->assertSame( [ '100' , '101' ] , $this->records->records[ 0 ][ 'ancestors' ] ) ;
-        $this->assertSame( 403 , $this->answer( 'patch' , $key , [ 'isPartOf' => null  ] ) , 'the root' ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'patch' , $key , [ 'isPartOf' => null  ] ) , 'the root' ) ;
         $this->assertSame( 404 , $this->answer( 'patch' , $key , [ 'isPartOf' => '103' ] ) , 'a folder he does not read' ) ;
-        $this->assertSame( 403 , $this->answer( 'patch' , $key , [ 'isPartOf' => '103' ] , [ 'catalogue.posters' ] ) , 'a folder he only reads' ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'patch' , $key , [ 'isPartOf' => '103' ] , [ 'catalogue.posters' ] ) , 'a folder he only reads' ) ;
         $this->assertSame( 200 , $this->answer( 'patch' , $key , [ 'isPartOf' => null  ] , [ 'upload.posters' ] ) , 'the owner, who sends into the catalogue' ) ;
     }
 
@@ -337,8 +337,8 @@ final class MediasControllerWriteTest extends MediasControllerTestCase
 
         $this->receive( 'manage' ) ;
 
-        $this->assertSame( 403 , $this->answer( 'patch' , $key , [ 'published' => true ] , [ 'publish.posters' ] ) ) ;
-        $this->assertSame( 403 , $this->answer( 'patch' , $key , [ 'license' => 'CC0' ] , [ 'FIELDS:rights.update' ] ) ) ;
+        $this->assertRefused( 403 , 'publish' , $this->ask( 'patch' , $key , [ 'published' => true ] , [ 'publish.posters' ] ) ) ;
+        $this->assertRefused( 403 , 'rightsOfUse' , $this->ask( 'patch' , $key , [ 'license' => 'CC0' ] , [ 'FIELDS:rights.update' ] ) ) ;
     }
 
     public function testARemovedShareClosesEverything() :void

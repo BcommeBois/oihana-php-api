@@ -247,7 +247,7 @@ final class MediasControllerCopiesTest extends MediasControllerTestCase
         $photo  = $this->record( 'photos'  , $this->png() ) ;
         $poster = $this->record( 'posters' , $this->png( 'red' ) ) ;
 
-        $this->assertSame( 403 , $this->content( [ 'catalogue.photos' ] , $photo )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'original' , $this->content( [ 'catalogue.photos' ] , $photo ) ) ;
         $this->assertSame( 200 , $this->content( [ 'catalogue.photos' , self::CONTENT_ORIGINAL ] , $photo )->getStatusCode() ) ;
         $this->assertSame( 200 , $this->content( [ 'catalogue.posters' ] , $poster )->getStatusCode() , 'a catalogue without copies keeps its original open' ) ;
     }

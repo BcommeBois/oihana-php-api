@@ -24,6 +24,7 @@ use oihana\enums\Char ;
 use oihana\enums\http\HttpMethod ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
+use oihana\enums\Output ;
 use oihana\files\storage\StorageInventory ;
 
 use org\schema\constants\Schema ;
@@ -214,7 +215,7 @@ class MediaStoragesController extends DocumentsController
         }
         catch ( MediaStorageRefusedException $exception )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
         }
 
         if ( $changed === null )

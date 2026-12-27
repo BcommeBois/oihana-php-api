@@ -150,8 +150,8 @@ final class MediasControllerUsedTest extends MediasControllerTestCase
     {
         $this->assertSame( [ 403 , null , null ] , $this->ask( 'delete' , granted : [ 'catalogue.posters' ] ) ) ;
         $this->assertSame( [ 404 , null , null ] , $this->ask( 'delete' , granted : [] ) ) ;
-        $this->assertSame( [ 403 , null , null ] , $this->ask( 'patch' , [ 'published' => false ] , granted : [ 'catalogue.posters' , 'manage.posters' ] ) ) ;
-        $this->assertSame( [ 403 , null , null ] , $this->ask( 'move' , [ MediaProp::CATALOGUE => 'drafts' ] , granted : [ 'catalogue.posters' , 'manage.posters' ] ) ) ;
+        $this->assertSame( [ 403 , 'publish' , null ] , $this->ask( 'patch' , [ 'published' => false ] , granted : [ 'catalogue.posters' , 'manage.posters' ] ) ) ;
+        $this->assertSame( [ 403 , 'upload' , null ] , $this->ask( 'move' , [ MediaProp::CATALOGUE => 'drafts' ] , granted : [ 'catalogue.posters' , 'manage.posters' ] ) ) ;
     }
 
     public function testAMediaAPropertyNeedsStays() :void

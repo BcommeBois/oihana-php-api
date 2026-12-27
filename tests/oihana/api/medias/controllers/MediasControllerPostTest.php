@@ -108,7 +108,7 @@ final class MediasControllerPostTest extends MediasControllerTestCase
 
     public function testACatalogueThatDoesNotExistAnswersAsAForbiddenOne() :void
     {
-        $this->assertSame( 403 , $this->send( [] , [ 'catalogue' => 'archives' ] , $this->png() )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'upload' , $this->send( [] , [ 'catalogue' => 'archives' ] , $this->png() ) ) ;
     }
 
     public function testWithoutAnAuthenticatedUserTheSendingIsForbidden() :void
@@ -154,8 +154,13 @@ final class MediasControllerPostTest extends MediasControllerTestCase
 
     public function testAFileLargerThanWhatPhpTakesIsTooLarge() :void
     {
-        $this->assertSame( 413 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_INI_SIZE )->getStatusCode() ) ;
-        $this->assertSame( 413 , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_FORM_SIZE )->getStatusCode() ) ;
+        $this->assertRefused( 413 , 'tooLarge' , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_INI_SIZE ) ) ;
+        $this->assertRefused( 413 , 'tooLarge' , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_FORM_SIZE ) ) ;
+    }
+
+    public function testAFilePartlyReceivedIsToldToBeSentAgain() :void
+    {
+        $this->assertRefused( 400 , 'partial' , $this->send( [ 'upload.posters' ] , [ 'catalogue' => 'posters' ] , $this->png() , UPLOAD_ERR_PARTIAL ) ) ;
     }
 
     public function testATypeTheCatalogueDoesNotTakeIsUnsupportedAndTheTemporaryFileIsRemoved() :void

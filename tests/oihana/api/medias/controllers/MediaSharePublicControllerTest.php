@@ -1788,8 +1788,8 @@ final class MediaSharePublicControllerTest extends TestCase
         $this->assertSame( [ 422 , null             ] , $told( $this->sendFile( $token , $headers , null                         ) ) ) ;
         $this->assertSame( [ 422 , 'empty'          ] , $told( $this->sendFile( $token , $headers , $empty                       ) ) ) ;
         $this->assertSame( [ 413 , 'tooLarge'       ] , $told( $this->sendFile( $token , $headers , $heavy                       ) ) ) ;
-        $this->assertSame( [ 413 , null             ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_INI_SIZE  ) ) ) ;
-        $this->assertSame( [ 400 , null             ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_PARTIAL   ) ) ) ;
+        $this->assertSame( [ 413 , 'tooLarge'       ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_INI_SIZE  ) ) ) ;
+        $this->assertSame( [ 400 , 'partial'        ] , $told( $this->sendFile( $token , $headers , $file , UPLOAD_ERR_PARTIAL   ) ) ) ;
         $this->assertSame( [ 415 , 'typeNotAllowed' ] , $told( $this->sendFile( $token , $headers , __FILE__                     ) ) ) ;
 
         $this->records->links[ '9001' ] = [ ...$this->records->links[ '9001' ] ?? [] , 'files' => 20 ] ;

@@ -10,6 +10,7 @@ use Casbin\Exceptions\CasbinException ;
 use DI\Container ;
 
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
 use oihana\api\medias\MediaMover ;
 use oihana\enums\Char ;
@@ -106,7 +107,7 @@ trait MediaMoveTrait
 
         if ( !$this->granted( $request , mediaUploadCapability( $catalogue ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Sending into the target catalogue is not allowed.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Sending into the target catalogue is not allowed.' , [ Output::REASON => MediaRefusal::UPLOAD ] ) ;
         }
 
         $folder = $folder === Char::EMPTY ? null : $folder ;
@@ -114,12 +115,21 @@ trait MediaMoveTrait
 
         if ( $denial !== null )
         {
-            return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_FOLDER : 'Sending into the target folder is not allowed.' ) ;
+            $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                $denial ,
+                $foreign ? self::FOREIGN_FOLDER : 'Sending into the target folder is not allowed.' ,
+                [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+            ) ;
         }
 
         if ( !$this->publishesInto( $request , $catalogue , $this->folders?->closedInOf( $folder ) !== null ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( self::PUBLISHES_AT_ONCE , $catalogue ) , [ Output::REASON => MediaRefusal::PUBLISH ] ) ;
         }
 
         $key = $this->keyOf( $args ) ;

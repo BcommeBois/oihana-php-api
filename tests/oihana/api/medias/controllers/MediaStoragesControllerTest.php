@@ -26,6 +26,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaStorageRecordsModel ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 use xyz\oihana\schema\constants\Write ;
 use xyz\oihana\schema\medias\MediaStorage ;
@@ -44,6 +45,8 @@ use function oihana\files\deleteDirectory ;
 #[CoversClass( MediaStoragesController::class )]
 final class MediaStoragesControllerTest extends TestCase
 {
+    use MediaRefusalAssertionTrait ;
+
     private string $directory ;
 
     private MediaPropertiesModel $model ;
@@ -232,7 +235,7 @@ final class MediaStoragesControllerTest extends TestCase
 
     public function testTheRoomChangesWithTheCapabilityOnly() :void
     {
-        $this->assertSame( 403 , $this->ask( 'patch' , [ HttpMethod::PATCH ] , 'disk' , [ MediaStorage::MIN_FREE_BYTES => 5 ] )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'rules' , $this->ask( 'patch' , [ HttpMethod::PATCH ] , 'disk' , [ MediaStorage::MIN_FREE_BYTES => 5 ] ) ) ;
         $this->assertSame( 1000 , $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ) ;
 
         $this->assertSame( 200 , $this->ask( 'patch' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' , [ MediaStorage::MIN_FREE_BYTES => 5 ] )[ 0 ] ) ;
@@ -240,7 +243,7 @@ final class MediaStoragesControllerTest extends TestCase
 
         $this->storages->protect( 'disk' , true ) ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' , [ MediaStorage::MIN_FREE_BYTES => 50 ] )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'protected' , $this->ask( 'patch' , [ HttpMethod::PATCH , 'FIELDS:rules.update' ] , 'disk' , [ MediaStorage::MIN_FREE_BYTES => 50 ] ) ) ;
         $this->assertSame( 5 , $this->model->documents[ 'disk' ][ MediaStorage::MIN_FREE_BYTES ] ) ;
     }
 

@@ -15,6 +15,7 @@ use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\MediaLinks ;
@@ -346,7 +347,7 @@ trait MediaLinkTrait
 
         if ( $size === null && $copies && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'A link to the original of this media is not allowed.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'A link to the original of this media is not allowed.' , [ Output::REASON => MediaRefusal::ORIGINAL ] ) ;
         }
 
         if ( $this->links?->enabled() !== true )
@@ -370,7 +371,7 @@ trait MediaLinkTrait
 
             if ( $timestamp === false || $timestamp <= time() )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date to come.' , Schema::EXPIRES ) ) ;
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , sprintf( 'The property "%s" must be a date to come.' , Schema::EXPIRES ) , [ Output::REASON => MediaRefusal::EXPIRES ] ) ;
             }
 
             $ttl = $timestamp - time() ;

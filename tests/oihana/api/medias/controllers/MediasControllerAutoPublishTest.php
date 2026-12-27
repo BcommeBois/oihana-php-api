@@ -183,7 +183,7 @@ final class MediasControllerAutoPublishTest extends MediasControllerTestCase
     {
         $response = $this->send( $this->png() , self::SENDER ) ;
 
-        $this->assertSame( 403 , $response->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'publish' , $response ) ;
         $this->assertStringContainsString( 'publishing there is not allowed' , (string) $response->getBody() ) ;
         $this->assertSame( [] , $this->records->records ) ;
         $this->assertSame( [] , [ ...$this->storages->get( 'disk' )?->keys() ?? [] ] , 'no file is kept' ) ;
@@ -236,7 +236,7 @@ final class MediasControllerAutoPublishTest extends MediasControllerTestCase
 
         $refused = $this->move( '1' , self::SENDER ) ;
 
-        $this->assertSame( 403 , $refused->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'publish' , $refused ) ;
         $this->assertSame( [ 'drafts' , null ] , [ $this->records->find( '1' )[ MediaProp::CATALOGUE ] ?? null , $this->publication( '1' )[ 0 ] ] , 'it stays' ) ;
 
         $moved = $this->move( '1' , self::PUBLISHER ) ;

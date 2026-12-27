@@ -14,6 +14,7 @@ use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaNature ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaQuery ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\MediaCopier ;
@@ -26,6 +27,7 @@ use oihana\auth\enums\CapabilityAction ;
 use oihana\controllers\traits\RangeTrait ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\Output ;
 use oihana\exceptions\BindException ;
 use oihana\files\exceptions\FileException ;
 
@@ -176,7 +178,7 @@ trait MediaContentTrait
 
         if ( $rules?->hasCopies() === true && mediaHasPixels( self::text( $media , Schema::ENCODING_FORMAT ) ) && !$this->granted( $request , MediaCapability::CONTENT_ORIGINAL , CapabilityAction::FIELDS ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , options : [ Output::REASON => MediaRefusal::ORIGINAL ] ) ;
         }
 
         return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ ) ) ;

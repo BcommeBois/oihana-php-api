@@ -182,7 +182,7 @@ final class MediasControllerTrashTest extends MediasControllerTestCase
         $key  = $this->record( 'posters' , $this->png() ) ;
         $body = [ Schema::LICENSE => 'CC-BY-4.0' , Schema::EXPIRES => '2030-01-01' ] ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , self::MANAGER , $key , $body )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'rightsOfUse' , $this->ask( 'patch' , self::MANAGER , $key , $body ) ) ;
         $this->assertNull( $this->records->find( $key )[ Schema::LICENSE ] ?? null ) ;
 
         $this->assertSame( 200 , $this->ask( 'patch' , [ ...self::MANAGER , 'FIELDS:rights.update' ] , $key , $body )->getStatusCode() ) ;

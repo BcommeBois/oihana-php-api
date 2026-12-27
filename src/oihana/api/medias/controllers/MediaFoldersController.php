@@ -20,6 +20,7 @@ use oihana\api\medias\controllers\traits\MediaAccountTrait ;
 use oihana\api\medias\enums\MediaClosing ;
 use oihana\api\medias\enums\MediaFolderCan ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaSecurityField ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\MediaAccess ;
@@ -274,7 +275,7 @@ class MediaFoldersController extends DocumentsController
 
         if ( !$this->folders->isEmpty( $key ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The folder is not empty : it holds folders or media.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The folder is not empty : it holds folders or media.' , [ Output::REASON => MediaRefusal::NOT_EMPTY ] ) ;
         }
 
         if ( $this->isClosed( $folder ) && $this->folders->isTrashing( $key ) )
@@ -367,7 +368,7 @@ class MediaFoldersController extends DocumentsController
 
         if ( $turned && ( $access?->manages !== true || $this->account( $request ) === null ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Closing the folder, or opening it, is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
         }
 
         if ( $turned && $closed && !$this->closedFoldersIn( $catalogue ) )
@@ -382,18 +383,27 @@ class MediaFoldersController extends DocumentsController
 
             if ( $denial !== null )
             {
-                return $this->fail( $request , $response , $denial , $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PARENT : 'Moving the folder there is not allowed.' ) ;
+                $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    $denial ,
+                    $foreign ? self::FOREIGN_PARENT : 'Moving the folder there is not allowed.' ,
+                    [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
+                ) ;
             }
         }
 
         if ( $parent !== null && ( !$this->folders->belongsTo( $parent , $catalogue ) || $this->folders->isWithin( $parent , $key ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PARENT ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PARENT , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
         }
 
         if ( is_string( $name ) && $this->folders->nameTaken( $catalogue , $parent , $name , $key ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
         }
 
         $this->folders->atomic
@@ -467,23 +477,26 @@ class MediaFoldersController extends DocumentsController
 
         if ( $denial !== null )
         {
+            $foreign = $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ;
+
             return $this->fail
             (
                 $request ,
                 $response ,
                 $denial ,
-                $denial === HttpStatusCode::UNPROCESSABLE_ENTITY ? self::FOREIGN_PLACE : sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue )
+                $foreign ? self::FOREIGN_PLACE : sprintf( 'Making a folder there, in the catalogue "%s", is not allowed.' , $catalogue ) ,
+                [ Output::REASON => $foreign ? MediaRefusal::FOREIGN_FOLDER : MediaRefusal::PLACE ]
             ) ;
         }
 
         if ( !$this->folders->belongsTo( $parent , $catalogue ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE ) ;
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , self::FOREIGN_PLACE , [ Output::REASON => MediaRefusal::FOREIGN_FOLDER ] ) ;
         }
 
         if ( $closed && !$this->closesIn( $request , $catalogue , $parent ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'Making a closed folder there is not allowed.' , [ Output::REASON => MediaRefusal::CLOSING ] ) ;
         }
 
         if ( $closed && !$this->closedFoldersIn( $catalogue ) )
@@ -493,7 +506,7 @@ class MediaFoldersController extends DocumentsController
 
         if ( $this->folders->nameTaken( $catalogue , $parent , $name ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A folder named "%s" is already there.' , $name ) , [ Output::REASON => MediaRefusal::NAME_TAKEN ] ) ;
         }
 
         $folder = $this->folders->atomic( fn() :mixed => $this->make( $request , $fields , $parent , $closed ) , $closed ) ;

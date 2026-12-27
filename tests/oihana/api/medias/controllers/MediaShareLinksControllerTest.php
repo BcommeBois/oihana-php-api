@@ -31,6 +31,7 @@ use Slim\Psr7\Response as SlimResponse ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 use tests\oihana\api\medias\MediaShareLinkMailsTrait ;
 use tests\oihana\api\medias\MediaShareLinksFixtureTrait ;
 
@@ -48,6 +49,7 @@ use xyz\oihana\schema\medias\MediaShareLink ;
 final class MediaShareLinksControllerTest extends TestCase
 {
     use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ,
         MediaShareLinkMailsTrait ,
         MediaShareLinksFixtureTrait ;
 
@@ -591,7 +593,7 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->mailDown = true ;
         $this->notifier = $this->linkNotifier( $this->links ) ;
 
-        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , '9001' )[ 0 ] ) ;
+        $this->assertRefused( 502 , 'mail' , $this->ask( 'notify' , self::MANAGER , null , '9001' ) ) ;
     }
 
     // ------------------------------------------------------------------ the closed folders
@@ -678,6 +680,10 @@ final class MediaShareLinksControllerTest extends TestCase
         $this->assertSame( 403 , $this->ask( 'resume' , self::READER  , null , '9001' )[ 0 ] ) ;
         $this->assertSame( 404 , $this->ask( 'resume' , self::MANAGER , null , '1' )[ 0 ] ) ;
 
+        $this->shareDecks() ;
+
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'resume' , [] , null , '9001' ) , 'who shares the folder, and does not manage it' ) ;
+
         $this->ends[ 'user' ]->documents[ '73006' ][ 'status' ] = 'disabled' ;
         $this->link( author : '73006' ) ;
 
@@ -762,7 +768,7 @@ final class MediaShareLinksControllerTest extends TestCase
         $body   = [ 'email' => 'jane.doe@example.org' , 'role' => 'deposit' , 'maxFiles' => 3 ] ;
         $sender = [ ...self::MANAGER , 'upload.posters' ] ;
 
-        $this->assertSame( 403 , $this->ask( 'post' , self::MANAGER , 'folder' , '200' , $body )[ 0 ] , 'he shares it, and sends nothing into it' ) ;
+        $this->assertRefused( 403 , 'tooMuch' , $this->ask( 'post' , self::MANAGER , 'folder' , '200' , $body ) , 'he shares it, and sends nothing into it' ) ;
         $this->assertSame( 403 , $this->ask( 'post' , [ 'catalogue.posters' , 'upload.posters' ] , 'folder' , '200' , $body )[ 0 ] , 'he sends into it, and does not share it' ) ;
         $this->assertSame( [] , $this->records->links ) ;
 

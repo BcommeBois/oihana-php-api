@@ -41,6 +41,7 @@ use tests\oihana\api\medias\MediaSharesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
 use tests\oihana\api\medias\RoomStorage ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 use xyz\oihana\schema\medias\MediaFolder ;
 
@@ -57,7 +58,8 @@ use xyz\oihana\schema\medias\MediaFolder ;
 #[CoversClass( MediaFoldersController::class )]
 final class MediaFoldersControllerTest extends TestCase
 {
-    use MediaAccountsStubTrait ;
+    use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ;
 
     /**
      * The capabilities of a manager of the posters.
@@ -206,9 +208,9 @@ final class MediaFoldersControllerTest extends TestCase
 
     public function testMakingAFolderAsksToManageItsCatalogue() :void
     {
-        $this->assertSame( 403 , $this->ask( 'post' , [ 'catalogue.posters' ] , [ 'name' => 'Larch' , 'catalogue' => 'posters'  ] )->getStatusCode() ) ;
-        $this->assertSame( 403 , $this->ask( 'post' , self::MANAGER          , [ 'name' => 'Larch' , 'catalogue' => 'invoices' ] )->getStatusCode() ) ;
-        $this->assertSame( 403 , $this->ask( 'post' , [ 'manage.unknown' ]   , [ 'name' => 'Larch' , 'catalogue' => 'unknown'  ] )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'post' , [ 'catalogue.posters' ] , [ 'name' => 'Larch' , 'catalogue' => 'posters'  ] ) ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'post' , self::MANAGER          , [ 'name' => 'Larch' , 'catalogue' => 'invoices' ] ) ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'post' , [ 'manage.unknown' ]   , [ 'name' => 'Larch' , 'catalogue' => 'unknown'  ] ) ) ;
     }
 
     public function testABodyThatCannotBeReadIsRefused() :void
@@ -223,13 +225,13 @@ final class MediaFoldersControllerTest extends TestCase
 
     public function testTheParentIsAFolderOfTheSameCatalogue() :void
     {
-        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '104' ] )->getStatusCode() ) ;
-        $this->assertSame( 422 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '999' ] )->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '104' ] ) ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Larch' , 'catalogue' => 'posters' , 'isPartOf' => '999' ] ) ) ;
     }
 
     public function testTwoBrothersNeverShareAName() :void
     {
-        $this->assertSame( 409 , $this->ask( 'post' , self::MANAGER , [ 'name' => ' PINE' , 'catalogue' => 'posters' , 'isPartOf' => '100' ] )->getStatusCode() ) ;
+        $this->assertRefused( 409 , 'nameTaken' , $this->ask( 'post' , self::MANAGER , [ 'name' => ' PINE' , 'catalogue' => 'posters' , 'isPartOf' => '100' ] ) ) ;
         $this->assertSame( 201 , $this->ask( 'post' , self::MANAGER , [ 'name' => 'Pine'  , 'catalogue' => 'posters' ] )->getStatusCode() , 'at the root, the name is free' ) ;
     }
 
@@ -286,7 +288,7 @@ final class MediaFoldersControllerTest extends TestCase
 
     public function testARenamingNeverTakesTheNameOfABrother() :void
     {
-        $this->assertSame( 409 , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'decks' ] , '103' )->getStatusCode() ) ;
+        $this->assertRefused( 409 , 'nameTaken' , $this->ask( 'patch' , self::MANAGER , [ 'name' => 'decks' ] , '103' ) ) ;
         $this->assertSame( 'Fences' , $this->folder( '103' )[ Schema::NAME ] ?? null ) ;
     }
 
@@ -339,7 +341,7 @@ final class MediaFoldersControllerTest extends TestCase
     public function testAFolderNeverChangesItsCatalogue() :void
     {
         $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'catalogue' => 'invoices' ] , '103' )->getStatusCode() ) ;
-        $this->assertSame( 422 , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf'  => '104'      ] , '103' )->getStatusCode() , 'a parent of another catalogue' ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , self::MANAGER , [ 'isPartOf'  => '104'      ] , '103' ) , 'a parent of another catalogue' ) ;
     }
 
     public function testChangingAFolderAsksToManageItsCatalogue() :void
@@ -358,7 +360,7 @@ final class MediaFoldersControllerTest extends TestCase
 
     public function testAFolderThatHoldsAFolderStays() :void
     {
-        $this->assertSame( 409 , $this->ask( 'delete' , self::MANAGER , null , '101' )->getStatusCode() ) ;
+        $this->assertRefused( 409 , 'notEmpty' , $this->ask( 'delete' , self::MANAGER , null , '101' ) ) ;
         $this->assertIsArray( $this->folder( '101' ) ) ;
     }
 
@@ -530,9 +532,9 @@ final class MediaFoldersControllerTest extends TestCase
 
         $this->assertSame( 200 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => $new ] )->getStatusCode() ) ;
         $this->assertSame( [ '100' , '101' , $new ] , $this->folder( '102' )[ MediaProp::ANCESTORS ] ?? null ) ;
-        $this->assertSame( 403 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => null  ] )->getStatusCode() , 'the root' ) ;
+        $this->assertRefused( 403 , 'place' , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => null  ] ) , 'the root' ) ;
         $this->assertSame( 404 , $this->shared( $manage , 'patch' , '102' , [ 'isPartOf' => '103' ] )->getStatusCode() , 'a folder he does not read' ) ;
-        $this->assertSame( 422 , $this->shared( $manage , 'patch' , $new  , [ 'isPartOf' => '102' ] )->getStatusCode() , 'never under what it holds' ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->shared( $manage , 'patch' , $new  , [ 'isPartOf' => '102' ] ) , 'never under what it holds' ) ;
     }
 
     public function testAFolderIsSharedByALinkByWhoSharesItWhenItsCatalogueLetsIt() :void

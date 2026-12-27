@@ -32,6 +32,7 @@ use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 /**
  * Tests of {@see MediaPropertiesController} : make a property, change it, remove it ; read it with its `issues`, whether its type shows it, and what
@@ -46,7 +47,8 @@ use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 #[CoversClass( MediaPropertiesController::class )]
 final class MediaPropertiesControllerTest extends TestCase
 {
-    use MediaAccountsStubTrait ;
+    use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ;
 
     private MediaPropertiesModel $documents ;
 
@@ -129,7 +131,7 @@ final class MediaPropertiesControllerTest extends TestCase
 
     public function testATypeNeverHasTwoPropertiesOfOneName() :void
     {
-        $this->assertSame( 409 , $this->ask( 'post' , [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] ] )->getStatusCode() ) ;
+        $this->assertRefused( 409 , 'exists' , $this->ask( 'post' , [ 'resource' => 'shops' , 'name' => 'photos' , 'catalogues' => [ 'posters' ] ] ) ) ;
     }
 
     public function testAPropertyThatCannotBeReadOrAsksTooMuchIsRefused() :void
@@ -172,7 +174,7 @@ final class MediaPropertiesControllerTest extends TestCase
     {
         $this->links->edges[ '7000' ] = [ '_key' => '7000' , '_from' => 'places/12' , '_to' => 'medias/1' , 'additionalType' => 'shops' , 'property' => 'photos' , 'position' => 0 , 'origin' => 'manual' ] ;
 
-        $this->assertSame( 409 , $this->ask( 'delete' , null , 'shops.photos' )->getStatusCode() ) ;
+        $this->assertRefused( 409 , 'holdsMedia' , $this->ask( 'delete' , null , 'shops.photos' ) ) ;
         $this->assertArrayHasKey( 'shops.photos' , $this->documents->documents ) ;
 
         $this->links->edges = [] ;

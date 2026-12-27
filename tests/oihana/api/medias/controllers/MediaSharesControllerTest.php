@@ -34,6 +34,7 @@ use Twig\Environment ;
 use Twig\Loader\ArrayLoader ;
 
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
 
@@ -51,7 +52,8 @@ use tests\oihana\api\medias\MediaSharesModel ;
 #[CoversClass( MediaSharesController::class )]
 final class MediaSharesControllerTest extends TestCase
 {
-    use MediaAccountsStubTrait ;
+    use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ;
 
     /**
      * The capabilities of a manager of the posters.
@@ -543,11 +545,11 @@ final class MediaSharesControllerTest extends TestCase
     {
         $key = $this->share( 'folder' , '200' ) ;
 
-        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() , 'no notifier' ) ;
+        $this->assertRefused( 502 , 'mail' , $this->ask( 'notify' , self::MANAGER , null , $key ) , 'no notifier' ) ;
 
         $this->notifier( failing : true ) ;
 
-        $this->assertSame( 502 , $this->ask( 'notify' , self::MANAGER , null , $key )->getStatusCode() ) ;
+        $this->assertRefused( 502 , 'mail' , $this->ask( 'notify' , self::MANAGER , null , $key ) ) ;
         $this->assertArrayNotHasKey( 'notified' , $this->edges->edges[ $key ] ) ;
     }
 

@@ -321,7 +321,7 @@ class MediaCataloguesController extends DocumentsController
 
         if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The access of the catalogue "%s" is read with the capability that manages it.' , $key ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The access of the catalogue "%s" is read with the capability that manages it.' , $key ) , [ Output::REASON => MediaCatalogueRefusal::MANAGE ] ) ;
         }
 
         $access = $this->rights->holders( $catalogue , fn( object $role ) :bool => $this->reads( $role ) ) ;
@@ -514,7 +514,7 @@ class MediaCataloguesController extends DocumentsController
 
         if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" changes with the capability that manages it.' , $key ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" changes with the capability that manages it.' , $key ) , [ Output::REASON => MediaCatalogueRefusal::MANAGE ] ) ;
         }
 
         $body    = $request?->getParsedBody() ;
@@ -565,7 +565,7 @@ class MediaCataloguesController extends DocumentsController
                 ) ;
             }
 
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() , [ Output::REASON => $exception->reason ] ) ;
         }
 
         if ( $changed === null )
@@ -649,7 +649,7 @@ class MediaCataloguesController extends DocumentsController
 
         if ( $this->catalogues->find( $key ) !== null )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) , [ Output::REASON => MediaCatalogueRefusal::EXISTS ] ) ;
         }
 
         $fields  = [] ;
@@ -677,7 +677,7 @@ class MediaCataloguesController extends DocumentsController
 
             if ( $created === null )
             {
-                return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) ) ;
+                return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'A catalogue already has the key "%s".' , $key ) , [ Output::REASON => MediaCatalogueRefusal::EXISTS ] ) ;
             }
 
             $catalogue = Catalogues::fromDocuments( [ $created ] )->get( $key ) ;
@@ -1097,7 +1097,7 @@ class MediaCataloguesController extends DocumentsController
 
         if ( !$this->holds( $request , $this->medias , mediaManageCapability( $key ) ) )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" is archived and restored with the capability that manages it.' , $key ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The catalogue "%s" is archived and restored with the capability that manages it.' , $key ) , [ Output::REASON => MediaCatalogueRefusal::MANAGE ] ) ;
         }
 
         if ( ( $current->{ Schema::ACTIVE } ?? true ) !== $active )

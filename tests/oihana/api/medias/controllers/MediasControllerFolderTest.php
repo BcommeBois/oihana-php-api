@@ -116,8 +116,8 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
 
     public function testAFileIsNeverSentIntoAFolderOfAnotherCatalogueOrOneThatIsNot() :void
     {
-        $this->assertSame( 422 , $this->send( [ Schema::IS_PART_OF => '101' ] )->getStatusCode() ) ;
-        $this->assertSame( 422 , $this->send( [ Schema::IS_PART_OF => '999' ] )->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->send( [ Schema::IS_PART_OF => '101' ] ) ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->send( [ Schema::IS_PART_OF => '999' ] ) ) ;
         $this->assertSame( [] , $this->records->records ) ;
     }
 
@@ -145,7 +145,7 @@ final class MediasControllerFolderTest extends MediasControllerTestCase
     {
         $key = $this->record() ;
 
-        $this->assertSame( 422 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '101' ] )->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '101' ] ) ) ;
         $this->assertNull( $this->records->find( $key )[ Schema::IS_PART_OF ] ?? null ) ;
     }
 

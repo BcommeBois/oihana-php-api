@@ -74,6 +74,16 @@ class MediaShareRefusal
     public const string LAST_MANAGER = 'lastManager' ;
 
     /**
+     * The mail did not leave ; nothing else changed. A route answers `502`.
+     */
+    public const string MAIL = 'mail' ;
+
+    /**
+     * The caller does not manage the folder the link opens. A route answers `403`.
+     */
+    public const string MANAGE = 'manage' ;
+
+    /**
      * The message of the mail is not a text, is too long, or goes without a mail. A route answers `422`.
      */
     public const string MESSAGE = 'message' ;

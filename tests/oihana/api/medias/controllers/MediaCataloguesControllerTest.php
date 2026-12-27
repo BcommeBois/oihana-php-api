@@ -46,6 +46,7 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 
 use function oihana\files\deleteDirectory ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 /**
  * Tests of {@see MediaCataloguesController} : the list and the reading under the capabilities of the catalogues,
@@ -61,7 +62,8 @@ use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
 #[CoversClass( MediaCataloguesController::class )]
 final class MediaCataloguesControllerTest extends TestCase
 {
-    use MediaAccountsStubTrait ;
+    use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ;
 
     /**
      * Every capability that reads a catalogue of the test.
@@ -376,7 +378,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
     public function testChangesTheDisplayWithTheCapabilityThatManagesIt() :void
     {
-        $this->assertSame( 403 , $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH ] , 'posters' , [ Schema::NAME => 'Posters' ] )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH ] , 'posters' , [ Schema::NAME => 'Posters' ] ) ) ;
 
         [ $status , $posters ] = $this->ask( 'patch' , [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] , 'posters' , [ MediaCatalogue::ORDER => 5 ] ) ;
 
@@ -389,8 +391,8 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $manage = [ ...self::READ_ALL , HttpMethod::PATCH , 'PARAM:manage.posters' ] ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] )[ 0 ] ) ;
-        $this->assertSame( 403 , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::STORAGE => 'disk' ] )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'rules' , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] ) ) ;
+        $this->assertRefused( 403 , 'storage' , $this->ask( 'patch' , $manage , 'posters' , [ MediaCatalogue::STORAGE => 'disk' ] ) ) ;
         $this->assertSame( 1024 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
 
         $this->assertSame( 200 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::MAX_BYTES => 2048 ] )[ 0 ] ) ;
@@ -399,7 +401,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->catalogues->protect( 'posters' , true ) ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::MAX_BYTES => 512 ] )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'protected' , $this->ask( 'patch' , [ ...$manage , 'FIELDS:rules.update' ] , 'posters' , [ MediaCatalogue::MAX_BYTES => 512 ] ) ) ;
         $this->assertSame( 2048 , $this->model->documents[ 'posters' ][ MediaCatalogue::MAX_BYTES ] ) ;
     }
 
@@ -518,7 +520,7 @@ final class MediaCataloguesControllerTest extends TestCase
     {
         $this->rights() ;
 
-        $this->assertSame( 409 , $this->ask( 'post' , [] , body : [ '_key' => 'notes' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] ) ;
+        $this->assertRefused( 409 , 'exists' , $this->ask( 'post' , [] , body : [ '_key' => 'notes' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] ) ) ;
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 ] )[ 0 ] , 'no key' ) ;
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::SYSTEM => true ] )[ 0 ] , 'never its flags' ) ;
         $this->assertSame( 422 , $this->ask( 'post' , [] , body : [ '_key' => 'sheets' , MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , 'policies' => [ 'writers' ] ] )[ 0 ] ) ;
@@ -633,9 +635,9 @@ final class MediaCataloguesControllerTest extends TestCase
 
     public function testACatalogueTheCallerDoesNotManageIsNeitherArchivedNorRestored() :void
     {
-        $this->assertSame( 403 , $this->ask( 'archive' , key : 'notes' )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'archive' , key : 'notes' ) ) ;
         $this->assertTrue( $this->model->documents[ 'notes' ][ Schema::ACTIVE ] ) ;
-        $this->assertSame( 403 , $this->ask( 'restore' , key : 'drafts' )[ 0 ] ) ;
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'restore' , key : 'drafts' ) ) ;
         $this->assertFalse( $this->model->documents[ 'drafts' ][ Schema::ACTIVE ] ) ;
     }
 
@@ -671,7 +673,7 @@ final class MediaCataloguesControllerTest extends TestCase
 
         $this->assertSame( 404 , $this->ask( 'access' , $manage , 'videos' )[ 0 ] , 'a catalogue that is not there' ) ;
         $this->assertSame( 404 , $this->ask( 'access' , [ 'PARAM:manage.posters' ] , 'posters' )[ 0 ] , 'a catalogue the caller cannot read' ) ;
-        $this->assertSame( 403 , $this->ask( 'access' , key : 'posters' )[ 0 ] , 'a catalogue the caller does not manage' ) ;
+        $this->assertRefused( 403 , 'manage' , $this->ask( 'access' , key : 'posters' ) , 'a catalogue the caller does not manage' ) ;
         $this->assertSame( 200 , $this->ask( 'access' , [ ...self::READ_ALL , 'PARAM:manage.drafts' ] , 'drafts' )[ 0 ] , 'an archived catalogue is read' ) ;
     }
 

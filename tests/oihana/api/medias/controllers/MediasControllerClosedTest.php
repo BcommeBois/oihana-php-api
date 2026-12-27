@@ -10,6 +10,7 @@ use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\MediasController ;
 use oihana\api\medias\enums\MediaDuplicates ;
 use oihana\api\medias\enums\MediaProp ;
+use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\MediaAttacher ;
 use oihana\api\medias\MediaFolders ;
@@ -235,11 +236,11 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
         $out  = $this->send( $file , '101' ) ;
         $none = $this->send( $file , '999' ) ;
 
-        $this->assertSame( 422 , $out->getStatusCode() , 'as a folder that is not there' ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $out , 'as a folder that is not there' ) ;
         $this->assertSame( (string) $none->getBody() , (string) $out->getBody() ) ;
 
         $this->enter( 'view' ) ;
-        $this->assertSame( 403 , $this->send( $file , '101' )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'place' , $this->send( $file , '101' ) ) ;
 
         $this->enter( 'contribute' ) ;
         $this->assertSame( 201 , $this->send( $file , '101' , [] )->getStatusCode() ) ;
@@ -250,7 +251,7 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
     {
         $key = $this->photo( '102' ) ;
 
-        $this->assertSame( 422 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '101' ] )->getStatusCode() , 'a closed folder he does not enter' ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => '101' ] ) , 'a closed folder he does not enter' ) ;
 
         $this->enter( 'contribute' ) ;
 
@@ -263,7 +264,7 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
 
         $key = $this->photo( '101' ) ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => null ] , [] )->getStatusCode() , 'nothing lets him file it outside' ) ;
+        $this->assertRefused( 403 , 'place' , $this->ask( 'patch' , $key , [ Schema::IS_PART_OF => null ] , [] ) , 'nothing lets him file it outside' ) ;
     }
 
     public function testAMediaChangesItsCatalogueWithTheCapabilityAndAShareThatManages() :void
@@ -285,7 +286,11 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
         $key  = $this->photo( '103' , 'gallery' ) ;
         $body = [ 'catalogue' => 'posters' , Schema::IS_PART_OF => '101' ] ;
 
-        $this->assertSame( 422 , $this->ask( 'move' , $key , $body )->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $this->ask( 'move' , $key , $body ) ) ;
+
+        $this->enter( 'view' ) ;
+
+        $this->assertRefused( 403 , 'place' , $this->ask( 'move' , $key , $body ) , 'a share to see' ) ;
 
         $this->enter( 'contribute' ) ;
 
@@ -317,7 +322,7 @@ final class MediasControllerClosedTest extends MediasControllerTestCase
             return [ $response->getStatusCode() , self::json( $response )[ 'reason' ] ?? null ] ;
         } ;
 
-        $this->assertSame( [ 422 , null ] , $file( '101' ) , 'a folder he does not enter : not told that the media is used' ) ;
+        $this->assertSame( [ 422 , MediaRefusal::FOREIGN_FOLDER ] , $file( '101' ) , 'a folder he does not enter : not told that the media is used' ) ;
 
         $this->enter( 'contribute' ) ;
 

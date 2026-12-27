@@ -94,6 +94,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The refusals a person meets in the media library tell their reason** (2026-12-27) — a folder that is not empty, a name
+  already taken or a right that is missing answered a sentence alone. The status and the sentence do not change : `reason`
+  comes beside them.
+  - `MediaRefusal`, new, for the folders and the media : `nameTaken`, `notEmpty`, `foreignFolder`, `closing`, `place`,
+    `upload`, `publish`, `rightsOfUse`, `accounts`, `original`, `expires`, `partial`.
+  - `MediaCatalogueRefusal` : `exists` and `manage`. A change refused by the rules, the storage or the protection of a
+    catalogue answers `rules`, `storage` or `protected`, and that of a storage `rules` or `protected` : these reasons were
+    thrown, and never answered.
+  - `MediaPropertyRefusal` : `exists` and `holdsMedia`.
+  - `MediaShareRefusal` : `mail`, when a mail does not leave, and `manage`, for a link opened again by who does not manage its
+    folder ; a link that would take files, asked by who sends none there, answers `tooMuch`.
+  - A file larger than what the server takes answers `tooLarge`, as one larger than what its catalogue takes.
+  - A closed folder the caller does not enter still answers as one that is not there, reason included.
 - **The refusals a person meets on the rights, the accounts and the services tell their reason** (2026-12-27) — most of them
   answered a sentence alone, in English, that an interface can neither translate nor recognise. The status and the sentence do
   not change : `reason` comes beside them. 28 codes join `ApiReason` :

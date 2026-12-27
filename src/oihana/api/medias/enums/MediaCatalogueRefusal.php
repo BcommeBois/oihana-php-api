@@ -23,6 +23,16 @@ class MediaCatalogueRefusal
     public const string EMBEDS = 'embeds' ;
 
     /**
+     * A catalogue already has the key. A route answers `409`.
+     */
+    public const string EXISTS = 'exists' ;
+
+    /**
+     * The caller does not manage the catalogue : he only reads it, or sends files into it. A route answers `403`.
+     */
+    public const string MANAGE = 'manage' ;
+
+    /**
      * The catalogue names types of file the media library does not take ({@see \oihana\api\medias\MediaTypes}) :
      * they are named with the refusal. A route answers `422`.
      */

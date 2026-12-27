@@ -39,6 +39,7 @@ use tests\oihana\api\medias\MediaRecordsModel ;
 use function oihana\api\medias\helpers\mediaTrashCondition ;
 use function oihana\files\deleteDirectory ;
 use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 /**
  * The common ground of the tests of the sending and the content of {@see MediasController} : the catalogues
@@ -50,7 +51,8 @@ use tests\oihana\api\medias\controllers\traits\MediaAccountsStubTrait ;
  */
 abstract class MediasControllerTestCase extends TestCase
 {
-    use MediaAccountsStubTrait ;
+    use MediaAccountsStubTrait ,
+        MediaRefusalAssertionTrait ;
 
     /**
      * The catalogues.

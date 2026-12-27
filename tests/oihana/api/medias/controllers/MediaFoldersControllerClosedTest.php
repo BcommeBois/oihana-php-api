@@ -48,6 +48,7 @@ use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
 use tests\oihana\api\medias\MediaShareLinksModel ;
 use tests\oihana\api\medias\MediaSharesModel ;
+use tests\oihana\api\medias\controllers\traits\MediaRefusalAssertionTrait ;
 
 use xyz\oihana\schema\medias\MediaFolder ;
 
@@ -67,6 +68,8 @@ use xyz\oihana\schema\medias\MediaFolder ;
 #[CoversClass( MediaSharesController::class )]
 final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
 {
+    use MediaRefusalAssertionTrait ;
+
     /**
      * The capabilities of a manager of the posters.
      */
@@ -389,8 +392,8 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
     {
         $this->give( '101' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
 
-        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => true ] , [ 'catalogue.posters' ] )->getStatusCode() , 'a share that manages it is not enough' ) ;
-        $this->assertSame( 403 , $this->ask( 'patch' , '101' , [ 'closed' => true ] , m2m : true )->getStatusCode() , 'a service' ) ;
+        $this->assertRefused( 403 , 'closing' , $this->ask( 'patch' , '101' , [ 'closed' => true ] , [ 'catalogue.posters' ] ) , 'a share that manages it is not enough' ) ;
+        $this->assertRefused( 403 , 'closing' , $this->ask( 'patch' , '101' , [ 'closed' => true ] , m2m : true ) , 'a service' ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => 'yes' ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => null ] )->getStatusCode() ) ;
         $this->assertSame( 422 , $this->ask( 'patch' , '101' , [ 'closed' => true , 'isPartOf' => null ] )->getStatusCode() , 'not moved by the same body' ) ;
@@ -407,11 +410,11 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $this->assertSame( '104' , $this->field( '104' , 'closedIn' ) ) ;
         $this->assertCount( 1 , $this->edges->edges ) ;
 
-        $this->assertSame( 403 , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'closed' => true ] , m2m : true )->getStatusCode() , 'a service would lose it at once' ) ;
+        $this->assertRefused( 403 , 'closing' , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'closed' => true ] , m2m : true ) , 'a service would lose it at once' ) ;
 
         $this->give( '100' , 'users/' . self::USER , [ 'role' => 'manage' ] ) ;
 
-        $this->assertSame( 403 , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'closed' => true ] , [ 'catalogue.posters' ] )->getStatusCode() ) ;
+        $this->assertRefused( 403 , 'closing' , $this->ask( 'post' , null , [ 'name' => 'Other' , 'catalogue' => 'posters' , 'isPartOf' => '100' , 'closed' => true ] , [ 'catalogue.posters' ] ) ) ;
     }
 
     public function testACatalogueThatKeepsItsFoldersOpenClosesNoneMore() :void
@@ -516,13 +519,13 @@ final class MediaFoldersControllerClosedTest extends MediasControllerTestCase
         $close = $this->ask( 'post' , null , $body( '102' ) ) ;
         $none  = $this->ask( 'post' , null , $body( '999' ) ) ;
 
-        $this->assertSame( 422 , $close->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $close ) ;
         $this->assertSame( (string) $none->getBody() , (string) $close->getBody() ) ;
 
         $close = $this->ask( 'patch' , '103' , [ 'isPartOf' => '101' ] ) ;
         $none  = $this->ask( 'patch' , '103' , [ 'isPartOf' => '999' ] ) ;
 
-        $this->assertSame( 422 , $close->getStatusCode() ) ;
+        $this->assertRefused( 422 , 'foreignFolder' , $close ) ;
         $this->assertSame( (string) $none->getBody() , (string) $close->getBody() ) ;
     }
 

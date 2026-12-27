@@ -187,7 +187,7 @@ class MediaPropertiesController extends DocumentsController
 
         if ( $links > 0 )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'The property "%s" holds %d media : they are detached first.' , $key , $links ) ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , sprintf( 'The property "%s" holds %d media : they are detached first.' , $key , $links ) , [ Output::REASON => MediaPropertyRefusal::HOLDS_MEDIA ] ) ;
         }
 
         $removed = $this->model->delete( [ Arango::VALUE => $key ] ) ;
@@ -254,7 +254,7 @@ class MediaPropertiesController extends DocumentsController
 
         if ( $created === null )
         {
-            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The type already has a property of this name.' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::CONFLICT , 'The type already has a property of this name.' , [ Output::REASON => MediaPropertyRefusal::EXISTS ] ) ;
         }
 
         $key = $created->{ Schema::_KEY } ?? null ;
