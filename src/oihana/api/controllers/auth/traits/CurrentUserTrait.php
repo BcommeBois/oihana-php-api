@@ -58,6 +58,12 @@ trait CurrentUserTrait
      * fetches all assigned roles with their levels, and returns the
      * highest level found.
      *
+     * The user is read with the skin `default` : it holds the roles
+     * and their level, without the permissions of each role. A model
+     * that leaves the roles out of this skin gives 0, which refuses.
+     * The materialized `maxLevel` is a copy that may lag behind the
+     * roles : it never decides for the caller.
+     *
      * The optional `$model` parameter lets a sub-controller pass an
      * explicit users model (typically the `$this->model` initialised
      * by its base controller — `PropertyController`,
@@ -92,7 +98,7 @@ trait CurrentUserTrait
         ([
             Arango::KEY   => Schema::IDENTIFIER ,
             Arango::VALUE => $userId ,
-            Arango::SKIN  => Skin::FULL ,
+            Arango::SKIN  => Skin::DEFAULT ,
         ]) ;
 
         $roles = is_object( $user ) ? ( $user->roles ?? null ) : null ;

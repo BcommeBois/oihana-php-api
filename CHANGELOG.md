@@ -1821,6 +1821,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The level of the caller is read without the permissions of their roles** (2026-12-27) — `getCurrentUserMaxLevel()` read the
+  caller with the skin `full`, so every permission of every role, to keep one number. It reads them with the skin `default`,
+  which holds the roles and their level. The rule does not change : the highest level of the roles, read in the base at each
+  request, never the copy `maxLevel`.
+
+  ⚠️ The model of the users must serve `roles`, with their `level`, in the skin `default`. Without them the level is 0, and
+  what it protects is refused.
 - **The media library stands alone** (2026-12-27) — `medias/` and `commands/medias/` used thirteen things of the rest of the
   package, and could not live without it. They now use nothing of it : what they need of the application comes through three
   interfaces, and the rest is in the library it belongs to. Nothing changes in the routes, the answers, the data or the commands.

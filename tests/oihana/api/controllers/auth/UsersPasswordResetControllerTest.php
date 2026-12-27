@@ -334,17 +334,17 @@ class UsersPasswordResetControllerTest extends TestCase
     }
 
     /**
-     * A users model with the caller, of key 7, and another user, of key 42. The roles are served in the full skin only,
-     * as the real model does.
+     * A users model with the caller, of key 7, and another user, of key 42. The roles of the caller are served in the
+     * default skin, the one their level is read with ; those of the other in the full skin, the one the target is read with.
      */
     private function usersOfLevels( int $actor , int $target ) :Documents
     {
-        $user = static fn( string $key , int $level , bool $full ) :object => (object)
+        $user = static fn( string $key , int $level , bool $roles ) :object => (object)
         [
             '_key'       => $key ,
             'email'      => 'user' . $key . '@example.com' ,
             'identifier' => 'zitadel-sub-' . $key ,
-            ...( $full && $level > 0 ? [ 'roles' => [ (object) [ 'level' => $level ] ] ] : [] ) ,
+            ...( $roles && $level > 0 ? [ 'roles' => [ (object) [ 'level' => $level ] ] ] : [] ) ,
         ] ;
 
         $users = $this->createStub( Documents::class ) ;
@@ -353,8 +353,8 @@ class UsersPasswordResetControllerTest extends TestCase
         (
             static fn( array $init = [] ) :?object => match ( $init[ Arango::VALUE ] ?? null )
             {
-                '7' , 'zitadel-sub-7' => $user( '7'  , $actor  , ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL ) ,
-                '42'                  => $user( '42' , $target , ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL ) ,
+                '7' , 'zitadel-sub-7' => $user( '7'  , $actor  , ( $init[ Arango::SKIN ] ?? null ) === Skin::DEFAULT ) ,
+                '42'                  => $user( '42' , $target , ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL    ) ,
                 default               => null ,
             }
         ) ;

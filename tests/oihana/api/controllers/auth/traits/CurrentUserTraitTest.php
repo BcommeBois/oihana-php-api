@@ -121,7 +121,8 @@ final class CurrentUserTraitTest extends TestCase
 
     /**
      * The model given to the call outranks the one of the trait, and the caller
-     * is read by their identifier with the full skin.
+     * is read by their identifier with the default skin : the full one would load
+     * every permission of every role for one number.
      */
     public function testTheGivenModelOutranksTheOneOfTheTrait() :void
     {
@@ -140,7 +141,7 @@ final class CurrentUserTraitTest extends TestCase
         $fixture = new CurrentUserFixture()->withUsersModel( $this->usersModel( $this->caller( 10 ) ) ) ;
 
         $this->assertSame( 70 , $fixture->getCurrentUserMaxLevel( $this->callerRequest() , $model ) ) ;
-        $this->assertSame( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID , Arango::SKIN => Skin::FULL ] , $read ) ;
+        $this->assertSame( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID , Arango::SKIN => Skin::DEFAULT ] , $read ) ;
     }
 
     // =========================================================================
