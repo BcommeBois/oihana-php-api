@@ -70,8 +70,8 @@ use function oihana\core\container\resolveDependency ;
  * response over ({@see AfterResponse}) : the share is then answered with `mailStatus` at `pending`. Else the response
  * waits for the mail. A mail sent again always leaves before the response, which says whether it did.
  *
- * With {@see MediaRelation::PORTRAITS}, the user a share is made to has his photo, under `image`, in every answer that gives
- * a share.
+ * In every answer that gives a share, the user it is made to has his photo, under `image`, with
+ * {@see MediaRelation::PORTRAITS}, and the role has its icon with {@see MediaRelation::HELD} ({@see MediaRecipientTrait}).
  *
  * Who may share an object, and up to which role :
  *
@@ -123,7 +123,8 @@ class MediaSharesController extends DocumentsController
      * @param array<string,mixed> $init      The options of a documents controller, {@see self::CATALOGUES},
      *                                       {@see self::SHARES} and {@see self::TYPE} ; {@see self::NOTIFIER} to tell a
      *                                       recipient by mail, {@see self::AFTER_RESPONSE} to do it after the response ;
-     *                                       {@see MediaRelation::PORTRAITS} for the photo of the users shared with.
+     *                                       {@see MediaRelation::PORTRAITS} and {@see MediaRelation::HELD} for the photo of
+     *                                       the users shared with, and the icon of the roles.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -139,7 +140,7 @@ class MediaSharesController extends DocumentsController
 
         $this->initializeAccounts( $container , $init ) ;
         $this->initializeCatalogues( $container , $init , self::CATALOGUES ) ;
-        $this->initializeMediaPortraits( $container , $init ) ;
+        $this->initializeMediaRecipients( $container , $init ) ;
 
         $shares = resolveDependency( $init[ self::SHARES ] ?? null , $container ) ;
 
@@ -712,7 +713,7 @@ class MediaSharesController extends DocumentsController
             $served[ $index ][ MediaProp::CAN ] = [ MediaShareCan::EVENTS => $this->readsJournalOf( $request , $share , $objects , $owners , $readers ) ] ;
         }
 
-        $this->showMediaRecipients( $served , MediaShareField::RECIPIENT ) ;
+        $this->showMediaRecipients( $request , $served , MediaShareField::RECIPIENT ) ;
 
         return $served ;
     }

@@ -401,7 +401,7 @@ final class MediaSharesTest extends TestCase
         $this->assertArrayNotHasKey( '_to' , $paul ) ;
 
         $this->assertSame( [ 'additionalType' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
-        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null , 'color' => null ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'posters' ] , $sellers[ 'catalogue' ] , 'without the register of the catalogues : its key only' ) ;
     }
 
@@ -429,6 +429,7 @@ final class MediaSharesTest extends TestCase
         $catalogues->create( 'posters' , [ MediaCatalogue::MIME_TYPES => [ 'text/plain' ] , MediaCatalogue::MAX_BYTES => 100 , MediaCatalogue::COLOR => '#2E7D32' , Schema::ALTERNATE_NAME => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] ] ) ;
 
         $this->roles->documents[ 'sellers' ][ 'alternateName' ] = [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ;
+        $this->roles->documents[ 'sellers' ][ 'color'         ] = '#F97316' ;
 
         $shares = new MediaShares
         (
@@ -446,7 +447,8 @@ final class MediaSharesTest extends TestCase
         [ $sellers , $paid ] = $shares->present( [ $toSellers , $toPaid ] ) ;
 
         $this->assertSame( [ '_key' => 'posters' , 'name' => 'posters' , 'alternateName' => [ 'fr' => 'Affiches' , 'en' => 'Posters' ] , 'color' => '#2E7D32' , 'mimeTypes' => [ 'text/plain' ] , 'maxBytes' => 100 , 'photoData' => [ 'location' => 'ask' ] , 'captures' => [] , 'embeds' => [] , 'autoPublish' => false ] , $sellers[ 'catalogue' ] , 'the position follows the default rule' ) ;
-        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] , $sellers[ 'recipient' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] , 'color' => '#F97316' ] , $sellers[ 'recipient' ] ) ;
+        $this->assertArrayHasKey( MediaProp::COLOR , MediaShares::END_FIELDS[ 'role' ] , 'asked of the model' ) ;
         $this->assertSame( [ '_key' => 'invoices' ] , $paid[ 'catalogue' ] , 'a catalogue gone : its key only' ) ;
 
         $catalogues->update( 'posters' , [ MediaCatalogue::PHOTO_DATA => [ 'location' => 'drop' , 'camera' => 'drop' ] , MediaCatalogue::CAPTURES => [ [ 'additionalType' => 'photo' ] , [ 'additionalType' => 'voice' ] ] , MediaCatalogue::EMBEDS => [ YouTube::NAME ] ] , rules : true ) ;

@@ -190,6 +190,7 @@ final readonly class MediaShares
             Schema::_KEY           => Filter::DEFAULT ,
             Schema::NAME           => Filter::DEFAULT ,
             Schema::ALTERNATE_NAME => Filter::DEFAULT ,
+            MediaProp::COLOR       => Filter::DEFAULT ,
         ] ,
         MediaShareRecipient::USER =>
         [
@@ -847,9 +848,9 @@ final readonly class MediaShares
 
     /**
      * Serves shares : the ends named — the object with its type, its key, its name, and its color when it is a folder ;
-     * the recipient with its type, its key, and its name (a user, his given and his family names ; a role, its name and its labels) —, the
-     * catalogue named — its key, its name, its labels and its color, and what it takes ({@see catalogueOf()}) —, the
-     * rights, the state ({@see MediaShareStatus}) and that of the last mail asked ({@see MediaShareMailStatus}). An end
+     * the recipient with its type, its key, and its name (a user, his given and his family names ; a role, its name, its
+     * labels and its color) —, the catalogue named — its key, its name, its labels and its color, and what it takes
+     * ({@see catalogueOf()}) —, the rights, the state ({@see MediaShareStatus}) and that of the last mail asked ({@see MediaShareMailStatus}). An end
      * that is gone is served with its key only ; a catalogue that is gone, or with no register of the catalogues, with
      * its key only.
      *
@@ -857,7 +858,7 @@ final readonly class MediaShares
      * {
      *     "_key"      : "9001" ,
      *     "object"    : { "additionalType" : "folder" , "_key" : "200" , "name" : "Decks" , "color" : "#1565C0" } ,
-     *     "recipient" : { "additionalType" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } } ,
+     *     "recipient" : { "additionalType" : "role" , "_key" : "41" , "name" : "sellers" , "alternateName" : { "en" : "Sellers" } , "color" : "#F97316" } ,
      *     "catalogue" : { "_key" : "posters" , "name" : "posters" , "alternateName" : { "en" : "Posters" } , "color" : "#2E7D32" ,
      *                     "mimeTypes" : [ "image/*" ] , "maxBytes" : 20971520 , "photoData" : { "location" : "ask" } ,
      *                     "captures" : [ { "additionalType" : "voice" , "maxDuration" : 300 } ] , "embeds" : [ "youtube" ] ,
@@ -1367,14 +1368,14 @@ final readonly class MediaShares
                 $served[ $field ] = $read === null ? null : self::text( $read , $field ) ;
             }
 
-            if ( $type === MediaShareObject::FOLDER )
-            {
-                $served[ MediaProp::COLOR ] = $read === null ? null : self::text( $read , MediaProp::COLOR ) ;
-            }
-
             if ( $type === MediaShareRecipient::ROLE )
             {
                 $served[ Schema::ALTERNATE_NAME ] = $read === null ? null : ( $read->{ Schema::ALTERNATE_NAME } ?? null ) ;
+            }
+
+            if ( $type === MediaShareObject::FOLDER || $type === MediaShareRecipient::ROLE )
+            {
+                $served[ MediaProp::COLOR ] = $read === null ? null : self::text( $read , MediaProp::COLOR ) ;
             }
 
             $names[ $id ] = $served ;

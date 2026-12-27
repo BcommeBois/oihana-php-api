@@ -104,7 +104,7 @@ final class MediaShareRecipientsControllerTest extends TestCase
         $roles->method( 'list' )->willReturn
         ([
             (object) [ '_key' => 'r1' , 'name' => 'superadmin' , 'alternateName' => (object) [ 'fr' => 'Super administrateur' ] ] ,
-            (object) [ '_key' => 'r2' , 'name' => 'sellers'    , 'alternateName' => (object) [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] ,
+            (object) [ '_key' => 'r2' , 'name' => 'sellers'    , 'alternateName' => (object) [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] , 'color' => '#F97316' ] ,
             (object) [ '_key' => 'r3' , 'name' => 'admin'      , 'alternateName' => null ] ,
         ]) ;
 
@@ -160,11 +160,13 @@ final class MediaShareRecipientsControllerTest extends TestCase
     {
         $this->assertSame
         (
-            [ [ 'additionalType' => 'role' , '_key' => 'r2' , 'name' => 'sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] ] ] ,
+            [ [ 'additionalType' => 'role' , '_key' => 'r2' , 'name' => 'sellers' , 'alternateName' => [ 'fr' => 'Vendeurs' , 'en' => 'Sellers' ] , 'color' => '#F97316' ] ] ,
             self::found( $this->ask( self::SENDER , [ 'search' => 'vendeur' ] ) )
         ) ;
 
         $this->assertSame( [] , self::found( $this->ask( self::SENDER , [ 'search' => 'super' ] ) ) , 'a hidden role' ) ;
+        $this->assertSame( [ null ] , array_column( self::found( $this->ask( self::SENDER , [ 'search' => 'admin' ] ) ) , 'color' ) , 'a role without a color' ) ;
+        $this->assertArrayHasKey( 'color' , MediaShareRecipientsController::ROLE_FIELDS , 'asked of the model' ) ;
     }
 
     public function testAnInvitedUserIsARecipient() :void

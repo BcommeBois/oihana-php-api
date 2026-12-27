@@ -86,6 +86,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A role a folder or a media is shared with has its color and its icon** (2026-12-27) — the shares gave a role by its names
+  only : an interface that draws the roles in their color drew these ones in grey.
+  - `MediaShares::present()` and `MediaShareRecipientsController` add `color` to a role, `null` when it has none.
+  - With `MediaRelation::HELD` and `MediaRelation::HELD_READER`, `MediaSharesController` and `MediaShareRecipientsController`
+    add its `icon` too, in its short form, to whoever reads the catalogue of the icons. The model of the roles is given under
+    `recipient`. Only the icons of the roles served are read, at once.
+
+  ⚠️ `color` needs no option : a role in an answer of these controllers, and in the shares a user receives, has one more field.
 - **The photo of a person is shown beside his name elsewhere** (2026-12-27) — only the answers about the persons themselves
   held their photo : a list of shares, or of who has access to something, gave a name alone. `MediaRelation::PORTRAITS` is now
   read by four more controllers, and adds `image` to the users they name, as it is in `/users`.

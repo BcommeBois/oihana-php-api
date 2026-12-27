@@ -21,6 +21,7 @@ use oihana\api\medias\controllers\MediaSharesController ;
 use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\api\medias\controllers\traits\MediaRecipientTrait ;
 use oihana\api\medias\enums\MediaRelation ;
+use oihana\api\medias\enums\MediaShareField ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
@@ -38,6 +39,8 @@ use Psr\Http\Message\ResponseInterface as Response ;
 use tests\oihana\api\auth\HoldersFixtureTrait ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
+use tests\oihana\api\medias\MediaHeldFixtureTrait ;
+use tests\oihana\api\medias\MediaHeldModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRightsModel ;
 use tests\oihana\api\medias\MediaShareEndsModel ;
@@ -49,6 +52,8 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 /**
  * The photo of the persons a controller names beside something else : who a folder is shared with, who it may be shared with,
  * who has access to a catalogue, who holds a permission.
+ *
+ * The roles a folder is shared with, or may be, have their icon.
  *
  * Paul Martin (`12`) and Léa Martin (`73005`) have a photo ; Paula Roux (`13`) has none. The role `sales` has the key of Paul.
  *
@@ -63,7 +68,8 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 #[CoversTrait( MediaRecipientTrait::class )]
 final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortraitFallback
 {
-    use HoldersFixtureTrait ;
+    use HoldersFixtureTrait   ,
+        MediaHeldFixtureTrait ;
 
     /**
      * The persons without a photo in the media library, one list for each reading.
@@ -71,6 +77,11 @@ final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortra
      * @var list<list<string>>
      */
     private array $asked = [] ;
+
+    /**
+     * The model of the roles : `sales` has an icon.
+     */
+    private MediaHeldModel $roles ;
 
     private MediaShares $shares ;
 
@@ -95,6 +106,8 @@ final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortra
             new MediaShareEndsModel() ,
             static fn() :string => '2027-01-12T08:00:00.000Z'
         ) ;
+
+        $this->roles = new MediaHeldModel( [ '12' => self::heldIcon( '42' ) ] ) ;
 
         $this->portraits->replace( '12'    , $this->photo() ) ;
         $this->portraits->replace( '73005' , $this->photo( 'black' ) ) ;
@@ -155,6 +168,67 @@ final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortra
         $this->answer( $this->recipientsController() , 'list' , query : [ 'search' => 'pau' , 'limit' => '1' ] ) ;
 
         $this->assertSame( [ [ '13' ] ] , $this->asked , 'the second user is not served : nothing is read for her' ) ;
+    }
+
+    /**
+     * @return array<string, array{ string , string , array<string, string> }>
+     */
+    public static function recipients() :array
+    {
+        return
+        [
+            'the shares of a folder' => [ 'sharesController'     , '200' , []                    ] ,
+            'the directory'          => [ 'recipientsController' , ''    , [ 'search' => 'pau' ] ] ,
+        ] ;
+    }
+
+    /**
+     * The role and Paul have the same key : each is given what is his.
+     *
+     * @param array<string, string> $query
+     */
+    #[DataProvider( 'recipients' )]
+    public function testARoleHasItsIconAndAUserHasNone( string $controller , string $key , array $query ) :void
+    {
+        $this->share() ;
+
+        $before = $this->recipientsOf( $controller , [] , $key , $query ) ;
+        $after  = $this->recipientsOf( $controller , $this->icons() , $key , $query ) ;
+        $role   = array_search( 'role' , array_column( $after , 'additionalType' ) , true ) ;
+
+        $this->assertCount( 3 , $after ) ;
+        $this->assertSame( 2 , $role , 'after the users' ) ;
+        $this->assertSame( [ ...$before[ 2 ] , 'icon' => self::heldShown( '42' ) ] , $after[ 2 ] ) ;
+        $this->assertArrayNotHasKey( 'image' , $after[ 2 ] ) ;
+        $this->assertSame( array_slice( $before , 0 , 2 ) , array_slice( $after , 0 , 2 ) , 'nothing else changes' ) ;
+        $this->assertCount( 1 , $this->roles->calls , 'one reading for the whole list' ) ;
+    }
+
+    /**
+     * @param array<string, string> $query
+     */
+    #[DataProvider( 'recipients' )]
+    public function testARoleWhoseIconCannotBeReadIsStillShown( string $controller , string $key , array $query ) :void
+    {
+        $this->share() ;
+
+        $this->roles->down = true ;
+
+        $role = $this->recipientsOf( $controller , $this->icons() , $key , $query )[ 2 ] ?? [] ;
+
+        $this->assertSame( '12' , $role[ '_key' ] ?? null ) ;
+        $this->assertArrayHasKey( 'icon' , $role ) ;
+        $this->assertNull( $role[ 'icon' ] ) ;
+    }
+
+    /**
+     * The icon of a role out of the limit is not read.
+     */
+    public function testTheIconOfARoleThatIsNotServedIsNotRead() :void
+    {
+        $this->answer( $this->recipientsController( $this->icons() ) , 'list' , query : [ 'search' => 'pau' , 'limit' => '2' ] ) ;
+
+        $this->assertSame( [] , $this->roles->calls ) ;
     }
 
     public function testTheUsersWithAccessToACatalogueHaveTheirPhoto() :void
@@ -276,7 +350,7 @@ final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortra
             {
                 $this->mediaPortraits = $portraits ;
 
-                $this->showMediaRecipients( $result , $property ) ;
+                $this->showMediaRecipients( null , $result , $property ) ;
 
                 return $result ;
             }
@@ -482,6 +556,36 @@ final class PersonsPortraitsTest extends PortraitTestCase implements MediaPortra
         $users->method( 'get' )->willReturn( (object) [ '_key' => '73005' ] ) ;
 
         return $users ;
+    }
+
+    /**
+     * The options that show the icon of the roles.
+     *
+     * @return array<string, mixed>
+     */
+    private function icons() :array
+    {
+        return
+        [
+            MediaRelation::HELD        => [ 'icon' => [ MediaShareField::RECIPIENT => $this->roles ] ] ,
+            MediaRelation::HELD_READER => $this->heldReader() ,
+        ] ;
+    }
+
+    /**
+     * The recipients a list gives.
+     *
+     * @param array<string, mixed>  $options
+     * @param array<string, string> $query
+     *
+     * @return list<array<mixed>>
+     */
+    private function recipientsOf( string $controller , array $options , string $key , array $query ) :array
+    {
+        $result     = $this->answer( $this->build( $controller , $options ) , 'list' , $key , query : $query )[ 1 ] ;
+        $recipients = $controller === 'sharesController' ? array_column( $result , 'recipient' ) : $result ;
+
+        return array_values( array_filter( $recipients , is_array( ... ) ) ) ;
     }
 
     /**
