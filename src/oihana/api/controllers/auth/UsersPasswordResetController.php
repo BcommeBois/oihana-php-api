@@ -50,8 +50,7 @@ use Throwable;
  *
  * The permission is not enough : the caller needs a strictly higher level than
  * the target ({@see LevelHierarchyGuardTrait}), as to change the account itself.
- * A caller always resets their own password. Nobody lifts the rule : no bypass
- * is read here.
+ * A caller always resets their own password.
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz

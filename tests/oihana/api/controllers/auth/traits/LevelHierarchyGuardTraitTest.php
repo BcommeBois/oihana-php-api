@@ -33,9 +33,9 @@ use Slim\Psr7\Factory\ServerRequestFactory;
  * Named fixture composing {@see LevelHierarchyGuardTrait} with the
  * {@see CurrentUserTrait} it relies on, and exposing the guarded members.
  *
- * It carries the two capability properties the bypass reads, and a `fail()`
- * stub that keeps what the trait asked for and answers a status-bearing
- * response.
+ * It carries the two capability properties of a controller, which the guard must
+ * not read, and a `fail()` stub that keeps what the trait asked for and answers a
+ * status-bearing response.
  */
 class LevelHierarchyGuardFixture
 {
@@ -44,19 +44,16 @@ class LevelHierarchyGuardFixture
     {
         computeUserMaxLevel         as public ;
         ensureLevelHierarchy        as public ;
-        extractBypassDiscriminator  as public ;
-        hasLevelHierarchyBypass     as public ;
-        initializeLevelHierarchy    as public ;
         resolveLevelHierarchyTarget as public ;
     }
 
     /**
-     * The capability enforcer the bypass consults, when any.
+     * The capability enforcer of the controller, when any.
      */
     public mixed $capabilityEnforcer = null ;
 
     /**
-     * The capability object (route scope) the bypass checks against.
+     * The capability object (route scope) of the controller.
      */
     public string $capabilityObject = '' ;
 
@@ -79,14 +76,6 @@ class LevelHierarchyGuardFixture
     {
         $this->usersModel = $usersModel ;
         return $this ;
-    }
-
-    /**
-     * The bypass subject the trait resolved.
-     */
-    public function bypassSubject() :?string
-    {
-        return $this->levelHierarchyBypassSubject ;
     }
 
     /**
@@ -113,12 +102,12 @@ class LevelHierarchyGuardFixture
 
 /**
  * Essays the strict role-level hierarchy guard on its own : the level of a
- * hydrated user, the comparison between the caller and the target, the bypass
- * capability that opts a request out of it, and the read of the target.
+ * hydrated user, the comparison between the caller and the target, and the read
+ * of the target.
  *
  * The guard is an invariant : every path where it cannot or need not compare
- * answers `null` (let the caller go on), and only an actor not strictly above
- * the target, without the bypass, is refused with a 403 carrying both levels.
+ * answers `null` (let the caller go on), and an actor not strictly above the
+ * target is refused with a 403 carrying both levels, whatever their permissions.
  */
 #[CoversTrait( LevelHierarchyGuardTrait::class )]
 class LevelHierarchyGuardTraitTest extends TestCase
@@ -213,95 +202,23 @@ class LevelHierarchyGuardTraitTest extends TestCase
         ) ;
     }
 
-    public function testTheBypassCapabilityLetsAPeerThrough() :void
-    {
-        $casbin = $this->createMock( Enforcer::class ) ;
-
-        $casbin->expects( $this->once() )
-               ->method( 'enforce' )
-               ->with( 'caller-sub' , 'example' , '/users' , 'PARAM:bypass.level.hierarchy' )
-               ->willReturn( true ) ;
-
-        $fixture = $this->fixtureWithBypass( new CapabilityEnforcer( $casbin , 'example' ) ) ;
-
-        $this->assertNull( $fixture->ensureLevelHierarchy( $this->callerRequest() , $this->makeResponse() , $this->targetOfLevel( 50 ) ) ) ;
-    }
-
-    public function testAnUngrantedBypassStillRefuses() :void
-    {
-        $casbin = $this->createMock( Enforcer::class ) ;
-
-        $casbin->expects( $this->once() )->method( 'enforce' )->willReturn( false ) ;
-
-        $fixture = $this->fixtureWithBypass( new CapabilityEnforcer( $casbin , 'example' ) ) ;
-        $denied  = $fixture->ensureLevelHierarchy( $this->callerRequest() , $this->makeResponse() , $this->targetOfLevel( 50 ) ) ;
-
-        $this->assertSame( HttpStatusCode::FORBIDDEN , $denied?->getStatusCode() ) ;
-    }
-
-    // =========================================================================
-    // hasLevelHierarchyBypass
-    // =========================================================================
-
-    public function testNoBypassWithoutASubject() :void
-    {
-        $this->assertFalse( new LevelHierarchyGuardFixture()->hasLevelHierarchyBypass( $this->callerRequest() ) ) ;
-    }
-
-    public function testNoBypassWithoutARequest() :void
-    {
-        $this->assertFalse( $this->fixtureWithBypass( null )->hasLevelHierarchyBypass( null ) ) ;
-    }
-
-    public function testNoBypassWithoutACapabilityEnforcer() :void
-    {
-        $this->assertFalse( $this->fixtureWithBypass( null )->hasLevelHierarchyBypass( $this->callerRequest() ) ) ;
-    }
-
-    public function testNoBypassForAnEmptyCaller() :void
+    /**
+     * Even an enforcer that grants everything is not asked.
+     */
+    public function testNoPermissionLiftsTheRule() :void
     {
         $casbin = $this->createMock( Enforcer::class ) ;
 
         $casbin->expects( $this->never() )->method( 'enforce' ) ;
 
-        $fixture = $this->fixtureWithBypass( new CapabilityEnforcer( $casbin , 'example' ) ) ;
-        $request = new ServerRequestFactory()->createServerRequest( 'DELETE' , '/users/target' )->withAttribute( RequestAttribute::USER_ID , '' ) ;
+        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithCallerLevel( 50 ) ) ;
 
-        $this->assertFalse( $fixture->hasLevelHierarchyBypass( $request ) ) ;
-    }
+        $fixture->capabilityEnforcer = new CapabilityEnforcer( $casbin , 'example' ) ;
+        $fixture->capabilityObject   = '/users' ;
 
-    public function testTheDiscriminatorIsWhatFollowsTheResource() :void
-    {
-        $fixture = new LevelHierarchyGuardFixture() ;
+        $denied = $fixture->ensureLevelHierarchy( $this->callerRequest() , $this->makeResponse() , $this->targetOfLevel( 50 ) ) ;
 
-        $this->assertSame( 'bypass.level.hierarchy' , $fixture->extractBypassDiscriminator( 'users:bypass.level.hierarchy' ) ) ;
-        $this->assertSame( 'bypass.level.hierarchy' , $fixture->extractBypassDiscriminator( 'bypass.level.hierarchy' ) ) ;
-    }
-
-    // =========================================================================
-    // initializeLevelHierarchy
-    // =========================================================================
-
-    public function testTheBypassSubjectIsReadFromTheInit() :void
-    {
-        $fixture = new LevelHierarchyGuardFixture() ;
-
-        $this->assertSame( $fixture , $fixture->initializeLevelHierarchy( [ LevelHierarchyGuardFixture::LEVEL_HIERARCHY_BYPASS_SUBJECT => 'users:bypass.level.hierarchy' ] ) ) ;
-        $this->assertSame( 'users:bypass.level.hierarchy' , $fixture->bypassSubject() ) ;
-    }
-
-    public function testAnEmptyOrMissingBypassSubjectMeansNone() :void
-    {
-        $fixture = new LevelHierarchyGuardFixture() ;
-
-        $fixture->initializeLevelHierarchy( [ LevelHierarchyGuardFixture::LEVEL_HIERARCHY_BYPASS_SUBJECT => '' ] ) ;
-        $this->assertNull( $fixture->bypassSubject() ) ;
-
-        $fixture->initializeLevelHierarchy( [ LevelHierarchyGuardFixture::LEVEL_HIERARCHY_BYPASS_SUBJECT => 42 ] ) ;
-        $this->assertNull( $fixture->bypassSubject() ) ;
-
-        $fixture->initializeLevelHierarchy( [] ) ;
-        $this->assertNull( $fixture->bypassSubject() ) ;
+        $this->assertSame( HttpStatusCode::FORBIDDEN , $denied?->getStatusCode() ) ;
     }
 
     // =========================================================================
@@ -349,22 +266,6 @@ class LevelHierarchyGuardTraitTest extends TestCase
     private function callerRequest() :Request
     {
         return new ServerRequestFactory()->createServerRequest( 'DELETE' , '/users/target' )->withAttribute( RequestAttribute::USER_ID , 'caller-sub' ) ;
-    }
-
-    /**
-     * A fixture configured with the bypass subject, the `/users` scope and the given enforcer,
-     * whose caller sits at the same level as the targets.
-     */
-    private function fixtureWithBypass( ?CapabilityEnforcer $enforcer ) :LevelHierarchyGuardFixture
-    {
-        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithCallerLevel( 50 ) ) ;
-
-        $fixture->initializeLevelHierarchy( [ LevelHierarchyGuardFixture::LEVEL_HIERARCHY_BYPASS_SUBJECT => 'users:bypass.level.hierarchy' ] ) ;
-
-        $fixture->capabilityEnforcer = $enforcer ;
-        $fixture->capabilityObject   = '/users' ;
-
-        return $fixture ;
     }
 
     private function makeResponse() :Response

@@ -158,9 +158,7 @@ class ApiReason
      *
      * Body envelope additionally exposes `actor_level` and
      * `target_level` so the UI can display a contextualised message
-     * without a second round-trip. The rule can be opted out of with
-     * the `users:bypass.level.hierarchy` capability — reserved to
-     * service / compliance accounts.
+     * without a second round-trip.
      */
     public const string LEVEL_HIERARCHY_VIOLATION = 'level_hierarchy_violation' ;
 

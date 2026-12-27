@@ -101,14 +101,13 @@ class UserStatusControllerTest extends TestCase
                 'zitadel'  => $zitadel ,
             ]) ,
             [
-                ModelParam::MODEL                                    => 'users' ,
-                UserStatusController::PROPERTY                       => User::STATUS ,
-                UserStatusController::ROLES_MODEL                    => 'roles' ,
-                UserStatusController::SESSIONS_MODEL                 => 'sessions' ,
-                UserStatusController::USER_HAS_ROLES                 => 'bonds' ,
-                UserStatusController::USERS_MODEL                    => 'users' ,
-                UserStatusController::ZITADEL_CLIENT                 => 'zitadel' ,
-                UserStatusController::LEVEL_HIERARCHY_BYPASS_SUBJECT => 'users:bypass.level.hierarchy' ,
+                ModelParam::MODEL                    => 'users' ,
+                UserStatusController::PROPERTY       => User::STATUS ,
+                UserStatusController::ROLES_MODEL    => 'roles' ,
+                UserStatusController::SESSIONS_MODEL => 'sessions' ,
+                UserStatusController::USER_HAS_ROLES => 'bonds' ,
+                UserStatusController::USERS_MODEL    => 'users' ,
+                UserStatusController::ZITADEL_CLIENT => 'zitadel' ,
             ]
         ) ;
 
@@ -121,7 +120,6 @@ class UserStatusControllerTest extends TestCase
         $this->assertSame( $edges        , $properties->getProperty( 'userHasRoles'  )->getValue( $controller ) ) ;
         $this->assertSame( $model        , $properties->getProperty( 'usersModel'    )->getValue( $controller ) ) ;
         $this->assertSame( $zitadel      , $properties->getProperty( 'zitadelClient' )->getValue( $controller ) ) ;
-        $this->assertSame( 'users:bypass.level.hierarchy' , $properties->getProperty( 'levelHierarchyBypassSubject' )->getValue( $controller ) ) ;
     }
 
     // =========================================================================

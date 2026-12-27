@@ -200,7 +200,7 @@ final class UsersEmailControllerTest extends TestCase
     }
 
     /**
-     * Builds the controller with its real initialization keys, without bypass of the guard.
+     * Builds the controller with its real initialization keys.
      */
     private function controller( ?Documents $users = null ) :UsersEmailController
     {
@@ -208,9 +208,8 @@ final class UsersEmailControllerTest extends TestCase
         (
             ControllerContainer::create() ,
             [
-                UsersEmailController::USERS_MODEL                    => $users ,
-                UsersEmailController::EMAIL_CHANGE_CONFIG            => [ 'expiration' => 24 ] ,
-                UsersEmailController::LEVEL_HIERARCHY_BYPASS_SUBJECT => '' ,
+                UsersEmailController::USERS_MODEL         => $users ,
+                UsersEmailController::EMAIL_CHANGE_CONFIG => [ 'expiration' => 24 ] ,
             ]
         ) ;
     }

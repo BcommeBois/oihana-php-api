@@ -64,7 +64,6 @@ class UsersImageController extends Controller
      *                                        - {@see self::CATALOGUES}, {@see self::COPIER} and {@see self::STORAGES} : to read the file
      *                                        - {@see self::USERS_MODEL}, {@see self::ROLES_MODEL} and {@see self::USER_HAS_ROLES} : to know who may change it
      *                                        - {@see self::ACCOUNT_PHOTOS} (optional) : the photo of the accounts, for `PATCH`
-     *                                        - {@see self::LEVEL_HIERARCHY_BYPASS_SUBJECT} (optional)
      *                                        - {@see self::SERVICE_CALL} (optional)
      *                                        - {@see \oihana\api\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
      *
@@ -81,7 +80,6 @@ class UsersImageController extends Controller
         $this->initializeAccounts( $container , $init ) ;
 
         $this->initializeAccountPhotos  ( $init , $container )
-             ->initializeLevelHierarchy ( $init )
              ->initializeRolesModel     ( $init , $container )
              ->initializeUserHasRoles   ( $init , $container )
              ->initializeMediaPortraits ( $container , $init ) ;

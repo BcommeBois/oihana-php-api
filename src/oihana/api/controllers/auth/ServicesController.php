@@ -108,8 +108,7 @@ class ServicesController extends DocumentsController
         $this->initializeApiResolver                ( $init , $container ) ;
         $this->initializeDefaultExpiration          ( $init ) ;
         $this->initializeZitadelService             ( $init , $container ) ;
-        $this->initializeUsersModel                  ( $init , $container ) ;
-        $this->initializeLevelHierarchy             ( $init ) ;
+        $this->initializeUsersModel                 ( $init , $container ) ;
         $this->initializePolicyAttachmentValidation ( $init , $container ) ;
         $this->initializeMediaHeld                  ( $container , $init ) ;
     }

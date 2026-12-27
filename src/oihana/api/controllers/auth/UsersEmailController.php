@@ -47,8 +47,7 @@ use org\schema\constants\Schema;
  *
  * The level-hierarchy guard (peer-to-peer protection) is enforced on
  * both verbs: an admin cannot mutate a target whose maximum role
- * level is greater than or equal to their own, unless they hold the
- * `users:bypass.level.hierarchy` capability.
+ * level is greater than or equal to their own.
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
@@ -66,7 +65,6 @@ class UsersEmailController extends Controller
      *                            - {@see EmailChangeTrait::MAILER}
      *                            - {@see EmailChangeTrait::EMAIL_CONFIG}
      *                            - {@see EmailChangeTrait::EMAIL_CHANGE_CONFIG}
-     *                            - {@see LevelHierarchyGuardTrait::LEVEL_HIERARCHY_BYPASS_SUBJECT}
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -78,9 +76,8 @@ class UsersEmailController extends Controller
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeUsersModel    ( $init , $container ) ;
-        $this->initializeEmailChange   ( $init , $container ) ;
-        $this->initializeLevelHierarchy( $init ) ;
+        $this->initializeUsersModel  ( $init , $container ) ;
+        $this->initializeEmailChange ( $init , $container ) ;
     }
 
     use CurrentUserTrait ,
@@ -172,8 +169,7 @@ class UsersEmailController extends Controller
             // Strict role-level hierarchy guard. Self-edit through this
             // route does not exist as a distinct case (the admin would
             // pass their own _key) and the level rule short-circuits
-            // any same-level peer attempt. The bypass capability is
-            // honoured if granted.
+            // any same-level peer attempt.
             $target = $this->resolveLevelHierarchyTarget( $userKey ) ;
 
             if( ( $denied = $this->ensureLevelHierarchy( $request , $response , $target ) ) !== null )

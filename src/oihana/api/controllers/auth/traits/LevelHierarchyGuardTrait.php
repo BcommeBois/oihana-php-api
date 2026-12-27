@@ -4,21 +4,17 @@ namespace oihana\api\controllers\auth\traits;
 
 use ReflectionException;
 
-use Casbin\Exceptions\CasbinException;
-
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
-use oihana\auth\casbin\CapabilityEnforcer;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 use oihana\controllers\enums\Skin;
 use oihana\enums\http\HttpStatusCode;
-use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
 use oihana\exceptions\BindException;
 use oihana\models\interfaces\GetModel;
@@ -36,42 +32,27 @@ use xyz\oihana\schema\auth\User;
  *     actor.maxLevel ≤ target.maxLevel  ⇒  403 (LEVEL_HIERARCHY_VIOLATION)
  *
  * Two callers with the same maximum role level cannot mutate each other —
- * peers must escalate to a higher level (or to the bypass capability) to
- * act on each other. Self-edit is orthogonal and remains gated by the
- * existing self-* guards (`CANNOT_DELETE_SELF`, `CANNOT_DISABLE_SELF`).
+ * peers must escalate to a higher level to act on each other. Self-edit is
+ * orthogonal and remains gated by the existing self-* guards
+ * (`CANNOT_DELETE_SELF`, `CANNOT_DISABLE_SELF`).
  *
- * The rule can be opted out of with a per-resource bypass capability
- * (e.g. `users:bypass.level.hierarchy`). When granted, the trait skips
- * the check entirely. The bypass subject is configured via the init key
- * {@see self::LEVEL_HIERARCHY_BYPASS_SUBJECT}.
+ * The rule has no exception : no permission lifts it.
  *
  * Designed as an *invariant* layered on top of the capability framework
  * rather than a Casbin policy : a missing seed entry must not silently
- * disable the rule. The check is therefore hardcoded in this trait and
- * only the *bypass* is data-driven.
+ * disable the rule. The check is therefore hardcoded in this trait.
  *
  * Required composition on the consumer :
  * - {@see CurrentUserTrait} for `getCurrentUserMaxLevel()` and the
  *   `usersModel` dependency used to fetch the target user with
  *   `Skin::FULL` (so `roles[]` is hydrated).
  * - A status emitter exposing `fail(...)` (typically `StatusTrait`).
- * - Optionally, the capability framework
- *   ({@see \oihana\auth\controllers\traits\CapabilityContextTrait})
- *   for the bypass capability check ; without it the trait still
- *   enforces the strict rule, just without the opt-out.
  *
  * @package oihana\api\controllers\auth\traits
  * @author  Marc Alcaraz
  */
 trait LevelHierarchyGuardTrait
 {
-    /**
-     * Initialization key for the Casbin permission subject that, when
-     * granted to the caller, opts the request out of the level
-     * hierarchy check. Optional ; when null the rule cannot be bypassed.
-     */
-    public const string LEVEL_HIERARCHY_BYPASS_SUBJECT = 'levelHierarchyBypassSubject' ;
-
     /**
      * Response payload key exposing the authenticated caller maximum
      * role level when the hierarchy guard denies the action.
@@ -90,12 +71,6 @@ trait LevelHierarchyGuardTrait
      * body for {@see ApiReason::LEVEL_HIERARCHY_VIOLATION}.
      */
     public const string TARGET_LEVEL = ApiRefusalField::TARGET_LEVEL ;
-
-    /**
-     * The permission subject string used to bypass the level hierarchy
-     * rule (e.g. `users:bypass.level.hierarchy`). Resolved at init time.
-     */
-    protected ?string $levelHierarchyBypassSubject = null ;
 
     /**
      * Computes the maximum role level held by a hydrated user document.
@@ -130,9 +105,8 @@ trait LevelHierarchyGuardTrait
      * Enforces the strict level hierarchy rule on a user-targeting mutation.
      *
      * Returns a 403 {@see Response} when the rule denies the action,
-     * `null` when the caller is allowed to proceed (rule satisfied or
-     * bypass capability granted). Designed to be plugged in early in
-     * `delete()` / `patch()` / etc. :
+     * `null` when the caller is allowed to proceed. Designed to be
+     * plugged in early in `delete()` / `patch()` / etc. :
      *
      * ```php
      * if ( ( $denied = $this->ensureLevelHierarchy( $request , $response , $target ) ) !== null )
@@ -158,7 +132,6 @@ trait LevelHierarchyGuardTrait
      *
      * @throws ArangoException
      * @throws BindException
-     * @throws CasbinException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -199,14 +172,6 @@ trait LevelHierarchyGuardTrait
             return null ;
         }
 
-        // Bypass capability — opt-in escape hatch for service / compliance
-        // accounts. Reserved to a tiny set of grants ; not granted to
-        // superadmin by default.
-        if( $this->hasLevelHierarchyBypass( $request ) )
-        {
-            return null ;
-        }
-
         return $this->fail
         (
             request  : $request ,
@@ -220,26 +185,6 @@ trait LevelHierarchyGuardTrait
                 self::TARGET_LEVEL => $targetLevel ,
             ],
         ) ;
-    }
-
-
-    /**
-     * Reads the bypass-subject init key into the trait state.
-     *
-     * Called from the controller constructor so the dependency is
-     * resolved exactly once per instance.
-     *
-     * @param array<array-key,mixed> $init The controller `$init` array.
-     *
-     * @return static
-     */
-    protected function initializeLevelHierarchy( array $init ) :static
-    {
-        $subject = $init[ self::LEVEL_HIERARCHY_BYPASS_SUBJECT ] ?? null ;
-
-        $this->levelHierarchyBypassSubject = is_string( $subject ) && $subject !== '' ? $subject : null ;
-
-        return $this ;
     }
 
     /**
@@ -289,53 +234,5 @@ trait LevelHierarchyGuardTrait
             Arango::VALUE => $targetKey ,
             Arango::SKIN  => Skin::FULL ,
         ] );
-    }
-
-    /**
-     * Extracts the discriminator from a `<resource>:<discriminator>`
-     * subject — mirrors what {@see \oihana\auth\controllers\traits\CapabilityContextTrait::extractCapabilityDiscriminator()}
-     * does, replicated here to keep the trait usable without the
-     * capability facade (the discriminator is a static derivation, not
-     * shared runtime state).
-     */
-    private function extractBypassDiscriminator( string $subject ) :string
-    {
-        $colon = strpos( $subject , ':' ) ;
-        return $colon === false ? $subject : substr( $subject , $colon + 1 ) ;
-    }
-
-    /**
-     * Casbin check for the configured bypass subject. Returns `false`
-     * when no bypass subject is configured, no enforcer is available,
-     * or no authenticated user is attached to the request — i.e. the
-     * default behaviour is "no bypass".
-     *
-     * @throws CasbinException
-     */
-    private function hasLevelHierarchyBypass( ?Request $request ) :bool
-    {
-        if( $this->levelHierarchyBypassSubject === null || $request === null )
-        {
-            return false ;
-        }
-
-        $enforcer = $this->capabilityEnforcer ?? null ;
-
-        if( !$enforcer instanceof CapabilityEnforcer )
-        {
-            return false ;
-        }
-
-        $userId = $request->getAttribute( RequestAttribute::USER_ID ) ;
-
-        if( !is_string( $userId ) || $userId === '' )
-        {
-            return false ;
-        }
-
-        $object        = $this->capabilityObject ?? '' ;
-        $discriminator = $this->extractBypassDiscriminator( $this->levelHierarchyBypassSubject ) ;
-
-        return $enforcer->has( $userId , $object , $discriminator ) ;
     }
 }

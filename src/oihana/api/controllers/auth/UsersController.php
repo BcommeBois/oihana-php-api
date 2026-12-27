@@ -99,8 +99,7 @@ class UsersController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeLevelHierarchy   ( $init )
-             ->initializeInvitationsModel ( $init , $container )
+        $this->initializeInvitationsModel ( $init , $container )
              ->initializeRolesModel       ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeUserHasRoles     ( $init , $container )

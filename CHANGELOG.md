@@ -2184,6 +2184,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **No permission lifts the rule of the role levels any more** (2026-12-27) — `users:bypass.level.hierarchy` was meant to let
+  an account act on another of its level or above. The guard read it through the capabilities of the controller : the
+  controllers of the email and of the photo have none, the one of the services checks `/services`, and the one of the users
+  worked only when its capabilities were declared on `/users`, which nothing said. A right one believes given, and that opens
+  nothing, is worse than none.
+  - `LevelHierarchyGuardTrait` loses `LEVEL_HIERARCHY_BYPASS_SUBJECT`, `$levelHierarchyBypassSubject` and
+    `initializeLevelHierarchy()`. `ensureLevelHierarchy()` compares the two levels, and nothing else.
+  - `command:auth:test:users` loses its step 16f, which a superadmin always skipped, and the two options it alone read :
+    `AuthTestUsersCommand::PERMISSIONS_COLLECTION` and `AuthTestUsersCommand::USER_HAS_PERMISSIONS_EDGE`.
+  - The refusal does not change : `403`, `level_hierarchy_violation`, `actor_level`, `target_level`.
+
+  ⚠️ **BREAKING** — an application takes these three constants out of its definitions before it updates, otherwise its
+  container fails. To remove an account nobody may touch, `command:auth:users:force-delete` stays.
 - **The former reading of the catalogues** (2026-12-19) — `MediasController::listCatalogues()` and
   `MediasController::LIST_CATALOGUES`, with what served it only : the function `mediaCatalogueFields()` and the
   enumeration `MediaCatalogueField` (`can`, `total`). It answered `GET /medias/catalogues` while the catalogues were

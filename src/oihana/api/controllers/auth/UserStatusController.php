@@ -127,8 +127,7 @@ class UserStatusController extends AddressedPropertyController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeLevelHierarchy   ( $init )
-             ->initializeRolesModel       ( $init , $container )
+        $this->initializeRolesModel       ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeUserHasRoles     ( $init , $container )
              ->initializeUsersModel       ( $init , $container )

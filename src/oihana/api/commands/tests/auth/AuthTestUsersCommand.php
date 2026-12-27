@@ -12,7 +12,6 @@ use oihana\api\commands\traits\EagerServicesTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\SensitiveBodyField;
 
-use oihana\arango\auth\CasbinPolicySync;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
@@ -104,16 +103,14 @@ class AuthTestUsersCommand extends Kernel
         $this->initializeEagers   ( $init ) ;
         $this->initializeMemcached( $init , $container ) ;
 
-        $this->invitationsCollection         = is_string( $init[ self::INVITATIONS_COLLECTION         ] ?? null ) ? $init[ self::INVITATIONS_COLLECTION         ] : null ;
-        $this->permissionsCollection         = is_string( $init[ self::PERMISSIONS_COLLECTION         ] ?? null ) ? $init[ self::PERMISSIONS_COLLECTION         ] : null ;
-        $this->rbacCollection                = is_string( $init[ self::RBAC_COLLECTION                ] ?? null ) ? $init[ self::RBAC_COLLECTION                ] : null ;
-        $this->sessionsCollection            = is_string( $init[ self::SESSIONS_COLLECTION            ] ?? null ) ? $init[ self::SESSIONS_COLLECTION            ] : null ;
-        $this->sessionsModel                 = is_string( $init[ self::SESSIONS_MODEL                 ] ?? null ) ? $init[ self::SESSIONS_MODEL                 ] : null ;
-        $this->userHasPermissionsCollection  = is_string( $init[ self::USER_HAS_PERMISSIONS_COLLECTION ] ?? null ) ? $init[ self::USER_HAS_PERMISSIONS_COLLECTION ] : null ;
-        $this->userHasPermissionsEdge        = is_string( $init[ self::USER_HAS_PERMISSIONS_EDGE      ] ?? null ) ? $init[ self::USER_HAS_PERMISSIONS_EDGE      ] : null ;
-        $this->userHasRolesCollection        = is_string( $init[ self::USER_HAS_ROLES_COLLECTION      ] ?? null ) ? $init[ self::USER_HAS_ROLES_COLLECTION      ] : null ;
-        $this->usersCollection               = is_string( $init[ self::USERS_COLLECTION               ] ?? null ) ? $init[ self::USERS_COLLECTION               ] : null ;
-        $this->usersModel                    = is_string( $init[ self::USERS_MODEL                    ] ?? null ) ? $init[ self::USERS_MODEL                    ] : null ;
+        $this->invitationsCollection        = is_string( $init[ self::INVITATIONS_COLLECTION          ] ?? null ) ? $init[ self::INVITATIONS_COLLECTION          ] : null ;
+        $this->rbacCollection               = is_string( $init[ self::RBAC_COLLECTION                 ] ?? null ) ? $init[ self::RBAC_COLLECTION                 ] : null ;
+        $this->sessionsCollection           = is_string( $init[ self::SESSIONS_COLLECTION             ] ?? null ) ? $init[ self::SESSIONS_COLLECTION             ] : null ;
+        $this->sessionsModel                = is_string( $init[ self::SESSIONS_MODEL                  ] ?? null ) ? $init[ self::SESSIONS_MODEL                  ] : null ;
+        $this->userHasPermissionsCollection = is_string( $init[ self::USER_HAS_PERMISSIONS_COLLECTION ] ?? null ) ? $init[ self::USER_HAS_PERMISSIONS_COLLECTION ] : null ;
+        $this->userHasRolesCollection       = is_string( $init[ self::USER_HAS_ROLES_COLLECTION       ] ?? null ) ? $init[ self::USER_HAS_ROLES_COLLECTION       ] : null ;
+        $this->usersCollection              = is_string( $init[ self::USERS_COLLECTION                ] ?? null ) ? $init[ self::USERS_COLLECTION                ] : null ;
+        $this->usersModel                   = is_string( $init[ self::USERS_MODEL                     ] ?? null ) ? $init[ self::USERS_MODEL                     ] : null ;
     }
 
     use ApiAssertionsTrait    ,
@@ -123,32 +120,28 @@ class AuthTestUsersCommand extends Kernel
         EagerServicesTrait    ,
         MemcachedInitTrait    ;
 
-    public const string INVITATIONS_COLLECTION         = 'invitationsCollection' ;
-    public const string PERMISSIONS_COLLECTION         = 'permissionsCollection' ;
-    public const string RBAC_COLLECTION                = 'rbacCollection' ;
-    public const string SESSIONS_COLLECTION            = 'sessionsCollection' ;
-    public const string SESSIONS_MODEL                 = 'sessionsModel' ;
+    public const string INVITATIONS_COLLECTION          = 'invitationsCollection' ;
+    public const string RBAC_COLLECTION                 = 'rbacCollection' ;
+    public const string SESSIONS_COLLECTION             = 'sessionsCollection' ;
+    public const string SESSIONS_MODEL                  = 'sessionsModel' ;
     public const string USER_HAS_PERMISSIONS_COLLECTION = 'userHasPermissionsCollection' ;
-    public const string USER_HAS_PERMISSIONS_EDGE      = 'userHasPermissionsEdge' ;
-    public const string USER_HAS_ROLES_COLLECTION      = 'userHasRolesCollection' ;
-    public const string USERS_COLLECTION               = 'usersCollection' ;
-    public const string USERS_MODEL                    = 'usersModel' ;
+    public const string USER_HAS_ROLES_COLLECTION       = 'userHasRolesCollection' ;
+    public const string USERS_COLLECTION                = 'usersCollection' ;
+    public const string USERS_MODEL                     = 'usersModel' ;
 
     /**
      * The name of the role the superadmin guard protects.
      */
     private const string SUPERADMIN_ROLE_NAME = 'superadmin' ;
 
-    protected ?string $invitationsCollection         = null ;
-    protected ?string $permissionsCollection         = null ;
-    protected ?string $rbacCollection                = null ;
-    protected ?string $sessionsCollection            = null ;
-    protected ?string $sessionsModel                 = null ;
-    protected ?string $userHasPermissionsCollection  = null ;
-    protected ?string $userHasPermissionsEdge        = null ;
-    protected ?string $userHasRolesCollection        = null ;
-    protected ?string $usersCollection               = null ;
-    protected ?string $usersModel                    = null ;
+    protected ?string $invitationsCollection        = null ;
+    protected ?string $rbacCollection               = null ;
+    protected ?string $sessionsCollection           = null ;
+    protected ?string $sessionsModel                = null ;
+    protected ?string $userHasPermissionsCollection = null ;
+    protected ?string $userHasRolesCollection       = null ;
+    protected ?string $usersCollection              = null ;
+    protected ?string $usersModel                   = null ;
 
     /**
      * Configures the current command.
@@ -1132,187 +1125,6 @@ class AuthTestUsersCommand extends Kernel
                     $peerAfter = $this->apiGet( $client , "/users/$peerKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ Schema::GIVEN_NAME ] ?? null ) === 'Peer'             , '  peer still has the original givenName (PATCH was rejected)'        , $passed , $errors ) ;
                     [ $passed , $errors ] = $this->check( $io , is_array( $peerAfter ) && ( $peerAfter[ Oihana::STATUS ]     ?? null ) === UserStatus::ACTIVE , '  peer still status=active (DELETE was rejected, peer not removed)' , $passed , $errors ) ;
-
-                    // 16f — Bypass capability
-                    //
-                    // The bypass permission cannot be self-granted via
-                    // HTTP : `MODE_PERMISSION` on the user_has_permissions
-                    // edge requires the caller to already own the
-                    // permission they want to assign — chicken-and-egg.
-                    // We bootstrap the grant directly through the Edges
-                    // model (signals still fire and sync the rbac
-                    // policy), exercise the DELETE through the HTTP
-                    // route, then reverse the bootstrap so the database
-                    // ends the test exactly as it started.
-                    if( $peerIsSuperadmin )
-                    {
-                        $io->writeln( '  <comment>16f</comment> bypass capability path — skipped : the bypass lifts the level guard, not the superadmin one.' ) ;
-                    }
-                    else
-                    {
-                        $io->writeln( '  <comment>16f</comment> bypass capability path (direct-edge bootstrap)' ) ;
-
-                        $bypassQuery = 'FOR p IN @@collection FILTER p.subject == @subject LIMIT 1 RETURN p._key' ;
-                        $bypassRows  = $this->getDocuments
-                        (
-                            $bypassQuery ,
-                            [
-                                '@collection' => $this->permissionsCollection ,
-                                'subject'     => 'users:bypass.level.hierarchy' ,
-                            ] ,
-                            [] ,
-                            true
-                        ) ;
-                        $bypassPermKey = $bypassRows[ 0 ] ?? null ;
-
-                        [ $passed , $errors ] = $this->check( $io , $bypassPermKey !== null , '    bypass permission row resolved in /permissions' , $passed , $errors ) ;
-
-                        if( $bypassPermKey !== null )
-                        {
-                            // Force CasbinPolicySync resolution BEFORE the
-                            // edge insert. Container is lazy by default —
-                            // if the sync service is never resolved during
-                            // a request, its signal handlers never bind to
-                            // the Edges models, and a direct insert here
-                            // would silently skip the rbac policy write.
-                            // This is a CLI-only concern : HTTP requests
-                            // boot the auth middleware which transitively
-                            // resolves the sync service early.
-                            try
-                            {
-                                $this->container->get( CasbinPolicySync::class ) ;
-                            }
-                            catch( Throwable $e )
-                            {
-                                $io->writeln( "    <comment>·</comment> CasbinPolicySync not available: " . $e->getMessage() ) ;
-                            }
-
-                            $userHasPerms   = $this->container->get( $this->userHasPermissionsEdge ) ;
-                            $bypassEdgeKey  = null ;
-                            $bypassEdgeFrom = $this->usersCollection . '/' . $myKey ;
-                            $bypassEdgeTo   = $this->permissionsCollection . '/' . $bypassPermKey ;
-
-                            // ---- Bootstrap : direct edge insert. Signals
-                            //      fire and write the corresponding `p,
-                            //      n_<userId>, <domain>, /users,
-                            //      PARAM:bypass.level.hierarchy, allow`
-                            //      policy into the rbac collection. The
-                            //      next HTTP request creates a fresh
-                            //      Enforcer that reads rbac and sees the
-                            //      grant.
-                            try
-                            {
-                                $bypassEdge = $userHasPerms->insert
-                                ([
-                                    Arango::DOC =>
-                                    [
-                                        Schema::_FROM => $bypassEdgeFrom ,
-                                        Schema::_TO   => $bypassEdgeTo   ,
-                                    ],
-                                ]) ;
-
-                                $bypassEdgeKey = is_object( $bypassEdge ) ? ( $bypassEdge->_key ?? null ) : null ;
-                            }
-                            catch( Throwable $e )
-                            {
-                                $io->writeln( "    <error>·</error> direct edge insert failed: " . $e->getMessage() ) ;
-                            }
-
-                            [ $passed , $errors ] = $this->check( $io , $bypassEdgeKey !== null , "    direct insert of user_has_permissions edge (myKey=$myKey, permKey=$bypassPermKey)" , $passed , $errors ) ;
-
-                            if( $bypassEdgeKey !== null )
-                            {
-                                // Verify the signal actually fired and the
-                                // rbac policy is now materialised on the
-                                // caller's identifier. Without this check
-                                // the next assertion (DELETE → 200) would
-                                // fail with no clear root cause.
-                                $myIdentifier  = $me[ Schema::IDENTIFIER ] ?? null ;
-                                $callerSubject = is_string( $myIdentifier ) && $myIdentifier !== ''
-                                    ? casbinSafeSubject( $myIdentifier )
-                                    : null ;
-
-                                if( $callerSubject !== null )
-                                {
-                                    $bypassPolicyQuery = 'FOR r IN @@collection FILTER r.v0 == @v0 AND r.v3 == @v3 COLLECT WITH COUNT INTO total RETURN total' ;
-                                    $bypassPolicyRows  = $this->getDocuments
-                                    (
-                                        $bypassPolicyQuery ,
-                                        [
-                                            '@collection' => $this->rbacCollection ,
-                                            'v0'          => $callerSubject ,
-                                            'v3'          => 'PARAM:bypass.level.hierarchy' ,
-                                        ] ,
-                                        [] ,
-                                        true
-                                    ) ;
-                                    $bypassPolicyCountAfterInsert = $bypassPolicyRows[ 0 ] ?? -1 ;
-
-                                    [ $passed , $errors ] = $this->check( $io , $bypassPolicyCountAfterInsert >= 1 , "    rbac carries the bypass policy on $callerSubject after edge insert (count=$bypassPolicyCountAfterInsert) — signals wired" , $passed , $errors ) ;
-                                }
-
-                                // Retry DELETE through the API. With the
-                                // bypass policy in rbac, the level guard
-                                // skips the check and the standard cascade
-                                // runs : 200 + Zitadel sync + edges purged
-                                // + rbac wiped for the peer.
-                                [ , $delStatus2 ] = $this->apiDeleteVerbose( $client , "/users/$peerKey" ) ;
-                                [ $passed , $errors ] = $this->check( $io , $delStatus2 >= 200 && $delStatus2 < 300 , "    DELETE /users/$peerKey with bypass → $delStatus2 (guard skipped, cascade ran)" , $passed , $errors ) ;
-
-                                if( $delStatus2 >= 200 && $delStatus2 < 300 )
-                                {
-                                    // Peer is gone via HTTP — disable the
-                                    // post-test cleanup fallback to avoid
-                                    // a second (no-op) DB delete.
-                                    $peerKey = null ;
-                                }
-
-                                // ---- Tear-down : revert the bootstrap.
-                                //      Edge delete fires the `afterDelete`
-                                //      signal which removes the policy
-                                //      from rbac (CasbinPolicySync). The
-                                //      database returns to its pre-test
-                                //      state — no parasite policy, no
-                                //      lingering grant on the caller.
-                                try
-                                {
-                                    $userHasPerms->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $bypassEdgeKey ]) ;
-                                    $io->writeln( "    <info>✓</info> direct delete of user_has_permissions edge $bypassEdgeKey (signals purge the rbac policy)" ) ;
-                                }
-                                catch( Throwable $e )
-                                {
-                                    $errors++ ;
-                                    $io->writeln( "    <error>✗</error> direct edge delete FAILED — caller may still hold the bypass grant ! Error: " . $e->getMessage() ) ;
-                                }
-
-                                // ---- Verify base is clean : no rbac row
-                                //      keyed on caller's identifier with
-                                //      action `PARAM:bypass.level.hierarchy`.
-                                $myIdentifier = $me[ Schema::IDENTIFIER ] ?? null ;
-
-                                if( is_string( $myIdentifier ) && $myIdentifier !== '' )
-                                {
-                                    $callerSubject = casbinSafeSubject( $myIdentifier ) ;
-
-                                    $bypassPolicyQuery = 'FOR r IN @@collection FILTER r.v0 == @v0 AND r.v3 == @v3 COLLECT WITH COUNT INTO total RETURN total' ;
-                                    $bypassPolicyRows  = $this->getDocuments
-                                    (
-                                        $bypassPolicyQuery ,
-                                        [
-                                            '@collection' => $this->rbacCollection ,
-                                            'v0'          => $callerSubject ,
-                                            'v3'          => 'PARAM:bypass.level.hierarchy' ,
-                                        ] ,
-                                        [] ,
-                                        true
-                                    ) ;
-                                    $bypassPolicyCount = $bypassPolicyRows[ 0 ] ?? -1 ;
-
-                                    [ $passed , $errors ] = $this->check( $io , $bypassPolicyCount === 0 , "    rbac no longer carries any bypass.level.hierarchy policy on $callerSubject (count=$bypassPolicyCount)" , $passed , $errors ) ;
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
