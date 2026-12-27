@@ -182,7 +182,7 @@ final class MeMediaSharesControllerTest extends TestCase
         $role = $this->askOne( '9001' ) ;
 
         $this->assertSame( 200 , $mine->getStatusCode() ) ;
-        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' , 'color' => null ] , self::json( $mine )[ 'result' ][ 'object' ] ?? null ) ;
         $this->assertSame( 'active' , self::json( $mine )[ 'result' ][ 'status' ] ?? null ) ;
         $this->assertSame( 200 , $role->getStatusCode() ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , self::json( $role )[ 'result' ][ 'recipient' ] ?? null ) ;

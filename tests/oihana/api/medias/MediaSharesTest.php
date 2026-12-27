@@ -394,7 +394,7 @@ final class MediaSharesTest extends TestCase
 
         [ $paul , $sellers ] = $shares->present( [ $toPaul , $toSellers ] ) ;
 
-        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' ] , $paul[ 'object' ] ) ;
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' , 'color' => null ] , $paul[ 'object' ] ) ;
         $this->assertSame( [ 'additionalType' => 'user' , '_key' => '4711' , 'givenName' => null , 'familyName' => null ] , $paul[ 'recipient' ] , 'a user gone : his key only' ) ;
         $this->assertSame( 'active' , $paul[ 'status' ] ) ;
         $this->assertArrayNotHasKey( '_from' , $paul ) ;
@@ -403,6 +403,23 @@ final class MediaSharesTest extends TestCase
         $this->assertSame( [ 'additionalType' => 'media' , '_key' => '100042' , 'name' => 'deck.jpg' ] , $sellers[ 'object' ] ) ;
         $this->assertSame( [ 'additionalType' => 'role' , '_key' => 'sellers' , 'name' => 'Sellers' , 'alternateName' => null ] , $sellers[ 'recipient' ] ) ;
         $this->assertSame( [ '_key' => 'posters' ] , $sellers[ 'catalogue' ] , 'without the register of the catalogues : its key only' ) ;
+    }
+
+    public function testAFolderSharedIsServedWithItsColor() :void
+    {
+        $shares = $this->shares() ;
+        $share  = $this->shareDecks( $shares , 'user' , '4711' ) ;
+        $object = static fn() :mixed => $shares->present( [ $share ] )[ 0 ][ 'object' ] ?? null ;
+
+        $this->folders->documents[ '200' ][ 'color' ] = '#1565C0' ;
+
+        $this->assertArrayHasKey( MediaProp::COLOR , MediaShares::END_FIELDS[ 'folder' ] , 'asked of the model' ) ;
+
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => 'Decks' , 'color' => '#1565C0' ] , $object() , 'read when the share is served' ) ;
+
+        unset( $this->folders->documents[ '200' ] ) ;
+
+        $this->assertSame( [ 'additionalType' => 'folder' , '_key' => '200' , 'name' => null , 'color' => null ] , $object() , 'a folder gone' ) ;
     }
 
     public function testAShareIsServedWithItsCatalogueAndTheLabelsOfItsRoleNamed() :void

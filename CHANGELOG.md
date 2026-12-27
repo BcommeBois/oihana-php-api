@@ -109,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is served with it. Who may rename a folder chooses its color, by a share too.
   - The archive of a catalogue carries the color of its folders. The import gives it to a folder it makes ; one that is there
     already keeps its own, as its description. An archive written before is still read : its folders have no color.
+  - The folders of a path, `ancestors`, and the folder of a share, `object`, are served with their color (2026-12-27), null
+    without one : who received a folder saw it in the color of its catalogue, then in its own once it was open.
 - **A type of resource may be read without an account** (2026-12-26) — `GET /medias/{id}/usages` names a resource only for who may
   read it, and asked for the right to read one resource of its type. A type whose route asks for no account has no such right :
   its name was told to nobody, not even to who holds every permission.

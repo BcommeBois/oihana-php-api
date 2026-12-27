@@ -23,13 +23,13 @@ use function oihana\api\medias\helpers\mediaFolderJoins ;
  */
 final class MediaFolderJoinsTest extends TestCase
 {
-    public function testTheFoldersOfThePathAreJoinedByTheirKeyWithTheirNameAndWhetherTheyAreClosed() :void
+    public function testTheFoldersOfThePathAreJoinedByTheirKeyWithWhatATrailShows() :void
     {
         $join = mediaFolderJoins( 'folders.model' )[ MediaProp::ANCESTORS ] ;
 
         $this->assertSame( Schema::_KEY    , $join[ AQL::KEY   ] ) ;
         $this->assertSame( 'folders.model' , $join[ AQL::MODEL ] ) ;
-        $this->assertSame( [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT , MediaProp::CLOSED => Filter::BOOL ] , $join[ AQL::FIELDS ] ) ;
+        $this->assertSame( [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT , MediaProp::CLOSED => Filter::BOOL , MediaProp::COLOR => Filter::DEFAULT ] , $join[ AQL::FIELDS ] ) ;
     }
 
     public function testTheClosedFolderIsJoinedByItsKeyWithItsNameOnly() :void
