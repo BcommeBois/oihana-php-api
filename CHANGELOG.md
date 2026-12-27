@@ -1704,6 +1704,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`MePropertyController` reads the account with the skin its definition names** (2026-12-27) — it read the whole account, all
+  the permissions of its roles included, to answer one property. `ControllerParam::SKIN_DEFAULT` now names a lighter skin when
+  one serves the property as well. Without it, the skin stays `full`, and the request still has no say in it.
 - **`auth:import` brings the texts of a seed to the permissions already there** (2026-12-26) — a permission that existed was
   left as it was : a text corrected in a seed never reached an instance already installed, which kept showing the former one. The
   description of the seed now replaces the stored one, language by language, and the command tells how many it updated :

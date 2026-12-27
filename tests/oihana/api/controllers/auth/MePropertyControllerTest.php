@@ -5,6 +5,7 @@ namespace tests\oihana\api\controllers\auth;
 use oihana\api\controllers\auth\MePropertyController;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\controllers\enums\ControllerParam;
 use oihana\controllers\enums\Skin;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
@@ -91,6 +92,29 @@ final class MePropertyControllerTest extends TestCase
     }
 
     /**
+     * The definition may name a lighter skin, and the request has no say in it.
+     */
+    public function testTheAccountIsReadWithTheSkinOfTheDefinition() :void
+    {
+        $skins = [] ;
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+
+        $model->method( 'get' )->willReturnCallback( function( array $init ) use ( &$skins ) :object
+        {
+            $skins[] = $init[ Arango::SKIN ] ?? null ;
+
+            return (object) [ User::IDENTITIES => [] ] ;
+        }) ;
+
+        $request = $this->callerRequest()->withQueryParams([ ControllerParam::SKIN => Skin::FULL ]) ;
+
+        $this->controller( $model , User::IDENTITIES , [ ControllerParam::SKIN_DEFAULT => Skin::COMPACT ] )->get( $request , new Response() ) ;
+        $this->controller( $model , User::IDENTITIES , [ ControllerParam::SKIN_DEFAULT => null          ] )->get( $request , new Response() ) ;
+
+        $this->assertSame( [ Skin::COMPACT , Skin::FULL ] , $skins ) ;
+    }
+
+    /**
      * A property the user document does not carry answers null, not an error.
      */
     public function testAnAbsentPropertyAnswersNull() :void
@@ -131,8 +155,10 @@ final class MePropertyControllerTest extends TestCase
 
     /**
      * Builds the controller through its constructor.
+     *
+     * @param array<string, mixed> $options
      */
-    private function controller( ?Documents $usersModel , string $property ) :MePropertyController
+    private function controller( ?Documents $usersModel , string $property , array $options = [] ) :MePropertyController
     {
         return new MePropertyController
         (
@@ -140,6 +166,7 @@ final class MePropertyControllerTest extends TestCase
             [
                 MePropertyController::USERS_MODEL => $usersModel ,
                 MePropertyController::PROPERTY    => $property ,
+                ...$options ,
             ]
         ) ;
     }

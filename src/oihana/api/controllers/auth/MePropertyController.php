@@ -14,7 +14,9 @@ use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
+use oihana\controllers\enums\ControllerParam;
 use oihana\controllers\enums\Skin;
+use oihana\controllers\traits\prepare\PrepareSkin;
 use oihana\enums\http\HttpStatusCode;
 use oihana\exceptions\BindException;
 
@@ -37,9 +39,11 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  *   - `GET /me/roles`       → `$user->roles`        (edges hydrated, skin FULL of the parent)
  *   - `GET /me/permissions` → `$user->permissions`  (direct permissions via `user_has_permissions`)
  *
- * The controller reuses the users model's FULL skin to hydrate the requested
- * property — no AQL is written here, the skin configuration of the `users`
- * collection drives what gets returned.
+ * No AQL is written here : the skin configuration of the `users` collection drives
+ * what gets returned. The account is read with its FULL skin, unless the definition
+ * names another one with {@see ControllerParam::SKIN_DEFAULT} — the whole account is
+ * a lot to read for one property that a lighter skin serves as well. The request
+ * never chooses it.
  *
  * For the Casbin-deduplicated union of roles + direct permissions, use
  * `MePermissionsController` on `/me/permissions/effective` instead — this
@@ -53,10 +57,11 @@ class MePropertyController extends Controller
     /**
      * Creates a new MePropertyController instance.
      *
-     * @param Container $container
-     * @param array     $init Supports:
+     * @param Container            $container
+     * @param array<string, mixed> $init Supports:
      *                        - {@see self::USERS_MODEL}: Documents model for `users`
      *                        - {@see self::PROPERTY}: name of the user property to expose
+     *                        - {@see ControllerParam::SKIN_DEFAULT}: the skin the user is read with (optional, FULL)
      *                        - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records
      *                          held (optional), their paths told from the user
      *
@@ -71,13 +76,15 @@ class MePropertyController extends Controller
         parent::__construct( $container , $init ) ;
 
         $this->initializeMediaHeld ( $container , $init ) ;
+        $this->initializeSkins     ( $init ) ;
         $this->initializeUsersModel( $init , $container ) ;
 
         $this->property = (string) ( $init[ self::PROPERTY ] ?? '' ) ;
     }
 
     use CurrentUserTrait ,
-        MediaHeldTrait   ;
+        MediaHeldTrait   ,
+        PrepareSkin      ;
 
     /**
      * Initialization key for the target property name (e.g. `Prop::ROLES`, `Prop::PERMISSIONS`).
@@ -121,7 +128,7 @@ class MePropertyController extends Controller
         ([
             Arango::KEY   => Schema::IDENTIFIER ,
             Arango::VALUE => $userId ,
-            Arango::SKIN  => Skin::FULL ,
+            Arango::SKIN  => $this->skinDefault ?? Skin::FULL ,
         ]) ;
 
         if( !$user )
