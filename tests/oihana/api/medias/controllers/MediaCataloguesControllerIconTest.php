@@ -40,6 +40,7 @@ use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCatalogueRecordsModel ;
+use tests\oihana\api\medias\MediaHeldFixtureTrait ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
 use tests\oihana\api\medias\MediaRecordsModel ;
@@ -59,6 +60,8 @@ use xyz\oihana\schema\medias\MediaCatalogue ;
 #[CoversClass( MediaCataloguesController::class )]
 final class MediaCataloguesControllerIconTest extends TestCase
 {
+    use MediaHeldFixtureTrait ;
+
     private MediaCatalogues $catalogues ;
 
     /**
@@ -290,6 +293,51 @@ final class MediaCataloguesControllerIconTest extends TestCase
     }
 
     /**
+     * Who holds the capabilities of a catalogue : the role 7 and the policy 21, each shown with its icon.
+     */
+    public function testTheRolesAndThePoliciesThatReachACatalogueHaveTheirIcon() :void
+    {
+        $rights = new MediaCatalogueRights
+        (
+            new MediaRightsModel() ,
+            new MediaRightsModel( [ [ Schema::_KEY => 'r1' , Schema::NAME => RoleName::SUPERADMIN ] ] ) ,
+            new MediaRightsModel() ,
+            $this->held( [ Schema::_KEY => '7'  , Schema::NAME => 'seller'  , Schema::COLOR => '#F97316' ] ) ,
+            $this->held( [ Schema::_KEY => '21' , Schema::NAME => 'readers' , Schema::COLOR => '#0EA5E9' ] ) ,
+            '/medias' ,
+            'medias'
+        ) ;
+
+        $rights->grant( new Catalogue( 'notes' , 'Notes' , [ 'text/plain' ] , 100 ) ) ;
+
+        $icons =
+        [
+            MediaRelation::HELD        => [ MediaCatalogue::ICON => [ 'roles' => $this->heldRoles() , 'policies' => $this->heldPolicies() ] ] ,
+            MediaRelation::HELD_READER => $this->heldReader() ,
+        ] ;
+
+        $access = [] ;
+
+        foreach ( [ 'without' => [] , 'with' => $icons ] as $name => $options )
+        {
+            $request  = new ServerRequestFactory()->createServerRequest( HttpMethod::GET , '/medias/catalogues/notes/access' )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+            $response = $this->controller( [ MediaCataloguesController::RIGHTS => $rights , ...$options ] )->access( $request , new Response() , [ Schema::ID => 'notes' ] ) ;
+
+            $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+            $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+
+            $access[ $name ] = (array) ( ( (array) json_decode( (string) $response->getBody() , true ) )[ 'result' ] ?? [] ) ;
+        }
+
+        $this->assertSame( self::heldShown( '42' ) , $access[ 'with' ][ 'roles'    ][ 0 ][ 'icon' ] ?? null ) ;
+        $this->assertSame( self::heldShown( '45' ) , $access[ 'with' ][ 'policies' ][ 0 ][ 'icon' ] ?? null ) ;
+
+        unset( $access[ 'with' ][ 'roles' ][ 0 ][ 'icon' ] , $access[ 'with' ][ 'policies' ][ 0 ][ 'icon' ] ) ;
+
+        $this->assertSame( $access[ 'without' ] , $access[ 'with' ] , 'nothing else changes' ) ;
+    }
+
+    /**
      * @param array<string, mixed> $options The options that take the place of those of the test.
      */
     private function controller( array $options = [] ) :MediaCataloguesController
@@ -330,6 +378,21 @@ final class MediaCataloguesControllerIconTest extends TestCase
         new ReflectionProperty( MediaCataloguesController::class , 'capabilityEnforcer' )->setValue( $controller , $enforcer ) ;
 
         return $controller ;
+    }
+
+    /**
+     * Edges that lead to every permission from one holder.
+     *
+     * @param array<string, mixed> $holder The holder, as the base holds it.
+     */
+    private function held( array $holder ) :Edges
+    {
+        $edges = $this->getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods( [ 'insertEdge' , 'getInboundVertices' ] )->getStub() ;
+
+        $edges->method( 'insertEdge'         )->willReturn( (object) [] ) ;
+        $edges->method( 'getInboundVertices' )->willReturn( [ (object) $holder ] ) ;
+
+        return $edges ;
     }
 
     /**

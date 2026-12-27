@@ -103,6 +103,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `UsersController`, `MeController`, `MePropertyController`, `ServicesController`, `MeServicesController`,
     `UserServicesController` and `AddressedPropertyController` take the option, and so do `MediaDocumentsController` and the
     controllers that extend it : `RolesController`, `PoliciesController`. The answer to a creation or a change has the icons too.
+  - `PermissionsController` and `MediaCataloguesController` take it for the reading of who has access : the roles and the policies
+    of `GET /permissions/{id}/access` and of `GET /medias/catalogues/{id}/access`, with the paths `roles` and `policies`. What a
+    holder comes through — `services.policies`, `users.items.roles` — is told by its name, as before.
   - `MediaHeldTrait` gives it to a controller, `MediaHeldDocumentsTrait` to a documents controller.
   - Without the option, no answer changes and nothing more is read.
 - **A role and a policy may have an icon** (2026-12-26) — they had a color, and an application drew the same icon for all of them. The

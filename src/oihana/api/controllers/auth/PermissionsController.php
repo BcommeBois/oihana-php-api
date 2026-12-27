@@ -11,6 +11,8 @@ use oihana\arango\clients\exceptions\ArangoException;
 use oihana\api\auth\enums\PermissionAccess;
 use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\traits\ApiResolverTrait;
+use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
 use oihana\auth\enums\PermissionEffect;
@@ -54,7 +56,8 @@ use function oihana\core\container\resolveDependency;
  * `_key` when the resolution succeeds, or an unknown value that fails
  * validation with a clear 400 error.
  *
- * {@see access()} reads who holds a permission ({@see PermissionHolders}).
+ * {@see access()} reads who holds a permission ({@see PermissionHolders}). With {@see MediaRelation::HELD}, the roles and the
+ * policies it lists have their icon.
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
@@ -77,6 +80,8 @@ class PermissionsController extends DocumentsController
      *                               the container, needed by {@see access()} only
      *                             - {@see self::REQUIRES}: the subject of the permission that shows each list of
      *                               {@see access()}, in place of {@see self::READERS}
+     *                             - {@see MediaRelation::HELD} and {@see MediaRelation::HELD_READER}: the media of the
+     *                               records {@see access()} lists, by path — `roles`, `policies`
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -90,6 +95,7 @@ class PermissionsController extends DocumentsController
 
         $this->initializeApiResolver( $init , $container ) ;
         $this->initializeCasbinSync ( $init , $container ) ;
+        $this->initializeMediaHeld  ( $container , $init ) ;
 
         $holders  = resolveDependency( $init[ self::HOLDERS ] ?? null , $container ) ;
         $requires = $init[ self::REQUIRES ] ?? null ;
@@ -106,7 +112,8 @@ class PermissionsController extends DocumentsController
     }
 
     use ApiResolverTrait,
-        CasbinSyncTrait  ;
+        CasbinSyncTrait  ,
+        MediaHeldTrait   ;
 
     /**
      * The method that reads who holds a permission, the one its route calls.
@@ -205,7 +212,7 @@ class PermissionsController extends DocumentsController
         $authorizer = $this->buildPermissionAuthorizer( $request ) ;
         $shown      = $authorizer === null ? [] : array_keys( array_filter( $this->requires , $authorizer ) ) ;
 
-        return $this->success( $request , $response ,
+        $access =
         [
             PermissionAccess::PERMISSION =>
             [
@@ -220,7 +227,11 @@ class PermissionsController extends DocumentsController
                 limit      : $this->prepareLimit ( $request , defaultValue : self::LIMIT ) ,
                 offset     : $this->prepareOffset( $request ) ,
             )
-        ]) ;
+        ] ;
+
+        $this->showMediaHeld( $request , $access ) ;
+
+        return $this->success( $request , $response , $access ) ;
     }
 
     /**

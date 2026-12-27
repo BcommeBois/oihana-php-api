@@ -13,6 +13,7 @@ use DI\NotFoundException ;
 
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
+use oihana\api\medias\controllers\traits\MediaHeldTrait ;
 use oihana\api\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueCan ;
@@ -75,7 +76,8 @@ use function oihana\core\container\resolveDependency ;
  * - {@see archive()} and {@see restore()} close it to new media and open it again — the right of the routes, and the
  *   capability `manage.<key>` ; a system catalogue is never archived ;
  * - {@see access()} reads who holds the capabilities of the catalogue ({@see MediaCatalogueRights::holders()}) — the
- *   right of the route, and the capability `manage.<key>`.
+ *   right of the route, and the capability `manage.<key>` ; with {@see MediaRelation::HELD}, its roles and its policies
+ *   have their icon.
  *
  * A caller reads a catalogue with its capability `catalogue.<key>`, checked on the object of the media controller
  * ({@see self::MEDIAS}) ; a catalogue he cannot read is never named, even to say it is there. A catalogue is served as
@@ -153,12 +155,15 @@ class MediaCataloguesController extends DocumentsController
 
         $rights = resolveDependency( $init[ self::RIGHTS ] ?? null , $container ) ;
 
+        $this->initializeMediaHeld( $container , $init ) ;
+
         $this->catalogues = $catalogues ;
         $this->medias     = $medias ;
         $this->rights     = $rights instanceof MediaCatalogueRights ? $rights : null ;
     }
 
-    use MediaPropertyWriteTrait ;
+    use MediaHeldTrait          ,
+        MediaPropertyWriteTrait ;
 
     /**
      * The method that reads who holds the capabilities of a catalogue, the one its route calls.
@@ -314,7 +319,11 @@ class MediaCataloguesController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , sprintf( 'The access of the catalogue "%s" is read with the capability that manages it.' , $key ) ) ;
         }
 
-        return $this->success( $request , $response , $this->rights->holders( $catalogue , fn( object $role ) :bool => $this->reads( $role ) ) ) ;
+        $access = $this->rights->holders( $catalogue , fn( object $role ) :bool => $this->reads( $role ) ) ;
+
+        $this->showMediaHeld( $request , $access ) ;
+
+        return $this->success( $request , $response , $access ) ;
     }
 
     /**

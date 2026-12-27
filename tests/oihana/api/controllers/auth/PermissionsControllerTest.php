@@ -4,6 +4,7 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\auth\PermissionHolders;
 use oihana\api\controllers\auth\PermissionsController;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\auth\CapabilityEnforcerInterface;
@@ -28,6 +29,8 @@ use Slim\Psr7\Response;
 
 use tests\oihana\api\auth\HoldersFixtureTrait;
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\medias\MediaHeldFixtureTrait;
+use tests\oihana\api\medias\MediaHeldModel;
 
 /**
  * Essays `POST /permissions` : the `isPartOf` of the body is resolved to the
@@ -40,7 +43,8 @@ use tests\oihana\api\controllers\ControllerContainer;
 #[CoversClass( PermissionsController::class )]
 final class PermissionsControllerTest extends TestCase
 {
-    use HoldersFixtureTrait ;
+    use HoldersFixtureTrait   ,
+        MediaHeldFixtureTrait ;
 
     /**
      * The subjects that show every list of the access of a permission.
@@ -144,6 +148,38 @@ final class PermissionsControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $this->access( 'quotes' , self::ALL_LISTS , init : [ PermissionsController::HOLDERS => null ] )[ 0 ] ) ;
     }
 
+    /**
+     * The roles and the policies are given their icon where they have a color ; what a holder comes through has neither.
+     */
+    public function testTheRolesAndThePoliciesHaveTheirIcon() :void
+    {
+        $before = $this->access( 'quotes' , self::ALL_LISTS )[ 1 ] ;
+        $access = $this->access( 'quotes' , self::ALL_LISTS , init : $this->icons() )[ 1 ] ;
+
+        $this->assertSame( [ self::heldShown( '42' ) , null ] , array_column( $access[ 'roles' ] , 'icon' ) , 'the designer has one, the seller has none' ) ;
+        $this->assertSame( [ self::heldShown( '45' ) ] , array_column( $access[ 'policies' ] , 'icon' ) ) ;
+
+        foreach ( [ 'roles' , 'policies' ] as $list )
+        {
+            foreach ( array_keys( $access[ $list ] ) as $index )
+            {
+                unset( $access[ $list ][ $index ][ 'icon' ] ) ;
+            }
+        }
+
+        $this->assertSame( $before , $access , 'nothing else changes' ) ;
+    }
+
+    public function testAListTheCallerCannotReadIsNotAskedForItsIcons() :void
+    {
+        $policies = new MediaHeldModel() ;
+        $access   = $this->access( 'quotes' , [ 'roles:list' ] , init : $this->icons( $policies ) )[ 1 ] ;
+
+        $this->assertSame( [ 'permission' , 'everyone' , 'roles' ] , array_keys( $access ) ) ;
+        $this->assertSame( self::heldShown( '42' ) , $access[ 'roles' ][ 0 ][ 'icon' ] ) ;
+        $this->assertSame( [] , $policies->calls ) ;
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
@@ -199,6 +235,29 @@ final class PermissionsControllerTest extends TestCase
         $result = is_array( $body ) ? ( $body[ 'result' ] ?? null ) : null ;
 
         return [ $response->getStatusCode() , is_array( $result ) ? $result : [] ] ;
+    }
+
+    /**
+     * The options that show the icons of the roles and of the policies.
+     *
+     * @param MediaHeldModel|null $policies The model of the policies, in place of that of the test.
+     *
+     * @return array<string, mixed>
+     */
+    private function icons( ?MediaHeldModel $policies = null ) :array
+    {
+        return
+        [
+            MediaRelation::HELD =>
+            [
+                'icon' =>
+                [
+                    'roles'    => new MediaHeldModel( [ '70007' => self::heldIcon( '42' ) ] ) ,
+                    'policies' => $policies ?? new MediaHeldModel( [ '71003' => self::heldIcon( '45' ) ] ) ,
+                ] ,
+            ] ,
+            MediaRelation::HELD_READER => $this->heldReader() ,
+        ] ;
     }
 
     /**
