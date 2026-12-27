@@ -116,6 +116,25 @@ class ApiReason
     public const string IDEMPOTENCY_KEY_REUSED = 'idempotency_key_reused' ;
 
     /**
+     * `409`. The person is already an identity of this account.
+     */
+    public const string IDENTITY_ALREADY_ATTACHED = 'identity_already_attached' ;
+
+    /**
+     * `409`. The person is already the identity of another account : a
+     * person belongs to one account only. Also answered by `POST /users`
+     * when the account is made from a profile — nothing is created then.
+     */
+    public const string IDENTITY_ALREADY_TAKEN = 'identity_already_taken' ;
+
+    /**
+     * `409`. The account already has an identity of this type, told in
+     * `identity_type` : an account has one identity of each type at most.
+     * The identity it has must be removed first.
+     */
+    public const string IDENTITY_TYPE_ALREADY_HELD = 'identity_type_already_held' ;
+
+    /**
      * `401`. The `X-Id-Token` header was attached but failed validation
      * — invalid signature, expired, issuer mismatch, or `sub` mismatch
      * with the access token. Emitted by

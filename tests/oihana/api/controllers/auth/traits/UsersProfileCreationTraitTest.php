@@ -2,9 +2,13 @@
 
 namespace tests\oihana\api\controllers\auth\traits;
 
+use Exception;
+
 use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
+use oihana\arango\clients\exceptions\ArangoException;
+use oihana\arango\clients\exceptions\enums\ErrorCode;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -13,10 +17,13 @@ use oihana\enums\Output;
 use oihana\exceptions\http\Error409;
 
 use PHPUnit\Framework\Attributes\CoversTrait;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+
+use Psr\Log\LoggerInterface;
 
 use ReflectionClass;
 
@@ -40,6 +47,7 @@ class UsersProfileCreationFixture
     use UsersProfileCreationTrait
     {
         attachIdentity                 as public ;
+        failWhenOwnerIsTaken           as public ;
         initializeUsersProfileCreation as public ;
         resolveProfile                 as public ;
         resolveProfileRoleKey          as public ;
@@ -64,6 +72,11 @@ class UsersProfileCreationFixture
      * The details the trait failed with.
      */
     public ?string $failedDetails = null ;
+
+    /**
+     * The logger of the host class.
+     */
+    public ?LoggerInterface $logger = null ;
 
     /**
      * What the trait added to the response it failed with.
@@ -104,8 +117,11 @@ class UsersProfileCreationFixture
  * - {@see UsersProfileCreationTrait::resolveProfile()} — a profile and its
  *   owner go together, the profile must exist and carry a role, the owner must
  *   exist and be of the type the profile expects ; every refusal is a 422 ;
+ * - {@see UsersProfileCreationTrait::failWhenOwnerIsTaken()} — an owner who
+ *   already has an account is refused, a 409 ;
  * - {@see UsersProfileCreationTrait::attachIdentity()} — the owner is linked
- *   as the account's business identity, a duplicate link is ignored ;
+ *   as the account's business identity, and a link refused because they were
+ *   taken meanwhile leaves the account without identity ;
  * - the resolution of the three dependencies from the init.
  */
 #[CoversTrait( UsersProfileCreationTrait::class )]
@@ -244,11 +260,46 @@ class UsersProfileCreationTraitTest extends TestCase
         new UsersProfileCreationFixture( userHasIdentity: $edges )->attachIdentity( 'alice-key' , 'person-alice' ) ;
     }
 
-    public function testAnExistingLinkIsIgnored() :void
+    /**
+     * The account is already made when the link is refused : it stays, and the log tells it has no identity.
+     */
+    #[DataProvider( 'takenMeanwhile' )]
+    public function testAnOwnerTakenMeanwhileLeavesTheAccountWithoutIdentity( Exception $exception ) :void
+    {
+        $edges  = $this->userHasIdentityMock() ;
+        $logger = $this->createMock( LoggerInterface::class ) ;
+
+        $edges ->expects( $this->once() )->method( 'insertEdge' )->willThrowException( $exception ) ;
+        $logger->expects( $this->once() )->method( 'warning' )->with( $this->stringContains( '"alice-key" is created without identity' ) ) ;
+
+        $fixture         = new UsersProfileCreationFixture( userHasIdentity: $edges ) ;
+        $fixture->logger = $logger ;
+
+        $fixture->attachIdentity( 'alice-key' , 'person-alice' ) ;
+    }
+
+    /**
+     * The two ways a link is refused : by the model, and by the unique index.
+     *
+     * @return array<string, array{0: Exception}>
+     */
+    public static function takenMeanwhile() :array
+    {
+        return
+        [
+            'by the model' => [ new Error409( 'Conflict' ) ] ,
+            'by the index' => [ new ArangoException( 'unique constraint violated' , ErrorCode::ARANGO_UNIQUE_CONSTRAINT_VIOLATED , HttpStatusCode::CONFLICT ) ] ,
+        ] ;
+    }
+
+    public function testAnotherFailureOfTheBaseIsNotHidden() :void
     {
         $edges = $this->userHasIdentityMock() ;
 
-        $edges->expects( $this->once() )->method( 'insertEdge' )->willThrowException( new Error409( 'Conflict' ) ) ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willThrowException( new ArangoException( 'The base is away' ) ) ;
+
+        $this->expectException( ArangoException::class ) ;
+        $this->expectExceptionMessage( 'The base is away' ) ;
 
         new UsersProfileCreationFixture( userHasIdentity: $edges )->attachIdentity( 'alice-key' , 'person-alice' ) ;
     }
@@ -260,6 +311,31 @@ class UsersProfileCreationTraitTest extends TestCase
         $fixture->attachIdentity( 'alice-key' , 'person-alice' ) ;
 
         $this->assertNull( $fixture->failedDetails ) ;
+    }
+
+    // =========================================================================
+    // failWhenOwnerIsTaken
+    // =========================================================================
+
+    public function testAnOwnerWhoHasAnAccountIsRefused() :void
+    {
+        $fixture  = new UsersProfileCreationFixture( userHasIdentity: $this->identityHolding( true ) ) ;
+        $response = $fixture->failWhenOwnerIsTaken( 'person-alice' , $this->makeRequest() , $this->makeResponse() ) ;
+
+        $this->assertSame( HttpStatusCode::CONFLICT , $response?->getStatusCode() ) ;
+        $this->assertSame( 'Owner "person-alice" is already the identity of another account.' , $fixture->failedDetails ) ;
+        $this->assertSame( [ Output::REASON => ApiReason::IDENTITY_ALREADY_TAKEN ] , $fixture->failedOptions ) ;
+    }
+
+    public function testAFreeOwnerIsNotRefused() :void
+    {
+        $this->assertNull( new UsersProfileCreationFixture( userHasIdentity: $this->identityHolding( false ) )->failWhenOwnerIsTaken( 'person-alice' , $this->makeRequest() , $this->makeResponse() ) ) ;
+    }
+
+    public function testWithoutOwnerOrEdgesNobodyIsRefused() :void
+    {
+        $this->assertNull( new UsersProfileCreationFixture( userHasIdentity: $this->identityHolding( true ) )->failWhenOwnerIsTaken( null , $this->makeRequest() , $this->makeResponse() ) ) ;
+        $this->assertNull( $this->fixture()->failWhenOwnerIsTaken( 'person-alice' , $this->makeRequest() , $this->makeResponse() ) ) ;
     }
 
     // =========================================================================
@@ -329,6 +405,18 @@ class UsersProfileCreationTraitTest extends TestCase
         $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $error?->getStatusCode() ) ;
         $this->assertSame( $details , $fixture->failedDetails ) ;
         $this->assertSame( [ Output::REASON => $reason , ...$values ] , $fixture->failedOptions ) ;
+    }
+
+    /**
+     * The `user_has_identity` edges, where every person has an account, or none.
+     */
+    private function identityHolding( bool $taken ) :Edges
+    {
+        $edges = static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'existEdgeTo' ])->getStub() ;
+
+        $edges->method( 'existEdgeTo' )->willReturn( $taken ) ;
+
+        return $edges ;
     }
 
     private function makeRequest() :Request

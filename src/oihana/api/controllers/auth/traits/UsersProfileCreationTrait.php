@@ -8,6 +8,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 use oihana\arango\clients\exceptions\ArangoException;
+use oihana\arango\clients\exceptions\enums\ErrorCode;
 use oihana\exceptions\BindException;
 use oihana\exceptions\UnsupportedOperationException;
 use Psr\Container\ContainerExceptionInterface;
@@ -39,7 +40,8 @@ use function oihana\core\container\resolveDependency;
  * auth role (validated by the controller's existing role-level guard) ; the
  * owner is linked through the `user_has_identity` edge.
  *
- * Relies on the host class exposing the inherited `fail()` responder.
+ * Relies on the host class exposing the inherited `fail()` responder and its
+ * `$logger`.
  *
  * @package oihana\api\controllers\auth\traits
  * @author  Marc Alcaraz
@@ -116,7 +118,12 @@ trait UsersProfileCreationTrait
     /**
      * Attaches the business identity (`user_has_identity` edge) of a
      * profile-based creation, linking the account to the `owner` person. A
-     * duplicate link is ignored ; a missing edge model is a no-op.
+     * missing edge model is a no-op.
+     *
+     * The owner was free when the creation began ({@see self::failWhenOwnerIsTaken()}) :
+     * a link refused here means that another request took them meanwhile. The
+     * account is already made, in Zitadel too, so it stays, without identity :
+     * the answer shows it, and the log tells why.
      *
      * @param string $userKey The created user `_key`.
      * @param string $ownerKey The linked person `_key`.
@@ -144,10 +151,51 @@ trait UsersProfileCreationTrait
         {
             $this->userHasIdentity->insertEdge( $userKey , $ownerKey ) ;
         }
-        catch( Error409 )
+        catch( Error409 | ArangoException $e )
         {
-            // Identity link already exists, ignore.
+            if( $e instanceof ArangoException && $e->errorNum !== ErrorCode::ARANGO_UNIQUE_CONSTRAINT_VIOLATED )
+            {
+                throw $e ;
+            }
+
+            $this->logger?->warning( "POST /users: the person \"$ownerKey\" was linked to an account meanwhile — the account \"$userKey\" is created without identity." ) ;
         }
+    }
+
+    /**
+     * Refuses a profile-based creation whose `owner` is already the identity
+     * of another account : a person belongs to one account only. Comes before
+     * anything is created, in Zitadel or here.
+     *
+     * @param string|null   $ownerKey The linked person `_key`, or null on a regular creation.
+     * @param Request|null  $request  The PSR-7 request.
+     * @param Response|null $response The PSR-7 response.
+     *
+     * @return Response|null The 409, or null when the person is free.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    private function failWhenOwnerIsTaken( ?string $ownerKey , ?Request $request , ?Response $response ) :?Response
+    {
+        if( $ownerKey === null || $this->userHasIdentity?->existEdgeTo( $ownerKey ) !== true )
+        {
+            return null ;
+        }
+
+        return $this->fail
+        (
+            request  : $request ,
+            response : $response ,
+            code     : HttpStatusCode::CONFLICT ,
+            details  : "Owner \"$ownerKey\" is already the identity of another account." ,
+            options  : [ Output::REASON => ApiReason::IDENTITY_ALREADY_TAKEN ]
+        ) ;
     }
 
     /**

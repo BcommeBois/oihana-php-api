@@ -1180,7 +1180,8 @@ class UsersControllerTest extends TestCase
         $userHasRoles = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
         $userHasRoles->expects( $this->once() )->method( 'insertEdge' )->with( '40' , 'role-seller' ) ;
 
-        $userHasIdentity = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+        $userHasIdentity = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'existEdgeTo' , 'insertEdge' ])->getMock() ;
+        $userHasIdentity->expects( $this->once() )->method( 'existEdgeTo' )->with( 'person-alice' )->willReturn( false ) ;
         $userHasIdentity->expects( $this->once() )->method( 'insertEdge' )->with( '40' , 'person-alice' ) ;
 
         $controller = $this->createProfileController
@@ -1201,6 +1202,32 @@ class UsersControllerTest extends TestCase
     }
 
     /**
+     * A person has one account : nothing is created for the one who already has theirs, in Zitadel or here.
+     */
+    public function testPostWithAnOwnerWhoHasAnAccountCreatesNothing() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'insert' , 'list' ])->getMock() ;
+
+        $model->method( 'list' )->willReturn( [] ) ;
+        $model->expects( $this->never() )->method( 'insert' ) ;
+
+        $userHasIdentity = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'existEdgeTo' , 'insertEdge' ])->getMock() ;
+        $userHasIdentity->method( 'existEdgeTo' )->willReturn( true ) ;
+        $userHasIdentity->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $zitadel = $this->getMockBuilder( ZitadelClient::class )->disableOriginalConstructor()->onlyMethods([ 'createUser' , 'findUserByEmail' ])->getMock() ;
+        $zitadel->expects( $this->never() )->method( $this->anything() ) ;
+
+        $controller = $this->createProfileController( model: $model , userHasIdentity: $userHasIdentity ) ;
+
+        new ReflectionClass( UsersController::class )->getProperty( 'zitadelClient' )->setValue( $controller , $zitadel ) ;
+
+        $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , $this->profileUserBody() ) , new Response() ) ;
+
+        $this->assertRefusal( $result , HttpStatusCode::CONFLICT , ApiReason::IDENTITY_ALREADY_TAKEN ) ;
+    }
+
+    /**
      * The roles are given once the document is written : the answer reads the user again, and their icon comes with it.
      */
     public function testPostAnswersTheRolesWithTheirIcon() :void
@@ -1215,7 +1242,7 @@ class UsersControllerTest extends TestCase
             User::ROLES  => array_key_exists( Arango::KEY , $init ) ? [ (object) [ Schema::_KEY => '7' ] ] : [] ,
         ]) ;
 
-        $edges = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+        $edges = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'existEdgeTo' , 'insertEdge' ])->getMock() ;
 
         $controller = $this->createProfileController( model: $model , userHasRoles: $edges , userHasIdentity: $edges ) ;
         $properties = new ReflectionClass( UsersController::class ) ;

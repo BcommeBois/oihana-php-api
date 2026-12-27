@@ -27,6 +27,11 @@ class ApiRefusalField
     public const string EXPECTED_TYPE = 'expected_type' ;
 
     /**
+     * The type of the business identity in question.
+     */
+    public const string IDENTITY_TYPE = 'identity_type' ;
+
+    /**
      * The largest number allowed.
      */
     public const string LIMIT = 'limit' ;

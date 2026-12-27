@@ -278,6 +278,14 @@ class UsersController extends DocumentsController
                 }
             }
 
+            // ---- Step 1c: Reject a person who already has an account, before one is made in Zitadel.
+            $ownerTaken = $this->failWhenOwnerIsTaken( $ownerKey , $request , $response ) ;
+
+            if( $ownerTaken !== null )
+            {
+                return $ownerTaken ;
+            }
+
             // Strip controller-only flags before delegating to the parent.
             // Neither key is a document field, leaving them in would trip
             // the payload validator and pollute the inserted document.

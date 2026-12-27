@@ -94,6 +94,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An account has one business identity of each type, and a person one account** (2026-12-27) — an account could be linked to
+  two salespersons, and one salesperson to two accounts : what reads « the » salesperson of an account then took the first
+  one the base gave. `UserIdentitiesController`, new, serves `POST` and `DELETE /users/{id}/identities/{person}` in place of
+  `EdgesController`, and refuses with a `409` that tells its reason :
+  - `identity_type_already_held`, a second person of a type the account has, told in `identity_type` : the identity it has is
+    removed first ;
+  - `identity_already_taken`, a person who is the identity of another account ;
+  - `identity_already_attached`, the same person twice on the account, a `409` that had no reason.
+  - `POST /users` with a profile refuses an `owner` who already has an account, `identity_already_taken`, before anything is
+    created. When they are taken while the account is being made, the account stays, without identity, and the log tells it.
+  - The link stays bare : the type is read from the person. Two requests at the same moment never leave two identities of a
+    type : the check is made again once the link is written, and the link is taken back.
+  - An account that already has two identities of a type keeps them, and any of them can be removed.
+  - `command:auth:test:identities` and `command:auth:test:profiles` check the new refusals.
+
+  ⚠️ An application declares `UserIdentitiesController` in place of `EdgesController`, and a unique index on the `_to` of its
+  edges : the index is what holds « one account for each person » when two requests come together.
 - **`command:auth:zitadel:photos`** (2026-12-27) — the address of the photo a user has in Zitadel was read only when they
   signed in : one who did not come back was shown without it. `AuthZitadelPhotosCommand` reads those of every user of the API,
   and writes only what changed. `--dry-run` writes nothing.

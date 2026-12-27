@@ -506,18 +506,18 @@ class AuthTestProfilesCommand extends Kernel
                 [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ADDITIONAL_TYPE ] ?? null ) === $ownerType , 'identity subject.additionalType matches' , $passed , $errors ) ;
             }
 
-            // ----- Step 12 — Validation guards on profile-based creation (422)
-            $io->section( 'Step 12 — Profile-based creation guards (422)' ) ;
+            // ----- Step 12 — Validation guards on profile-based creation (422, 409)
+            $io->section( 'Step 12 — Profile-based creation guards (422, 409)' ) ;
 
             if( $bProfileKey )
             {
-                // Helper : POST /users expecting a 422 ; clean up if the guard
+                // Helper : POST /users expecting a refusal ; clean up if the guard
                 // unexpectedly let a user through.
-                $expect422 = function( array $body , string $label ) use ( $client , $io , &$cleanup , &$passed , &$errors )
+                $expectRefusal = function( array $body , string $label , int $expected = 422 ) use ( $client , $io , &$cleanup , &$passed , &$errors )
                 {
                     [ $created , $status ] = $this->apiPostVerbose( $client , '/users' , $body ) ;
 
-                    [ $passed , $errors ] = $this->check( $io , $status === 422 , "$label → 422 (got $status)" , $passed , $errors ) ;
+                    [ $passed , $errors ] = $this->check( $io , $status === $expected , "$label → $expected (got $status)" , $passed , $errors ) ;
 
                     $leakedKey = is_array( $created ) ? ( $created[ Schema::_KEY ] ?? null ) : null ;
 
@@ -528,7 +528,7 @@ class AuthTestProfilesCommand extends Kernel
                 } ;
 
                 // 12a — profile without owner
-                $expect422
+                $expectRefusal
                 (
                     [
                         Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "NoOwner$suffix" ,
@@ -552,7 +552,7 @@ class AuthTestProfilesCommand extends Kernel
                 {
                     $cleanup[] = [ HttpMethod::DELETE , "/profiles/$wrongProfileKey" ] ;
 
-                    $expect422
+                    $expectRefusal
                     (
                         [
                             Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "WrongType$suffix" ,
@@ -564,7 +564,7 @@ class AuthTestProfilesCommand extends Kernel
                 }
 
                 // 12c — profile and roles[] provided together (mutually exclusive)
-                $expect422
+                $expectRefusal
                 (
                     [
                         Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "ProfileAndRoles$suffix" ,
@@ -573,6 +573,21 @@ class AuthTestProfilesCommand extends Kernel
                     ] ,
                     'profile + roles[] together'
                 ) ;
+
+                // 12d — an owner who is already the identity of the account of Step 9
+                if( $userKey )
+                {
+                    $expectRefusal
+                    (
+                        [
+                            Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "TakenOwner$suffix" ,
+                            Schema::EMAIL => "__test_takenowner_$suffix@example.com" ,
+                            UsersController::PROFILE_KEY => $bProfileKey , UsersController::OWNER_KEY => $ownerKey , UsersController::SEND_INVITATION_KEY => false ,
+                        ] ,
+                        'owner of another account' ,
+                        409
+                    ) ;
+                }
             }
 
             // ----- Step 13 — QB probe : does DELETE /users cascade the identity edge?

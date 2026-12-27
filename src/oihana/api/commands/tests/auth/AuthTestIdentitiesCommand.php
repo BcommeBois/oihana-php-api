@@ -18,7 +18,9 @@ use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\api\commands\tests\traits\ApiTestRateLimitTrait;
 use oihana\api\controllers\auth\UsersController;
+use oihana\api\enums\ApiReason;
 use oihana\enums\http\HttpMethod;
+use oihana\enums\Output;
 use oihana\memcached\traits\MemcachedInitTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -39,6 +41,8 @@ use xyz\oihana\schema\constants\Oihana;
  * Increment 1 — seller case (no `worksFor`) :
  * - attach   `POST /users/{id}/identities/{personKey}`
  * - duplicate `POST` → 409
+ * - a second person of the same type → 409
+ * - the person of another account → 409
  * - read     `GET /users/{id}/identities` (subject.id + additionalType, worksFor null)
  * - read     `GET /me/identities` (read-only shape)
  * - detach   `DELETE /users/{id}/identities/{personKey}`
@@ -265,11 +269,40 @@ class AuthTestIdentitiesCommand extends Kernel
                 // ----- Step 4 — Duplicate attach → 409
                 $io->section( 'Step 4 — Duplicate attach → 409' ) ;
 
-                $dupStatus = $this->apiPostStatus( $client , "/users/$userKey/identities/$sellerKey" , [] ) ;
-                [ $passed , $errors ] = $this->check( $io , $dupStatus === 409 , "duplicate attach → 409 (got $dupStatus)" , $passed , $errors ) ;
+                [ , $dupStatus , $dupRaw ] = $this->apiPostVerbose( $client , "/users/$userKey/identities/$sellerKey" , [] ) ;
+                [ $passed , $errors ] = $this->checkRefusal( $io , $dupStatus , $dupRaw , ApiReason::IDENTITY_ALREADY_ATTACHED , 'duplicate attach' , $passed , $errors ) ;
 
-                // ----- Step 5 — Read the user's identities
-                $io->section( 'Step 5 — Read identities (GET /users/{id}/identities)' ) ;
+                // ----- Step 5 — A second person of the same type → 409
+                $io->section( 'Step 5 — Second person of the same type → 409' ) ;
+
+                $secondKey = $this->insertTestDocument( $this->peopleCollection , [ Schema::ID => "__test_seller_2_$suffix" , Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "Second$suffix" , Schema::ADDITIONAL_TYPE => $sellerType ] ) ;
+
+                [ $passed , $errors ] = $this->check( $io , $secondKey !== null , "second fake seller person inserted (_key=$secondKey)" , $passed , $errors ) ;
+
+                if( $secondKey !== null )
+                {
+                    [ , $typeStatus , $typeRaw ] = $this->apiPostVerbose( $client , "/users/$userKey/identities/$secondKey" , [] ) ;
+                    [ $passed , $errors ] = $this->checkRefusal( $io , $typeStatus , $typeRaw , ApiReason::IDENTITY_TYPE_ALREADY_HELD , 'second identity of the type' , $passed , $errors ) ;
+                }
+
+                // ----- Step 6 — The person of another account → 409
+                // The other account is the edge alone : no vertex is needed, and
+                // the sweep removes it with the other dangling edges.
+                $io->section( 'Step 6 — Person of another account → 409' ) ;
+
+                $takenKey = $this->insertTestDocument( $this->peopleCollection , [ Schema::ID => "__test_taken_$suffix" , Schema::GIVEN_NAME => 'Test' , Schema::FAMILY_NAME => "Taken$suffix" , Schema::ADDITIONAL_TYPE => 'https://schema.oihana.xyz/TestTaken' ] ) ;
+                $takenOk  = $takenKey !== null && $this->insertEdge( $this->userHasIdentityCollection , "users/__test_other_$suffix" , "people/$takenKey" ) ;
+
+                [ $passed , $errors ] = $this->check( $io , $takenOk , "fake person linked to another account (_key=$takenKey)" , $passed , $errors ) ;
+
+                if( $takenOk )
+                {
+                    [ , $takenStatus , $takenRaw ] = $this->apiPostVerbose( $client , "/users/$userKey/identities/$takenKey" , [] ) ;
+                    [ $passed , $errors ] = $this->checkRefusal( $io , $takenStatus , $takenRaw , ApiReason::IDENTITY_ALREADY_TAKEN , 'person of another account' , $passed , $errors ) ;
+                }
+
+                // ----- Step 7 — Read the user's identities
+                $io->section( 'Step 7 — Read identities (GET /users/{id}/identities)' ) ;
 
                 $identities = $this->apiGet( $client , "/users/$userKey/identities" ) ;
                 $identities = is_array( $identities ) ? $identities : [] ;
@@ -278,25 +311,25 @@ class AuthTestIdentitiesCommand extends Kernel
                 $subject = is_array( $first ) ? ( $first[ Oihana::SUBJECT ] ?? null ) : null ;
                 $subject = is_array( $subject ) ? $subject : [] ;
 
-                [ $passed , $errors ] = $this->check( $io , count( $identities ) >= 1 , 'one identity attached' , $passed , $errors ) ;
+                [ $passed , $errors ] = $this->check( $io , count( $identities ) === 1 , 'one identity attached, the refused ones left nothing' , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ID ]              ?? null ) === $sellerId   , "subject.id == $sellerId" , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , ( $subject[ Schema::ADDITIONAL_TYPE ] ?? null ) === $sellerType , 'subject.additionalType matches' , $passed , $errors ) ;
                 // The seller pivot reads subject._key — assert the projection exposes it.
                 [ $passed , $errors ] = $this->check( $io , !empty( $subject[ Schema::_KEY ] ?? null ) , 'subject._key present (seller pivot key)' , $passed , $errors ) ;
                 [ $passed , $errors ] = $this->check( $io , empty( $subject[ Schema::WORKS_FOR ] ?? null ) , 'subject.worksFor is empty for a seller (no inbound edge)' , $passed , $errors ) ;
 
-                // ----- Step 6 — Read the caller's own identities (shape only)
+                // ----- Step 8 — Read the caller's own identities (shape only)
                 // The caller (the token owner) usually has no business identity,
                 // so the body is null/empty rather than a populated list — both
                 // are a valid "endpoint responds, no error" shape. The populated
-                // shape is already asserted on /users/{id}/identities (Step 5).
-                $io->section( 'Step 6 — Read own identities (GET /me/identities)' ) ;
+                // shape is already asserted on /users/{id}/identities (Step 7).
+                $io->section( 'Step 8 — Read own identities (GET /me/identities)' ) ;
 
                 [ $meIdentities , $meStatus ] = $this->apiGetVerbose( $client , '/me/identities' ) ;
                 [ $passed , $errors ] = $this->check( $io , $meStatus === 200 && ( $meIdentities === null || is_array( $meIdentities ) ) , "GET /me/identities returns 200 (array or empty, status=$meStatus)" , $passed , $errors ) ;
 
-                // ----- Step 7 — Detach the identity
-                $io->section( 'Step 7 — Detach identity (DELETE /users/{id}/identities/{personKey})' ) ;
+                // ----- Step 9 — Detach the identity
+                $io->section( 'Step 9 — Detach identity (DELETE /users/{id}/identities/{personKey})' ) ;
 
                 $detachStatus = $this->apiDeleteStatus( $client , "/users/$userKey/identities/$sellerKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $detachStatus >= 200 && $detachStatus < 300 , "DELETE detach (status=$detachStatus)" , $passed , $errors ) ;
@@ -315,8 +348,8 @@ class AuthTestIdentitiesCommand extends Kernel
             $contactId   = "__test_contact_$suffix" ;
             $orgId       = "__test_org_$suffix" ;
 
-            // ----- Step 8 — Fake org + fake contact + customer_has_employee edge
-            $io->section( 'Step 8 — Insert a fake customer org + contact + customer_has_employee edge' ) ;
+            // ----- Step 10 — Fake org + fake contact + customer_has_employee edge
+            $io->section( 'Step 10 — Insert a fake customer org + contact + customer_has_employee edge' ) ;
 
             $orgKey     = $this->insertTestDocument( $this->organizationsCollection , [ Schema::ID => $orgId , Schema::NAME => "Test Org $suffix" , Schema::ADDITIONAL_TYPE => $orgType ] ) ;
             $contactKey = null ;
@@ -346,14 +379,14 @@ class AuthTestIdentitiesCommand extends Kernel
 
             if( $userKey && $contactKey && $edgeOk )
             {
-                // ----- Step 9 — Attach the customer-contact identity
-                $io->section( 'Step 9 — Attach the customer-contact identity' ) ;
+                // ----- Step 11 — Attach the customer-contact identity
+                $io->section( 'Step 11 — Attach the customer-contact identity' ) ;
 
                 $attach2 = $this->apiPostStatus( $client , "/users/$userKey/identities/$contactKey" , [] ) ;
                 [ $passed , $errors ] = $this->check( $io , $attach2 >= 200 && $attach2 < 300 , "POST attach contact (status=$attach2)" , $passed , $errors ) ;
 
-                // ----- Step 10 — worksFor resolves INBOUND to the org
-                $io->section( 'Step 10 — worksFor resolved INBOUND (GET /users/{id}/identities)' ) ;
+                // ----- Step 12 — worksFor resolves INBOUND to the org
+                $io->section( 'Step 12 — worksFor resolved INBOUND (GET /users/{id}/identities)' ) ;
 
                 $ids2     = $this->apiGet( $client , "/users/$userKey/identities" ) ;
                 $ids2     = is_array( $ids2 ) ? $ids2 : [] ;
@@ -377,8 +410,8 @@ class AuthTestIdentitiesCommand extends Kernel
                 // The customer pivot reads worksFor._key — assert the projection exposes it.
                 [ $passed , $errors ] = $this->check( $io , !empty( $worksFor[ Schema::_KEY ] ?? null ) , 'subject.worksFor._key present (customer pivot key)' , $passed , $errors ) ;
 
-                // ----- Step 11 — Detach the customer-contact identity
-                $io->section( 'Step 11 — Detach the customer-contact identity' ) ;
+                // ----- Step 13 — Detach the customer-contact identity
+                $io->section( 'Step 13 — Detach the customer-contact identity' ) ;
 
                 $detach2 = $this->apiDeleteStatus( $client , "/users/$userKey/identities/$contactKey" ) ;
                 [ $passed , $errors ] = $this->check( $io , $detach2 >= 200 && $detach2 < 300 , "DELETE detach contact (status=$detach2)" , $passed , $errors ) ;
@@ -434,6 +467,27 @@ class AuthTestIdentitiesCommand extends Kernel
     // Private — Arango fixtures & sweep
     // =========================================================================
 
+
+    /**
+     * Checks that a link is refused by a `409` that tells the expected reason.
+     *
+     * @param SymfonyStyle $io     The console style.
+     * @param int          $status The status answered.
+     * @param string       $raw    The body answered.
+     * @param string       $reason The reason expected.
+     * @param string       $label  What is refused.
+     * @param int          $passed The checks passed so far.
+     * @param int          $errors The checks failed so far.
+     *
+     * @return array{0: int, 1: int} The checks passed and failed.
+     */
+    private function checkRefusal( SymfonyStyle $io , int $status , string $raw , string $reason , string $label , int $passed , int $errors ) :array
+    {
+        $body  = json_decode( $raw , true ) ;
+        $found = is_array( $body ) ? ( $body[ Output::REASON ] ?? null ) : null ;
+
+        return $this->check( $io , $status === 409 && $found === $reason , "$label → 409 $reason (got $status " . ( is_string( $found ) ? $found : 'no reason' ) . ')' , $passed , $errors ) ;
+    }
 
     /**
      * Inserts an edge `{ _from , _to }` into an edge collection via AQL.
