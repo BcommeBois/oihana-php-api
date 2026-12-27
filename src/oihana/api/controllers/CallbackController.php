@@ -10,6 +10,7 @@ use GuzzleHttp\Client;
 
 use oihana\controllers\Controller;
 
+use oihana\api\controllers\auth\traits\AccountPhotosTrait;
 use oihana\api\controllers\traits\RedirectPathTrait;
 use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
@@ -70,6 +71,8 @@ use function oihana\http\helpers\cookies\buildSetCookieHeader;
  * - `self::OAUTH_CLIENT_RESOLVER` Optional resolver used to enrich
  *                                 `Session.name` with the human-
  *                                 readable Zitadel application label.
+ * - `self::ACCOUNT_PHOTOS`        Optional photo of the accounts, read
+ *                                 again at each login.
  *
  * Dependencies on the sessions / users / invitations Arango models
  * are wired through `SessionsModelTrait`, `UsersModelTrait` and
@@ -109,12 +112,14 @@ class CallbackController extends Controller
         $this->sessionDuration     = (int) ( $init[ self::SESSION_DURATION ] ?? 2592000 ) ;
         $this->oauthClientResolver = resolveDependency( $init[ self::OAUTH_CLIENT_RESOLVER ] ?? null , $container ) ;
 
-        $this->initializeInvitationsModel ( $init , $container )
+        $this->initializeAccountPhotos    ( $init , $container )
+             ->initializeInvitationsModel ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeUsersModel       ( $init , $container ) ;
     }
 
-    use InvitationsModelTrait ,
+    use AccountPhotosTrait    ,
+        InvitationsModelTrait ,
         RedirectPathTrait     ,
         SessionCreatorTrait   ,
         SessionsModelTrait    ,
@@ -281,6 +286,7 @@ class CallbackController extends Controller
             if( $userKey !== null )
             {
                 $this->recordSuccessfulLogin( $userKey ) ;
+                $this->accountPhotos?->refresh( $userKey ) ;
             }
 
             // The cookie attributes (Domain, Secure, SameSite, Priority, Partitioned, ...)

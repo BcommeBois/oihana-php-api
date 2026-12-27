@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use InvalidArgumentException ;
 
+use oihana\api\medias\MediaPortraitFallback ;
 use oihana\api\medias\MediaPortraits ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
@@ -184,5 +185,66 @@ final class MediaPortraitsTest extends PortraitTestCase
         $this->expectException( InvalidArgumentException::class ) ;
 
         $this->portraits->find( '12/other' ) ;
+    }
+
+    /**
+     * Only the persons without a photo here are looked for elsewhere, all at once, and the photo found has no key.
+     */
+    public function testThePhotoFoundElsewhereComesSecond() :void
+    {
+        $fallback = new class implements MediaPortraitFallback
+        {
+            /**
+             * What was asked.
+             *
+             * @var list<list<string>>
+             */
+            public array $asked = [] ;
+
+            public function addresses( array $persons ) :array
+            {
+                $this->asked[] = $persons ;
+
+                return array_intersect_key( [ '7' => 'https://id.example.org/7' , '12' => 'https://id.example.org/12' ] , array_flip( $persons ) ) ;
+            }
+        } ;
+
+        $portraits = new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , fallback : $fallback ) ;
+
+        $portraits->replace( '12' , $this->photo() ) ;
+
+        $persons = [ (object) [ '_key' => '12' ] , [ '_key' => '7' ] , (object) [ '_key' => '9' ] ] ;
+
+        $portraits->show( $persons ) ;
+
+        $this->assertIsArray( $persons ) ;
+        $this->assertSame( [ [ '7' , '9' ] ] , $fallback->asked ) ;
+
+        $images = array_map( static fn( mixed $person ) :mixed => ( (array) $person )[ 'image' ] ?? null , $persons ) ;
+
+        $this->assertIsArray( $images[ 0 ] ) ;
+        $this->assertSame( self::USERS . '/12/image' , $images[ 0 ][ 'contentUrl' ] ?? null , 'the one of the media library goes first' ) ;
+        $this->assertSame( [ 'contentUrl' => 'https://id.example.org/7' ] , $images[ 1 ] ) ;
+        $this->assertNull( $images[ 2 ] ) ;
+
+        $this->assertSame( [ 'contentUrl' => 'https://id.example.org/7' ] , $portraits->of( '7' ) ) ;
+        $this->assertNull( $portraits->find( '7' ) , 'there is no file to serve' ) ;
+
+        $portraits->clear( '12' ) ;
+
+        $this->assertSame( [ 'contentUrl' => 'https://id.example.org/12' ] , $portraits->of( '12' ) , 'taken out, it lets the other one show' ) ;
+    }
+
+    public function testNobodyIsLookedForWhenEveryPersonHasAPhoto() :void
+    {
+        $fallback = $this->createMock( MediaPortraitFallback::class ) ;
+
+        $fallback->expects( $this->never() )->method( 'addresses' ) ;
+
+        $portraits = new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , fallback : $fallback ) ;
+
+        $portraits->replace( '12' , $this->photo() ) ;
+
+        $this->assertIsArray( $portraits->of( '12' ) ) ;
     }
 }

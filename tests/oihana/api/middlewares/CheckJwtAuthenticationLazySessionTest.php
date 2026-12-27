@@ -2,11 +2,13 @@
 
 namespace tests\oihana\api\middlewares;
 
+use oihana\api\auth\AccountPhotos;
 use oihana\api\middlewares\CheckJwtAuthentication;
 use oihana\api\middlewares\ClientIp;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\enums\HashAlgorithm;
+use oihana\zitadel\ZitadelClient;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -17,6 +19,8 @@ use ReflectionClass;
 use Slim\Psr7\Factory\ServerRequestFactory;
 
 use stdClass;
+
+use tests\oihana\api\auth\AccountUsersModel;
 
 /**
  * Tests for the lazy session creation path in CheckJwtAuthentication.
@@ -75,6 +79,38 @@ class CheckJwtAuthenticationLazySessionTest extends TestCase
         $this->assertNull      ( $doc[ 'revokedAt' ] ) ;
         $this->assertSame      ( 'test-agent/1.0' , $doc[ 'userAgent' ] ) ;
         $this->assertNotEmpty  ( $doc[ 'expiresAt' ] ) ;
+    }
+
+    /**
+     * The photo of the account is read again when a session is created, and only then.
+     */
+    public function testLazyCreateSessionReadsThePhotoOfTheAccount() :void
+    {
+        $users   = new AccountUsersModel( [ '42' => [ '_key' => '42' , 'identifier' => 'zitadel-sub-123' ] ] ) ;
+        $zitadel = static::getStubBuilder( ZitadelClient::class )->disableOriginalConstructor()->onlyMethods( [ 'getUser' ] )->getStub() ;
+
+        $zitadel->method( 'getUser' )->willReturn( (object) [ 'user' => (object) [ 'human' => (object) [ 'profile' => (object) [ 'avatarUrl' => 'https://id.example.org/avatar' ] ] ] ] ) ;
+
+        $middleware = $this->createMiddleware
+        (
+            sessionsModel    : $this->createSessionsModel( activeAfterInsert: true ) ,
+            usersModel       : $this->createUsersModel( userKey: '42' , activated: true ) ,
+            invitationsModel : $this->createEmptyInvitationsModel() ,
+        ) ;
+
+        $class = new ReflectionClass( CheckJwtAuthentication::class ) ;
+        $class->getProperty( 'accountPhotos' )->setValue( $middleware , new AccountPhotos( $users , $zitadel ) ) ;
+
+        $request = new ServerRequestFactory()->createServerRequest( 'GET' , '/' ) ;
+        $create  = static fn( object $decoded ) :mixed => $class->getMethod( 'lazyCreateSession' )->invoke( $middleware , 'hash' , 'anything' , $decoded , $request ) ;
+
+        $create( (object) [] ) ;
+
+        $this->assertSame( [] , $users->written , 'no session, no reading' ) ;
+
+        $create( (object) [ 'sub' => 'zitadel-sub-123' ] ) ;
+
+        $this->assertSame( [ [ '42' , [ 'accountImage' => 'https://id.example.org/avatar' ] ] ] , $users->written ) ;
     }
 
     public function testLazyCreateSessionStoresTheAddressResolvedByClientIp() :void

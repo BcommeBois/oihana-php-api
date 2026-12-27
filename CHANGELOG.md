@@ -86,6 +86,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A person without a photo shows that of his Zitadel account** (2026-12-27) — a user who had put a photo in Zitadel was
+  shown without one until he sent it again to the media library. `AccountPhotos` gives its address. The photo is not copied,
+  and nothing is written in Zitadel.
+  - The address is kept in the record of the user, `accountImage`. `CallbackController` and `CheckJwtAuthentication`, given
+    `AccountPhotosTrait::ACCOUNT_PHOTOS`, read it again when a session is created, once the response is sent : nobody waits for
+    it. When Zitadel does not answer, the address stays ; when the photo is no longer there, the address goes. An address that
+    is not in `https` is never kept nor shown.
+  - `MediaPortraits` takes a `MediaPortraitFallback`, which `AccountPhotos` implements : the persons without a photo in the media
+    library are looked for there, all at once. Their `image` holds `contentUrl` alone, without `_key` nor copies, which tells
+    where it comes from. `GET /users/{id}/image` still answers `404` : there is no file to serve.
+  - `PATCH /me/image` and `PATCH /users/{id}/image`, `{ "account" : false }`, leave that photo aside, and `true` takes it back
+    (`accountImageHidden`). Someone else is changed under the rules of the photo itself : a strictly higher level, and never a
+    superadmin. Without this choice, taking a photo out would bring back that of the account.
+
+  Nothing changes for a project that gives neither option. A photo already in Zitadel shows from the next session of its user.
 - **A person has a photo, held by the media library** (2026-12-27) — `MediaPortraits` holds one photo for each person, in a
   catalogue of its own. No right on that catalogue is asked : the route decides who may read or change a photo, so the
   catalogue, every photo at once, may stay closed to almost everyone.

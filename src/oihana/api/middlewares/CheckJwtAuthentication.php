@@ -35,6 +35,7 @@ use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\api\auth\m2m\ServiceCall;
+use oihana\api\controllers\auth\traits\AccountPhotosTrait;
 use oihana\api\enums\ApiHeader;
 use oihana\api\enums\ApiReason;
 use oihana\api\exceptions\AuthenticationUnavailableException;
@@ -109,6 +110,7 @@ use function oihana\http\helpers\cookies\buildSetCookieHeader;
  * - `audience` : Expected JWT audience (e.g. Zitadel project ID)
  * - `clientId` : OIDC client ID for token refresh
  * - `fetcher`  : JwksKeyFetcher service ID or instance
+ * - `accountPhotos` : Optional photo of the accounts, read again when a session is created
  *
  * @package oihana\api\middlewares
  * @author  Marc Alcaraz
@@ -153,7 +155,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
         $serviceCall       = resolveDependency( is_string( $serviceCallKey ) ? $serviceCallKey : null , $container ) ;
         $this->serviceCall = $serviceCall instanceof ServiceCall ? $serviceCall : null ;
 
-        $this->initializeInvitationsModel ( $init , $container )
+        $this->initializeAccountPhotos    ( $init , $container )
+             ->initializeInvitationsModel ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeServicesModel    ( $init , $container )
              ->initializeUsersModel       ( $init , $container )
@@ -161,7 +164,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
 
     }
 
-    use AuthPassthroughTrait   ,
+    use AccountPhotosTrait     ,
+        AuthPassthroughTrait   ,
         InvitationsModelTrait  ,
         ServicesModelTrait     ,
         SessionCreatorTrait    ,
@@ -1003,6 +1007,7 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
         if( $userKey !== null )
         {
             $this->recordSuccessfulLogin( $userKey ) ;
+            $this->accountPhotos?->refresh( $userKey ) ;
         }
 
         return $this->validateSession( $tokenHash , $sub )[ self::VALID ] ;

@@ -2,7 +2,10 @@
 
 namespace tests\oihana\api\controllers\auth ;
 
+use oihana\api\auth\AccountPhotos ;
 use oihana\api\controllers\auth\MeImageController ;
+use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
+use oihana\api\medias\MediaPortraits ;
 use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait ;
 use oihana\api\medias\enums\MediaRelation ;
 
@@ -11,6 +14,7 @@ use PHPUnit\Framework\Attributes\CoversTrait ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use tests\oihana\api\auth\AccountUsersModel ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\PortraitTestCase ;
 
@@ -21,6 +25,7 @@ use tests\oihana\api\medias\PortraitTestCase ;
  * @author  Marc Alcaraz
  */
 #[CoversClass( MeImageController::class )]
+#[CoversTrait( AccountPhotoWriteTrait::class )]
 #[CoversTrait( MediaPortraitWriteTrait::class )]
 final class MeImageControllerTest extends PortraitTestCase
 {
@@ -59,6 +64,58 @@ final class MeImageControllerTest extends PortraitTestCase
 
         $this->assertSame( 200 , $this->change( 'delete' )->getStatusCode() ) ;
         $this->assertSame( [] , $this->records->records ) ;
+    }
+
+    /**
+     * Without a photo in the media library, the caller shows that of his account, until he leaves it aside.
+     */
+    public function testTheCallerLeavesThePhotoOfHisAccountAside() :void
+    {
+        $address = 'https://id.example.org/assets/avatar' ;
+        $users   = new AccountUsersModel( [ self::USER => [ '_key' => self::USER , 'accountImage' => $address ] , self::OTHER_USER => [ '_key' => self::OTHER_USER ] ] ) ;
+        $photos  = new AccountPhotos( $users ) ;
+        $options =
+        [
+            MediaRelation::PORTRAITS          => new MediaPortraits( $this->attacher , $this->recorder() , $this->releaser() , $this->purger() , $this->records , $this->catalogues , $this->users , self::USERS , fallback : $photos ) ,
+            MeImageController::ACCOUNT_PHOTOS => $photos ,
+        ] ;
+
+        $patch = function ( mixed $body , ?string $caller = 'u42' ) use ( $options ) :Response
+        {
+            $controller = $this->withAccounts( new MeImageController( ControllerContainer::create() , $options ) ) ;
+            $response   = $controller->patch( $this->request( 'PATCH' , '/me/image' , $caller )->withParsedBody( is_array( $body ) ? $body : null ) , $this->response() ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+
+            return $response ;
+        } ;
+
+        $aside = $patch( [ 'account' => false , 'id' => self::OTHER_USER ] ) ;
+
+        $this->assertSame( 200 , $aside->getStatusCode() , (string) $aside->getBody() ) ;
+        $this->assertArrayHasKey( 'result' , self::json( $aside ) ) ;
+        $this->assertNull( self::json( $aside )[ 'result' ] , 'no photo at all' ) ;
+        $this->assertSame( [ [ self::USER , [ 'accountImageHidden' => true ] ] ] , $users->written , 'his own, whatever the body says' ) ;
+
+        $this->assertSame( [ 'contentUrl' => $address ] , self::json( $patch( [ 'account' => true ] ) )[ 'result' ] ?? null ) ;
+
+        foreach ( [ null , [] , [ 'account' => null ] , [ 'account' => 'false' ] , [ 'account' => 0 ] ] as $body )
+        {
+            $this->assertSame( 422 , $patch( $body )->getStatusCode() , (string) json_encode( $body ) ) ;
+        }
+
+        $this->assertSame( 401 , $patch( [ 'account' => false ] , null )->getStatusCode() ) ;
+        $this->assertSame( 404 , $patch( [ 'account' => false ] , 'u99' )->getStatusCode() ) ;
+        $this->assertCount( 2 , $users->written ) ;
+    }
+
+    public function testAControllerWithoutThePhotoOfTheAccountsTakesNoChoice() :void
+    {
+        $controller = $this->withAccounts( new MeImageController( ControllerContainer::create() , [ MediaRelation::PORTRAITS => $this->portraits ] ) ) ;
+        $response   = $controller->patch( $this->request( 'PATCH' , '/me/image' )->withParsedBody( [ 'account' => false ] ) , $this->response() ) ;
+
+        $this->assertInstanceOf( Response::class , $response ) ;
+        $this->assertSame( 500 , $response->getStatusCode() ) ;
     }
 
     public function testAnUnknownCallerChangesNothing() :void

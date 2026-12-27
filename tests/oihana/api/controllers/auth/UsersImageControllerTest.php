@@ -4,7 +4,9 @@ namespace tests\oihana\api\controllers\auth ;
 
 use InvalidArgumentException ;
 
+use oihana\api\auth\AccountPhotos ;
 use oihana\api\controllers\auth\UsersImageController ;
+use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaPortraits ;
 use oihana\api\medias\controllers\traits\MediaPortraitTrait ;
@@ -20,6 +22,7 @@ use PHPUnit\Framework\Attributes\CoversTrait ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use tests\oihana\api\auth\AccountUsersModel ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\MediaCopiesModel ;
 use tests\oihana\api\medias\PortraitTestCase ;
@@ -33,6 +36,7 @@ use tests\oihana\api\medias\PortraitTestCase ;
  * @author  Marc Alcaraz
  */
 #[CoversClass( UsersImageController::class )]
+#[CoversTrait( AccountPhotoWriteTrait::class )]
 #[CoversTrait( MediaPortraitTrait::class )]
 #[CoversTrait( MediaPortraitWriteTrait::class )]
 final class UsersImageControllerTest extends PortraitTestCase
@@ -40,10 +44,11 @@ final class UsersImageControllerTest extends PortraitTestCase
     /**
      * Builds the controller.
      *
-     * @param int  $level      The level of Lea.
-     * @param bool $superadmin Whether the user whose photo changes holds the superadmin role.
+     * @param int                $level      The level of Lea.
+     * @param bool               $superadmin Whether the user whose photo changes holds the superadmin role.
+     * @param AccountPhotos|null $photos     The photo of the accounts.
      */
-    private function images( int $level = 100 , bool $superadmin = false ) :UsersImageController
+    private function images( int $level = 100 , bool $superadmin = false , ?AccountPhotos $photos = null ) :UsersImageController
     {
         $roles = $this->createStub( Documents::class ) ;
         $users = $this->createStub( Documents::class ) ;
@@ -64,6 +69,7 @@ final class UsersImageControllerTest extends PortraitTestCase
         (
             ControllerContainer::create( [ MediaPortraits::class => $this->portraits ] ) ,
             [
+                UsersImageController::ACCOUNT_PHOTOS => $photos ,
                 UsersImageController::CATALOGUES     => $this->catalogues ,
                 UsersImageController::COPIER         => new MediaCopier( $this->catalogues , $this->storages , new MediaCopiesModel() , temporary : $this->work ) ,
                 UsersImageController::ROLES_MODEL    => $roles ,
@@ -149,6 +155,29 @@ final class UsersImageControllerTest extends PortraitTestCase
 
         $this->assertSame( [] , $this->records->records ) ;
         $this->assertSame( 200 , $this->change( '7' , $this->photo() , 10 , true )->getStatusCode() , 'his own' ) ;
+    }
+
+    /**
+     * Lea takes out the photo of Paul : without this, that of his account would take its place.
+     */
+    public function testWhoMayLeaveThePhotoOfAnAccountAside() :void
+    {
+        $users   = new AccountUsersModel( [ '12' => [ '_key' => '12' ] , '7' => [ '_key' => '7' ] ] ) ;
+        $photos  = new AccountPhotos( $users ) ;
+        $answers = [] ;
+
+        foreach ( [ [ '12' , 10 , false ] , [ '12' , 100 , true ] , [ '99' , 100 , false ] , [ '12' , 100 , false ] , [ '7' , 10 , true ] ] as [ $id , $level , $superadmin ] )
+        {
+            $request  = $this->request( 'PATCH' , '/users/' . $id . '/image' )->withParsedBody( [ 'account' => false ] ) ;
+            $response = $this->images( $level , $superadmin , $photos )->patch( $request , $this->response() , [ 'id' => $id ] ) ;
+
+            $this->assertInstanceOf( Response::class , $response ) ;
+
+            $answers[] = $response->getStatusCode() ;
+        }
+
+        $this->assertSame( [ 403 , 403 , 404 , 200 , 200 ] , $answers , 'the same level, a superadmin, nobody, Paul, herself' ) ;
+        $this->assertSame( [ [ '12' , [ 'accountImageHidden' => true ] ] , [ '7' , [ 'accountImageHidden' => true ] ] ] , $users->written ) ;
     }
 
     public function testAFormWithoutAPhotoIsRefused() :void

@@ -22,6 +22,7 @@ use Psr\Log\LogLevel ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
+use oihana\api\auth\AccountPhotos ;
 use oihana\api\controllers\CallbackController ;
 use oihana\api\enums\SessionKey ;
 use oihana\controllers\enums\ControllerParam ;
@@ -30,7 +31,9 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\oauth2\OAuth2Parameter ;
 use oihana\zitadel\enums\ZitadelCookie ;
 use oihana\zitadel\enums\ZitadelEndpoint ;
+use oihana\zitadel\ZitadelClient ;
 
+use tests\oihana\api\auth\AccountUsersModel ;
 use tests\oihana\api\middlewares\RecordingLogger ;
 
 /**
@@ -205,7 +208,12 @@ final class CallbackControllerTest extends TestCase
      */
     public function testTheCreatedSessionRecordsTheLoginOfItsUser() :void
     {
-        $controller = new class( ControllerContainer::create() , [ ControllerParam::BASE_URL => self::BASE_URL , CallbackController::ISSUER => self::ISSUER ] ) extends CallbackController
+        $users = new AccountUsersModel( [ 'U1' => [ '_key' => 'U1' , 'identifier' => 'Z1' ] ] ) ;
+
+        $zitadel = static::getStubBuilder( ZitadelClient::class )->disableOriginalConstructor()->onlyMethods( [ 'getUser' ] )->getStub() ;
+        $zitadel->method( 'getUser' )->willReturn( (object) [ 'user' => (object) [ 'human' => (object) [ 'profile' => (object) [ 'avatarUrl' => 'https://id.example.org/avatar' ] ] ] ] ) ;
+
+        $controller = new class( ControllerContainer::create() , [ ControllerParam::BASE_URL => self::BASE_URL , CallbackController::ISSUER => self::ISSUER , CallbackController::ACCOUNT_PHOTOS => new AccountPhotos( $users , $zitadel ) ] ) extends CallbackController
         {
             /** @var list<mixed> */
             public array $calls = [] ;
@@ -233,6 +241,7 @@ final class CallbackControllerTest extends TestCase
             ] ,
             $controller->calls
         ) ;
+        $this->assertSame( [ [ 'U1' , [ 'accountImage' => 'https://id.example.org/avatar' ] ] ] , $users->written , 'the photo of the account is read again' ) ;
     }
 
     public function testATokenEndpointThatRefusesTheCodeFailsTheExchange() :void

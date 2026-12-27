@@ -50,6 +50,10 @@ use function oihana\core\strings\key ;
  * $portraits->clear( '12' , 'u42' ) ;
  * ```
  *
+ * A person without a photo here may have one elsewhere : {@see MediaPortraitFallback} gives its address. It is shown as
+ * `[ 'contentUrl' => '…' ]` alone, without a key nor copies, so that a reader tells it from a photo of the media library, and
+ * {@see find()} never gives it.
+ *
  * The persons are read apart, once they are : their model holds nothing of the photo, so what reads a person to check his
  * rights reads no media.
  *
@@ -61,27 +65,29 @@ final readonly class MediaPortraits
     /**
      * Creates the service.
      *
-     * @param MediaAttacher $attacher   The links between the persons and their photo.
-     * @param MediaRecorder $recorder   The way in of a photo.
-     * @param MediaReleaser $releaser   What becomes of a photo replaced or taken out.
-     * @param MediaPurger   $purger     The way out, for a photo its property refuses.
-     * @param ListModel     $medias     The model of the records of the media.
-     * @param Catalogues    $catalogues The register of the catalogues, for the copies.
-     * @param MediaResource $resource   The type of the persons.
-     * @param string        $url        The absolute address of the persons, without its trailing slash.
-     * @param string        $property   The property that holds the photo : one media.
+     * @param MediaAttacher              $attacher   The links between the persons and their photo.
+     * @param MediaRecorder              $recorder   The way in of a photo.
+     * @param MediaReleaser              $releaser   What becomes of a photo replaced or taken out.
+     * @param MediaPurger                $purger     The way out, for a photo its property refuses.
+     * @param ListModel                  $medias     The model of the records of the media.
+     * @param Catalogues                 $catalogues The register of the catalogues, for the copies.
+     * @param MediaResource              $resource   The type of the persons.
+     * @param string                     $url        The absolute address of the persons, without its trailing slash.
+     * @param string                     $property   The property that holds the photo : one media.
+     * @param MediaPortraitFallback|null $fallback   Where the photo of a person without one here is found ; null for nowhere.
      */
     public function __construct
     (
-        private MediaAttacher $attacher ,
-        private MediaRecorder $recorder ,
-        private MediaReleaser $releaser ,
-        private MediaPurger   $purger ,
-        private ListModel     $medias ,
-        private Catalogues    $catalogues ,
-        private MediaResource $resource ,
-        private string        $url ,
-        private string        $property = Schema::IMAGE
+        private MediaAttacher          $attacher ,
+        private MediaRecorder          $recorder ,
+        private MediaReleaser          $releaser ,
+        private MediaPurger            $purger ,
+        private ListModel              $medias ,
+        private Catalogues             $catalogues ,
+        private MediaResource          $resource ,
+        private string                 $url ,
+        private string                 $property = Schema::IMAGE ,
+        private ?MediaPortraitFallback $fallback = null
     )
     {
     }
@@ -151,9 +157,7 @@ final readonly class MediaPortraits
      */
     public function of( string $person ) :?array
     {
-        $photo = $this->find( $person ) ;
-
-        return $photo === null ? null : $this->shown( $person , $photo ) ;
+        return $this->images( [ $person ] )[ $person ] ?? null ;
     }
 
     /**
@@ -227,7 +231,7 @@ final readonly class MediaPortraits
 
     /**
      * Gives a person, or each person of a list, the photo to show, under the name of the property : its key, its format, its
-     * address and its copies ; null without one. The whole list is read at once.
+     * address and its copies ; its address alone when it comes from elsewhere ; null without one. The whole list is read at once.
      *
      * @param mixed $result A person, a list of persons, or anything else, left as it is (by reference).
      *
@@ -246,18 +250,18 @@ final readonly class MediaPortraits
             return ;
         }
 
-        $photos = $this->read( array_values( $keys ) ) ;
+        $images = $this->images( array_values( $keys ) ) ;
 
         if ( !is_array( $result ) || !array_is_list( $result ) )
         {
-            $this->give( $result , $photos ) ;
+            $this->give( $result , $images ) ;
 
             return ;
         }
 
         foreach ( $result as &$person )
         {
-            $this->give( $person , $photos ) ;
+            $this->give( $person , $images ) ;
         }
 
         unset( $person ) ;
@@ -266,10 +270,10 @@ final readonly class MediaPortraits
     /**
      * Writes the photo of a person in his record.
      *
-     * @param mixed                    $person The person, an object or an array ; anything else is left as it is (by reference).
-     * @param array<array-key, object> $photos The photos read, by the key of the person.
+     * @param mixed                                  $person The person, an object or an array ; anything else is left as it is (by reference).
+     * @param array<array-key, array<string, mixed>> $images The photos to show, by the key of the person.
      */
-    private function give( mixed &$person , array $photos ) :void
+    private function give( mixed &$person , array $images ) :void
     {
         $key = self::keyOf( $person ) ;
 
@@ -278,7 +282,7 @@ final readonly class MediaPortraits
             return ;
         }
 
-        $image = isset( $photos[ $key ] ) ? $this->shown( $key , $photos[ $key ] ) : null ;
+        $image = $images[ $key ] ?? null ;
 
         if ( is_object( $person ) )
         {
@@ -288,6 +292,47 @@ final readonly class MediaPortraits
         {
             $person[ $this->property ] = $image ;
         }
+    }
+
+    /**
+     * Returns the photo to show for several persons : that of the media library, or the one found elsewhere.
+     *
+     * @param list<string> $persons The keys of the persons.
+     *
+     * @return array<array-key, array<string, mixed>> The photos, by the key of the person ; one without a photo is left out.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of a person cannot be read.
+     */
+    private function images( array $persons ) :array
+    {
+        $photos  = $this->read( $persons ) ;
+        $images  = [] ;
+        $without = [] ;
+
+        foreach ( $persons as $person )
+        {
+            if ( isset( $photos[ $person ] ) )
+            {
+                $images[ $person ] = $this->shown( $person , $photos[ $person ] ) ;
+            }
+            else
+            {
+                $without[] = $person ;
+            }
+        }
+
+        if ( $without === [] || $this->fallback === null )
+        {
+            return $images ;
+        }
+
+        foreach ( $this->fallback->addresses( $without ) as $person => $address )
+        {
+            $images[ $person ] = [ Schema::CONTENT_URL => $address ] ;
+        }
+
+        return $images ;
     }
 
     /**

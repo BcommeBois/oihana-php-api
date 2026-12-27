@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 use ReflectionException;
 use Throwable;
+use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
 use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
@@ -20,8 +21,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  *
  * - **POST /me/image** — a `multipart/form-data` form with one file under `file` : it takes the place of the photo there.
  * - **DELETE /me/image** — takes the photo out. Without one, nothing changes.
+ * - **PATCH /me/image** — `{ "account" : false }` leaves the photo of his Zitadel account aside, `true` takes it back.
  *
- * Both answer the photo to show from now on, or null. It is read at `/users/{id}/image`, as that of anyone
+ * All answer the photo to show from now on, or null. It is read at `/users/{id}/image`, as that of anyone
  * ({@see UsersImageController}).
  *
  * No right on the catalogue of the photos is asked : the permission of the route is enough.
@@ -37,6 +39,7 @@ class MeImageController extends Controller
      * @param Container            $container
      * @param array<string, mixed> $init      Accepts :
      *                                        - {@see self::USERS_MODEL}
+     *                                        - {@see self::ACCOUNT_PHOTOS} (optional) : the photo of the accounts, for `PATCH`
      *                                        - {@see \oihana\api\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
      *                                        - {@see self::SERVICE_CALL} (optional)
      *
@@ -51,10 +54,13 @@ class MeImageController extends Controller
         parent::__construct( $container , $init ) ;
 
         $this->initializeAccounts( $container , $init ) ;
-        $this->initializeMediaPortraits( $container , $init ) ;
+
+        $this->initializeAccountPhotos  ( $init , $container )
+             ->initializeMediaPortraits ( $container , $init ) ;
     }
 
-    use MediaPortraitWriteTrait ;
+    use AccountPhotoWriteTrait  ,
+        MediaPortraitWriteTrait ;
 
     /**
      * Handles `DELETE /me/image`.
@@ -67,6 +73,19 @@ class MeImageController extends Controller
     public function delete( ?Request $request = null , ?Response $response = null ) :mixed
     {
         return $this->change( $request , $response , $this->clearPortrait( ... ) ) ;
+    }
+
+    /**
+     * Handles `PATCH /me/image`.
+     *
+     * @param Request|null  $request  The PSR-7 request.
+     * @param Response|null $response The PSR-7 response.
+     *
+     * @return mixed
+     */
+    public function patch( ?Request $request = null , ?Response $response = null ) :mixed
+    {
+        return $this->change( $request , $response , $this->chooseAccountPhoto( ... ) ) ;
     }
 
     /**

@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use LogicException;
 use ReflectionException;
 use Throwable;
+use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SuperadminGuardTrait;
 use oihana\api\medias\Catalogues;
@@ -39,8 +40,9 @@ use function oihana\core\container\resolveDependency;
  *   sent, which may hold where the photo was taken, is never served when its catalogue makes copies.
  * - **POST /users/{id}/image** — a `multipart/form-data` form with one file under `file` : it takes the place of the photo there.
  * - **DELETE /users/{id}/image** — takes the photo out. Without one, nothing changes.
+ * - **PATCH /users/{id}/image** — `{ "account" : false }` leaves the photo of the Zitadel account aside, `true` takes it back.
  *
- * The last two answer the photo to show from now on, or null.
+ * The last three answer the photo to show from now on, or null.
  *
  * No right on the catalogue of the photos is asked : the permission of each route is enough, and the catalogue stays closed.
  *
@@ -61,6 +63,7 @@ class UsersImageController extends Controller
      * @param array<string, mixed> $init      Accepts :
      *                                        - {@see self::CATALOGUES}, {@see self::COPIER} and {@see self::STORAGES} : to read the file
      *                                        - {@see self::USERS_MODEL}, {@see self::ROLES_MODEL} and {@see self::USER_HAS_ROLES} : to know who may change it
+     *                                        - {@see self::ACCOUNT_PHOTOS} (optional) : the photo of the accounts, for `PATCH`
      *                                        - {@see self::LEVEL_HIERARCHY_BYPASS_SUBJECT} (optional)
      *                                        - {@see self::SERVICE_CALL} (optional)
      *                                        - {@see \oihana\api\medias\enums\MediaRelation::PORTRAITS} : what holds the photos
@@ -77,7 +80,8 @@ class UsersImageController extends Controller
 
         $this->initializeAccounts( $container , $init ) ;
 
-        $this->initializeLevelHierarchy ( $init )
+        $this->initializeAccountPhotos  ( $init , $container )
+             ->initializeLevelHierarchy ( $init )
              ->initializeRolesModel     ( $init , $container )
              ->initializeUserHasRoles   ( $init , $container )
              ->initializeMediaPortraits ( $container , $init ) ;
@@ -96,7 +100,8 @@ class UsersImageController extends Controller
         $this->storages   = $storages   ;
     }
 
-    use LevelHierarchyGuardTrait ,
+    use AccountPhotoWriteTrait   ,
+        LevelHierarchyGuardTrait ,
         MediaFileTrait           ,
         MediaPortraitWriteTrait  ,
         SuperadminGuardTrait     ;
@@ -142,6 +147,7 @@ class UsersImageController extends Controller
 
     /**
      * Handles `GET /users/{id}/image`. A user without a photo answers as one that does not exist : `404`.
+     * So does one whose photo is that of his account : it is read at its own address.
      *
      * @param Request|null         $request  The PSR-7 request.
      * @param Response|null        $response The PSR-7 response.
@@ -176,6 +182,20 @@ class UsersImageController extends Controller
         return $size !== null
              ? $this->copy( $request , $response , $rules , $photo , $size )
              : $this->original( $request , $response , $storages , $photo , ConditionalRequest::CACHE_CONTROL_READ ) ;
+    }
+
+    /**
+     * Handles `PATCH /users/{id}/image`.
+     *
+     * @param Request|null         $request  The PSR-7 request.
+     * @param Response|null        $response The PSR-7 response.
+     * @param array<string, mixed> $args     Route placeholders (expects `id`).
+     *
+     * @return mixed
+     */
+    public function patch( ?Request $request = null , ?Response $response = null , array $args = [] ) :mixed
+    {
+        return $this->change( $request , $response , $args , $this->chooseAccountPhoto( ... ) ) ;
     }
 
     /**
