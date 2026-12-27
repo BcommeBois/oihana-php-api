@@ -6,10 +6,12 @@ use oihana\api\controllers\auth\MeController;
 use oihana\api\controllers\auth\UsersController;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\controllers\enums\ControllerParam;
 use oihana\controllers\enums\Skin;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
+use oihana\exceptions\http\Error400;
 
 use org\schema\constants\Schema;
 
@@ -18,6 +20,7 @@ use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\Oihana;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
@@ -120,6 +123,53 @@ final class MeControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertSame( 'Alice' , $this->body( $response )[ Output::RESULT ][ Schema::NAME ] ?? null ) ;
         $this->assertSame( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID , Arango::SKIN => Skin::FULL ] , $read ) ;
+    }
+
+    /**
+     * The definition may name a lighter skin, and list those the request may ask for : a skin out of the list falls
+     * back on the one of the definition, and the case does not matter.
+     */
+    #[DataProvider( 'skins' )]
+    public function testTheSkinIsTheOneOfTheDefinitionUnlessAListedOneIsAskedFor( array $options , ?string $asked , string $expected ) :void
+    {
+        $users = [] ;
+        $roles = [] ;
+
+        $this->readWithSkins( $options , $asked , $users , $roles ) ;
+
+        $this->assertSame( [ $expected ] , array_column( $users , Arango::SKIN ) ) ;
+        $this->assertSame( [ $expected ] , array_column( $roles , Arango::SKIN ) , 'the inherited permissions have the fields of the others' ) ;
+    }
+
+    /**
+     * @return array<string, array{ array<string, mixed> , ?string , string }>
+     */
+    public static function skins() :array
+    {
+        $light  = [ ControllerParam::SKIN_DEFAULT => Skin::COMPACT ] ;
+        $listed = [ ...$light , ControllerParam::SKINS => [ Skin::COMPACT , Skin::FULL ] ] ;
+
+        return
+        [
+            'nothing named'                         => [ []      , null           , Skin::FULL    ] ,
+            'nothing named, the request asks'       => [ []      , Skin::INTERNAL , Skin::FULL    ] ,
+            'a lighter one'                         => [ $light  , null           , Skin::COMPACT ] ,
+            'a lighter one, the request asks'       => [ $light  , Skin::INTERNAL , Skin::COMPACT ] ,
+            'a list, nothing asked'                 => [ $listed , null           , Skin::COMPACT ] ,
+            'a list, one of it asked'               => [ $listed , 'FULL'         , Skin::FULL    ] ,
+            'a list, one kept for the server asked' => [ $listed , Skin::INTERNAL , Skin::COMPACT ] ,
+            'a list without a skin of its own'      => [ [ ControllerParam::SKINS => [ Skin::FULL ] ] , null , Skin::FULL ] ,
+        ] ;
+    }
+
+    /**
+     * Several skins at once are refused, as on the other routes, and nothing is read.
+     */
+    public function testSeveralSkinsAreRefused() :void
+    {
+        $this->expectException( Error400::class ) ;
+
+        $this->readWithSkins( [ ControllerParam::SKINS => [ Skin::FULL ] ] , [ Skin::FULL ] ) ;
     }
 
     /**
@@ -407,6 +457,47 @@ final class MeControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
 
         return $this->body( $response )[ Output::RESULT ] ;
+    }
+
+    /**
+     * Reads `GET /me` with a base role and the given skins, and keeps how the two models are read.
+     *
+     * @param array<string, mixed>       $options The skins of the definition.
+     * @param string|list<string>|null   $asked   The skin the request asks for.
+     * @param list<array<string, mixed>> $users   Receives the reads of the users model.
+     * @param list<array<string, mixed>> $roles   Receives the reads of the roles model.
+     */
+    private function readWithSkins( array $options , string|array|null $asked , array &$users = [] , array &$roles = [] ) :void
+    {
+        $usersModel = $this->usersModel( null ) ;
+        $rolesModel = $this->usersModel( null ) ;
+
+        $usersModel->method( 'get' )->willReturnCallback( function( array $init ) use ( &$users ) :object
+        {
+            $users[] = $init ;
+            return (object) [ User::ROLES => [ (object) [] ] ] ;
+        }) ;
+
+        $rolesModel->method( 'get' )->willReturnCallback( function( array $init ) use ( &$roles ) :object
+        {
+            $roles[] = $init ;
+            return (object) [ User::PERMISSIONS => [] ] ;
+        }) ;
+
+        $controller = new MeController
+        (
+            ControllerContainer::create() ,
+            [
+                MeController::BASE_ROLE   => self::BASE_ROLE ,
+                MeController::ROLES_MODEL => $rolesModel ,
+                MeController::USERS_MODEL => $usersModel ,
+                ...$options ,
+            ]
+        ) ;
+
+        $request = $this->callerRequest( 'GET' )->withQueryParams( $asked === null ? [] : [ ControllerParam::SKIN => $asked ] ) ;
+
+        $controller->get( $request , new Response() ) ;
     }
 
     /**

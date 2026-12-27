@@ -13,10 +13,13 @@ use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
+use oihana\controllers\enums\ControllerParam;
 use oihana\controllers\enums\Skin;
+use oihana\controllers\traits\prepare\PrepareSkin;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 use oihana\exceptions\BindException;
+use oihana\exceptions\http\Error400;
 use oihana\medias\controllers\traits\MediaHeldTrait;
 use oihana\medias\controllers\traits\MediaPortraitTrait;
 use oihana\medias\enums\MediaRelation;
@@ -43,6 +46,12 @@ use function oihana\core\container\resolveDependency;
  * (JWT sub claim) and returns the full document including roles and
  * permissions (skin = FULL).
  *
+ * An application may ask for `/me` at each page, and a role may hold hundreds of
+ * permissions : {@see ControllerParam::SKIN_DEFAULT} names a lighter skin to read
+ * the account with. {@see ControllerParam::SKINS} lists the skins the request may
+ * ask for (`?skin=full`) ; without this list the request never chooses, so that no
+ * skin kept for the server is ever served.
+ *
  * With a base role ({@see self::BASE_ROLE}), the role every other role inherits
  * from, GET tells in `inheritedPermissions` what it gives the caller beyond his
  * own permissions and those of his roles : the graph does not show them, and a
@@ -64,6 +73,7 @@ class MeController extends Controller
     use CurrentUserTrait   ,
         MediaHeldTrait     ,
         MediaPortraitTrait ,
+        PrepareSkin        ,
         RolesModelTrait    ;
 
     /**
@@ -99,7 +109,9 @@ class MeController extends Controller
      *
      * @param Container $container
      * @param array     $init Supports the models of the users and of the roles, {@see self::BASE_ROLE},
-     *                        {@see self::USERS_CONTROLLER}, and {@see MediaRelation::HELD} with
+     *                        {@see self::USERS_CONTROLLER}, {@see ControllerParam::SKIN_DEFAULT}: the skin
+     *                        the user is read with (optional, FULL), {@see ControllerParam::SKINS}: those the
+     *                        request may ask for (optional, none), and {@see MediaRelation::HELD} with
      *                        {@see MediaRelation::HELD_READER}: the media of the records held (optional), and
      *                        {@see MediaRelation::PORTRAITS}: the photo of the user (optional)
      *
@@ -117,6 +129,7 @@ class MeController extends Controller
         $this->initializeUsersModel    ( $init , $container ) ;
         $this->initializeMediaHeld     ( $container , $init ) ;
         $this->initializeMediaPortraits( $container , $init ) ;
+        $this->initializeSkins         ( $init ) ;
 
         $baseRole = $init[ self::BASE_ROLE ] ?? null ;
 
@@ -125,7 +138,7 @@ class MeController extends Controller
     }
 
     /**
-     * Returns the current user profile (like /users/{id} with skin=full).
+     * Returns the current user profile (like /users/{id} with skin=full, unless the definition names another skin).
      *
      * @param Request|null $request
      * @param Response|null $response
@@ -135,6 +148,7 @@ class MeController extends Controller
      * @throws ArangoException
      * @throws BindException
      * @throws ContainerExceptionInterface
+     * @throws Error400 If the `skin` parameter holds several values (`?skin[]=…`).
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
@@ -152,6 +166,8 @@ class MeController extends Controller
             return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Users model not available' ) ;
         }
 
+        $skin = $this->prepareListedSkin( $request , Skin::FULL ) ;
+
         // Field-level gating on the projection: drop `roles[]` and
         // `permissions[]` from the response when the caller lacks the
         // matching HTTP permission. We delegate the closure construction
@@ -164,7 +180,7 @@ class MeController extends Controller
         [
             Arango::KEY   => Schema::IDENTIFIER ,
             Arango::VALUE => $userId ,
-            Arango::SKIN  => Skin::FULL ,
+            Arango::SKIN  => $skin ,
         ] ;
 
         $authorizer = $this->usersController?->authorizerForRequest( $request ) ;
@@ -181,7 +197,7 @@ class MeController extends Controller
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
         }
 
-        $inherited = $this->inheritedPermissions( $user ) ;
+        $inherited = $this->inheritedPermissions( $user , $skin ) ;
 
         if( $inherited !== null )
         {
@@ -290,6 +306,8 @@ class MeController extends Controller
      * roles — the caller may not read them, for example —, what they inherit is not told either.
      *
      * @param object $user The user, read with his roles, their permissions and his own.
+     * @param string $skin The skin the user was read with : the base role is read with the same one, so that every
+     *                     permission of the answer has the same fields.
      *
      * @return list<mixed>|null The permissions ; null when the inheritance is not told.
      *
@@ -301,7 +319,7 @@ class MeController extends Controller
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    private function inheritedPermissions( object $user ) :?array
+    private function inheritedPermissions( object $user , string $skin ) :?array
     {
         $roles = $user->{ User::ROLES } ?? null ;
 
@@ -320,7 +338,7 @@ class MeController extends Controller
         ([
             Arango::KEY   => Schema::NAME ,
             Arango::VALUE => $this->baseRole ,
-            Arango::SKIN  => Skin::FULL ,
+            Arango::SKIN  => $skin ,
         ]) ;
 
         if( $base === null )

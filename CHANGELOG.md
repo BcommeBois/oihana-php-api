@@ -1821,6 +1821,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`GET /me` may be read with a lighter skin** (2026-12-27) — an application asks for it at each page, and it always read the
+  account with the skin `full`, so every field of every permission of every role. `MeController` takes two options, the ones of
+  the other controllers :
+  - `ControllerParam::SKIN_DEFAULT`, the skin the account is read with. The base role, whose permissions become
+    `inheritedPermissions`, is read with the same one : the model of the roles must serve its `permissions` in it.
+  - `ControllerParam::SKINS`, the skins the request may ask for, as `GET /me?skin=full`. A skin out of the list falls back on
+    the one of the definition ; several at once (`?skin[]=…`) are refused, `400`, as on the other routes.
+
+  Without these options nothing changes : the skin is `full`, and the request does not choose.
 - **The level of the caller is read without the permissions of their roles** (2026-12-27) — `getCurrentUserMaxLevel()` read the
   caller with the skin `full`, so every permission of every role, to keep one number. It reads them with the skin `default`,
   which holds the roles and their level. The rule does not change : the highest level of the roles, read in the base at each
