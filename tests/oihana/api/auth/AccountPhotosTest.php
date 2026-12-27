@@ -5,6 +5,7 @@ namespace tests\oihana\api\auth ;
 use RuntimeException ;
 
 use oihana\api\auth\AccountPhotos ;
+use oihana\api\enums\AccountPhotoOutcome ;
 use oihana\api\init\AfterResponse ;
 use oihana\arango\enums\Arango ;
 use oihana\zitadel\ZitadelClient ;
@@ -208,5 +209,81 @@ final class AccountPhotosTest extends TestCase
         $this->users->users[ '7'  ][ 'accountImage' ] = 'http://id.example.org/avatar' ;
 
         $this->assertSame( [] , new AccountPhotos( $this->users )->addresses( [ '12' , '7' ] ) ) ;
+    }
+
+    /**
+     * A user who does not sign in is read too, and only the users of the API are asked for.
+     */
+    public function testEveryUserIsReadAgain() :void
+    {
+        $this->users->users[ '12' ][ 'accountImageHidden' ] = true ;
+        $this->users->users[ '8' ] = [ '_key' => '8' , 'identifier' => 'z8' , 'accountImage' => self::OLDER ] ;
+        $this->users->users[ '9' ] = [ '_key' => '9' , 'identifier' => 'z9' , 'accountImage' => self::OLDER ] ;
+        $this->users->users[ '6' ] = [ '_key' => '6' , 'accountImage' => self::OLDER ] ;
+        $this->users->users[ '5' ] = [ '_key' => '5' , 'identifier' => '' ] ;
+
+        $asked  = [] ;
+        $client = static::getStubBuilder( ZitadelClient::class )->disableOriginalConstructor()->onlyMethods( [ 'getUser' ] )->getStub() ;
+
+        $client->method( 'getUser' )->willReturnCallback( static function( string $id ) use ( &$asked ) :?object
+        {
+            $asked[] = $id ;
+
+            return match ( $id )
+            {
+                'z12' , 'z8' => self::account( [ 'avatarUrl' => self::PHOTO ] ) ,
+                'z9'         => self::account( [ 'firstName' => 'Nadia' ] ) ,
+                default      => null ,
+            } ;
+        } ) ;
+
+        $photos = new AccountPhotos( $this->users , $client ) ;
+
+        $outcomes =
+        [
+            12 => AccountPhotoOutcome::ADDED      ,
+            7  => AccountPhotoOutcome::UNREAD     ,
+            8  => AccountPhotoOutcome::CHANGED    ,
+            9  => AccountPhotoOutcome::REMOVED    ,
+            6  => AccountPhotoOutcome::NO_ACCOUNT ,
+            5  => AccountPhotoOutcome::NO_ACCOUNT ,
+        ] ;
+
+        $this->assertSame( $outcomes , $photos->refreshAll( dryRun : true ) ) ;
+        $this->assertSame( [] , $this->users->written , 'told, not written' ) ;
+        $this->assertSame( [ 'z12' , 'z7' , 'z8' , 'z9' ] , $asked ) ;
+
+        $fields = $this->users->asked[ Arango::QUERY_FIELDS ] ?? null ;
+
+        $this->assertSame( 0 , $this->users->asked[ Arango::LIMIT ] ?? null , 'every user, not a page of them' ) ;
+        $this->assertSame( [ '_key' , 'identifier' , 'accountImage' ] , is_array( $fields ) ? array_keys( $fields ) : null ) ;
+
+        $this->assertSame( $outcomes , $photos->refreshAll() ) ;
+        $this->assertSame
+        (
+            [
+                [ '12' , [ 'accountImage' => self::PHOTO ] ] ,
+                [ '8'  , [ 'accountImage' => self::PHOTO ] ] ,
+                [ '9'  , [ 'accountImage' => null        ] ] ,
+            ] ,
+            $this->users->written
+        ) ;
+
+        $again = $photos->refreshAll() ;
+
+        $this->assertCount( 3 , $this->users->written , 'the second time, nothing is left to write' ) ;
+        $this->assertSame( [ 12 , 8 , 9 ] , array_keys( $again , AccountPhotoOutcome::KEPT , true ) ) ;
+        $this->assertArrayNotHasKey( 12 , $photos->addresses( [ '12' ] ) , 'the photo left aside stays so' ) ;
+    }
+
+    /**
+     * Without a client of Zitadel, nothing is known of any photo.
+     */
+    public function testWithoutZitadelNoAddressIsTakenOut() :void
+    {
+        $this->users->users[ '12' ][ 'accountImage' ] = self::PHOTO ;
+
+        $this->assertSame( [ 12 => AccountPhotoOutcome::UNREAD , 7 => AccountPhotoOutcome::UNREAD ] , new AccountPhotos( $this->users )->refreshAll() ) ;
+        $this->assertSame( [] , $this->users->written ) ;
     }
 }

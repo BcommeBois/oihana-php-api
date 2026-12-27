@@ -94,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`command:auth:zitadel:photos`** (2026-12-27) — the address of the photo a user has in Zitadel was read only when they
+  signed in : one who did not come back was shown without it. `AuthZitadelPhotosCommand` reads those of every user of the API,
+  and writes only what changed. `--dry-run` writes nothing.
+  - `AccountPhotos::refreshAll()` does the work, and gives an `AccountPhotoOutcome` for each user.
+  - Only the users of the API are asked for : an account Zitadel holds and the API does not know is never read. Nothing is
+    written in Zitadel, and a photo left aside stays so.
+  - Without an answer of Zitadel for a user, the address stays as it is. The command fails when it answered for nobody.
 - **The refusals a person meets in the media library tell their reason** (2026-12-27) — a folder that is not empty, a name
   already taken or a right that is missing answered a sentence alone. The status and the sentence do not change : `reason`
   comes beside them.

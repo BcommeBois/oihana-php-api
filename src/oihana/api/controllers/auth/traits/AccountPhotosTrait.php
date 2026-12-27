@@ -35,7 +35,7 @@ trait AccountPhotosTrait
      * Sets the photo the users have in Zitadel, from {@see self::ACCOUNT_PHOTOS}.
      *
      * @param array<array-key, mixed> $init      The options of the class.
-     * @param Container               $container The DI container.
+     * @param Container|null          $container The DI container.
      *
      * @return static
      *
@@ -43,7 +43,7 @@ trait AccountPhotosTrait
      * @throws InvalidArgumentException    If the option is not what reads these photos.
      * @throws NotFoundExceptionInterface
      */
-    protected function initializeAccountPhotos( array $init , Container $container ) :static
+    protected function initializeAccountPhotos( array $init , ?Container $container ) :static
     {
         $option = $init[ self::ACCOUNT_PHOTOS ] ?? null ;
 

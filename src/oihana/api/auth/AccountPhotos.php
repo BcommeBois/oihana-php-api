@@ -4,6 +4,7 @@ namespace oihana\api\auth ;
 
 use Throwable ;
 
+use oihana\api\enums\AccountPhotoOutcome ;
 use oihana\api\init\AfterResponse ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
@@ -30,7 +31,7 @@ use function oihana\core\strings\key ;
  *
  * Only its address is kept, in the record of the user (`accountImage`) : the photo is never copied, and nothing is ever
  * written in Zitadel. The address is read again each time the user signs in, once the response is sent, so that nobody waits
- * for it.
+ * for it. {@see self::refreshAll()} reads those of everyone, for a user who does not come back.
  *
  * A user may leave this photo aside (`accountImageHidden`) : without that choice, taking out the photo of the media library
  * would bring back that of Zitadel, and he could never be shown without one.
@@ -76,6 +77,16 @@ final readonly class AccountPhotos implements MediaPortraitFallback
      * The bind variable of the keys of the users.
      */
     private const string BIND_KEYS = 'accountPhotosKeys' ;
+
+    /**
+     * What is read of a user before asking Zitadel for the photo.
+     */
+    private const array FIELDS =
+    [
+        Schema::_KEY        => Filter::DEFAULT ,
+        Schema::IDENTIFIER  => Filter::DEFAULT ,
+        User::ACCOUNT_IMAGE => Filter::DEFAULT ,
+    ] ;
 
     /**
      * Returns the address of the photo of several users, read at once. One who has none, or left it aside, is left out.
@@ -169,6 +180,35 @@ final readonly class AccountPhotos implements MediaPortraitFallback
     }
 
     /**
+     * Reads the address of the photo of every user of the API in Zitadel again, one after the other.
+     *
+     * Zitadel is asked for these users only : an account it holds and the API does not know is never read. Without an answer
+     * for a user, the address stays as it is.
+     *
+     * @param bool $dryRun Whether nothing is written : the outcomes are those a real run would give.
+     *
+     * @return array<array-key, string> What became of each photo ({@see AccountPhotoOutcome}), by the key of the user.
+     *
+     * @throws Throwable When the users cannot be read, or one of them written.
+     */
+    public function refreshAll( bool $dryRun = false ) :array
+    {
+        $outcomes = [] ;
+
+        foreach ( $this->users->list([ Arango::LIMIT => 0 , Arango::QUERY_FIELDS => self::FIELDS ]) as $record )
+        {
+            $user = is_object( $record ) ? ( $record->{ Schema::_KEY } ?? null ) : null ;
+
+            if ( is_object( $record ) && is_string( $user ) )
+            {
+                $outcomes[ $user ] = $this->settle( $user , $record , $dryRun ) ;
+            }
+        }
+
+        return $outcomes ;
+    }
+
+    /**
      * Whether an address may be shown : a page read in `https` shows no other, and an address like `javascript:` must never
      * reach it.
      *
@@ -184,7 +224,7 @@ final readonly class AccountPhotos implements MediaPortraitFallback
     }
 
     /**
-     * Reads the address in Zitadel, and writes it when it changed.
+     * Reads the address in Zitadel, and writes it when it changed. A failure is logged, never thrown.
      *
      * @param string $user The key of the user.
      */
@@ -192,37 +232,66 @@ final readonly class AccountPhotos implements MediaPortraitFallback
     {
         try
         {
-            $record = $this->users->get
-            ([
-                Arango::VALUE        => $user ,
-                Arango::QUERY_FIELDS =>
-                [
-                    Schema::_KEY        => Filter::DEFAULT ,
-                    Schema::IDENTIFIER  => Filter::DEFAULT ,
-                    User::ACCOUNT_IMAGE => Filter::DEFAULT ,
-                ] ,
-            ]) ;
+            $record = $this->users->get([ Arango::VALUE => $user , Arango::QUERY_FIELDS => self::FIELDS ]) ;
 
-            $identifier = is_object( $record ) ? ( $record->{ Schema::IDENTIFIER } ?? null ) : null ;
-            $account    = is_string( $identifier ) && $identifier !== '' ? $this->zitadel?->getUser( $identifier ) : null ;
-
-            if ( $record === null || $account === null || !is_object( $account->user ?? null ) )
+            if ( is_object( $record ) )
             {
-                return ; // Zitadel did not answer : nothing is known of the photo
-            }
-
-            $address = getKeyValue( $account , self::AVATAR ) ;
-            $address = self::isSafe( $address ) ? $address : null ;
-
-            if ( $address !== ( $record->{ User::ACCOUNT_IMAGE } ?? null ) )
-            {
-                $this->write( $user , [ User::ACCOUNT_IMAGE => $address ] ) ;
+                $this->settle( $user , $record ) ;
             }
         }
         catch ( Throwable $error )
         {
             $this->logger?->warning( sprintf( 'The photo of the user %s could not be read in Zitadel : %s' , $user , $error->getMessage() ) ) ;
         }
+    }
+
+    /**
+     * Compares the address the API knows with the one of Zitadel, and writes it when it changed.
+     *
+     * @param string $user   The key of the user.
+     * @param object $record Its fields {@see self::FIELDS}.
+     * @param bool   $dryRun Whether nothing is written.
+     *
+     * @return string One of {@see AccountPhotoOutcome}.
+     *
+     * @throws Throwable When the user cannot be written.
+     */
+    private function settle( string $user , object $record , bool $dryRun = false ) :string
+    {
+        $identifier = $record->{ Schema::IDENTIFIER } ?? null ;
+
+        if ( !is_string( $identifier ) || $identifier === '' )
+        {
+            return AccountPhotoOutcome::NO_ACCOUNT ;
+        }
+
+        $account = $this->zitadel?->getUser( $identifier ) ;
+
+        if ( $account === null || !is_object( $account->user ?? null ) )
+        {
+            return AccountPhotoOutcome::UNREAD ; // nothing is known of the photo
+        }
+
+        $address = getKeyValue( $account , self::AVATAR ) ;
+        $address = self::isSafe( $address ) ? $address : null ;
+        $known   = $record->{ User::ACCOUNT_IMAGE } ?? null ;
+
+        if ( $address === $known )
+        {
+            return AccountPhotoOutcome::KEPT ;
+        }
+
+        if ( !$dryRun )
+        {
+            $this->write( $user , [ User::ACCOUNT_IMAGE => $address ] ) ;
+        }
+
+        return match ( true )
+        {
+            $address === null => AccountPhotoOutcome::REMOVED ,
+            $known   === null => AccountPhotoOutcome::ADDED   ,
+            default           => AccountPhotoOutcome::CHANGED ,
+        } ;
     }
 
     /**
