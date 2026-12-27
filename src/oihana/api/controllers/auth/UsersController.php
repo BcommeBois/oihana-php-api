@@ -22,7 +22,8 @@ use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
 use oihana\api\controllers\auth\traits\UsersRoleAssignmentTrait;
 use oihana\api\controllers\auth\traits\UsersZitadelSyncTrait;
 use oihana\api\enums\ApiReason;
-use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\controllers\traits\MediaPortraitTrait;
 use oihana\api\medias\enums\MediaRelation;
 use oihana\enums\http\RequestAttribute;
 
@@ -86,6 +87,7 @@ class UsersController extends DocumentsController
      *                             - {@see self::SESSIONS_MODEL}: Sessions Documents model (used by the DELETE cascade to revoke + anonymise the user's sessions).
      *                             - {@see self::DEFAULT_ROLE}: Default role name (default: 'guest')
      *                             - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records held (optional)
+     *                             - {@see MediaRelation::PORTRAITS}: the photo of the users (optional)
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -108,14 +110,16 @@ class UsersController extends DocumentsController
         $this->initializeRoleAssignment       ( $init )
              ->initializeUsersInvite          ( $init , $container )
              ->initializeUsersProfileCreation ( $init , $container )
-             ->initializeMediaHeld            ( $container , $init ) ;
+             ->initializeMediaHeld            ( $container , $init )
+             ->initializeMediaPortraits       ( $container , $init ) ;
     }
 
     use CurrentUserTrait          ,
         InvitationsModelTrait     ,
         JsonCreationTrait         ,
         LevelHierarchyGuardTrait  ,
-        MediaHeldDocumentsTrait   ,
+        MediaHeldTrait            ,
+        MediaPortraitTrait        ,
         SessionsRevokerTrait      ,
         SuperadminGuardTrait      ,
         UsersInvitationTrait      ,
@@ -368,6 +372,7 @@ class UsersController extends DocumentsController
                     if( $hydrated !== null )
                     {
                         $this->showMediaHeld( $request , $hydrated ) ;
+                        $this->showMediaPortraits( $hydrated ) ;
 
                         return $this->successWithNewBody
                         (
@@ -733,6 +738,27 @@ class UsersController extends DocumentsController
     public function authorizerForRequest( ?Request $request ) : ?Closure
     {
         return $this->buildPermissionAuthorizer( $request ) ;
+    }
+
+    // =========================================================================
+    // Protected
+    // =========================================================================
+
+    /**
+     * Completes the users the model gave, before they are shown : the media of the records they hold, and their photo.
+     *
+     * @param Request|null            $request The current request.
+     * @param array<array-key, mixed> $init    The init array given to the model (by reference).
+     * @param mixed                   $result  What the model gave (by reference).
+     *
+     * @return void
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
+    {
+        parent::afterModelCall( $request , $init , $result ) ;
+
+        $this->showMediaHeld( $request , $result ) ;
+        $this->showMediaPortraits( $result ) ;
     }
 
     // =========================================================================

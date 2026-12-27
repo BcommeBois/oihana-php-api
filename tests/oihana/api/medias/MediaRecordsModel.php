@@ -8,6 +8,7 @@ use oihana\api\medias\MediaCatalogueDestroyer ;
 use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaFolders ;
 use oihana\api\medias\MediaImporter ;
+use oihana\api\medias\MediaPortraits ;
 use oihana\api\medias\MediaPurger ;
 use oihana\api\medias\MediaRecorder ;
 use oihana\api\medias\embeds\MediaEmbedRecorder ;
@@ -266,6 +267,19 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
         if ( array_key_exists( MediaCatalogueDestroyer::BIND_CATALOGUE , $binds ) )
         {
             return array_map( fn( array $record ) :object => $this->document( $record ) , $this->ofCatalogue( $init ) ) ;
+        }
+
+        if ( array_key_exists( MediaPortraits::BIND_KEYS , $binds ) )
+        {
+            $trash = !in_array( mediaTrashCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
+            $found = array_filter
+            (
+                $this->records ,
+                static fn( array $record ) :bool => in_array( $record[ Schema::_KEY ] , (array) $binds[ MediaPortraits::BIND_KEYS ] , true )
+                                                 && ( $trash || ( $record[ MediaProp::TRASHED ] ?? null ) === null )
+            ) ;
+
+            return array_values( array_map( fn( array $record ) :object => $this->document( array_intersect_key( $record , (array) ( $init[ Arango::QUERY_FIELDS ] ?? [] ) ) ) , $found ) ) ;
         }
 
         if ( array_key_exists( MediaImporter::BIND_CATALOGUE , $binds ) )

@@ -779,4 +779,22 @@ final class MediaAttacherTest extends TestCase
             }
         }
     }
+
+    /**
+     * The media of a property, for several resources at once.
+     */
+    public function testTheMediaOfAPropertyAreReadForSeveralResources() :void
+    {
+        $this->attacher->attach( $this->shops , '12' , 'logo'   , '1' ) ;
+        $this->attacher->attach( $this->shops , '13' , 'photos' , '1' ) ;
+        $this->attacher->attach( $this->shops , '14' , 'logo'   , '2' ) ;
+        $this->attacher->attach( $this->shops , '15' , 'logo'   , '2' ) ;
+
+        $medias = $this->attacher->medias( $this->shops , [ '12' , '13' , '14' ] , 'logo' ) ;
+
+        ksort( $medias ) ;
+
+        $this->assertSame( [ 12 => '1' , 14 => '2' ] , $medias , 'neither another property, nor a resource not asked' ) ;
+        $this->assertSame( [] , $this->attacher->medias( $this->shops , [] , 'logo' ) ) ;
+    }
 }

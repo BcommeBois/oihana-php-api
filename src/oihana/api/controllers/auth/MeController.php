@@ -10,6 +10,7 @@ use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\controllers\traits\MediaPortraitTrait;
 use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\clients\exceptions\ArangoException ;
@@ -60,9 +61,10 @@ use function oihana\core\container\resolveDependency;
  */
 class MeController extends Controller
 {
-    use CurrentUserTrait ,
-        MediaHeldTrait   ,
-        RolesModelTrait  ;
+    use CurrentUserTrait   ,
+        MediaHeldTrait     ,
+        MediaPortraitTrait ,
+        RolesModelTrait    ;
 
     /**
      * Initialization key for the name of the role every other role inherits
@@ -98,7 +100,8 @@ class MeController extends Controller
      * @param Container $container
      * @param array     $init Supports the models of the users and of the roles, {@see self::BASE_ROLE},
      *                        {@see self::USERS_CONTROLLER}, and {@see MediaRelation::HELD} with
-     *                        {@see MediaRelation::HELD_READER}: the media of the records held (optional)
+     *                        {@see MediaRelation::HELD_READER}: the media of the records held (optional), and
+     *                        {@see MediaRelation::PORTRAITS}: the photo of the user (optional)
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -110,9 +113,10 @@ class MeController extends Controller
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeRolesModel( $init , $container ) ;
-        $this->initializeUsersModel( $init , $container ) ;
-        $this->initializeMediaHeld ( $container , $init ) ;
+        $this->initializeRolesModel    ( $init , $container ) ;
+        $this->initializeUsersModel    ( $init , $container ) ;
+        $this->initializeMediaHeld     ( $container , $init ) ;
+        $this->initializeMediaPortraits( $container , $init ) ;
 
         $baseRole = $init[ self::BASE_ROLE ] ?? null ;
 
@@ -185,6 +189,7 @@ class MeController extends Controller
         }
 
         $this->showMediaHeld( $request , $user ) ;
+        $this->showMediaPortraits( $user ) ;
 
         return $this->success( $request , $response , $user ) ;
     }

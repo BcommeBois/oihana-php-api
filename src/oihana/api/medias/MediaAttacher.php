@@ -42,6 +42,7 @@ use function oihana\core\strings\key ;
  *   property ; {@see assertReplaceable()} tells first whether these two would be refused ;
  * - {@see move()} changes the place of a link, {@see detach()} removes it — the media stays in the media library ;
  * - {@see links()} reads the links of a resource, {@see usages()} those of a media, {@see count()} those of a property ;
+ * - {@see medias()} reads the media of a property of one media on several resources ;
  * - {@see uses()} reads the links of several media to the resources still there, {@see assertReleasable()} refuses to take
  *   away media a resource uses ;
  * - {@see sync()} sets the links of a source — a connector —, {@see detachMedia()} removes those of a media purged ;
@@ -713,6 +714,58 @@ final readonly class MediaAttacher
     }
 
     /**
+     * Returns the media a property of one media holds, on several resources of a type, in one reading.
+     *
+     * ```php
+     * $attacher->medias( $shops , [ '12' , '13' , '14' ] , 'logo' ) ; // [ '12' => '1048576' , '14' => '1048580' ]
+     * ```
+     *
+     * @param MediaResource $resource The type of the resources.
+     * @param list<string>  $ids      The keys of the resources.
+     * @param string        $property The name of the property.
+     *
+     * @return array<array-key, string> The keys of the media, by the key of the resource ; a resource without one is left out.
+     *
+     * @throws BindException
+     * @throws InvalidArgumentException When the key of a resource cannot be read.
+     */
+    public function medias( MediaResource $resource , array $ids , string $property ) :array
+    {
+        if ( $ids === [] )
+        {
+            return [] ;
+        }
+
+        $binds = [] ;
+        $froms = array_map( fn( string $id ) :string => $this->from( $resource , $id ) , $ids ) ;
+        $links = $this->read
+        ([
+            Arango::CONDITIONS   =>
+            [
+                in   ( key( Schema::_FROM            , AQL::DOC ) , aqlBind( $froms    , $binds , self::BIND_FROM     ) ) ,
+                equal( key( MediaLinkField::PROPERTY , AQL::DOC ) , aqlBind( $property , $binds , self::BIND_PROPERTY ) ) ,
+            ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::USE_FIELDS ,
+        ]) ;
+
+        $medias = [] ;
+
+        foreach ( $links as $link )
+        {
+            $id    = self::keyIn( $link->{ Schema::_FROM } ?? null ) ;
+            $media = self::keyIn( $link->{ Schema::_TO   } ?? null ) ;
+
+            if ( $id !== null && $media !== null )
+            {
+                $medias[ $id ] = $media ;
+            }
+        }
+
+        return $medias ;
+    }
+
+    /**
      * Moves a link of a property of a resource to another place ; the links between move up or down.
      *
      * @param MediaResource $resource The type of the resource.
@@ -1290,6 +1343,16 @@ final readonly class MediaAttacher
     private static function number( mixed $value ) :int
     {
         return self::integer( $value ) ?? PHP_INT_MAX ;
+    }
+
+    /**
+     * Returns the key an end of a link holds, `medias/42`.
+     */
+    private static function keyIn( mixed $end ) :?string
+    {
+        $key = is_string( $end ) ? strrchr( $end , Char::SLASH ) : false ;
+
+        return $key === false ? null : substr( $key , 1 ) ;
     }
 
     /**

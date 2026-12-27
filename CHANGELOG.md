@@ -86,6 +86,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A person has a photo, held by the media library** (2026-12-27) — `MediaPortraits` holds one photo for each person, in a
+  catalogue of its own. No right on that catalogue is asked : the route decides who may read or change a photo, so the
+  catalogue, every photo at once, may stay closed to almost everyone.
+  - `MeImageController` : `POST /me/image` receives the photo of the caller, a form with one file under `file`, and
+    `DELETE /me/image` takes it out. Both answer the photo to show from now on, or null.
+  - `UsersImageController` : `GET /users/{id}/image` serves the file, `?size=<name>` one of its copies. Without a size, it is
+    the largest copy : the file sent, which may hold where the photo was taken, is not served when the catalogue makes
+    copies. `POST` and `DELETE` change the photo of someone else, under the rules of `PATCH /users/{id}` : a strictly higher
+    level, and never that of a superadmin, who changes it alone.
+  - `MediaRelation::PORTRAITS`, given to `UsersController` and to `MeController`, adds `image` to the persons they show : its
+    key, its format, its address and its copies, or null. A whole list is read at once. The model of the users holds nothing
+    of the photo, so checking the rights of a caller reads no media. A reading that fails is logged, and the person is still
+    shown.
+  - A photo belongs to one person : the same file sent for two persons makes two media. The name of the file sent is not kept.
+    A photo refused leaves nothing behind, and the one there stays.
+  - `MediaAttacher::medias()` reads the media of a property of one media on several resources, in one reading.
+
+  Nothing changes for a project that declares neither the option nor the routes. The copies of a photo erased are read no
+  more, and leave the disk with `command:medias:copies --prune`, as those of any media.
 - **The records another record holds receive their media once it is read** (2026-12-27) — a role has an icon, but the roles of a
   person came without theirs. Reading it in the query of the person would load it everywhere that query runs, the check of his
   rights included. `MediaHeldReader::show()` completes what is about to be shown instead : it takes a record, or a list of them,

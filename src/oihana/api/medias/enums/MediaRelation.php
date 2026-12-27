@@ -75,6 +75,12 @@ class MediaRelation
     public const string OPEN = 'mediaRelationOpen' ;
 
     /**
+     * The option of the photo of the persons a controller shows : a {@see \oihana\api\medias\MediaPortraits}, or its service in
+     * the container. Optional ({@see \oihana\api\medias\controllers\traits\MediaPortraitTrait}).
+     */
+    public const string PORTRAITS = 'mediaPortraits' ;
+
+    /**
      * The absolute address of the route that reads a file without a token — `https://api.example.org/files` — : a
      * published media of a public catalogue is shown with its public addresses. Optional : without it, every address
      * keeps its token.
