@@ -21,8 +21,8 @@ use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
-use function oihana\api\medias\helpers\mediaCatalogueCapability ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
+use function oihana\api\medias\helpers\mediaReadableCatalogues ;
 use function oihana\api\medias\helpers\mediaShortForm ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 use function oihana\core\container\resolveDependency ;
@@ -122,21 +122,12 @@ trait MediaRelationTrait
      */
     public function mediaRelationCatalogues( ?Request $request ) :array
     {
-        $userId   = $request?->getAttribute( RequestAttribute::USER_ID ) ;
-        $enforcer = $this->capabilityEnforcer ;
-
-        if ( $enforcer === null || !is_string( $userId ) || $userId === '' )
-        {
-            return [] ;
-        }
-
-        return array_values
+        return mediaReadableCatalogues
         (
-            array_filter
-            (
-                $this->mediaCatalogues->keys() ,
-                fn( string $key ) :bool => $enforcer->has( $userId , $this->mediaRelationObject , mediaCatalogueCapability( $key ) )
-            )
+            $this->mediaCatalogues ,
+            $this->capabilityEnforcer ,
+            $request?->getAttribute( RequestAttribute::USER_ID ) ,
+            $this->mediaRelationObject
         ) ;
     }
 

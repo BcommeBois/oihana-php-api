@@ -86,6 +86,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The records another record holds receive their media once it is read** (2026-12-27) — a role has an icon, but the roles of a
+  person came without theirs. Reading it in the query of the person would load it everywhere that query runs, the check of his
+  rights included. `MediaHeldReader::show()` completes what is about to be shown instead : it takes a record, or a list of them,
+  and the model of what is held by path (`roles`, `roles.policies`).
+  - Each model is read once, whatever the number of records. Nothing is read when no record is held, or when the person reads no
+    catalogue.
+  - A media has its short form, as in the other records. It is `null` when there is none, or when the person may not see it : its
+    catalogue, the trash, a closed folder.
+  - A reading that fails is logged, and the record is shown with `null`.
+  - `mediaReadableCatalogues()` returns the catalogues a person reads ; `MediaRelationTrait` uses it too, and answers as before.
+  - Nothing calls the reader yet : no answer of the API changes.
 - **A role and a policy may have an icon** (2026-12-26) — they had a color, and an application drew the same icon for all of them. The
   icon is a media of the library, chosen in the request that changes the role : `PATCH /roles/{id}` with `{ "icon" : "100042" }`,
   `null` to take it out. Who may change the role or the policy may choose it, no new right is asked for.
