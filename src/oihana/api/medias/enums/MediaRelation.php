@@ -49,6 +49,19 @@ class MediaRelation
     public const string FIELDS = 'mediaRelationFields' ;
 
     /**
+     * The option of the media of the records a record holds, read once it is : the model of these records, by path, under the
+     * property that holds one media — `[ 'icon' => [ 'roles' => 'model:roles' ] ]`. Optional
+     * ({@see \oihana\api\medias\controllers\traits\MediaHeldTrait}).
+     */
+    public const string HELD = 'mediaRelationHeld' ;
+
+    /**
+     * The option of what reads the media of {@see self::HELD} : a {@see \oihana\api\medias\MediaHeldReader}, or its service
+     * in the container.
+     */
+    public const string HELD_READER = 'mediaHeldReader' ;
+
+    /**
      * The option of the object the capabilities of the catalogues are given on — the path of the media library,
      * `/medias` —, whatever the object of the controller of the resource.
      */

@@ -45,6 +45,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 use stdClass;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\medias\MediaHeldFixtureTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
@@ -65,6 +66,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 class UsersControllerTest extends TestCase
 {
+    use MediaHeldFixtureTrait ;
+
     /**
      * Creates a UsersController bypassing the DI-heavy constructor.
      *
@@ -1189,6 +1192,40 @@ class UsersControllerTest extends TestCase
         $this->assertArrayNotHasKey( UsersController::PROFILE_KEY , $insertedDoc ) ;
         $this->assertArrayNotHasKey( UsersController::OWNER_KEY   , $insertedDoc ) ;
         $this->assertSame( 'zid-alice' , $insertedDoc[ Schema::IDENTIFIER ] ?? null ) ;
+    }
+
+    /**
+     * The roles are given once the document is written : the answer reads the user again, and their icon comes with it.
+     */
+    public function testPostAnswersTheRolesWithTheirIcon() :void
+    {
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'insert' , 'list' ])->getMock() ;
+
+        $model->method( 'list'   )->willReturn( [] ) ;
+        $model->method( 'insert' )->willReturn( (object) [ Schema::_KEY => '40' ] ) ;
+        $model->method( 'get'    )->willReturnCallback( static fn( array $init ) :object => (object)
+        [
+            Schema::_KEY => '40' ,
+            User::ROLES  => array_key_exists( Arango::KEY , $init ) ? [ (object) [ Schema::_KEY => '7' ] ] : [] ,
+        ]) ;
+
+        $edges = $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' ])->getMock() ;
+
+        $controller = $this->createProfileController( model: $model , userHasRoles: $edges , userHasIdentity: $edges ) ;
+        $properties = new ReflectionClass( UsersController::class ) ;
+
+        $properties->getProperty( 'mediaHeld'       )->setValue( $controller , [ 'icon' => [ User::ROLES => $this->heldRoles() ] ] ) ;
+        $properties->getProperty( 'mediaHeldReader' )->setValue( $controller , $this->heldReader() ) ;
+
+        $request = $this->createAuthRequest( 'POST' , '/users' , $this->profileUserBody() )->withAttribute( RequestAttribute::USER_ID , 'u42' ) ;
+        $result  = $controller->post( $request , new Response() ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $result ) ;
+        $this->assertEquals
+        (
+            [ [ Schema::_KEY => '7' , 'icon' => self::heldShown( '42' ) ] ] ,
+            json_decode( (string) $result->getBody() , true )[ 'result' ][ User::ROLES ] ?? null
+        ) ;
     }
 
     // =========================================================================

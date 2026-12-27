@@ -2,6 +2,12 @@
 
 namespace oihana\api\controllers\auth;
 
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
@@ -48,7 +54,28 @@ use org\schema\constants\Schema;
  */
 class UserServicesController extends DocumentsController
 {
-    use InjectFilterTrait ;
+    /**
+     * Creates a new UserServicesController instance.
+     *
+     * @param Container            $container The DI container reference.
+     * @param array<string, mixed> $init      Supports the parent `DocumentsController` keys plus {@see MediaRelation::HELD} and
+     *                                        {@see MediaRelation::HELD_READER}: the media of the records held (optional).
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeMediaHeld( $container , $init ) ;
+    }
+
+    use InjectFilterTrait       ,
+        MediaHeldDocumentsTrait ;
 
     /**
      * Lists every M2M service owned by the user pointed by

@@ -16,6 +16,8 @@ use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
+use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\db\enums\AQL;
@@ -63,6 +65,7 @@ class MeServicesController extends DocumentsController
     use ExpirationResolverTrait ;
     use InjectFilterTrait ;
     use JsonCreationTrait ;
+    use MediaHeldDocumentsTrait ;
     use PolicyAttachmentValidationTrait ;
     use ServiceProtectionTrait ;
     use ZitadelServiceTrait ;
@@ -88,7 +91,8 @@ class MeServicesController extends DocumentsController
      * @param array     $init      Supports USERS_MODEL, ZITADEL_CLIENT, POLICIES_MODEL,
      *                             SERVICE_HAS_POLICIES, ENFORCER, DOMAIN,
      *                             SELF_SERVICE_QUOTA, APIS_MODEL, DEFAULT_IDENTIFIER,
-     *                             DEFAULT_EXPIRATION.
+     *                             DEFAULT_EXPIRATION, and {@see MediaRelation::HELD}
+     *                             with {@see MediaRelation::HELD_READER} (optional).
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -105,6 +109,7 @@ class MeServicesController extends DocumentsController
         $this->initializeUsersModel                 ( $init , $container ) ;
         $this->initializeZitadelService             ( $init , $container ) ;
         $this->initializePolicyAttachmentValidation ( $init , $container ) ;
+        $this->initializeMediaHeld                  ( $container , $init ) ;
 
         $quota = $init[ self::SELF_SERVICE_QUOTA ] ?? null ;
 

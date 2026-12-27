@@ -9,6 +9,8 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -55,6 +57,8 @@ class MePropertyController extends Controller
      * @param array     $init Supports:
      *                        - {@see self::USERS_MODEL}: Documents model for `users`
      *                        - {@see self::PROPERTY}: name of the user property to expose
+     *                        - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records
+     *                          held (optional), their paths told from the user
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -66,11 +70,14 @@ class MePropertyController extends Controller
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeMediaHeld ( $container , $init ) ;
         $this->initializeUsersModel( $init , $container ) ;
+
         $this->property = (string) ( $init[ self::PROPERTY ] ?? '' ) ;
     }
 
-    use CurrentUserTrait ;
+    use CurrentUserTrait ,
+        MediaHeldTrait   ;
 
     /**
      * Initialization key for the target property name (e.g. `Prop::ROLES`, `Prop::PERMISSIONS`).
@@ -121,6 +128,8 @@ class MePropertyController extends Controller
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
         }
+
+        $this->showMediaHeld( $request , $user ) ;
 
         $value = $user->{ $this->property } ?? null ;
 

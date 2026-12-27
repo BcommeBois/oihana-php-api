@@ -107,8 +107,8 @@ class UserStatusController extends AddressedPropertyController
     /**
      * Creates a new UserStatusController instance.
      *
-     * @param Container $container
-     * @param array     $init      Supports the standard `PropertyController`
+     * @param Container            $container
+     * @param array<string, mixed> $init      Supports the standard `PropertyController`
      *                             init keys (`Arango::MODEL`, `Arango::PROPERTY`,
      *                             …) plus :
      *                             - {@see self::ROLES_MODEL}

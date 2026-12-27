@@ -10,6 +10,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\medias\controllers\traits\MediaHeldTrait ;
 use oihana\api\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\api\medias\enums\MediaRelation ;
 use oihana\arango\clients\exceptions\ArangoException ;
@@ -43,7 +44,8 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  * ```
  *
  * Without {@see MediaRelation::RESOURCE}, it is the generic {@see DocumentsController} : a controller with rules of its own
- * extends it, and its definition says whether its documents have media.
+ * extends it, and its definition says whether its documents have media. {@see MediaRelation::HELD} works with or without it :
+ * the media of the records a document holds ({@see MediaHeldTrait}).
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers
@@ -67,13 +69,16 @@ class MediaDocumentsController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
+        $this->initializeMediaHeld( $container , $init ) ;
+
         if ( isset( $init[ MediaRelation::RESOURCE ] ) )
         {
             $this->initializeMediaWrites( $container , $init ) ;
         }
     }
 
-    use MediaPropertyWriteTrait ;
+    use MediaHeldTrait          ,
+        MediaPropertyWriteTrait ;
 
     /**
      * Links the media the request names, then gives those of the result their copies.
@@ -101,6 +106,8 @@ class MediaDocumentsController extends DocumentsController
             $this->writeMediaProperties( $request , $init , $result ) ;
             $this->presentMediaRelations( $result ) ;
         }
+
+        $this->showMediaHeld( $request , $result ) ;
     }
 
     /**

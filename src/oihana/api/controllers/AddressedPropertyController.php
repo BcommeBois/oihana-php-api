@@ -2,8 +2,18 @@
 
 namespace oihana\api\controllers;
 
+use DI\Container;
+use DI\DependencyException;
+use DI\NotFoundException;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use ReflectionException;
+
+use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\PropertyController;
 use oihana\exceptions\http\Error404;
 
@@ -56,7 +66,30 @@ use oihana\exceptions\http\Error404;
 class AddressedPropertyController extends PropertyController
 {
     /**
-     * Refuses the request when no document answers the address.
+     * Creates a new AddressedPropertyController instance.
+     *
+     * @param Container            $container The DI container reference.
+     * @param array<string, mixed> $init      Supports the parent `PropertyController` keys plus {@see MediaRelation::HELD} and
+     *                                        {@see MediaRelation::HELD_READER}: the media of the records held (optional),
+     *                                        their paths told from the document.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeMediaHeld( $container , $init ) ;
+    }
+
+    use MediaHeldTrait ;
+
+    /**
+     * Refuses the request when no document answers the address, and gives the records the document holds their media.
      *
      * @param Request|null $request
      * @param array<array-key, mixed> $init
@@ -74,5 +107,7 @@ class AddressedPropertyController extends PropertyController
         {
             throw new Error404( 'Not found' ) ;
         }
+
+        $this->showMediaHeld( $request , $result ) ;
     }
 }

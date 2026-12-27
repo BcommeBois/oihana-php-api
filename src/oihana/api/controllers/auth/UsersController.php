@@ -22,6 +22,8 @@ use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
 use oihana\api\controllers\auth\traits\UsersRoleAssignmentTrait;
 use oihana\api\controllers\auth\traits\UsersZitadelSyncTrait;
 use oihana\api\enums\ApiReason;
+use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\enums\http\RequestAttribute;
 
 use oihana\arango\controllers\DocumentsController;
@@ -83,6 +85,7 @@ class UsersController extends DocumentsController
      *                             - {@see self::USERS_MODEL}: Documents service ID or instance (for level resolution)
      *                             - {@see self::SESSIONS_MODEL}: Sessions Documents model (used by the DELETE cascade to revoke + anonymise the user's sessions).
      *                             - {@see self::DEFAULT_ROLE}: Default role name (default: 'guest')
+     *                             - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records held (optional)
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -104,13 +107,15 @@ class UsersController extends DocumentsController
 
         $this->initializeRoleAssignment       ( $init )
              ->initializeUsersInvite          ( $init , $container )
-             ->initializeUsersProfileCreation ( $init , $container ) ;
+             ->initializeUsersProfileCreation ( $init , $container )
+             ->initializeMediaHeld            ( $container , $init ) ;
     }
 
     use CurrentUserTrait          ,
         InvitationsModelTrait     ,
         JsonCreationTrait         ,
         LevelHierarchyGuardTrait  ,
+        MediaHeldDocumentsTrait   ,
         SessionsRevokerTrait      ,
         SuperadminGuardTrait      ,
         UsersInvitationTrait      ,
@@ -362,6 +367,8 @@ class UsersController extends DocumentsController
 
                     if( $hydrated !== null )
                     {
+                        $this->showMediaHeld( $request , $hydrated ) ;
+
                         return $this->successWithNewBody
                         (
                             $request ,

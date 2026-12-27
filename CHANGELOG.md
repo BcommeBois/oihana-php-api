@@ -96,7 +96,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     catalogue, the trash, a closed folder.
   - A reading that fails is logged, and the record is shown with `null`.
   - `mediaReadableCatalogues()` returns the catalogues a person reads ; `MediaRelationTrait` uses it too, and answers as before.
-  - Nothing calls the reader yet : no answer of the API changes.
+- **The roles and the policies another record holds may be shown with their icon** (2026-12-27) — the icon of a role showed in its
+  own record only : the record of a person told the color of his roles, not their icon. A definition now names, in
+  `MediaRelation::HELD`, the model of the records held by path, and in `MediaRelation::HELD_READER` what reads their media :
+  `[ 'icon' => [ 'roles' => 'model:roles' , 'roles.policies' => 'model:policies' ] ]`.
+  - `UsersController`, `MeController`, `MePropertyController`, `ServicesController`, `MeServicesController`,
+    `UserServicesController` and `AddressedPropertyController` take the option, and so do `MediaDocumentsController` and the
+    controllers that extend it : `RolesController`, `PoliciesController`. The answer to a creation or a change has the icons too.
+  - `MediaHeldTrait` gives it to a controller, `MediaHeldDocumentsTrait` to a documents controller.
+  - Without the option, no answer changes and nothing more is read.
 - **A role and a policy may have an icon** (2026-12-26) — they had a color, and an application drew the same icon for all of them. The
   icon is a media of the library, chosen in the request that changes the role : `PATCH /roles/{id}` with `{ "icon" : "100042" }`,
   `null` to take it out. Who may change the role or the policy may choose it, no new right is asked for.

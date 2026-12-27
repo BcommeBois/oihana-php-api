@@ -16,6 +16,8 @@ use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
+use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\enums\Arango;
@@ -64,6 +66,7 @@ class ServicesController extends DocumentsController
     use ExpirationResolverTrait ;
     use JsonCreationTrait ;
     use LevelHierarchyGuardTrait ;
+    use MediaHeldDocumentsTrait ;
     use PolicyAttachmentValidationTrait ;
     use ServiceProtectionTrait ;
     use ZitadelServiceTrait ;
@@ -90,6 +93,7 @@ class ServicesController extends DocumentsController
      * @param array     $init      Supports the parent `DocumentsController` keys plus:
      *                             - {@see ApiResolverTrait::APIS_MODEL}: service ID or instance of the `apis` Documents model
      *                             - {@see ApiResolverTrait::DEFAULT_IDENTIFIER}: identifier of the active API (from `[auth.api]`)
+     *                             - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records held (optional)
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -107,6 +111,7 @@ class ServicesController extends DocumentsController
         $this->initializeUsersModel                  ( $init , $container ) ;
         $this->initializeLevelHierarchy             ( $init ) ;
         $this->initializePolicyAttachmentValidation ( $init , $container ) ;
+        $this->initializeMediaHeld                  ( $container , $init ) ;
     }
 
     /**

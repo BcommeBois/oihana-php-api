@@ -9,6 +9,8 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\medias\controllers\traits\MediaHeldTrait;
+use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\enums\Arango;
@@ -59,6 +61,7 @@ use function oihana\core\container\resolveDependency;
 class MeController extends Controller
 {
     use CurrentUserTrait ,
+        MediaHeldTrait   ,
         RolesModelTrait  ;
 
     /**
@@ -93,7 +96,9 @@ class MeController extends Controller
      * Creates a new MeController instance.
      *
      * @param Container $container
-     * @param array $init
+     * @param array     $init Supports the models of the users and of the roles, {@see self::BASE_ROLE},
+     *                        {@see self::USERS_CONTROLLER}, and {@see MediaRelation::HELD} with
+     *                        {@see MediaRelation::HELD_READER}: the media of the records held (optional)
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -107,6 +112,7 @@ class MeController extends Controller
 
         $this->initializeRolesModel( $init , $container ) ;
         $this->initializeUsersModel( $init , $container ) ;
+        $this->initializeMediaHeld ( $container , $init ) ;
 
         $baseRole = $init[ self::BASE_ROLE ] ?? null ;
 
@@ -177,6 +183,8 @@ class MeController extends Controller
         {
             $user = setKeyValue( $user , User::INHERITED_PERMISSIONS , $inherited ) ;
         }
+
+        $this->showMediaHeld( $request , $user ) ;
 
         return $this->success( $request , $response , $user ) ;
     }
