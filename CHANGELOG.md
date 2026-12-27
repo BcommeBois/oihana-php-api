@@ -1797,6 +1797,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The media library stands alone** (2026-12-27) — `medias/` and `commands/medias/` used thirteen things of the rest of the
+  package, and could not live without it. They now use nothing of it : what they need of the application comes through three
+  interfaces, and the rest is in the library it belongs to. Nothing changes in the routes, the answers, the data or the commands.
+  - `medias\interfaces\MediaMailer`, `MediaDeferrer` and `MediaCaller`, new : who sends the mails, who keeps a task for after
+    the response, which service calls. `MailerService`, `AfterResponse` and `ServiceCall` implement them, so an application
+    wires the same services as before. `ServiceCall::verifiedKey()` is new.
+  - `MediaMailVariable` and `MediaAlertConfig`, new, name what the media library gives its mails and reads of its alerts.
+  - `mediaClientIp()`, new, reads the address of the caller the application resolved, never a header.
+  - A test refuses any name of the rest of the package in these two folders.
+
+  ⚠️ `ClientIp::ATTRIBUTE` is now `clientIp`, the name of `RequestAttribute::CLIENT_IP`, instead of `client_ip`. Code that reads
+  the constant or `ClientIp::from()` has nothing to do ; code that wrote the text must follow.
 - **`MePropertyController` reads the account with the skin its definition names** (2026-12-27) — it read the whole account, all
   the permissions of its roles included, to answer one property. `ControllerParam::SKIN_DEFAULT` now names a lighter skin when
   one serves the property as well. Without it, the skin stays `full`, and the request still has no say in it.
@@ -2184,6 +2196,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **What moved with the media library, or to the library it belongs to** (2026-12-27) :
+  - `mail\helpers\maskEmailsIn()` is now `oihana\masking\maskEmailsIn()`, of `oihana/php-masking` ;
+  - `http\GeneratorStream` is now `medias\http\GeneratorStream` ;
+  - the variables only the mails of the media library use leave `MailVariable` for `MediaMailVariable`, with the same values ;
+  - `AuditResource::MEDIAS` is gone : the commands of the media library name their own resource, `medias`.
 - **No permission lifts the rule of the role levels any more** (2026-12-27) — `users:bypass.level.hierarchy` was meant to let
   an account act on another of its level or above. The guard read it through the capabilities of the controller : the
   controllers of the email and of the photo have none, the one of the services checks `/services`, and the one of the users

@@ -14,8 +14,8 @@ use oihana\enums\Char ;
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
 use function oihana\core\container\resolveDependency ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Gives the persons a controller shows their photo, once they are read ({@see MediaPortraits}).

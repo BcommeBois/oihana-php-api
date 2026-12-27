@@ -8,12 +8,12 @@ use Throwable ;
 
 use DI\Container ;
 
-use oihana\api\http\GeneratorStream ;
 use oihana\api\medias\enums\MediaArchiveField ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\enums\MediaShareRefusal ;
+use oihana\api\medias\http\GeneratorStream ;
 use oihana\api\medias\MediaArchiver ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;

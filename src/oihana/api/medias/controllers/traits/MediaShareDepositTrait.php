@@ -6,7 +6,6 @@ use Throwable ;
 
 use DI\Container ;
 
-use oihana\api\init\AfterResponse ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
@@ -14,6 +13,7 @@ use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaUploadField ;
 use oihana\api\medias\exceptions\MediaRejectedException ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
 use oihana\api\medias\MediaDepositExaminer ;
 use oihana\api\medias\MediaDeposits ;
 use oihana\api\medias\MediaShareLinks ;
@@ -43,7 +43,7 @@ trait MediaShareDepositTrait
     use MediaReceiveTrait ;
 
     /**
-     * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
+     * The option of the tasks left for after the response : an {@see MediaDeferrer} instance, or its service in the
      * container. Without it a file is examined by the scheduled task only.
      */
     public const string AFTER_RESPONSE = 'afterResponse' ;
@@ -68,7 +68,7 @@ trait MediaShareDepositTrait
     /**
      * The tasks left for after the response.
      */
-    protected ?AfterResponse $afterResponse = null ;
+    protected ?MediaDeferrer $afterResponse = null ;
 
     /**
      * The waiting room ; null receives no file.
@@ -236,7 +236,7 @@ trait MediaShareDepositTrait
         $deposits      = resolveDependency( $init[ self::DEPOSITS       ] ?? null , $container ) ;
         $examiner      = resolveDependency( $init[ self::EXAMINER       ] ?? null , $container ) ;
 
-        $this->afterResponse = $afterResponse instanceof AfterResponse        ? $afterResponse : null ;
+        $this->afterResponse = $afterResponse instanceof MediaDeferrer        ? $afterResponse : null ;
         $this->deposits      = $deposits      instanceof MediaDeposits        ? $deposits      : null ;
         $this->examiner      = $examiner      instanceof MediaDepositExaminer ? $examiner      : null ;
 

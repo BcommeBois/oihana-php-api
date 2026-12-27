@@ -4,13 +4,13 @@ namespace oihana\api\medias ;
 
 use Throwable ;
 
-use oihana\api\mail\enums\MailVariable ;
-use oihana\api\mail\MailerService ;
 use oihana\api\medias\enums\MediaDepositField ;
 use oihana\api\medias\enums\MediaDepositReason ;
 use oihana\api\medias\enums\MediaDepositStatus ;
+use oihana\api\medias\enums\MediaMailVariable ;
 use oihana\api\medias\enums\MediaProp ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\interfaces\MediaMailer ;
 use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 
@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface ;
 
 use xyz\oihana\schema\constants\UserStatus ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Tells who made a share link, by mail, of the files it received : how many came, and what became of them.
@@ -54,7 +54,7 @@ final readonly class MediaDepositNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService                              $mailer    The mailer.
+     * @param MediaMailer                                $mailer    The mailer.
      * @param MediaDeposits                              $deposits  The waiting room.
      * @param MediaShareLinks                            $links     The links, which say who manages a closed folder.
      * @param MediaShares                                $shares    The shares, which read an account and a folder.
@@ -77,7 +77,7 @@ final readonly class MediaDepositNotifier
      */
     public function __construct
     (
-        private MailerService    $mailer ,
+        private MediaMailer      $mailer ,
         private MediaDeposits    $deposits ,
         private MediaShareLinks  $links ,
         private MediaShares      $shares ,
@@ -346,16 +346,16 @@ final readonly class MediaDepositNotifier
             variables :
             [
                 ...$this->variables ,
-                MailVariable::ACCESS      => $this->outcomeOf( $deposits ) ,
-                MailVariable::ACTOR_NAME  => $sender ,
-                MailVariable::CHANGE      => sprintf( self::textOf( $this->sentences[ $by ] ?? [] , $count ) , $sender , $count , $folder ) ,
-                MailVariable::EMAIL       => $email ,
-                MailVariable::FIRST_NAME  => $given ,
-                MailVariable::LAST_NAME   => $family ,
-                MailVariable::OBJECT_NAME => $folder ,
-                MailVariable::OPEN_URL    => $openUrl ,
-                MailVariable::REASON      => $this->reason ,
-                MailVariable::SUBJECT     => $subject ,
+                MediaMailVariable::ACCESS      => $this->outcomeOf( $deposits ) ,
+                MediaMailVariable::ACTOR_NAME  => $sender ,
+                MediaMailVariable::CHANGE      => sprintf( self::textOf( $this->sentences[ $by ] ?? [] , $count ) , $sender , $count , $folder ) ,
+                MediaMailVariable::EMAIL       => $email ,
+                MediaMailVariable::FIRST_NAME  => $given ,
+                MediaMailVariable::LAST_NAME   => $family ,
+                MediaMailVariable::OBJECT_NAME => $folder ,
+                MediaMailVariable::OPEN_URL    => $openUrl ,
+                MediaMailVariable::REASON      => $this->reason ,
+                MediaMailVariable::SUBJECT     => $subject ,
             ] ,
             toName    : trim( $given . Char::SPACE . $family ) ?: null
         ) ;

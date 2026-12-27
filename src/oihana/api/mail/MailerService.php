@@ -2,6 +2,8 @@
 
 namespace oihana\api\mail;
 
+use oihana\api\medias\interfaces\MediaMailer;
+
 use Psr\Log\LoggerInterface;
 
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
@@ -11,8 +13,8 @@ use Symfony\Component\Mime\Email;
 
 use Throwable;
 
-use function oihana\api\mail\helpers\maskEmailsIn;
 use function oihana\masking\maskEmailPartially;
+use function oihana\masking\maskEmailsIn;
 
 /**
  * High-level service for sending templated transactional emails.
@@ -28,7 +30,7 @@ use function oihana\masking\maskEmailPartially;
  * @package oihana\api\mail
  * @author  Marc Alcaraz
  */
-class MailerService
+class MailerService implements MediaMailer
 {
     /**
      * Creates a new MailerService instance.

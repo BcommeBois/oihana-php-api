@@ -4,11 +4,11 @@ namespace oihana\api\medias ;
 
 use Throwable ;
 
-use oihana\api\init\AfterResponse ;
-use oihana\api\mail\enums\MailVariable ;
-use oihana\api\mail\MailerService ;
+use oihana\api\medias\enums\MediaMailVariable ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
+use oihana\api\medias\interfaces\MediaMailer ;
 use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 
@@ -18,14 +18,14 @@ use Psr\Log\LoggerInterface ;
 
 use xyz\oihana\schema\constants\UserStatus ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Tells who made a share link, by mail, that someone else removed it : who did it, which link, and that its address opens
  * nothing any longer.
  *
  * Nothing leaves when he removed it himself, when his account is gone or disabled, or when he has no address — the last is
- * logged. The mail leaves after the response when it can wait ({@see AfterResponse}), else at once. The link stays removed
+ * logged. The mail leaves after the response when it can wait ({@see MediaDeferrer}), else at once. The link stays removed
  * whether the mail leaves or not : one that does not leave is logged.
  *
  * ```php
@@ -51,7 +51,7 @@ final readonly class MediaShareLinkRemovedNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService         $mailer        The mailer.
+     * @param MediaMailer           $mailer        The mailer.
      * @param MediaShareLinks       $links         The links.
      * @param MediaShares           $shares        The shares, which read an account.
      * @param string                $template      The name of the template.
@@ -64,11 +64,11 @@ final readonly class MediaShareLinkRemovedNotifier
      * @param string                $reason        Why he is told.
      * @param array<string, string> $variables     The variables of every mail : `logoUrl`, `companyName`, `supportEmail`.
      * @param LoggerInterface|null  $logger        The logger of a mail that does not leave.
-     * @param AfterResponse|null    $afterResponse The tasks left for after the response.
+     * @param MediaDeferrer|null    $afterResponse The tasks left for after the response.
      */
     public function __construct
     (
-        private MailerService    $mailer ,
+        private MediaMailer      $mailer ,
         private MediaShareLinks  $links ,
         private MediaShares      $shares ,
         private string           $template      = MediaClosedNotifier::TEMPLATE ,
@@ -79,7 +79,7 @@ final readonly class MediaShareLinkRemovedNotifier
         private string           $reason        = self::REASON ,
         private array            $variables     = [] ,
         private ?LoggerInterface $logger        = null ,
-        private ?AfterResponse   $afterResponse = null
+        private ?MediaDeferrer   $afterResponse = null
     )
     {
     }
@@ -219,16 +219,16 @@ final readonly class MediaShareLinkRemovedNotifier
                 variables :
                 [
                     ...$this->variables ,
-                    MailVariable::ACCESS      => $this->effect ,
-                    MailVariable::ACTOR_NAME  => $name ,
-                    MailVariable::CHANGE      => sprintf( $this->sentences[ $by ] ?? Char::EMPTY , $name , $told , $where ) ,
-                    MailVariable::EMAIL       => $email ,
-                    MailVariable::FIRST_NAME  => $first ,
-                    MailVariable::LAST_NAME   => $last ,
-                    MailVariable::OBJECT_NAME => $opened ,
-                    MailVariable::OPEN_URL    => Char::EMPTY ,
-                    MailVariable::REASON      => $this->reason ,
-                    MailVariable::SUBJECT     => $subject ,
+                    MediaMailVariable::ACCESS      => $this->effect ,
+                    MediaMailVariable::ACTOR_NAME  => $name ,
+                    MediaMailVariable::CHANGE      => sprintf( $this->sentences[ $by ] ?? Char::EMPTY , $name , $told , $where ) ,
+                    MediaMailVariable::EMAIL       => $email ,
+                    MediaMailVariable::FIRST_NAME  => $first ,
+                    MediaMailVariable::LAST_NAME   => $last ,
+                    MediaMailVariable::OBJECT_NAME => $opened ,
+                    MediaMailVariable::OPEN_URL    => Char::EMPTY ,
+                    MediaMailVariable::REASON      => $this->reason ,
+                    MediaMailVariable::SUBJECT     => $subject ,
                 ] ,
                 toName    : trim( $first . Char::SPACE . $last ) ?: null
             ) ;

@@ -1,11 +1,11 @@
 <?php
 
-namespace tests\oihana\api\http ;
+namespace tests\oihana\api\medias\http ;
 
 use Generator ;
 use RuntimeException ;
 
-use oihana\api\http\GeneratorStream ;
+use oihana\api\medias\http\GeneratorStream ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase ;
 /**
  * Tests of {@see GeneratorStream} : a body made while it is sent.
  *
- * @package tests\oihana\api\http
+ * @package tests\oihana\api\medias\http
  * @author  Marc Alcaraz
  */
 #[CoversClass( GeneratorStream::class )]

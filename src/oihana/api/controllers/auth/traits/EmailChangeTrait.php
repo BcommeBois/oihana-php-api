@@ -51,7 +51,7 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
 
-use function oihana\api\mail\helpers\maskEmailsIn;
+use function oihana\masking\maskEmailsIn;
 
 /**
  * Shared email-change orchestration used by the two email controllers

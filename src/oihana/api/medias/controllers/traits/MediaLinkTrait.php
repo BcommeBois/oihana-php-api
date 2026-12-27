@@ -19,7 +19,6 @@ use oihana\api\medias\enums\MediaRefusal ;
 use oihana\api\medias\enums\MediaRejection ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\MediaLinks ;
-use oihana\api\middlewares\ClientIp ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -40,6 +39,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaClientIp ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaIsPublic ;
 use function oihana\api\medias\helpers\mediaPicture ;
@@ -412,7 +412,7 @@ trait MediaLinkTrait
 
         if ( $this->events !== null && $user !== null && $this->readJournaled( $request , $media ) )
         {
-            $this->events->writeOf( MediaShareEventType::LINK_SIGNED , $user , $media , ClientIp::from( $request ) ) ;
+            $this->events->writeOf( MediaShareEventType::LINK_SIGNED , $user , $media , mediaClientIp( $request ) ) ;
         }
 
         return $this->success( $request , $response , $link , [ Output::STATUS => HttpStatusCode::CREATED ] ) ;

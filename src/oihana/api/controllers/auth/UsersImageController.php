@@ -11,6 +11,7 @@ use LogicException;
 use ReflectionException;
 use Throwable;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
+use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SuperadminGuardTrait;
 use oihana\api\medias\Catalogues;
@@ -99,6 +100,7 @@ class UsersImageController extends Controller
     }
 
     use AccountPhotoWriteTrait   ,
+        CurrentUserTrait         ,
         LevelHierarchyGuardTrait ,
         MediaFileTrait           ,
         MediaPortraitWriteTrait  ,

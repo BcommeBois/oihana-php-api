@@ -18,13 +18,13 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
 use function oihana\api\medias\helpers\mediaReadableCatalogues ;
 use function oihana\api\medias\helpers\mediaShortForm ;
 use function oihana\api\medias\helpers\mediaThumbnails ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Gives the records another record holds the media of one of their properties, once that record is read : the icon of each

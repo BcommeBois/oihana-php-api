@@ -10,7 +10,6 @@ use oihana\api\medias\enums\MediaQuery ;
 use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\MediaShareLinks ;
-use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
@@ -135,7 +134,7 @@ trait MediaShareContentTrait
             $refusal = $this->refusalOf( $link , $media , $rules , false , null ) ;
 
             return $refusal === null
-                 ? $this->subtitle( $request , $response , $storages , $media , $subtitle , ConditionalRequest::CACHE_CONTROL_READ )
+                 ? $this->subtitle( $request , $response , $storages , $media , $subtitle , self::CACHE_CONTROL_READ )
                  : $this->kept( $request , $response , $refusal ) ;
         }
 
@@ -178,8 +177,8 @@ trait MediaShareContentTrait
         try
         {
             $file = $size === null
-                  ? $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ , $attachment )
-                  : $this->copy( $request , $response , $rules , $media , $size , ConditionalRequest::CACHE_CONTROL_READ , $attachment ) ;
+                  ? $this->original( $request , $response , $storages , $media , self::CACHE_CONTROL_READ , $attachment )
+                  : $this->copy( $request , $response , $rules , $media , $size , self::CACHE_CONTROL_READ , $attachment ) ;
 
             $sent = $file instanceof Response && self::starts( $file ) ;
         }

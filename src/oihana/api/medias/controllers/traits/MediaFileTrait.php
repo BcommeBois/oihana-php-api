@@ -18,7 +18,6 @@ use oihana\api\medias\MediaCompanion ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaSubtitler ;
 use oihana\api\medias\Storages ;
-use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\enums\Filter ;
 use oihana\controllers\enums\FileResponseOption ;
 use oihana\controllers\traits\RangeTrait ;
@@ -56,6 +55,11 @@ use function oihana\middleware\helpers\cache\respondNotModified ;
 trait MediaFileTrait
 {
     use RangeTrait ;
+
+    /**
+     * The `Cache-Control` of an answer its reader keeps, privately, and checks again before each use.
+     */
+    protected const string CACHE_CONTROL_READ = 'private, no-cache' ;
 
     /**
      * The fields the content of a media reads — its storage among them, which no other reading returns.
@@ -248,7 +252,7 @@ trait MediaFileTrait
 
         if ( !is_string( $version ) || $named === null || $sha256 === Char::EMPTY || !hash_equals( mediaCopyVersion( $sha256 , $rules , $named ) , $version ) )
         {
-            return ConditionalRequest::CACHE_CONTROL_READ ;
+            return self::CACHE_CONTROL_READ ;
         }
 
         return self::keptForGood() ;
@@ -447,7 +451,7 @@ trait MediaFileTrait
             $companion->sha256 ,
             $companion->encodingFormat ,
             ( $video === Char::EMPTY ? self::text( $media , Schema::_KEY ) : $video ) . Char::DOT . $code ,
-            $cacheControl ?? ( $current ? self::keptForGood() : ConditionalRequest::CACHE_CONTROL_READ )
+            $cacheControl ?? ( $current ? self::keptForGood() : self::CACHE_CONTROL_READ )
         ) ;
     }
 

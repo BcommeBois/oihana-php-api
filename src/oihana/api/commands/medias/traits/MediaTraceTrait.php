@@ -4,7 +4,6 @@ namespace oihana\api\commands\medias\traits ;
 
 use Throwable ;
 
-use oihana\api\enums\AuditResource ;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
 use oihana\arango\enums\Arango ;
 
@@ -52,6 +51,11 @@ trait MediaTraceTrait
     private const string AUDIT_METHOD = 'CLI' ;
 
     /**
+     * What changes is of the media library, as for its routes : the first segment of their path.
+     */
+    private const string AUDIT_RESOURCE = 'medias' ;
+
+    /**
      * Writes the trace of a change.
      *
      * @param string      $action The action of the command, the end of the event.
@@ -80,7 +84,7 @@ trait MediaTraceTrait
                     self::AUDIT_ACTOR       => [ Schema::NAME => processUserName() ] ,
                     Oihana::METHOD          => self::AUDIT_METHOD ,
                     Oihana::PATH            => trim( $this->getName() . ' ' . $action ) ,
-                    Oihana::RESOURCE        => AuditResource::MEDIAS ,
+                    Oihana::RESOURCE        => self::AUDIT_RESOURCE ,
                     Oihana::RESOURCE_ID     => $key ,
                     Schema::OBJECT          => $before ,
                     Schema::RESULT          => $after ,

@@ -6,11 +6,16 @@ use ReflectionException ;
 
 use DI\Container ;
 
-use oihana\api\auth\m2m\ServiceCall ;
-use oihana\api\controllers\auth\traits\CurrentUserTrait ;
+use oihana\api\medias\interfaces\MediaCaller ;
+use oihana\arango\auth\traits\models\UsersModelTrait ;
 use oihana\arango\clients\exceptions\ArangoException ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\enums\http\RequestAttribute ;
 use oihana\exceptions\BindException ;
 use oihana\exceptions\ValidationException ;
+
+use org\schema\constants\Schema ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -27,24 +32,24 @@ use function oihana\core\container\resolveDependency ;
  * null, and {@see service()} the `_key` of the service, once its token is verified.
  *
  * The class that uses it calls {@see initializeAccounts()} from its constructor, with the users model under
- * `usersModel` and the {@see ServiceCall} of the request under `serviceCall`.
+ * `usersModel` and the {@see MediaCaller} of the request under `serviceCall`.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\medias\controllers\traits
  */
 trait MediaAccountTrait
 {
-    use CurrentUserTrait ;
+    use UsersModelTrait ;
 
     /**
-     * The option of the {@see ServiceCall} of the request : an instance, or its service in the container.
+     * The option of the {@see MediaCaller} of the request : an instance, or its service in the container.
      */
     public const string SERVICE_CALL = 'serviceCall' ;
 
     /**
      * The service (M2M) that calls, filled by the authentication.
      */
-    protected ?ServiceCall $serviceCall = null ;
+    protected ?MediaCaller $serviceCall = null ;
 
     /**
      * The `_key` of the user who calls ; null for a call of a service, an unknown caller, or without the users model.
@@ -62,7 +67,24 @@ trait MediaAccountTrait
      */
     protected function account( ?Request $request ) :?string
     {
-        return $this->resolveUserKey( $this->getCurrentUserId( $request ) ) ;
+        $identifier = $request?->getAttribute( RequestAttribute::USER_ID ) ;
+
+        if ( !is_string( $identifier ) || $identifier === '' || $this->usersModel === null )
+        {
+            return null ;
+        }
+
+        // Without fields to read, the users model answers the whole account, its roles and permissions included.
+        $user = $this->usersModel->get
+        ([
+            Arango::KEY          => Schema::IDENTIFIER ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+            Arango::VALUE        => $identifier ,
+        ]) ;
+
+        $key = is_object( $user ) ? ( $user->{ Schema::_KEY } ?? null ) : null ;
+
+        return is_string( $key ) ? $key : null ;
     }
 
     /**
@@ -82,7 +104,7 @@ trait MediaAccountTrait
 
         $call = resolveDependency( $init[ self::SERVICE_CALL ] ?? null , $container ) ;
 
-        $this->serviceCall = $call instanceof ServiceCall ? $call : null ;
+        $this->serviceCall = $call instanceof MediaCaller ? $call : null ;
     }
 
     /**
@@ -92,6 +114,6 @@ trait MediaAccountTrait
      */
     protected function service() :?string
     {
-        return $this->serviceCall?->verified === true ? $this->serviceCall->key : null ;
+        return $this->serviceCall?->verifiedKey() ;
     }
 }

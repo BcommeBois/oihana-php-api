@@ -5,7 +5,6 @@ namespace tests\oihana\api\commands\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\commands\medias\MediasCataloguesCommand ;
-use oihana\api\enums\AuditResource ;
 use oihana\api\enums\RoleName ;
 use oihana\api\medias\embeds\MediaEmbeds ;
 use oihana\api\medias\embeds\Vimeo ;
@@ -268,7 +267,7 @@ final class MediasCataloguesCommandTest extends TestCase
 
         $this->assertSame( [ 'medias.catalogues.create' , 'medias.catalogues.grant' ] , array_column( $this->traces , 'event' ) ) ;
         $this->assertSame( AuditActionType::CREATE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
-        $this->assertSame( AuditResource::MEDIAS , $this->traces[ 0 ][ Oihana::RESOURCE ] ) ;
+        $this->assertSame( 'medias' , $this->traces[ 0 ][ Oihana::RESOURCE ] ) ;
         $this->assertSame( 'posters' , $this->traces[ 0 ][ Oihana::RESOURCE_ID ] ) ;
     }
 

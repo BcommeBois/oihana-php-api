@@ -7,6 +7,7 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\controllers\Controller ;
+use oihana\enums\http\RequestAttribute ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -92,7 +93,7 @@ class ClientIp extends Controller implements MiddlewareInterface
     /**
      * Name of the request attribute carrying the resolved client IP.
      */
-    public const string ATTRIBUTE = 'client_ip' ;
+    public const string ATTRIBUTE = RequestAttribute::CLIENT_IP ;
 
     /**
      * Initialization key for the trusted-proxy allowlist.

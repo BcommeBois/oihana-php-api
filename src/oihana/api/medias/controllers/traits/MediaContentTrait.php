@@ -19,8 +19,6 @@ use oihana\api\medias\enums\MediaShareEventField ;
 use oihana\api\medias\enums\MediaShareEventType ;
 use oihana\api\medias\MediaCopier ;
 use oihana\api\medias\MediaShareEvents ;
-use oihana\api\middlewares\ClientIp ;
-use oihana\api\middlewares\ConditionalRequest ;
 use oihana\arango\controllers\enums\ModelOperation ;
 use oihana\arango\enums\Arango ;
 use oihana\auth\enums\CapabilityAction ;
@@ -38,6 +36,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaClientIp ;
 use function oihana\api\medias\helpers\mediaContentDisposition ;
 use function oihana\api\medias\helpers\mediaHasPixels ;
 use function oihana\api\medias\helpers\mediaReadSize ;
@@ -181,7 +180,7 @@ trait MediaContentTrait
             return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , options : [ Output::REASON => MediaRefusal::ORIGINAL ] ) ;
         }
 
-        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , ConditionalRequest::CACHE_CONTROL_READ ) ) ;
+        return $this->journalRead( $request , $rules , $media , null , $this->original( $request , $response , $storages , $media , self::CACHE_CONTROL_READ ) ) ;
     }
 
     /**
@@ -236,7 +235,7 @@ trait MediaContentTrait
 
         if ( $whole && $read && $this->readJournaled( $request , $media ) )
         {
-            $this->events->writeOf( MediaShareEventType::FILE_READ , $user , $media , ClientIp::from( $request ) , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
+            $this->events->writeOf( MediaShareEventType::FILE_READ , $user , $media , mediaClientIp( $request ) , [ MediaShareEventField::BYTES => mediaResponseBytes( $file ) ] ) ;
         }
 
         return $file ;

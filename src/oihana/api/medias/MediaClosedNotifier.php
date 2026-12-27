@@ -4,12 +4,12 @@ namespace oihana\api\medias ;
 
 use Throwable ;
 
-use oihana\api\init\AfterResponse ;
-use oihana\api\mail\enums\MailVariable ;
-use oihana\api\mail\MailerService ;
 use oihana\api\medias\enums\MediaClosedChange ;
+use oihana\api\medias\enums\MediaMailVariable ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
+use oihana\api\medias\interfaces\MediaMailer ;
 use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 use oihana\exceptions\BindException ;
@@ -18,7 +18,7 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Tells those who manage a closed folder, by mail, what was done to it :
@@ -28,7 +28,7 @@ use function oihana\api\mail\helpers\maskEmailsIn ;
  * - {@see notifyLink()} — a share link removed by such an administrator, or, when the catalogue asks for it
  *   ({@see MediaSecurity::$notifyManagers}), one made or resumed by another who manages it.
  *
- * The mails leave after the response when it can wait ({@see AfterResponse}), else at once. What was done stays, whether
+ * The mails leave after the response when it can wait ({@see MediaDeferrer}), else at once. What was done stays, whether
  * they leave or not : one that does not leave is logged.
  *
  * ```php
@@ -59,7 +59,7 @@ final readonly class MediaClosedNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService         $mailer        The mailer.
+     * @param MediaMailer           $mailer        The mailer.
      * @param MediaShares           $shares        The shares.
      * @param string                $openUrl       The link of a share in the application ; `{share}` is its key.
      * @param string                $template      The name of the template.
@@ -75,14 +75,14 @@ final readonly class MediaClosedNotifier
      * @param MediaSharePhrases     $phrases       What a share lets someone do, in full sentences.
      * @param array<string, string> $variables     The variables of every mail : `logoUrl`, `companyName`, `supportEmail`.
      * @param LoggerInterface|null  $logger        The logger of a mail that does not leave.
-     * @param AfterResponse|null    $afterResponse The tasks left for after the response.
+     * @param MediaDeferrer|null    $afterResponse The tasks left for after the response.
      * @param string                $linkEnd       Until when a link opens the folder : `%s` the day.
      * @param string                $locale        The locale the end of a link is written in.
      * @param string|null           $timezone      The timezone it is written in ; that of PHP when null.
      */
     public function __construct
     (
-        private MailerService     $mailer ,
+        private MediaMailer       $mailer ,
         private MediaShares       $shares ,
         private string            $openUrl ,
         private string            $template      = self::TEMPLATE ,
@@ -95,7 +95,7 @@ final readonly class MediaClosedNotifier
         private MediaSharePhrases $phrases       = new MediaSharePhrases() ,
         private array             $variables     = [] ,
         private ?LoggerInterface  $logger        = null ,
-        private ?AfterResponse    $afterResponse = null ,
+        private ?MediaDeferrer    $afterResponse = null ,
         private string            $linkEnd       = self::LINK_END ,
         private string            $locale        = MediaShareNotifier::LOCALE ,
         private ?string           $timezone      = null
@@ -247,11 +247,11 @@ final readonly class MediaClosedNotifier
                     $share ,
                     sprintf( $subject , $folder , $who ) ,
                     [
-                        MailVariable::ACCESS      => $access ,
-                        MailVariable::ACTOR_NAME  => $name ,
-                        MailVariable::CHANGE      => sprintf( $done , $name , $who , $folder , $count ) ,
-                        MailVariable::OBJECT_NAME => $folder ,
-                        MailVariable::REASON      => $manages ? $reason : Char::EMPTY ,
+                        MediaMailVariable::ACCESS      => $access ,
+                        MediaMailVariable::ACTOR_NAME  => $name ,
+                        MediaMailVariable::CHANGE      => sprintf( $done , $name , $who , $folder , $count ) ,
+                        MediaMailVariable::OBJECT_NAME => $folder ,
+                        MediaMailVariable::REASON      => $manages ? $reason : Char::EMPTY ,
                     ] ,
                     $own && $change === MediaClosedChange::REMOVED
                 ) ;
@@ -289,11 +289,11 @@ final readonly class MediaClosedNotifier
         $subject   = sprintf( $this->subjects[ $change ] ?? Char::EMPTY , $folder , $recipient ) ;
         $variables =
         [
-            MailVariable::ACCESS      => $expires === null ? Char::EMPTY : sprintf( $this->linkEnd , self::dayOf( $expires , $this->locale , $this->timezone ) ) ,
-            MailVariable::ACTOR_NAME  => $name ,
-            MailVariable::CHANGE      => sprintf( $this->sentences[ $change ] ?? Char::EMPTY , $name , $recipient , $folder , 0 ) ,
-            MailVariable::OBJECT_NAME => $folder ,
-            MailVariable::REASON      => $this->reasonOf( $actor , $name , $managers ) ,
+            MediaMailVariable::ACCESS      => $expires === null ? Char::EMPTY : sprintf( $this->linkEnd , self::dayOf( $expires , $this->locale , $this->timezone ) ) ,
+            MediaMailVariable::ACTOR_NAME  => $name ,
+            MediaMailVariable::CHANGE      => sprintf( $this->sentences[ $change ] ?? Char::EMPTY , $name , $recipient , $folder , 0 ) ,
+            MediaMailVariable::OBJECT_NAME => $folder ,
+            MediaMailVariable::REASON      => $this->reasonOf( $actor , $name , $managers ) ,
         ] ;
 
         self::later( function() use ( $subject , $told , $variables ) :void
@@ -414,11 +414,11 @@ final readonly class MediaClosedNotifier
                 [
                     ...$this->variables ,
                     ...$variables ,
-                    MailVariable::EMAIL      => $email ,
-                    MailVariable::FIRST_NAME => $first ,
-                    MailVariable::LAST_NAME  => $last ,
-                    MailVariable::OPEN_URL   => $removed ? Char::EMPTY : str_replace( MediaShareNotifier::PLACEHOLDER , rawurlencode( $key ) , $this->openUrl ) ,
-                    MailVariable::SUBJECT    => $subject ,
+                    MediaMailVariable::EMAIL      => $email ,
+                    MediaMailVariable::FIRST_NAME => $first ,
+                    MediaMailVariable::LAST_NAME  => $last ,
+                    MediaMailVariable::OPEN_URL   => $removed ? Char::EMPTY : str_replace( MediaShareNotifier::PLACEHOLDER , rawurlencode( $key ) , $this->openUrl ) ,
+                    MediaMailVariable::SUBJECT    => $subject ,
                 ] ,
                 toName    : trim( $first . Char::SPACE . $last ) ?: null
             ) ;

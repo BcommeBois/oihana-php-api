@@ -58,4 +58,11 @@ final class ServiceCallTest extends TestCase
         $this->assertSame( '1001' , $call->key ) ;
         $this->assertTrue( $call->verified ) ;
     }
+
+    public function testTheKeyOfAServiceIsGivenOnceItsTokenIsVerified() :void
+    {
+        $this->assertNull( new ServiceCall()->verifiedKey() ) ;
+        $this->assertNull( new ServiceCall()->suspect( '1001' )->verifiedKey() ) ;
+        $this->assertSame( '1001' , new ServiceCall()->identify( '1001' , 'fournisseur-exemple' )->verifiedKey() ) ;
+    }
 }

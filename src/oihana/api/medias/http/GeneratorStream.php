@@ -1,6 +1,6 @@
 <?php
 
-namespace oihana\api\http ;
+namespace oihana\api\medias\http ;
 
 use Generator ;
 use RuntimeException ;
@@ -13,14 +13,14 @@ use Psr\Http\Message\StreamInterface ;
  * The body of a response made while it is sent : the pieces of a generator, read once, from the first to the last.
  *
  * It is never sought nor read again, and its size is not known : a middleware that reads the whole body of an answer must
- * leave it alone, as `ConditionalRequest` does for a response that holds a `Cache-Control`.
+ * leave it alone, as one that leaves alone a response that holds a `Cache-Control`.
  *
  * ```php
  * return $response->withBody( new GeneratorStream( $zip->chunks() ) ) ;
  * ```
  *
  * @author  Marc Alcaraz
- * @package oihana\api\http
+ * @package oihana\api\medias\http
  */
 final class GeneratorStream implements StreamInterface
 {

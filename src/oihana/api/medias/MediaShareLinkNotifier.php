@@ -4,11 +4,11 @@ namespace oihana\api\medias ;
 
 use Throwable ;
 
-use oihana\api\mail\enums\MailVariable ;
-use oihana\api\mail\MailerService ;
+use oihana\api\medias\enums\MediaMailVariable ;
 use oihana\api\medias\enums\MediaShareLinkField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
+use oihana\api\medias\interfaces\MediaMailer ;
 use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 
@@ -16,7 +16,7 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Writes to the recipient of a personal share link ({@see MediaShareLinks}), who has no account :
@@ -47,7 +47,7 @@ final readonly class MediaShareLinkNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService                        $mailer         The mailer.
+     * @param MediaMailer                          $mailer         The mailer.
      * @param MediaShareLinks                      $links          The links.
      * @param string                               $template       The name of the template of the invitation.
      * @param string                               $codeTemplate   The name of the template of the code.
@@ -71,7 +71,7 @@ final readonly class MediaShareLinkNotifier
      */
     public function __construct
     (
-        private MailerService    $mailer ,
+        private MediaMailer      $mailer ,
         private MediaShareLinks  $links ,
         private string           $template       = self::TEMPLATE ,
         private string           $codeTemplate   = self::CODE_TEMPLATE ,
@@ -190,14 +190,14 @@ final readonly class MediaShareLinkNotifier
                 sprintf( MediaShareLinks::isDeposit( $link ) ? $this->depositSubject : $this->subject , $sharer , $what ) ,
                 $this->template ,
                 [
-                    MailVariable::ACCESS       => $this->accessOf( $link , $type ) ,
-                    MailVariable::DEPOSIT      => MediaShareLinks::isDeposit( $link ) ,
-                    MailVariable::EXPIRES_ON   => self::dayOf( self::string( $link->{ MediaShareLinkField::EXPIRES } ?? null ) , $this->locale , $this->timezone ) ,
-                    MailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
-                    MailVariable::OBJECT_LABEL => $this->objects[ $type ] ?? $type ,
-                    MailVariable::OBJECT_NAME  => $what ,
-                    MailVariable::OPEN_URL     => $url ,
-                    MailVariable::SHARER_NAME  => $sharer ,
+                    MediaMailVariable::ACCESS       => $this->accessOf( $link , $type ) ,
+                    MediaMailVariable::DEPOSIT      => MediaShareLinks::isDeposit( $link ) ,
+                    MediaMailVariable::EXPIRES_ON   => self::dayOf( self::string( $link->{ MediaShareLinkField::EXPIRES } ?? null ) , $this->locale , $this->timezone ) ,
+                    MediaMailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
+                    MediaMailVariable::OBJECT_LABEL => $this->objects[ $type ] ?? $type ,
+                    MediaMailVariable::OBJECT_NAME  => $what ,
+                    MediaMailVariable::OPEN_URL     => $url ,
+                    MediaMailVariable::SHARER_NAME  => $sharer ,
                 ]
             ) ;
         }
@@ -227,8 +227,8 @@ final readonly class MediaShareLinkNotifier
             $this->codeSubject ,
             $this->codeTemplate ,
             [
-                MailVariable::CODE               => $code ,
-                MailVariable::EXPIRATION_MINUTES => max( 1 , intdiv( $ttl , self::MINUTE ) ) ,
+                MediaMailVariable::CODE               => $code ,
+                MediaMailVariable::EXPIRATION_MINUTES => max( 1 , intdiv( $ttl , self::MINUTE ) ) ,
             ]
         ) ;
     }
@@ -270,7 +270,7 @@ final readonly class MediaShareLinkNotifier
     {
         try
         {
-            $this->mailer->sendTemplate( $email , $subject , $template , [ ...$this->variables , MailVariable::EMAIL => $email , ...$variables ] ) ;
+            $this->mailer->sendTemplate( $email , $subject , $template , [ ...$this->variables , MediaMailVariable::EMAIL => $email , ...$variables ] ) ;
         }
         catch ( Throwable $error )
         {

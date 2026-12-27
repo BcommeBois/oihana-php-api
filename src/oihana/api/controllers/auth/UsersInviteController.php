@@ -43,10 +43,10 @@ use Throwable;
 
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
-use function oihana\api\mail\helpers\maskEmailsIn;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
 use function oihana\core\strings\key;
+use function oihana\masking\maskEmailsIn;
 
 /**
  * Manages the invitation lifecycle attached to a specific user.

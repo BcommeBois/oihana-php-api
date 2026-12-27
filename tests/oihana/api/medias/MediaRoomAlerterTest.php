@@ -119,6 +119,8 @@ final class MediaRoomAlerterTest extends TestCase
         $this->assertCount( 1 , $this->emails ) ;
         $this->assertSame( '[STAGING] Médiathèque : le stockage « disk » refuse les fichiers : 9 GB libres' , $this->emails[ 0 ]->getSubject() ) ;
         $this->assertSame( 'team@example.com' , $this->emails[ 0 ]->getTo()[ 0 ]->getAddress() ) ;
+        $this->assertSame( 'api@example.com' , $this->emails[ 0 ]->getFrom()[ 0 ]->getAddress() ) ;
+        $this->assertSame( 'API' , $this->emails[ 0 ]->getFrom()[ 0 ]->getName() ) ;
         $this->assertStringStartsWith( 'STAGING — example-vm' , (string) $this->emails[ 0 ]->getTextBody() ) ;
         $this->assertStringContainsString( '/srv/example/api' , (string) $this->emails[ 0 ]->getTextBody() ) ;
         $this->assertStringContainsString( 'Envois refusés sous     : 10 GB' , (string) $this->emails[ 0 ]->getTextBody() ) ;

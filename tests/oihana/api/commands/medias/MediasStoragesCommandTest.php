@@ -5,7 +5,6 @@ namespace tests\oihana\api\commands\medias ;
 use InvalidArgumentException ;
 
 use oihana\api\commands\medias\MediasStoragesCommand ;
-use oihana\api\enums\AuditResource ;
 use oihana\api\medias\Catalogue ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\enums\MediaStorageDriver ;
@@ -190,7 +189,7 @@ final class MediasStoragesCommandTest extends TestCase
 
         $this->assertCount( 1 , $this->traces ) ;
         $this->assertSame( AuditActionType::CREATE , $this->traces[ 0 ][ Schema::ADDITIONAL_TYPE ] ) ;
-        $this->assertSame( AuditResource::MEDIAS , $this->traces[ 0 ][ Oihana::RESOURCE ] ) ;
+        $this->assertSame( 'medias' , $this->traces[ 0 ][ Oihana::RESOURCE ] ) ;
         $this->assertSame( 'archive' , $this->traces[ 0 ][ Oihana::RESOURCE_ID ] ) ;
         $this->assertSame( 'medias.storages.create' , $this->traces[ 0 ][ 'event' ] ) ;
         $this->assertNull( $this->traces[ 0 ][ Schema::OBJECT ] ) ;

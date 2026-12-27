@@ -19,11 +19,6 @@ class AuditResource
     use ConstantsTrait ;
 
     /**
-     * The media library — `/medias/…` ; its storages, changed by the command, too.
-     */
-    public const string MEDIAS = 'medias' ;
-
-    /**
      * The roles — `/roles/…` ; their permissions, changed by the command, too.
      */
     public const string ROLES = 'roles' ;

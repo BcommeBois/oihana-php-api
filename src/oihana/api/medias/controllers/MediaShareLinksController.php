@@ -11,7 +11,6 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
-use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
@@ -27,6 +26,7 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaSecurity ;
@@ -176,7 +176,7 @@ class MediaShareLinksController extends DocumentsController
             throw new InvalidArgumentException( 'The type of the controller of the share links is a folder, a media, or none.' ) ;
         }
 
-        $this->afterResponse   = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->afterResponse   = $afterResponse instanceof MediaDeferrer ? $afterResponse : null ;
         $this->closedNotifier  = $closedNotifier instanceof MediaClosedNotifier ? $closedNotifier : null ;
         $this->links           = $links ;
         $this->notifier        = $notifier instanceof MediaShareLinkNotifier ? $notifier : null ;
@@ -190,7 +190,7 @@ class MediaShareLinksController extends DocumentsController
         MediaAccountTrait ;
 
     /**
-     * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
+     * The option of the tasks left for after the response : an {@see MediaDeferrer} instance, or its service in the
      * container. Without it, the mail of a new link leaves before the response.
      */
     public const string AFTER_RESPONSE = 'afterResponse' ;
@@ -312,7 +312,7 @@ class MediaShareLinksController extends DocumentsController
     /**
      * The tasks left for after the response ; null sends the mail at once.
      */
-    protected ?AfterResponse $afterResponse = null ;
+    protected ?MediaDeferrer $afterResponse = null ;
 
     /**
      * The mails to those who manage a closed folder ; null sends none.

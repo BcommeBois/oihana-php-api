@@ -26,7 +26,7 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 use xyz\oihana\schema\auth\PasswordReset;
 
-use function oihana\api\mail\helpers\maskEmailsIn;
+use function oihana\masking\maskEmailsIn;
 
 /**
  * Shared password-reset orchestration used by the three reset controllers

@@ -5,6 +5,8 @@ namespace oihana\api\init ;
 use Closure ;
 use Throwable ;
 
+use oihana\api\medias\interfaces\MediaDeferrer ;
+
 use Psr\Log\LoggerInterface ;
 
 /**
@@ -32,7 +34,7 @@ use Psr\Log\LoggerInterface ;
  * @package oihana\api\init
  * @author  Marc Alcaraz
  */
-final class AfterResponse
+final class AfterResponse implements MediaDeferrer
 {
     /**
      * Creates the keeper of the tasks.

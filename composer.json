@@ -55,6 +55,7 @@
             "src/oihana/api/medias/helpers/mediaAutoPublication.php" ,
             "src/oihana/api/medias/helpers/mediaBrokenLinkCondition.php" ,
             "src/oihana/api/medias/helpers/mediaCatalogueCapability.php" ,
+            "src/oihana/api/medias/helpers/mediaClientIp.php" ,
             "src/oihana/api/medias/helpers/mediaCompanionsExpression.php" ,
             "src/oihana/api/medias/helpers/mediaContentDisposition.php" ,
             "src/oihana/api/medias/helpers/mediaCopyName.php" ,
@@ -159,8 +160,7 @@
             "src/oihana/api/init/initRoutes.php" ,
             "src/oihana/api/init/routesFingerprint.php" ,
             "src/oihana/api/mail/helpers/buildSmtpDsn.php" ,
-            "src/oihana/api/mail/helpers/getMailer.php" ,
-            "src/oihana/api/mail/helpers/maskEmailsIn.php"
+            "src/oihana/api/mail/helpers/getMailer.php"
         ]
     } ,
     "autoload-dev" : {

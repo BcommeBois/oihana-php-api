@@ -29,8 +29,6 @@ use oihana\api\medias\MediaShareLinkCodes ;
 use oihana\api\medias\MediaShareLinkNotifier ;
 use oihana\api\medias\MediaShareLinks ;
 use oihana\api\medias\Storages ;
-use oihana\api\middlewares\ClientIp ;
-use oihana\api\middlewares\ConditionalRequest ;
 use oihana\controllers\Controller ;
 use oihana\enums\Char ;
 use oihana\enums\http\HttpHeader ;
@@ -43,6 +41,7 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use function oihana\api\medias\helpers\mediaClientIp ;
 use function oihana\core\container\resolveDependency ;
 
 /**
@@ -91,14 +90,14 @@ use function oihana\core\container\resolveDependency ;
  *
  * **The journal of the shares**, with the option {@see self::EVENTS} ({@see MediaShareEvents}), keeps a line for each
  * opening, download, archive, file received, wrong password or code, code sent, and entry closed after too many tries — with the
- * address of the visitor ({@see ClientIp}). A journal that cannot be written stops nothing.
+ * address of the visitor ({@see mediaClientIp()}). A journal that cannot be written stops nothing.
  *
  * ```php
  * new MediaSharePublicController
  * (
  *     $container ,
  *     [
- *         MediaSharePublicController::AFTER_RESPONSE => AfterResponse::class ,
+ *         MediaSharePublicController::AFTER_RESPONSE => MediaDeferrer::class ,
  *         MediaSharePublicController::ARCHIVER       => MediaArchiver::class ,
  *         MediaSharePublicController::ATTEMPTS       => MediaShareLinkAttempts::class ,
  *         MediaSharePublicController::CATALOGUES     => Catalogues::class ,
@@ -311,7 +310,7 @@ class MediaSharePublicController extends Controller
     {
         return $response->withHeader( self::ROBOTS_HEADER         , self::NO_INDEX )
                         ->withHeader( HttpHeader::REFERRER_POLICY , ReferrerPolicy::NO_REFERRER )
-                        ->withHeader( HttpHeader::CACHE_CONTROL   , ConditionalRequest::CACHE_CONTROL_READ ) ;
+                        ->withHeader( HttpHeader::CACHE_CONTROL   , self::CACHE_CONTROL_READ ) ;
     }
 
     /**
@@ -328,7 +327,7 @@ class MediaSharePublicController extends Controller
      */
     private function journal( ?Request $request , string $type , object $link , ?object $object , ?object $media = null , array $fields = [] ) :void
     {
-        $this->events?->write( $type , $link , $object , $media , ClientIp::from( $request ) , $fields ) ;
+        $this->events?->write( $type , $link , $object , $media , mediaClientIp( $request ) , $fields ) ;
     }
 
     /**

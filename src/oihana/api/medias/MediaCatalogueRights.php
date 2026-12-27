@@ -5,7 +5,6 @@ namespace oihana\api\medias ;
 use Closure ;
 use InvalidArgumentException ;
 
-use oihana\api\enums\RoleName ;
 use oihana\api\medias\enums\MediaCapability ;
 use oihana\api\medias\enums\MediaCatalogueAccess ;
 use oihana\api\medias\enums\MediaProp ;
@@ -107,7 +106,7 @@ final readonly class MediaCatalogueRights
         private Edges                $policyHasPermissions ,
         private string               $object               ,
         private string               $resource             ,
-        private array                $givenTo               = [ RoleName::SUPERADMIN ] ,
+        private array                $givenTo               = self::GIVEN_TO ,
         private ?Edges               $userHasPermissions    = null ,
         private ?Edges               $serviceHasPermissions = null ,
         private ?Edges               $serviceHasPolicies    = null ,
@@ -115,6 +114,11 @@ final readonly class MediaCatalogueRights
     )
     {
     }
+
+    /**
+     * The roles that receive the capabilities of a new catalogue, when the application names none.
+     */
+    public const array GIVEN_TO = [ 'superadmin' ] ;
 
     /**
      * What each capability opens, by language : the label of the catalogue goes in place of `%s`.

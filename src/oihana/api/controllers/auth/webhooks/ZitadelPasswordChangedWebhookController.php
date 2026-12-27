@@ -34,8 +34,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 
-use function oihana\api\mail\helpers\maskEmailsIn;
 use function oihana\core\container\resolveDependency;
+use function oihana\masking\maskEmailsIn;
 
 /**
  * Receiver for the Zitadel `user.human.password.changed` Action / Target.

@@ -4,12 +4,12 @@ namespace oihana\api\medias ;
 
 use Throwable ;
 
-use oihana\api\mail\enums\MailVariable ;
-use oihana\api\mail\MailerService ;
+use oihana\api\medias\enums\MediaMailVariable ;
 use oihana\api\medias\enums\MediaShareField ;
 use oihana\api\medias\enums\MediaShareMailStatus ;
 use oihana\api\medias\enums\MediaShareObject ;
 use oihana\api\medias\enums\MediaShareRole ;
+use oihana\api\medias\interfaces\MediaMailer ;
 use oihana\api\medias\traits\MediaMailTrait ;
 use oihana\enums\Char ;
 
@@ -17,7 +17,7 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Tells a user, by mail, that a folder or a media is shared with him : who shares, what, with which role, until when,
@@ -51,7 +51,7 @@ final readonly class MediaShareNotifier
     /**
      * Creates the notifier.
      *
-     * @param MailerService         $mailer       The mailer.
+     * @param MediaMailer           $mailer       The mailer.
      * @param MediaShares           $shares       The shares.
      * @param string                $openUrl      The link of a share in the application ; `{share}` is its key.
      * @param string                $template     The name of the template.
@@ -66,7 +66,7 @@ final readonly class MediaShareNotifier
      */
     public function __construct
     (
-        private MailerService     $mailer ,
+        private MediaMailer       $mailer ,
         private MediaShares       $shares ,
         private string            $openUrl ,
         private string            $template  = self::TEMPLATE ,
@@ -194,17 +194,17 @@ final readonly class MediaShareNotifier
                 variables :
                 [
                     ...$this->variables ,
-                    MailVariable::ACCESS       => $access ,
-                    MailVariable::EMAIL        => $email ,
-                    MailVariable::EXPIRES_ON   => self::dayOf( self::string( $served[ MediaShareField::EXPIRES ] ?? null ) , $this->locale , $this->timezone ) ,
-                    MailVariable::FIRST_NAME   => $first ,
-                    MailVariable::LAST_NAME    => $last ,
-                    MailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
-                    MailVariable::OBJECT_LABEL => $this->objects[ $type ] ?? $type ,
-                    MailVariable::OBJECT_NAME  => $what ,
-                    MailVariable::OPEN_URL     => $this->linkOf( $key ) ,
-                    MailVariable::ROLE_LABEL   => $this->roles[ $role ] ?? $role ,
-                    MailVariable::SHARER_NAME  => $sharer ,
+                    MediaMailVariable::ACCESS       => $access ,
+                    MediaMailVariable::EMAIL        => $email ,
+                    MediaMailVariable::EXPIRES_ON   => self::dayOf( self::string( $served[ MediaShareField::EXPIRES ] ?? null ) , $this->locale , $this->timezone ) ,
+                    MediaMailVariable::FIRST_NAME   => $first ,
+                    MediaMailVariable::LAST_NAME    => $last ,
+                    MediaMailVariable::MESSAGE      => trim( $message ?? Char::EMPTY ) ,
+                    MediaMailVariable::OBJECT_LABEL => $this->objects[ $type ] ?? $type ,
+                    MediaMailVariable::OBJECT_NAME  => $what ,
+                    MediaMailVariable::OPEN_URL     => $this->linkOf( $key ) ,
+                    MediaMailVariable::ROLE_LABEL   => $this->roles[ $role ] ?? $role ,
+                    MediaMailVariable::SHARER_NAME  => $sharer ,
                 ] ,
                 toName    : trim( $first . Char::SPACE . $last ) ?: null
             ) ;

@@ -11,7 +11,6 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
-use oihana\api\init\AfterResponse ;
 use oihana\api\medias\Catalogues ;
 use oihana\api\medias\controllers\traits\CatalogueRuleTrait ;
 use oihana\api\medias\controllers\traits\MediaAccountTrait ;
@@ -30,6 +29,7 @@ use oihana\api\medias\enums\MediaShareRefusal ;
 use oihana\api\medias\enums\MediaShareRole ;
 use oihana\api\medias\enums\MediaShareStatus ;
 use oihana\api\medias\exceptions\MediaShareRefusedException ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
 use oihana\api\medias\MediaAccess ;
 use oihana\api\medias\MediaClosedNotifier ;
 use oihana\api\medias\MediaShareNotifier ;
@@ -67,7 +67,7 @@ use function oihana\core\container\resolveDependency ;
  * ({@see MediaShareMailStatus}).
  *
  * The mail of a new share leaves after the response with the option {@see self::AFTER_RESPONSE}, when PHP can hand the
- * response over ({@see AfterResponse}) : the share is then answered with `mailStatus` at `pending`. Else the response
+ * response over ({@see MediaDeferrer}) : the share is then answered with `mailStatus` at `pending`. Else the response
  * waits for the mail. A mail sent again always leaves before the response, which says whether it did.
  *
  * In every answer that gives a share, the user it is made to has his photo, under `image`, with
@@ -160,7 +160,7 @@ class MediaSharesController extends DocumentsController
         $closed        = resolveDependency( $init[ self::CLOSED_NOTIFIER ] ?? null , $container ) ;
         $notifier      = resolveDependency( $init[ self::NOTIFIER ] ?? null , $container ) ;
 
-        $this->afterResponse  = $afterResponse instanceof AfterResponse ? $afterResponse : null ;
+        $this->afterResponse  = $afterResponse instanceof MediaDeferrer ? $afterResponse : null ;
         $this->closedNotifier = $closed instanceof MediaClosedNotifier ? $closed : null ;
         $this->notifier       = $notifier instanceof MediaShareNotifier ? $notifier : null ;
         $this->readShares     = $shares ;
@@ -174,7 +174,7 @@ class MediaSharesController extends DocumentsController
         MediaShareJournalTrait ;
 
     /**
-     * The option of the tasks left for after the response : an {@see AfterResponse} instance, or its service in the
+     * The option of the tasks left for after the response : an {@see MediaDeferrer} instance, or its service in the
      * container. Without it, the response of a new share waits for its mail.
      */
     public const string AFTER_RESPONSE = 'afterResponse' ;
@@ -261,7 +261,7 @@ class MediaSharesController extends DocumentsController
     /**
      * The tasks left for after the response ; null leaves none.
      */
-    protected ?AfterResponse $afterResponse = null ;
+    protected ?MediaDeferrer $afterResponse = null ;
 
     /**
      * The mails to those who manage a closed folder ; null sends none.

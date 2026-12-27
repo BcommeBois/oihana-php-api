@@ -8,6 +8,7 @@ use DI\NotFoundException;
 use ReflectionException;
 use Throwable;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait;
+use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\medias\controllers\traits\MediaPortraitWriteTrait;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
@@ -60,6 +61,7 @@ class MeImageController extends Controller
     }
 
     use AccountPhotoWriteTrait  ,
+        CurrentUserTrait        ,
         MediaPortraitWriteTrait ;
 
     /**

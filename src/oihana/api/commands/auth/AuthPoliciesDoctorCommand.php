@@ -30,7 +30,7 @@ use Symfony\Component\Mime\Email;
 
 use Throwable;
 
-use function oihana\api\helpers\alerts\alertOrigin;
+use function oihana\commands\helpers\alertOrigin;
 use function oihana\core\container\resolveDependency;
 
 /**

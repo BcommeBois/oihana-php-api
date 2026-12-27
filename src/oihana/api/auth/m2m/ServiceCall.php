@@ -2,6 +2,7 @@
 
 namespace oihana\api\auth\m2m ;
 
+use oihana\api\medias\interfaces\MediaCaller ;
 /**
  * Tells which service account (M2M) the current request comes from.
  *
@@ -23,7 +24,7 @@ namespace oihana\api\auth\m2m ;
  * @package oihana\api\auth\m2m
  * @author  Marc Alcaraz
  */
-class ServiceCall
+class ServiceCall implements MediaCaller
 {
     /**
      * The `_key` of the service, or `null` while no service is known.
@@ -83,5 +84,15 @@ class ServiceCall
         }
 
         return $this ;
+    }
+
+    /**
+     * The `_key` of the service, once its token is verified.
+     *
+     * @return string|null `null` while no service is known, or while its token is only suspected.
+     */
+    public function verifiedKey() :?string
+    {
+        return $this->verified ? $this->key : null ;
     }
 }

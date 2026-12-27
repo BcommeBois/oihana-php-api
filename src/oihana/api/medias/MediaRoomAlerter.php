@@ -7,8 +7,8 @@ use DateTimeZone ;
 use InvalidArgumentException ;
 use Throwable ;
 
-use oihana\api\enums\Config ;
 use oihana\api\medias\diagnosis\MediaDiagnosis ;
+use oihana\api\medias\enums\MediaAlertConfig ;
 use oihana\api\medias\enums\MediaConfig ;
 use oihana\api\medias\enums\MediaRoomCase ;
 use oihana\api\medias\enums\MediaRoomField ;
@@ -22,10 +22,10 @@ use Symfony\Component\Mailer\MailerInterface ;
 use Symfony\Component\Mime\Address ;
 use Symfony\Component\Mime\Email ;
 
-use function oihana\api\helpers\alerts\alertOrigin ;
-use function oihana\api\mail\helpers\maskEmailsIn ;
+use function oihana\commands\helpers\alertOrigin ;
 use function oihana\core\date\isValidTimezone ;
 use function oihana\files\formatFileSize ;
+use function oihana\masking\maskEmailsIn ;
 
 /**
  * Tells the team, by email, when the media library runs short of room — in French, in plain text, one email a problem.
@@ -306,7 +306,7 @@ final class MediaRoomAlerter
 
         $lines =
         [
-            alertOrigin( $environment , $this->alerts[ Config::MACHINE ] ?? null , $this->instance ) ,
+            alertOrigin( $environment , $this->alerts[ MediaAlertConfig::MACHINE ] ?? null , $this->instance ) ,
             '' ,
             $this->sentence( $subject , $key , $case ) ,
             '' ,
@@ -449,14 +449,14 @@ final class MediaRoomAlerter
      */
     private function send( string $subject , string $key , string $case , array $room , ?object $previous = null ) :bool
     {
-        if ( !boolval( $this->alerts[ Config::ENABLED ] ?? false ) )
+        if ( !boolval( $this->alerts[ MediaAlertConfig::ENABLED ] ?? false ) )
         {
             return true ;
         }
 
         $recipients = self::recipients( $this->emails ) ;
-        $recipients = $recipients !== [] ? $recipients : self::recipients( $this->alerts[ Config::EMAILS ] ?? [] ) ;
-        $from       = $this->sender[ Config::FROM ] ?? null ;
+        $recipients = $recipients !== [] ? $recipients : self::recipients( $this->alerts[ MediaAlertConfig::EMAILS ] ?? [] ) ;
+        $from       = $this->sender[ MediaAlertConfig::FROM ] ?? null ;
 
         if ( $recipients === [] )
         {
@@ -469,9 +469,9 @@ final class MediaRoomAlerter
             return false ;
         }
 
-        $environment = $this->alerts[ Config::ENVIRONMENT ] ?? null ;
+        $environment = $this->alerts[ MediaAlertConfig::ENVIRONMENT ] ?? null ;
         $environment = is_string( $environment ) && trim( $environment ) !== '' ? strtoupper( trim( $environment ) ) : self::UNKNOWN_ENVIRONMENT ;
-        $fromName    = $this->sender[ Config::FROM_NAME ] ?? '' ;
+        $fromName    = $this->sender[ MediaAlertConfig::FROM_NAME ] ?? '' ;
 
         try
         {

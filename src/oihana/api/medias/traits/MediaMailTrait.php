@@ -5,7 +5,7 @@ namespace oihana\api\medias\traits ;
 use Closure ;
 use IntlDateFormatter ;
 
-use oihana\api\init\AfterResponse ;
+use oihana\api\medias\interfaces\MediaDeferrer ;
 use oihana\enums\Char ;
 
 use org\schema\constants\Schema ;
@@ -45,11 +45,11 @@ trait MediaMailTrait
      * Sends mails after the response when they can wait, else at once.
      *
      * @param Closure():void     $send          Sends them.
-     * @param AfterResponse|null $afterResponse The tasks left for after the response.
+     * @param MediaDeferrer|null $afterResponse The tasks left for after the response.
      *
      * @return void
      */
-    private static function later( Closure $send , ?AfterResponse $afterResponse ) :void
+    private static function later( Closure $send , ?MediaDeferrer $afterResponse ) :void
     {
         if ( $afterResponse?->isAvailable() === true )
         {
