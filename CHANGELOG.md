@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Forcing the password reset of another user asks for a higher level** (2026-12-27) — `POST /users/{id}/password-reset`
+  looked at the permission only : an administrator could send a reset mail to a superadmin, whose account the API refuses to
+  let them change. The route now applies the rule of the levels, as the change of the account, of its email and of its photo.
+  - A target of an equal or higher level is refused : `403`, reason `level_hierarchy_violation`, with `actor_level` and
+    `target_level`. The identity provider is not called, nothing is kept, no mail leaves.
+  - A caller still resets their own password by this route.
+
+  ⚠️ Two users of the same level no longer force it for each other. The public `POST /password-reset` stays open to each.
 - **A SVG that carries code no longer enters the media library** (2026-12-25) — a SVG is a text a browser may run. A
   catalogue that names `image/svg+xml` took any of them, without looking into it. `MediaRecorder` now reads a SVG with
   `getSvgThreats()` of `oihana/php-files`, and refuses one that does more than draw : a script, an attribute `on…`, an address

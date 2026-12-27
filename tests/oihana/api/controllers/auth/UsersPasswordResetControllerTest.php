@@ -3,14 +3,21 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\UsersPasswordResetController;
+use oihana\api\enums\ApiReason;
 use oihana\api\mail\MailerService;
+use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
+use oihana\controllers\enums\Skin;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\http\RequestAttribute;
+use oihana\enums\Output;
 use oihana\enums\Param;
 use oihana\zitadel\ZitadelClient;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Log\LoggerInterface;
@@ -96,7 +103,7 @@ class UsersPasswordResetControllerTest extends TestCase
         return $mock ;
     }
 
-    private function createPasswordResetsMock() :Documents
+    private function createPasswordResetsMock() :Documents&MockObject
     {
         $mock = $this->getMockBuilder( Documents::class )
             ->disableOriginalConstructor()
@@ -110,7 +117,7 @@ class UsersPasswordResetControllerTest extends TestCase
         return $mock ;
     }
 
-    private function createZitadelMock( ?string $code = 'verif-code-xyz' ) :ZitadelClient
+    private function createZitadelMock( ?string $code = 'verif-code-xyz' ) :ZitadelClient&MockObject
     {
         $mock = $this->getMockBuilder( ZitadelClient::class )
             ->disableOriginalConstructor()
@@ -122,7 +129,7 @@ class UsersPasswordResetControllerTest extends TestCase
         return $mock ;
     }
 
-    private function createMailerMock() :MailerService
+    private function createMailerMock() :MailerService&MockObject
     {
         return $this->getMockBuilder( MailerService::class )
             ->disableOriginalConstructor()
@@ -193,6 +200,83 @@ class UsersPasswordResetControllerTest extends TestCase
     }
 
     /**
+     * The levels of a caller and of another user, and whether the reset is refused.
+     *
+     * @return array<string, array{ int , int , bool }>
+     */
+    public static function levels() :array
+    {
+        return
+        [
+            'a lower level'                => [ 100  , 60   , false ] ,
+            'a user without role'          => [ 100  , 0    , false ] ,
+            'the same level'               => [ 100  , 100  , true  ] ,
+            'a higher level'               => [ 100  , 1000 , true  ] ,
+            'two superadmins'              => [ 1000 , 1000 , true  ] ,
+            'a caller and a user roleless' => [ 0    , 0    , true  ] ,
+        ] ;
+    }
+
+    /**
+     * The reset of another user asks for a strictly higher level. Refused, nothing leaves : no code is asked to the
+     * identity provider, none is kept, no mail is sent.
+     */
+    #[DataProvider( 'levels' )]
+    public function testTheResetOfAnotherUserAsksForAHigherLevel( int $actor , int $target , bool $refused ) :void
+    {
+        $resets  = $this->createPasswordResetsMock() ;
+        $zitadel = $this->createZitadelMock() ;
+        $mailer  = $this->createMailerMock() ;
+
+        $zitadel->expects( $refused ? $this->never() : $this->once() )->method( 'requestPasswordResetCode' ) ;
+        $resets->expects( $refused ? $this->never() : $this->once() )->method( 'insert' ) ;
+        $mailer->expects( $refused ? $this->never() : $this->once() )->method( 'sendTemplate' ) ;
+
+        $result = $this->createController( $this->usersOfLevels( $actor , $target ) , $this->createSessionsMock() , $resets , $zitadel , $mailer )
+            ->post( $this->callerRequest() , new Response() , [ Param::ID => '42' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $result ) ;
+        $this->assertSame( $refused ? HttpStatusCode::FORBIDDEN : HttpStatusCode::NO_CONTENT , $result->getStatusCode() ) ;
+
+        if ( $refused )
+        {
+            $body = json_decode( (string) $result->getBody() , true ) ;
+
+            $this->assertIsArray( $body ) ;
+            $this->assertSame( ApiReason::LEVEL_HIERARCHY_VIOLATION , $body[ Output::REASON ] ?? null ) ;
+            $this->assertSame( $actor  , $body[ UsersPasswordResetController::ACTOR_LEVEL  ] ?? null ) ;
+            $this->assertSame( $target , $body[ UsersPasswordResetController::TARGET_LEVEL ] ?? null ) ;
+        }
+    }
+
+    /**
+     * A caller resets their own password by their own page, whatever their level.
+     */
+    public function testACallerResetsTheirOwnPassword() :void
+    {
+        $zitadel = $this->createZitadelMock() ;
+
+        $zitadel->expects( $this->once() )->method( 'requestPasswordResetCode' )->with( 'zitadel-sub-7' ) ;
+
+        $result = $this->createController( $this->usersOfLevels( 1000 , 60 ) , $this->createSessionsMock() , $this->createPasswordResetsMock() , $zitadel , $this->createMailerMock() )
+            ->post( $this->callerRequest() , new Response() , [ Param::ID => '7' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $result ) ;
+        $this->assertSame( HttpStatusCode::NO_CONTENT , $result->getStatusCode() ) ;
+    }
+
+    /**
+     * A user nobody knows is not found, for a caller too.
+     */
+    public function testAnUnknownUserIsNotFoundForACaller() :void
+    {
+        $result = $this->createController( $this->usersOfLevels( 1000 , 60 ) )->post( $this->callerRequest() , new Response() , [ Param::ID => '99' ] ) ;
+
+        $this->assertInstanceOf( Response::class , $result ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $result->getStatusCode() ) ;
+    }
+
+    /**
      * The constructor wires the users model and every dependency of the reset flow.
      */
     public function testTheConstructorWiresTheFlow() :void
@@ -232,6 +316,47 @@ class UsersPasswordResetControllerTest extends TestCase
         $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() ) ;
         $this->assertSame( 'Admin password-reset failed for user 42: read refused' , $logger->lines[ 0 ][ 'message' ] ) ;
         $this->assertSame( LogLevel::ERROR , $logger->lines[ 0 ][ 'level' ] ) ;
+    }
+
+    // =========================================================================
+    // Helpers of the levels
+    // =========================================================================
+
+    /**
+     * A request of the user of key 7.
+     */
+    private function callerRequest() :\Psr\Http\Message\ServerRequestInterface
+    {
+        return $this->createRequest()->withAttribute( RequestAttribute::USER_ID , 'zitadel-sub-7' ) ;
+    }
+
+    /**
+     * A users model with the caller, of key 7, and another user, of key 42. The roles are served in the full skin only,
+     * as the real model does.
+     */
+    private function usersOfLevels( int $actor , int $target ) :Documents
+    {
+        $user = static fn( string $key , int $level , bool $full ) :object => (object)
+        [
+            '_key'       => $key ,
+            'email'      => 'user' . $key . '@example.com' ,
+            'identifier' => 'zitadel-sub-' . $key ,
+            ...( $full && $level > 0 ? [ 'roles' => [ (object) [ 'level' => $level ] ] ] : [] ) ,
+        ] ;
+
+        $users = $this->createStub( Documents::class ) ;
+
+        $users->method( 'get' )->willReturnCallback
+        (
+            static fn( array $init = [] ) :?object => match ( $init[ Arango::VALUE ] ?? null )
+            {
+                '7' , 'zitadel-sub-7' => $user( '7'  , $actor  , ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL ) ,
+                '42'                  => $user( '42' , $target , ( $init[ Arango::SKIN ] ?? null ) === Skin::FULL ) ,
+                default               => null ,
+            }
+        ) ;
+
+        return $users ;
     }
 
     // =========================================================================

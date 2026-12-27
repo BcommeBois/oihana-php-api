@@ -39,7 +39,8 @@ use xyz\oihana\schema\constants\Oihana;
  *
  * Requires:
  * - an admin-level access token (`--token`) for the authenticated routes;
- * - a target user `_key` (`--user-key`) whose `activated` flag is `true`;
+ * - a target user `_key` (`--user-key`) whose `activated` flag is `true`, of a
+ *   strictly lower level than the owner of the token, or that owner;
  * - a real email address (`--email`) reachable by that user for the
  *   public happy-path test.
  *
@@ -96,7 +97,7 @@ class AuthTestPasswordResetCommand extends Kernel
     protected function configure() :void
     {
         $this->configureApiClientOptions() ;
-        $this->addOption( self::OPTION_USER_KEY , 'k' , InputOption::VALUE_REQUIRED , 'ArangoDB _key of the activated target user' ) ;
+        $this->addOption( self::OPTION_USER_KEY , 'k' , InputOption::VALUE_REQUIRED , 'ArangoDB _key of the activated target user, of a lower level than yours, or yourself' ) ;
         $this->addOption( self::OPTION_EMAIL    , 'e' , InputOption::VALUE_REQUIRED , 'Email of the activated target user (for the public route)' ) ;
     }
 

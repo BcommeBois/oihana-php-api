@@ -8,6 +8,7 @@ use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\PasswordResetSummary;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\PasswordResetTrait;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
@@ -43,13 +44,21 @@ use Throwable;
  * {@see MePasswordResetController}, but the target user is resolved
  * from the path parameter rather than the JWT.
  *
+ * ## Who may ask for it
+ *
+ * The permission is not enough : the caller needs a strictly higher level than
+ * the target ({@see LevelHierarchyGuardTrait}), as to change the account itself.
+ * A caller always resets their own password. Nobody lifts the rule : no bypass
+ * is read here.
+ *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
  */
 class UsersPasswordResetController extends Controller
 {
-    use CurrentUserTrait ,
-        PasswordResetTrait ;
+    use CurrentUserTrait         ,
+        LevelHierarchyGuardTrait ,
+        PasswordResetTrait       ;
 
     /**
      * Creates a new UsersPasswordResetController.
@@ -83,8 +92,9 @@ class UsersPasswordResetController extends Controller
      * @param Response|null $response
      * @param array         $args   Expects the `id` placeholder (target user _key).
      *
-     * @return mixed 204 on success, 400/404 on validation errors, 502
-     *               when Zitadel refuses the reset request.
+     * @return mixed 204 on success, 400/404 on validation errors, 403 for
+     *               another user of an equal or higher level, 502 when
+     *               Zitadel refuses the reset request.
      */
     public function post
     (
@@ -96,18 +106,26 @@ class UsersPasswordResetController extends Controller
     {
         $userKey = $args[ Arango::ID ] ?? null ;
 
-        if( !$userKey )
+        if( !is_string( $userKey ) || $userKey === '' )
         {
             return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , 'Missing user ID' ) ;
         }
 
         try
         {
-            $user = $this->usersModel?->get([ Arango::VALUE => $userKey ]) ;
+            $user = $this->resolveLevelHierarchyTarget( $userKey ) ;
 
             if( !$user )
             {
                 return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
+            }
+
+            $caller = $this->getCurrentUserId( $request ) ;
+            $isSelf = $caller !== null && ( $user->identifier ?? null ) === $caller ;
+
+            if( !$isSelf && ( $denied = $this->ensureLevelHierarchy( $request , $response , $user ) ) !== null )
+            {
+                return $denied ;
             }
 
             $summary = $this->performPasswordReset( $user , revokeSessions: false ) ;
