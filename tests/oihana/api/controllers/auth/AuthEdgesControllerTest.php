@@ -5,6 +5,9 @@ namespace tests\oihana\api\controllers\auth;
 use Casbin\Enforcer;
 
 use oihana\api\controllers\auth\AuthEdgesController;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
@@ -36,6 +39,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 
 /**
  * Tests for AuthEdgesController policy and template assignment validation.
@@ -48,6 +52,8 @@ use tests\oihana\api\controllers\ControllerContainer;
 #[AllowMockObjectsWithoutExpectations]
 class AuthEdgesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string USER_ID = 'test-user-id' ;
     private const string DOMAIN  = 'api' ;
 
@@ -140,10 +146,10 @@ class AuthEdgesControllerTest extends TestCase
      * @param AuthEdgesController $controller
      * @param string|null $targetKey
      * @param bool $authenticated
-     * @return string|null
+     * @return Refusal|null
      * @throws ReflectionException
      */
-    private function invokeValidate( AuthEdgesController $controller , ?string $targetKey , bool $authenticated = true ) :?string
+    private function invokeValidate( AuthEdgesController $controller , ?string $targetKey , bool $authenticated = true ) :?Refusal
     {
         $request = new ServerRequestFactory()->createServerRequest( 'POST' , '/' ) ;
 
@@ -216,11 +222,12 @@ class AuthEdgesControllerTest extends TestCase
             ] ,
         ) ;
 
-        $error = $this->invokeValidate( $controller , 'user-read-delete' ) ;
+        $refusal = $this->invokeValidate( $controller , 'user-read-delete' ) ;
 
-        $this->assertNotNull( $error ) ;
-        $this->assertStringContainsString( 'user-read-delete' , $error ) ;
-        $this->assertStringContainsString( 'users:DELETE' , $error ) ;
+        $this->assertNotNull( $refusal ) ;
+        $this->assertSame( ApiReason::PERMISSION_NOT_HELD , $refusal->reason ) ;
+        $this->assertStringContainsString( 'user-read-delete' , $refusal->details ) ;
+        $this->assertStringContainsString( 'users:DELETE' , $refusal->details ) ;
     }
 
     /**
@@ -235,7 +242,7 @@ class AuthEdgesControllerTest extends TestCase
             policyPermissions : [ 'any' => [ $this->permission( 'users' , 'GET' ) ] ] ,
         ) ;
 
-        $this->assertSame( 'Authentication required' , $this->invokeValidate( $controller , 'any' , authenticated: false ) ) ;
+        $this->assertEquals( new Refusal( ApiReason::PERMISSION_DENIED , 'Authentication required' ) , $this->invokeValidate( $controller , 'any' , authenticated: false ) ) ;
     }
 
     /**
@@ -679,6 +686,21 @@ class AuthEdgesControllerTest extends TestCase
         $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'DELETE' ) ) , enforcer : $enforcer )->post( $request , new Response() , $this->routeArgs() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot assign permission "' . self::TARGET_KEY . '" — you do not possess it' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_NOT_HELD , [ ApiRefusalField::PERMISSION => self::TARGET_KEY ] ) ;
+    }
+
+    /**
+     * Without a known caller, nothing tells what they hold : the permission is not granted.
+     */
+    public function testPostAPermissionWithoutAKnownCallerIsRefused() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->never() )->method( 'insertEdge' ) ;
+
+        $request  = new ServerRequestFactory()->createServerRequest( 'POST' , '/' ) ;
+        $response = $this->edgesController( edges : $edges , to : $this->targetModel( $this->permission( 'users' , 'DELETE' ) ) , enforcer : $this->createStub( Enforcer::class ) )->post( $request , new Response() , $this->routeArgs() ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_DENIED ) ;
     }
 
     public function testPostAPermissionTheCallerHoldsIsCreated() :void
@@ -805,7 +827,29 @@ class AuthEdgesControllerTest extends TestCase
             policyPermissions : [ 'admin' => [ [ Permission::OBJECT => 'users' , Permission::ACTION => 'DELETE' ] ] ] ,
         ) ;
 
-        $this->assertSame( 'Cannot assign policy "admin" — you do not possess the contained permission "users:DELETE"' , $this->invokeValidate( $controller , 'admin' ) ) ;
+        $this->assertEquals
+        (
+            new Refusal
+            (
+                ApiReason::PERMISSION_NOT_HELD ,
+                'Cannot assign policy "admin" — you do not possess the contained permission "users:DELETE"' ,
+                [ ApiRefusalField::PERMISSION => 'users:DELETE' , ApiRefusalField::POLICY => 'admin' ]
+            ) ,
+            $this->invokeValidate( $controller , 'admin' )
+        ) ;
+    }
+
+    /**
+     * The value given to the application is the subject of the permission, which a person can read ; the sentence keeps its key.
+     */
+    public function testPolicyModeGivesTheSubjectOfTheMissingPermission() :void
+    {
+        $permission = [ Schema::_KEY => '700009' , Permission::SUBJECT => 'users:delete' , Permission::OBJECT => 'users' , Permission::ACTION => 'DELETE' ] ;
+        $controller = $this->createController( policyPermissions : [ 'admin' => [ $permission ] ] ) ;
+        $refusal    = $this->invokeValidate( $controller , 'admin' ) ;
+
+        $this->assertStringContainsString( '"700009"' , $refusal->details ?? '' ) ;
+        $this->assertSame( [ ApiRefusalField::PERMISSION => 'users:delete' , ApiRefusalField::POLICY => 'admin' ] , $refusal->values ?? null ) ;
     }
 
     // =========================================================================
@@ -869,6 +913,7 @@ class AuthEdgesControllerTest extends TestCase
         $response = $controller->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot assign role "director" (level 500 exceeds your maximum 100)' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE => 'director' , ApiRefusalField::ROLE_LEVEL => 500 ] ) ;
     }
 
     /**

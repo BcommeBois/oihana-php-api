@@ -225,7 +225,8 @@ class UsersController extends DocumentsController
                         request  : $request ,
                         response : $response ,
                         code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                        details  : '"profile" and "roles" are mutually exclusive — the profile already sets the role.'
+                        details  : '"profile" and "roles" are mutually exclusive — the profile already sets the role.' ,
+                        options  : [ Output::REASON => ApiReason::PROFILE_SETS_THE_ROLE ]
                     ) ;
                 }
 
@@ -235,16 +236,17 @@ class UsersController extends DocumentsController
             // ---- Step 1: Validate requested roles against current user's level
             if( is_array( $roleKeys ) && !empty( $roleKeys ) )
             {
-                $error = $this->validateRoleAssignment( $roleKeys , $request ) ;
+                $refusal = $this->validateRoleAssignment( $roleKeys , $request ) ;
 
-                if( $error !== null )
+                if( $refusal !== null )
                 {
                     return $this->fail
                     (
                         request  : $request ,
                         response : $response ,
                         code     : HttpStatusCode::FORBIDDEN ,
-                        details  : $error
+                        details  : $refusal->details ,
+                        options  : $refusal->options()
                     ) ;
                 }
             }
@@ -271,7 +273,8 @@ class UsersController extends DocumentsController
                         request  : $request ,
                         response : $response ,
                         code     : HttpStatusCode::CONFLICT ,
-                        details  : "A user already exists with email \"$candidateEmail\". Use POST /users/{id}/invite to re-send an invitation to that account instead of creating a new one."
+                        details  : "A user already exists with email \"$candidateEmail\". Use POST /users/{id}/invite to re-send an invitation to that account instead of creating a new one." ,
+                        options  : [ Output::REASON => ApiReason::EMAIL_ALREADY_USED ]
                     ) ;
                 }
             }
@@ -295,7 +298,8 @@ class UsersController extends DocumentsController
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::SERVICE_UNAVAILABLE ,
-                    details  : 'Zitadel client is not configured'
+                    details  : 'Zitadel client is not configured' ,
+                    options  : [ Output::REASON => ApiReason::ZITADEL_NOT_CONFIGURED ]
                 ) ;
             }
 
@@ -311,7 +315,8 @@ class UsersController extends DocumentsController
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::BAD_GATEWAY ,
-                    details  : 'Zitadel refused the user creation'
+                    details  : 'Zitadel refused the user creation' ,
+                    options  : [ Output::REASON => ApiReason::ZITADEL_REFUSED ]
                 ) ;
             }
 

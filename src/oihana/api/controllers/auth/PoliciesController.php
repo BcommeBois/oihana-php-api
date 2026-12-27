@@ -9,11 +9,15 @@ use DI\NotFoundException;
 use Exception;
 
 use oihana\api\controllers\traits\DeletedIdsTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\api\medias\controllers\MediaDocumentsController;
 use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use org\schema\constants\Schema;
 
@@ -84,16 +88,17 @@ class PoliciesController extends MediaDocumentsController
     {
         try
         {
-            $error = $this->checkProtection( $request , $args ) ;
+            $refusal = $this->checkProtection( $request , $args ) ;
 
-            if( $error !== null )
+            if( $refusal !== null )
             {
                 return $this->fail
                 (
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $error
+                    details  : $refusal->details ,
+                    options  : $refusal->options()
                 ) ;
             }
 
@@ -159,7 +164,8 @@ class PoliciesController extends MediaDocumentsController
                             request  : $request ,
                             response : $response ,
                             code     : HttpStatusCode::FORBIDDEN ,
-                            details  : "Cannot rename the system policy \"$policy->name\""
+                            details  : "Cannot rename the system policy \"$policy->name\"" ,
+                            options  : [ Output::REASON => ApiReason::POLICY_SYSTEM , ApiRefusalField::POLICY => $policy->name ]
                         ) ;
                     }
                 }
@@ -227,9 +233,9 @@ class PoliciesController extends MediaDocumentsController
      * @param Request|null $request The PSR-7 request, whose `id` query parameter lists the ids without a route id.
      * @param array        $args    Route arguments containing the document ID(s).
      *
-     * @return string|null An error message if a policy is restricted, null otherwise.
+     * @return Refusal|null Why a policy is restricted, null otherwise.
      */
-    private function checkProtection( ?Request $request , array $args ) :?string
+    private function checkProtection( ?Request $request , array $args ) :?Refusal
     {
         $ids = $this->deletedIds( $request , $args ) ;
 
@@ -244,12 +250,12 @@ class PoliciesController extends MediaDocumentsController
 
             if( $policy->protected ?? false )
             {
-                return "Cannot delete the protected policy \"$policy->name\"" ;
+                return new Refusal( ApiReason::POLICY_PROTECTED , "Cannot delete the protected policy \"$policy->name\"" , [ ApiRefusalField::POLICY => $policy->name ] ) ;
             }
 
             if( $policy->system ?? false )
             {
-                return "Cannot delete the system policy \"$policy->name\"" ;
+                return new Refusal( ApiReason::POLICY_SYSTEM , "Cannot delete the system policy \"$policy->name\"" , [ ApiRefusalField::POLICY => $policy->name ] ) ;
             }
         }
 

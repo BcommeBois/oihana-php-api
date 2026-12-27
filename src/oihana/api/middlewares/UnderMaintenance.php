@@ -5,10 +5,12 @@ namespace oihana\api\middlewares ;
 use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
+use oihana\api\enums\ApiReason;
 use oihana\api\enums\Config;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -81,7 +83,8 @@ class UnderMaintenance extends Controller implements MiddlewareInterface
             $retryAfter = is_int( $retryAfter ) && $retryAfter > 0 ? $retryAfter : self::DEFAULT_RETRY_AFTER ;
 
             $response = $this->responseFactory->createResponse() ;
-            $response = $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE ) ?? $response->withStatus( HttpStatusCode::SERVICE_UNAVAILABLE ) ;
+            $response = $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , options : [ Output::REASON => ApiReason::MAINTENANCE ] )
+                      ?? $response->withStatus( HttpStatusCode::SERVICE_UNAVAILABLE ) ;
 
             return $response->withHeader( HttpHeader::RETRY_AFTER , (string) $retryAfter ) ;
         }

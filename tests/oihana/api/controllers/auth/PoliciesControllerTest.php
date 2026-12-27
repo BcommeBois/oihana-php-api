@@ -4,6 +4,8 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\PoliciesController;
 
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
@@ -34,6 +36,7 @@ use stdClass;
 use Stringable;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 
 /**
  * A PSR-3 logger whose first line fails, and that keeps the next ones.
@@ -83,6 +86,8 @@ final class PoliciesFailingOnceLogger extends AbstractLogger
 #[CoversClass( PoliciesController::class )]
 class PoliciesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     /**
      * Creates a PoliciesController with a mocked model.
      * @param stdClass|null $policy
@@ -170,7 +175,7 @@ class PoliciesControllerTest extends TestCase
 
         $request = $this->createRequest( 'DELETE' , '/policies/1' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '1' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '1' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::POLICY_PROTECTED , [ ApiRefusalField::POLICY => 'core-read' ] ) ;
     }
 
     /**
@@ -184,7 +189,7 @@ class PoliciesControllerTest extends TestCase
 
         $request = $this->createRequest( 'DELETE' , '/policies/2' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '2' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '2' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::POLICY_SYSTEM , [ ApiRefusalField::POLICY => 'system-policy' ] ) ;
     }
 
     /**
@@ -241,7 +246,7 @@ class PoliciesControllerTest extends TestCase
 
         $request = $this->createRequest( 'PATCH' , '/policies/1' , [ 'name' => 'renamed' ] ) ;
 
-        $this->assertEquals( 403 , $controller->patch( $request , new Response() , [ Arango::ID => '1' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '1' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::POLICY_SYSTEM , [ ApiRefusalField::POLICY => 'system-policy' ] ) ;
     }
 
     /**
@@ -332,6 +337,7 @@ class PoliciesControllerTest extends TestCase
         $response = $this->constructController( $model )->delete( $request , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected policy "core-read"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::POLICY_PROTECTED , [ ApiRefusalField::POLICY => 'core-read' ] ) ;
     }
 
     /**
@@ -352,6 +358,7 @@ class PoliciesControllerTest extends TestCase
         $response = $this->constructController( $model )->delete( $this->createRequest( 'DELETE' , '/policies' ) , new Response() , [ Arango::ID => [ '1' , '2' ] ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected policy "core-read"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::POLICY_PROTECTED , [ ApiRefusalField::POLICY => 'core-read' ] ) ;
     }
 
     public function testDeleteAnswers500WhenThePolicyCannotBeRead() :void

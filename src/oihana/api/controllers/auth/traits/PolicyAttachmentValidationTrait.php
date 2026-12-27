@@ -8,6 +8,9 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\auth\casbin\traits\EnforcerTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
@@ -79,7 +82,7 @@ trait PolicyAttachmentValidationTrait
     }
 
     /**
-     * Returns a 403-suitable reason string when the caller does NOT hold
+     * Returns why the request is refused when the caller does NOT hold
      * every permission contained in the requested policies, null otherwise.
      *
      * Returns null silently (fail-open) when the enforcer or the policies
@@ -90,7 +93,7 @@ trait PolicyAttachmentValidationTrait
      *                           Casbin subject after `safeSubject`).
      * @param array  $policyKeys The policy `_key`s about to be attached.
      *
-     * @return string|null Failure reason, or null when free to proceed.
+     * @return Refusal|null Why the request is refused, or null when free to proceed.
      *
      * @throws ArangoException
      * @throws BindException
@@ -99,7 +102,7 @@ trait PolicyAttachmentValidationTrait
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    protected function validatePolicyAttachmentPermissions( string $callerSub , array $policyKeys ) :?string
+    protected function validatePolicyAttachmentPermissions( string $callerSub , array $policyKeys ) :?Refusal
     {
         if( !$this->enforcer || !( $this->policiesModel ?? null ) )
         {
@@ -131,7 +134,7 @@ trait PolicyAttachmentValidationTrait
 
             if( !$policy )
             {
-                return "Policy $policyKey not found" ;
+                return new Refusal( ApiReason::POLICY_UNKNOWN , "Policy $policyKey not found" , [ ApiRefusalField::POLICY => $policyKey ] ) ;
             }
 
             $policyPermissions = $policy->permissions ?? [] ;
@@ -143,7 +146,17 @@ trait PolicyAttachmentValidationTrait
                 if( !isset( $userPermSet[ $key ] ) )
                 {
                     $subject = $permission->subject ?? $key ;
-                    return "You do not have permission \"$subject\" required by policy \"" . ( $policy->name ?? $policyKey ) . "\"" ;
+                    $name    = $policy->name ?? $policyKey ;
+
+                    return new Refusal
+                    (
+                        ApiReason::PERMISSION_NOT_HELD ,
+                        "You do not have permission \"$subject\" required by policy \"$name\"" ,
+                        [
+                            ApiRefusalField::PERMISSION => $subject ,
+                            ApiRefusalField::POLICY     => $name ,
+                        ]
+                    ) ;
                 }
             }
         }

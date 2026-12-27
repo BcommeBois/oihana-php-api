@@ -256,20 +256,21 @@ class ServicesController extends DocumentsController
                     && $callerSub !== ''
                 )
                 {
-                    $policyError = $this->validatePolicyAttachmentPermissions
+                    $policyRefusal = $this->validatePolicyAttachmentPermissions
                     (
                         $callerSub ,
                         $inlinePolicies
                     ) ;
 
-                    if( $policyError !== null )
+                    if( $policyRefusal !== null )
                     {
                         return $this->fail
                         (
                             request  : $request ,
                             response : $response ,
                             code     : HttpStatusCode::FORBIDDEN ,
-                            details  : $policyError
+                            details  : $policyRefusal->details ,
+                            options  : $policyRefusal->options()
                         ) ;
                     }
                 }

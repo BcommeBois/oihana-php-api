@@ -9,9 +9,10 @@ use oihana\reflect\traits\ConstantsTrait ;
  * (4xx body envelopes).
  *
  * UI clients should route on these codes — `details` remains a
- * human-readable message that may change without notice. The set is
- * deliberately small and grows only when a 4xx response calls for an
- * UX path distinct from the generic re-login or generic-error one.
+ * human-readable message that may change without notice. A refusal has a
+ * reason when a person can meet it and its status alone does not tell
+ * why ; a malformed request, an unknown resource and an unexpected failure
+ * have none. {@see ApiRefusalField} names the values some of them add.
  *
  * @author  Marc Alcaraz
  * @package oihana\api\enums
@@ -62,6 +63,12 @@ class ApiReason
      * generic conflict toast.
      */
     public const string EMAIL_ALREADY_USED = 'email_already_used' ;
+
+    /**
+     * `502`. The mail of an invitation did not leave. The invitation is
+     * kept : sending it again is enough.
+     */
+    public const string EMAIL_NOT_SENT = 'email_not_sent' ;
 
     /**
      * `400`. The `expiresAt` of a service account (M2M) is neither an
@@ -137,6 +144,13 @@ class ApiReason
     public const string INVALID_OR_EXPIRED_CODE = 'invalid_or_expired_code' ;
 
     /**
+     * `429`. An invitation was sent as many times as allowed ; `limit` tells
+     * how many. It is cancelled and made again, or left to expire after
+     * `Retry-After`.
+     */
+    public const string INVITATION_LIMIT_REACHED = 'invitation_limit_reached' ;
+
+    /**
      * `403`. The caller tried to mutate a target whose maximum role
      * level is greater than or equal to their own (strict hierarchy
      * rule). Emitted by `LevelHierarchyGuardTrait` on DELETE / PATCH
@@ -161,6 +175,17 @@ class ApiReason
     public const string LIMIT_OUT_OF_RANGE = 'limit_out_of_range' ;
 
     /**
+     * `503`. The API has nothing to send its mails with.
+     */
+    public const string MAILER_NOT_CONFIGURED = 'mailer_not_configured' ;
+
+    /**
+     * `503`. The API is under maintenance. The client waits for the
+     * `Retry-After` delay and keeps the session.
+     */
+    public const string MAINTENANCE = 'maintenance' ;
+
+    /**
      * `400`. The `multipart/form-data` body of a `PUT`, a `PATCH` or a
      * `DELETE` cannot be read. Emitted by
      * {@see \oihana\api\middlewares\MultipartBodyParsing}. In practice,
@@ -179,6 +204,69 @@ class ApiReason
      * harvester would read it again and again.
      */
     public const string OFFSET_OUT_OF_RANGE = 'offset_out_of_range' ;
+
+    /**
+     * `403`. The caller does not hold the permission of the route. Emitted by
+     * the `Authorized` middleware. Trying again does not help.
+     */
+    public const string PERMISSION_DENIED = 'permission_denied' ;
+
+    /**
+     * `403`. Nobody gives a permission they do not hold, alone or through a
+     * policy. `permission` tells which one is missing, `policy` the policy
+     * that holds it, when there is one.
+     */
+    public const string PERMISSION_NOT_HELD = 'permission_not_held' ;
+
+    /**
+     * `403`. The policy is protected : it is not deleted. `policy` tells its
+     * name.
+     */
+    public const string POLICY_PROTECTED = 'policy_protected' ;
+
+    /**
+     * `403`. The policy belongs to the system : it is neither renamed nor
+     * deleted. `policy` tells its name.
+     */
+    public const string POLICY_SYSTEM = 'policy_system' ;
+
+    /**
+     * `403`. No policy has the key asked, told in `policy`.
+     */
+    public const string POLICY_UNKNOWN = 'policy_unknown' ;
+
+    /**
+     * `422`. The person chosen is not of the type the profile asks for, told
+     * in `expected_type`.
+     */
+    public const string PROFILE_OWNER_MISMATCH = 'profile_owner_mismatch' ;
+
+    /**
+     * `422`. An account made from a profile needs both the profile and the
+     * person it is for.
+     */
+    public const string PROFILE_OWNER_REQUIRED = 'profile_owner_required' ;
+
+    /**
+     * `422`. Nobody has the key of the person the account is for.
+     */
+    public const string PROFILE_OWNER_UNKNOWN = 'profile_owner_unknown' ;
+
+    /**
+     * `422`. The profile already gives the role of the account : no other role
+     * is asked with it.
+     */
+    public const string PROFILE_SETS_THE_ROLE = 'profile_sets_the_role' ;
+
+    /**
+     * `422`. No profile has the key asked.
+     */
+    public const string PROFILE_UNKNOWN = 'profile_unknown' ;
+
+    /**
+     * `422`. The profile gives no role : it must be completed first.
+     */
+    public const string PROFILE_WITHOUT_ROLE = 'profile_without_role' ;
 
     /**
      * `403`. A destructive operation targeted a user explicitly marked
@@ -201,6 +289,44 @@ class ApiReason
      * the same request again.
      */
     public const string RATE_LIMITED = 'rate_limited' ;
+
+    /**
+     * `403`. The level of the role is out of reach of the caller. `actor_level`
+     * tells the level of the caller, `role_level` that of the role, or the one
+     * asked for it. A caller gives and changes a role up to their own level,
+     * and deletes a role below it only. The highest level of all is reserved
+     * to who holds it.
+     */
+    public const string ROLE_LEVEL_TOO_HIGH = 'role_level_too_high' ;
+
+    /**
+     * `409`. Another role has this name.
+     */
+    public const string ROLE_NAME_ALREADY_USED = 'role_name_already_used' ;
+
+    /**
+     * `403`. The role is protected : it is not deleted, and neither its level
+     * nor its `default` flag changes. `role` tells its name.
+     */
+    public const string ROLE_PROTECTED = 'role_protected' ;
+
+    /**
+     * `403`. The role belongs to the system : it is neither renamed nor
+     * deleted. `role` tells its name.
+     */
+    public const string ROLE_SYSTEM = 'role_system' ;
+
+    /**
+     * `403`. No role has the key asked, told in `role`.
+     */
+    public const string ROLE_UNKNOWN = 'role_unknown' ;
+
+    /**
+     * `404`. No route matches the address : the client built it wrong. A `404`
+     * without this reason tells that the resource does not exist, or is not
+     * for the caller.
+     */
+    public const string ROUTE_NOT_FOUND = 'route_not_found' ;
 
     /**
      * `401`. The service account (M2M) has expired : its `expiresAt` is
@@ -226,6 +352,22 @@ class ApiReason
      * or asks for its new address to be added.
      */
     public const string SERVICE_IP_NOT_ALLOWED = 'service_ip_not_allowed' ;
+
+    /**
+     * `403`. The caller owns as many services as allowed ; `limit` tells how
+     * many. One is deleted before another is made.
+     */
+    public const string SERVICE_LIMIT_REACHED = 'service_limit_reached' ;
+
+    /**
+     * `409`. The service has no Zitadel account : it has no key to renew.
+     */
+    public const string SERVICE_NOT_LINKED = 'service_not_linked' ;
+
+    /**
+     * `403`. The service belongs to someone else.
+     */
+    public const string SERVICE_NOT_OWNED = 'service_not_owned' ;
 
     /**
      * `401`. The session is naturally expired, the refresh failed, the
@@ -278,6 +420,22 @@ class ApiReason
     public const string TOKENS_REVOKED = 'tokens_revoked' ;
 
     /**
+     * `409`. The user already chose a password : a reset is what they need, not
+     * an invitation.
+     */
+    public const string USER_ALREADY_ACTIVATED = 'user_already_activated' ;
+
+    /**
+     * `422`. The user has no Zitadel account : no invitation can be made.
+     */
+    public const string USER_WITHOUT_ACCOUNT = 'user_without_account' ;
+
+    /**
+     * `422`. The user has no email address : no invitation can be sent.
+     */
+    public const string USER_WITHOUT_EMAIL = 'user_without_email' ;
+
+    /**
      * `503`. The Zitadel management client is not configured — the
      * service account key file is missing or unreadable — and the
      * mutation needs it : the user is linked to a Zitadel account
@@ -285,6 +443,13 @@ class ApiReason
      * logged when the client is built.
      */
     public const string ZITADEL_NOT_CONFIGURED = 'zitadel_not_configured' ;
+
+    /**
+     * `502`. Zitadel refused what it was asked, or did not answer : an account,
+     * a service, a new key, the code of a reset or of an invitation. Nothing
+     * changed ; the client may try again.
+     */
+    public const string ZITADEL_REFUSED = 'zitadel_refused' ;
 
     /**
      * `502`. A session revocation initiated locally (admin clicking

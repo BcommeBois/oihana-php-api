@@ -45,6 +45,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 use stdClass;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait ;
 use tests\oihana\api\medias\MediaHeldFixtureTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
@@ -66,6 +67,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 class UsersControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     use MediaHeldFixtureTrait ;
 
     /**
@@ -889,6 +892,7 @@ class UsersControllerTest extends TestCase
         $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     /**
@@ -922,6 +926,7 @@ class UsersControllerTest extends TestCase
         $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the user creation' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
     }
 
     public function testPostWhenTheMatchedAccountHasNoIdAnswers502AndWritesNothing() :void
@@ -937,6 +942,7 @@ class UsersControllerTest extends TestCase
         $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the user creation' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
     }
 
     /**
@@ -1152,6 +1158,7 @@ class UsersControllerTest extends TestCase
         $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , [ ...$this->newUserBody() , UsersController::PROFILE_KEY => 'seller' ] ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , '"profile" and "owner" must be provided together.' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , ApiReason::PROFILE_OWNER_REQUIRED ) ;
     }
 
     public function testPostWithAProfileAndRolesAnswers422() :void
@@ -1161,6 +1168,7 @@ class UsersControllerTest extends TestCase
         $result = $controller->post( $this->createAuthRequest( 'POST' , '/users' , [ ...$this->profileUserBody() , UsersController::ROLES_KEY => [ 'role-admin' ] ] ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , '"profile" and "roles" are mutually exclusive — the profile already sets the role.' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::UNPROCESSABLE_ENTITY , ApiReason::PROFILE_SETS_THE_ROLE ) ;
     }
 
     /**
@@ -1250,6 +1258,7 @@ class UsersControllerTest extends TestCase
             HttpStatusCode::CONFLICT ,
             'A user already exists with email "jeanne.martin@example.com". Use POST /users/{id}/invite to re-send an invitation to that account instead of creating a new one.'
         ) ;
+        $this->assertRefusal( $result , HttpStatusCode::CONFLICT , ApiReason::EMAIL_ALREADY_USED ) ;
     }
 
     /**
@@ -1279,6 +1288,7 @@ class UsersControllerTest extends TestCase
         $result = $this->createController()->post( $this->createAuthRequest( 'POST' , '/users' , $this->newUserBody() ) , new Response() ) ;
 
         $this->assertFailure( $result , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $result , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     /**

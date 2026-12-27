@@ -13,6 +13,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use oihana\auth\casbin\CapabilityEnforcer;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 use oihana\controllers\enums\Skin;
@@ -79,7 +80,7 @@ trait LevelHierarchyGuardTrait
      * {@see ApiReason::LEVEL_HIERARCHY_VIOLATION} so the client UI can
      * display a contextualised explanation without performing an extra request.
      */
-    public const string ACTOR_LEVEL  = 'actor_level' ;
+    public const string ACTOR_LEVEL = ApiRefusalField::ACTOR_LEVEL ;
 
     /**
      * Response payload key exposing the target user maximum role level
@@ -88,7 +89,7 @@ trait LevelHierarchyGuardTrait
      * Included alongside {@see self::ACTOR_LEVEL} in the 403 response
      * body for {@see ApiReason::LEVEL_HIERARCHY_VIOLATION}.
      */
-    public const string TARGET_LEVEL = 'target_level' ;
+    public const string TARGET_LEVEL = ApiRefusalField::TARGET_LEVEL ;
 
     /**
      * The permission subject string used to bypass the level hierarchy

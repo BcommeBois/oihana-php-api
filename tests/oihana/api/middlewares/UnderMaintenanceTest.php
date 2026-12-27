@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\middlewares ;
 
+use oihana\api\enums\ApiReason ;
 use oihana\api\enums\Config ;
 use oihana\api\middlewares\UnderMaintenance ;
 use oihana\enums\http\HttpHeader ;
@@ -21,6 +22,7 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\http\RefusalAssertionTrait ;
 
 /**
  * Tests for the UnderMaintenance middleware.
@@ -31,6 +33,8 @@ use tests\oihana\api\controllers\ControllerContainer ;
 #[AllowMockObjectsWithoutExpectations]
 class UnderMaintenanceTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     public function testTheConstructorKeepsItsResponseFactory() :void
     {
         $factory    = new ResponseFactory() ;
@@ -74,7 +78,7 @@ class UnderMaintenanceTest extends TestCase
     {
         $response = $this->process( [ Config::MAINTENANCE => true ] ) ;
 
-        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $response->getStatusCode() ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::MAINTENANCE ) ;
         $this->assertSame( '300' , $response->getHeaderLine( HttpHeader::RETRY_AFTER ) ) ;
     }
 

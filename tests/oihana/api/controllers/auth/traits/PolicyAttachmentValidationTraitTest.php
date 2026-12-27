@@ -5,6 +5,9 @@ namespace tests\oihana\api\controllers\auth\traits;
 use Casbin\Enforcer;
 
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\controllers\enums\Skin;
@@ -124,9 +127,9 @@ final class PolicyAttachmentValidationTraitTest extends TestCase
 
     public function testAMissingPolicyIsRefused() :void
     {
-        $this->assertSame
+        $this->assertEquals
         (
-            'Policy 700001 not found' ,
+            new Refusal( ApiReason::POLICY_UNKNOWN , 'Policy 700001 not found' , [ ApiRefusalField::POLICY => '700001' ] ) ,
             $this->fixture( [] , [] )->validatePolicyAttachmentPermissions( self::CALLER_ID , [ '700001' ] )
         ) ;
     }
@@ -170,9 +173,9 @@ final class PolicyAttachmentValidationTraitTest extends TestCase
             [ [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ]
         ) ;
 
-        $this->assertSame
+        $this->assertEquals
         (
-            'You do not have permission "users:delete" required by policy "users-admin"' ,
+            new Refusal( ApiReason::PERMISSION_NOT_HELD , 'You do not have permission "users:delete" required by policy "users-admin"' , [ ApiRefusalField::PERMISSION => 'users:delete' , ApiRefusalField::POLICY => 'users-admin' ] ) ,
             $fixture->validatePolicyAttachmentPermissions( self::CALLER_ID , [ '700001' ] )
         ) ;
     }
@@ -185,9 +188,9 @@ final class PolicyAttachmentValidationTraitTest extends TestCase
     {
         $fixture = $this->fixture( [ '700001' => (object) [ Policy::PERMISSIONS => [ (object) [] ] ] ] , [] ) ;
 
-        $this->assertSame
+        $this->assertEquals
         (
-            'You do not have permission ":" required by policy "700001"' ,
+            new Refusal( ApiReason::PERMISSION_NOT_HELD , 'You do not have permission ":" required by policy "700001"' , [ ApiRefusalField::PERMISSION => ':' , ApiRefusalField::POLICY => '700001' ] ) ,
             $fixture->validatePolicyAttachmentPermissions( self::CALLER_ID , [ '700001' ] )
         ) ;
     }

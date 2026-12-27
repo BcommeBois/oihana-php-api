@@ -3,10 +3,13 @@
 namespace tests\oihana\api\controllers\auth\traits;
 
 use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\exceptions\http\Error409;
 
 use PHPUnit\Framework\Attributes\CoversTrait;
@@ -63,7 +66,14 @@ class UsersProfileCreationFixture
     public ?string $failedDetails = null ;
 
     /**
-     * Keeps the details the trait failed with, and answers a response carrying the status.
+     * What the trait added to the response it failed with.
+     *
+     * @var array<string, mixed>
+     */
+    public array $failedOptions = [] ;
+
+    /**
+     * Keeps the details and the options the trait failed with, and answers a response carrying the status.
      *
      * @param array<string, mixed> $options
      */
@@ -78,6 +88,7 @@ class UsersProfileCreationFixture
     :?Response
     {
         $this->failedDetails = $details ;
+        $this->failedOptions = $options ;
 
         return $response?->withStatus( $code ?? 500 ) ;
     }
@@ -162,40 +173,40 @@ class UsersProfileCreationTraitTest extends TestCase
 
     public function testAProfileWithoutOwnerIsRefused() :void
     {
-        $this->assertRefused( $this->fixture() , [ UsersProfileCreationFixture::PROFILE_KEY => 'seller' ] , '"profile" and "owner" must be provided together.' ) ;
+        $this->assertRefused( $this->fixture() , [ UsersProfileCreationFixture::PROFILE_KEY => 'seller' ] , '"profile" and "owner" must be provided together.' , ApiReason::PROFILE_OWNER_REQUIRED ) ;
     }
 
     public function testAnOwnerWithoutProfileIsRefused() :void
     {
-        $this->assertRefused( $this->fixture() , [ UsersProfileCreationFixture::OWNER_KEY => 'person-alice' ] , '"profile" and "owner" must be provided together.' ) ;
+        $this->assertRefused( $this->fixture() , [ UsersProfileCreationFixture::OWNER_KEY => 'person-alice' ] , '"profile" and "owner" must be provided together.' , ApiReason::PROFILE_OWNER_REQUIRED ) ;
     }
 
     public function testAnUnknownProfileIsRefused() :void
     {
         $fixture = new UsersProfileCreationFixture( $this->modelServing( null ) , $this->modelServing( $this->alice() ) ) ;
 
-        $this->assertRefused( $fixture , $this->profileBody() , 'Profile "seller" not found.' ) ;
+        $this->assertRefused( $fixture , $this->profileBody() , 'Profile "seller" not found.' , ApiReason::PROFILE_UNKNOWN ) ;
     }
 
     public function testAProfileWithoutRoleIsRefused() :void
     {
         $fixture = new UsersProfileCreationFixture( $this->modelServing( (object) [ UserProfile::EXPECTED_TYPE => 'Employee' ] ) , $this->modelServing( $this->alice() ) ) ;
 
-        $this->assertRefused( $fixture , $this->profileBody() , 'Profile "seller" has no role to assign.' ) ;
+        $this->assertRefused( $fixture , $this->profileBody() , 'Profile "seller" has no role to assign.' , ApiReason::PROFILE_WITHOUT_ROLE ) ;
     }
 
     public function testAnUnknownOwnerIsRefused() :void
     {
         $fixture = new UsersProfileCreationFixture( $this->modelServing( $this->sellerProfile() ) , $this->modelServing( null ) ) ;
 
-        $this->assertRefused( $fixture , $this->profileBody() , 'Owner "person-alice" not found.' ) ;
+        $this->assertRefused( $fixture , $this->profileBody() , 'Owner "person-alice" not found.' , ApiReason::PROFILE_OWNER_UNKNOWN ) ;
     }
 
     public function testAnOwnerOfAnotherTypeIsRefused() :void
     {
         $fixture = new UsersProfileCreationFixture( $this->modelServing( $this->sellerProfile() ) , $this->modelServing( (object) [ 'additionalType' => 'Customer' ] ) ) ;
 
-        $this->assertRefused( $fixture , $this->profileBody() , 'Owner "person-alice" is not a "Employee".' ) ;
+        $this->assertRefused( $fixture , $this->profileBody() , 'Owner "person-alice" is not a "Employee".' , ApiReason::PROFILE_OWNER_MISMATCH , [ ApiRefusalField::EXPECTED_TYPE => 'Employee' ] ) ;
     }
 
     public function testTheProfileGivesTheRoleAndTheOwnerToLink() :void
@@ -304,11 +315,12 @@ class UsersProfileCreationTraitTest extends TestCase
     }
 
     /**
-     * Asserts the body is refused with a 422 and the given details.
+     * Asserts the body is refused with a 422, the given details, reason and values.
      *
      * @param array<string, mixed> $body
+     * @param array<string, mixed> $values
      */
-    private function assertRefused( UsersProfileCreationFixture $fixture , array $body , string $details ) :void
+    private function assertRefused( UsersProfileCreationFixture $fixture , array $body , string $details , string $reason , array $values = [] ) :void
     {
         [ $roleKeys , $ownerKey , $error ] = $this->resolve( $body , $fixture ) ;
 
@@ -316,6 +328,7 @@ class UsersProfileCreationTraitTest extends TestCase
         $this->assertNull( $ownerKey ) ;
         $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $error?->getStatusCode() ) ;
         $this->assertSame( $details , $fixture->failedDetails ) ;
+        $this->assertSame( [ Output::REASON => $reason , ...$values ] , $fixture->failedOptions ) ;
     }
 
     private function makeRequest() :Request

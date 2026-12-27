@@ -4,6 +4,9 @@ namespace tests\oihana\api\controllers\auth\traits;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\UsersRoleAssignmentTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -176,7 +179,7 @@ class UsersRoleAssignmentTraitTest extends TestCase
     {
         $fixture = new UsersRoleAssignmentFixture( $this->modelServing( null ) , usersModel: $this->usersModelWithCallerLevel( 100 ) ) ;
 
-        $this->assertSame( 'Role "ghost" not found' , $fixture->validateRoleAssignment( [ 'ghost' ] , $this->callerRequest() ) ) ;
+        $this->assertEquals( new Refusal( ApiReason::ROLE_UNKNOWN , 'Role "ghost" not found' , [ ApiRefusalField::ROLE => 'ghost' ] ) , $fixture->validateRoleAssignment( [ 'ghost' ] , $this->callerRequest() ) ) ;
     }
 
     public function testARoleAboveTheCallerIsRefused() :void
@@ -184,9 +187,9 @@ class UsersRoleAssignmentTraitTest extends TestCase
         $role    = (object) [ Schema::_KEY => 'role-admin' , Schema::NAME => 'admin' , Role::LEVEL => 100 ] ;
         $fixture = new UsersRoleAssignmentFixture( $this->modelServing( $role ) , usersModel: $this->usersModelWithCallerLevel( 50 ) ) ;
 
-        $this->assertSame
+        $this->assertEquals
         (
-            'Cannot assign role "admin" (level 100 exceeds your maximum 50)' ,
+            new Refusal( ApiReason::ROLE_LEVEL_TOO_HIGH , 'Cannot assign role "admin" (level 100 exceeds your maximum 50)' , [ ApiRefusalField::ACTOR_LEVEL => 50 , ApiRefusalField::ROLE => 'admin' , ApiRefusalField::ROLE_LEVEL => 100 ] ) ,
             $fixture->validateRoleAssignment( [ 'role-admin' ] , $this->callerRequest() )
         ) ;
     }

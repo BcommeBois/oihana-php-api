@@ -4,6 +4,7 @@ namespace tests\oihana\api\middlewares ;
 
 use Casbin\Enforcer ;
 
+use oihana\api\enums\ApiReason ;
 use oihana\api\middlewares\Authorized ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
@@ -22,6 +23,7 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\http\RefusalAssertionTrait ;
 
 use function oihana\auth\helpers\casbinSafeSubject ;
 
@@ -35,6 +37,8 @@ use function oihana\auth\helpers\casbinSafeSubject ;
 #[CoversClass( Authorized::class )]
 final class AuthorizedTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private RecordingLogger $logger ;
 
     /**
@@ -126,7 +130,7 @@ final class AuthorizedTest extends TestCase
     {
         $response = $this->middleware( $this->enforcer( false ) )->process( $this->request() , $this->handler() ) ;
 
-        $this->assertSame( HttpStatusCode::FORBIDDEN , $response->getStatusCode() ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_DENIED ) ;
         $this->assertNull( $this->reached ) ;
         $this->assertSame( LogLevel::INFO , $this->logger->lines[ 0 ][ 'level' ] ?? null ) ;
         $this->assertSame( 'Access denied: user=42 domain=api path=/products method=GET' , $this->logger->lines[ 0 ][ 'message' ] ) ;

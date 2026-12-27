@@ -8,6 +8,7 @@ use ReflectionProperty;
 use Stringable;
 
 use oihana\api\controllers\ErrorController;
+use oihana\api\enums\ApiReason;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 
@@ -21,6 +22,8 @@ use Psr\Log\AbstractLogger;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
+use tests\oihana\api\http\RefusalAssertionTrait;
+
 /**
  * The last-resort error handler.
  *
@@ -33,6 +36,8 @@ use Slim\Psr7\Response;
 #[CoversClass( ErrorController::class )]
 class ErrorControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string MESSAGE = 'SQLSTATE[HY000] the source is unreachable' ;
 
     /**
@@ -103,7 +108,7 @@ class ErrorControllerTest extends TestCase
         $response = $this->controller()->notFound( new ServerRequestFactory()->createServerRequest( 'GET' , '/nowhere' ) , new Response() ) ;
         $body     = json_decode( (string) $response->getBody() , true ) ;
 
-        $this->assertSame( HttpStatusCode::NOT_FOUND , $response->getStatusCode() ) ;
+        $this->assertRefusal( $response , HttpStatusCode::NOT_FOUND , ApiReason::ROUTE_NOT_FOUND ) ;
         $this->assertIsArray( $body ) ;
         $this->assertSame( 'Route not found' , $body[ Output::DETAILS ] ?? null ) ;
     }

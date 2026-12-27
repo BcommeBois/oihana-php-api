@@ -15,6 +15,9 @@ use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\traits\DeletedIdsTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\api\medias\controllers\MediaDocumentsController;
 use oihana\api\medias\enums\MediaRelation;
 
@@ -24,6 +27,7 @@ use oihana\arango\enums\Arango;
 use oihana\auth\enums\RoleLevel;
 
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use org\schema\constants\Schema;
 
@@ -129,16 +133,17 @@ class RolesController extends MediaDocumentsController
         try
         {
             $maxLevel = $this->getCurrentUserMaxLevel( $request ) ;
-            $error    = $this->checkProtection( $request , $args , $maxLevel ) ;
+            $refusal  = $this->checkProtection( $request , $args , $maxLevel ) ;
 
-            if( $error !== null )
+            if( $refusal !== null )
             {
                 return $this->fail
                 (
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $error
+                    details  : $refusal->details ,
+                    options  : $refusal->options()
                 ) ;
             }
 
@@ -199,7 +204,8 @@ class RolesController extends MediaDocumentsController
                             request  : $request ,
                             response : $response ,
                             code     : HttpStatusCode::FORBIDDEN ,
-                            details  : "Cannot modify the role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)"
+                            details  : "Cannot modify the role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ,
+                            options  : [ Output::REASON => ApiReason::ROLE_LEVEL_TOO_HIGH , ApiRefusalField::ACTOR_LEVEL => $maxLevel , ApiRefusalField::ROLE => $role->name , ApiRefusalField::ROLE_LEVEL => $roleLevel ]
                         ) ;
                     }
 
@@ -225,7 +231,8 @@ class RolesController extends MediaDocumentsController
                                 request  : $request ,
                                 response : $response ,
                                 code     : HttpStatusCode::FORBIDDEN ,
-                                details  : "Cannot rename the system role \"$role->name\""
+                                details  : "Cannot rename the system role \"$role->name\"" ,
+                                options  : [ Output::REASON => ApiReason::ROLE_SYSTEM , ApiRefusalField::ROLE => $role->name ]
                             ) ;
                         }
 
@@ -240,7 +247,8 @@ class RolesController extends MediaDocumentsController
                                 request  : $request ,
                                 response : $response ,
                                 code     : HttpStatusCode::FORBIDDEN ,
-                                details  : "Cannot change the level of the protected role \"$role->name\""
+                                details  : "Cannot change the level of the protected role \"$role->name\"" ,
+                                options  : [ Output::REASON => ApiReason::ROLE_PROTECTED , ApiRefusalField::ROLE => $role->name ]
                             ) ;
                         }
 
@@ -254,7 +262,8 @@ class RolesController extends MediaDocumentsController
                                 request  : $request ,
                                 response : $response ,
                                 code     : HttpStatusCode::FORBIDDEN ,
-                                details  : "Cannot change the default flag of the protected role \"$role->name\""
+                                details  : "Cannot change the default flag of the protected role \"$role->name\"" ,
+                                options  : [ Output::REASON => ApiReason::ROLE_PROTECTED , ApiRefusalField::ROLE => $role->name ]
                             ) ;
                         }
 
@@ -269,7 +278,8 @@ class RolesController extends MediaDocumentsController
                                 request  : $request ,
                                 response : $response ,
                                 code     : HttpStatusCode::FORBIDDEN ,
-                                details  : "Cannot promote a role to the reserved top level " . $body[ Oihana::LEVEL ]
+                                details  : "Cannot promote a role to the reserved top level " . $body[ Oihana::LEVEL ] ,
+                                options  : [ Output::REASON => ApiReason::ROLE_LEVEL_TOO_HIGH , ApiRefusalField::ACTOR_LEVEL => $maxLevel , ApiRefusalField::ROLE_LEVEL => (int) $body[ Oihana::LEVEL ] ]
                             ) ;
                         }
 
@@ -281,7 +291,8 @@ class RolesController extends MediaDocumentsController
                                 request  : $request ,
                                 response : $response ,
                                 code     : HttpStatusCode::FORBIDDEN ,
-                                details  : "Cannot set level " . $body[ Oihana::LEVEL ] . " (your maximum is $maxLevel)"
+                                details  : "Cannot set level " . $body[ Oihana::LEVEL ] . " (your maximum is $maxLevel)" ,
+                                options  : [ Output::REASON => ApiReason::ROLE_LEVEL_TOO_HIGH , ApiRefusalField::ACTOR_LEVEL => $maxLevel , ApiRefusalField::ROLE_LEVEL => (int) $body[ Oihana::LEVEL ] ]
                             ) ;
                         }
 
@@ -320,7 +331,8 @@ class RolesController extends MediaDocumentsController
                                     request  : $request ,
                                     response : $response ,
                                     code     : HttpStatusCode::CONFLICT ,
-                                    details  : $conflict
+                                    details  : $conflict ,
+                                    options  : [ Output::REASON => ApiReason::ROLE_NAME_ALREADY_USED ]
                                 ) ;
                             }
                         }
@@ -412,7 +424,8 @@ class RolesController extends MediaDocumentsController
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : "Cannot create a role at the reserved top level $level"
+                    details  : "Cannot create a role at the reserved top level $level" ,
+                    options  : [ Output::REASON => ApiReason::ROLE_LEVEL_TOO_HIGH , ApiRefusalField::ACTOR_LEVEL => $maxLevel , ApiRefusalField::ROLE_LEVEL => $level ]
                 ) ;
             }
 
@@ -423,7 +436,8 @@ class RolesController extends MediaDocumentsController
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : "Cannot create a role with level $level (your maximum is $maxLevel)"
+                    details  : "Cannot create a role with level $level (your maximum is $maxLevel)" ,
+                    options  : [ Output::REASON => ApiReason::ROLE_LEVEL_TOO_HIGH , ApiRefusalField::ACTOR_LEVEL => $maxLevel , ApiRefusalField::ROLE_LEVEL => $level ]
                 ) ;
             }
 
@@ -445,7 +459,8 @@ class RolesController extends MediaDocumentsController
                         request  : $request ,
                         response : $response ,
                         code     : HttpStatusCode::CONFLICT ,
-                        details  : $conflict
+                        details  : $conflict ,
+                        options  : [ Output::REASON => ApiReason::ROLE_NAME_ALREADY_USED ]
                     ) ;
                 }
             }
@@ -547,9 +562,9 @@ class RolesController extends MediaDocumentsController
      * @param array        $args     Route arguments containing the document ID(s).
      * @param int          $maxLevel The current user's maximum role level.
      *
-     * @return string|null An error message if a role is restricted, null otherwise.
+     * @return Refusal|null Why a role is restricted, null otherwise.
      */
-    private function checkProtection( ?Request $request , array $args , int $maxLevel ) :?string
+    private function checkProtection( ?Request $request , array $args , int $maxLevel ) :?Refusal
     {
         $ids = $this->deletedIds( $request , $args ) ;
 
@@ -564,12 +579,12 @@ class RolesController extends MediaDocumentsController
 
             if( $role->protected ?? false )
             {
-                return "Cannot delete the protected role \"$role->name\"" ;
+                return new Refusal( ApiReason::ROLE_PROTECTED , "Cannot delete the protected role \"$role->name\"" , [ ApiRefusalField::ROLE => $role->name ] ) ;
             }
 
             if( $role->system ?? false )
             {
-                return "Cannot delete the system role \"$role->name\"" ;
+                return new Refusal( ApiReason::ROLE_SYSTEM , "Cannot delete the system role \"$role->name\"" , [ ApiRefusalField::ROLE => $role->name ] ) ;
             }
 
             $roleLevel = (int) ( $role->level ?? 0 ) ;
@@ -580,7 +595,16 @@ class RolesController extends MediaDocumentsController
             // role (level 100) even though she could not modify it.
             if( $roleLevel >= $maxLevel )
             {
-                return "Cannot delete the role \"$role->name\" (level $roleLevel is not below your maximum $maxLevel)" ;
+                return new Refusal
+                (
+                    ApiReason::ROLE_LEVEL_TOO_HIGH ,
+                    "Cannot delete the role \"$role->name\" (level $roleLevel is not below your maximum $maxLevel)" ,
+                    [
+                        ApiRefusalField::ACTOR_LEVEL => $maxLevel ,
+                        ApiRefusalField::ROLE        => $role->name ,
+                        ApiRefusalField::ROLE_LEVEL  => $roleLevel ,
+                    ]
+                ) ;
             }
         }
 

@@ -10,6 +10,8 @@ use oihana\api\controllers\auth\enums\AuthResponse;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\AddressedTokenTrait;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\api\enums\Config;
 use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
@@ -275,12 +277,12 @@ class UsersInviteController extends DocumentsController
 
         if( !$this->zitadelClient )
         {
-            return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' , [ Output::REASON => ApiReason::ZITADEL_NOT_CONFIGURED ] ) ;
         }
 
         if( !$this->mailer )
         {
-            return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Mailer is not configured' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Mailer is not configured' , [ Output::REASON => ApiReason::MAILER_NOT_CONFIGURED ] ) ;
         }
 
         try
@@ -299,7 +301,8 @@ class UsersInviteController extends DocumentsController
                     $request ,
                     $response ,
                     HttpStatusCode::CONFLICT ,
-                    'User is already activated. Use the password-reset flow instead.'
+                    'User is already activated. Use the password-reset flow instead.' ,
+                    [ Output::REASON => ApiReason::USER_ALREADY_ACTIVATED ]
                 ) ;
             }
 
@@ -307,14 +310,14 @@ class UsersInviteController extends DocumentsController
 
             if( !is_string( $identifier ) || $identifier === '' )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no Zitadel identifier' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no Zitadel identifier' , [ Output::REASON => ApiReason::USER_WITHOUT_ACCOUNT ] ) ;
             }
 
             $email = $user->email ?? null ;
 
             if( !is_string( $email ) || $email === '' )
             {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no email address' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no email address' , [ Output::REASON => ApiReason::USER_WITHOUT_EMAIL ] ) ;
             }
 
             // ---- Resolve or create the invitation doc
@@ -373,7 +376,7 @@ class UsersInviteController extends DocumentsController
                     $this->hardDelete( $invitation->_key ) ;
                 }
 
-                return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'Failed to obtain verification code from Zitadel' ) ;
+                return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'Failed to obtain verification code from Zitadel' , [ Output::REASON => ApiReason::ZITADEL_REFUSED ] ) ;
             }
 
             // ---- Persist the code hash before attempting to email it
@@ -414,7 +417,8 @@ class UsersInviteController extends DocumentsController
                     $request ,
                     $response ,
                     HttpStatusCode::BAD_GATEWAY ,
-                    'Email dispatch failed, invitation saved for retry.'
+                    'Email dispatch failed, invitation saved for retry.' ,
+                    [ Output::REASON => ApiReason::EMAIL_NOT_SENT ]
                 ) ;
             }
 
@@ -680,7 +684,8 @@ class UsersInviteController extends DocumentsController
             $request ,
             $response ,
             HttpStatusCode::TOO_MANY_REQUESTS ,
-            sprintf( 'Invitation resend limit reached (%d). Cancel and re-invite, or wait for expiration.' , $this->maxResend )
+            sprintf( 'Invitation resend limit reached (%d). Cancel and re-invite, or wait for expiration.' , $this->maxResend ) ,
+            [ Output::REASON => ApiReason::INVITATION_LIMIT_REACHED , ApiRefusalField::LIMIT => $this->maxResend ]
         ) ;
 
         if( $failed instanceof Response && $retryAfter > 0 )

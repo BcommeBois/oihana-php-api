@@ -11,10 +11,12 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\auth\casbin\traits\EnforcerTrait;
+use oihana\api\enums\ApiReason;
 use oihana\api\middlewares\traits\AuthPassthroughTrait;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -132,7 +134,7 @@ class Authorized extends Controller implements MiddlewareInterface
         if( !$allowed )
         {
             $this->logger?->info( "Access denied: user=$userId domain=$this->domain path=$path method=$method" ) ;
-            return $this->fail( $request , new Response() , HttpStatusCode::FORBIDDEN , 'Access denied' ) ;
+            return $this->fail( $request , new Response() , HttpStatusCode::FORBIDDEN , 'Access denied' , [ Output::REASON => ApiReason::PERMISSION_DENIED ] ) ;
         }
 
         return $handler->handle( $request ) ;

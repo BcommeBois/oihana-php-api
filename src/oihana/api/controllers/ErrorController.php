@@ -6,6 +6,8 @@ use oihana\enums\Output;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use oihana\api\enums\ApiReason;
+
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
 
@@ -76,7 +78,8 @@ class ErrorController extends Controller
             request  : $request  ,
             response : $response ,
             code     : HttpStatusCode::NOT_FOUND ,
-            details  : 'Route not found'
+            details  : 'Route not found' ,
+            options  : [ Output::REASON => ApiReason::ROUTE_NOT_FOUND ]
         ) ;
     }
 

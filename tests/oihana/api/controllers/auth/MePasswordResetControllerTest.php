@@ -3,6 +3,7 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\MePasswordResetController;
+use oihana\api\enums\ApiReason;
 use oihana\api\mail\MailerService;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\models\Documents;
@@ -28,6 +29,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 use stdClass;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
@@ -44,6 +46,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 class MePasswordResetControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private function createController
     (
         ?Documents     $usersModel          = null ,
@@ -184,7 +188,7 @@ class MePasswordResetControllerTest extends TestCase
 
         $result = $controller->post( $this->createRequest( 'zitadel-sub-42' ) , new Response() ) ;
 
-        $this->assertSame( 502 , $result->getStatusCode() ) ;
+        $this->assertRefusal( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
     }
 
     public function testReturns204OnSuccessfulReset() :void

@@ -35,6 +35,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 use stdClass;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
@@ -49,6 +50,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 class UsersPasswordResetControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private function createController
     (
         ?Documents     $usersModel          = null ,
@@ -180,7 +183,7 @@ class UsersPasswordResetControllerTest extends TestCase
 
         $result = $controller->post( $this->createRequest() , new Response() , [ 'id' => '42' ] ) ;
 
-        $this->assertSame( 502 , $result->getStatusCode() ) ;
+        $this->assertRefusal( $result , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
     }
 
     public function testReturns204OnSuccessfulReset() :void

@@ -7,6 +7,7 @@ use RuntimeException;
 
 use oihana\api\controllers\auth\MeServicesController;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -37,6 +38,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 
 use xyz\oihana\schema\auth\Keyfile;
 use xyz\oihana\schema\auth\Permission;
@@ -58,6 +60,8 @@ use xyz\oihana\schema\constants\Oihana;
 #[AllowMockObjectsWithoutExpectations]
 final class MeServicesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string API_KEY     = '800001' ;
     private const string CALLER_ID   = '600001' ;
     private const string CALLER_KEY  = '500001' ;
@@ -77,6 +81,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->controller( $model )->post( $request , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     public function testCreationAskingForCborAnswers406AndWritesNothing() :void
@@ -101,6 +106,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->controller( $model )->rotateKey( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testRotatingOwnServiceWithoutZitadelAnswers503() :void
@@ -109,6 +115,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->controller( $this->documents( $this->service() ) )->rotateKey( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     public function testDeletingOwnLinkedServiceWithoutZitadelAnswers503AndDeletesNothing() :void
@@ -120,6 +127,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->controller( $model )->delete( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     // ---------------------------------------------------------------- quota
@@ -133,6 +141,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model , [ MeServicesController::SELF_SERVICE_QUOTA => 2 ] )->post( $this->creation() , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Maximum services limit reached (2). Delete an existing service before creating a new one.' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_LIMIT_REACHED , [ ApiRefusalField::LIMIT => 2 ] ) ;
     }
 
     /**
@@ -146,6 +155,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model , [ MeServicesController::SELF_SERVICE_QUOTA => '2' ] )->post( $this->creation() , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Maximum services limit reached (5). Delete an existing service before creating a new one.' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_LIMIT_REACHED , [ ApiRefusalField::LIMIT => 5 ] ) ;
     }
 
     /**
@@ -206,6 +216,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model )->get( $this->request( 'GET' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testReadingAnUnknownServiceAnswers404() :void
@@ -315,6 +326,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model , [ MeServicesController::ENFORCER => Enforcer::class ] , [ Enforcer::class => $enforcer ] )->post( $this->creation() , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Permission denied for service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_DENIED ) ;
     }
 
     public function testCreatingWithAPolicyTheCallerDoesNotHoldAnswers403() :void
@@ -335,6 +347,7 @@ final class MeServicesControllerTest extends TestCase
         ->post( $this->creation() , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'You do not have permission "things:list" required by policy "fictional-policy"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_NOT_HELD , [ ApiRefusalField::PERMISSION => 'things:list' , ApiRefusalField::POLICY => 'fictional-policy' ] ) ;
     }
 
     /**
@@ -481,6 +494,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model )->delete( $this->request( 'DELETE' , '/me/services/' . self::SERVICE_KEY ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testDeletingOwnProtectedServiceAnswers403() :void
@@ -529,6 +543,7 @@ final class MeServicesControllerTest extends TestCase
         $response = $this->built( $model )->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Schema::NAME => 'renamed' ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testDeactivatingOwnProtectedServiceAnswers403() :void

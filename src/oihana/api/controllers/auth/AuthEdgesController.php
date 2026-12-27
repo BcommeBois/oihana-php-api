@@ -17,13 +17,16 @@ use Throwable;
 use oihana\auth\casbin\traits\EnforcerTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\api\enums\RoleName;
+use oihana\api\http\Refusal;
 use oihana\enums\http\RequestAttribute;
 use oihana\arango\controllers\EdgesController;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
+use oihana\enums\Char;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 
@@ -236,16 +239,17 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            $error = $this->validateAssignment( $request , $targetKey ) ;
+            $refusal = $this->validateAssignment( $request , $targetKey ) ;
 
-            if( $error !== null )
+            if( $refusal !== null )
             {
                 return $this->fail
                 (
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $error
+                    details  : $refusal->details ,
+                    options  : $refusal->options()
                 ) ;
             }
 
@@ -339,16 +343,17 @@ class AuthEdgesController extends EdgesController
         {
             $targetKey = $args[ self::TARGET_ID ] ?? null ;
 
-            $error = $this->validateAssignment( $request , $targetKey ) ;
+            $refusal = $this->validateAssignment( $request , $targetKey ) ;
 
-            if( $error !== null )
+            if( $refusal !== null )
             {
                 return $this->fail
                 (
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $error
+                    details  : $refusal->details ,
+                    options  : $refusal->options()
                 ) ;
             }
 
@@ -376,7 +381,7 @@ class AuthEdgesController extends EdgesController
      * @param Request|null $request The current request (for user resolution).
      * @param string|null $targetKey The target vertex _key to validate.
      *
-     * @return string|null An error message if validation fails, null otherwise.
+     * @return Refusal|null Why the link is refused, null otherwise.
      *
      * @throws ArangoException
      * @throws BindException
@@ -389,7 +394,7 @@ class AuthEdgesController extends EdgesController
      * @throws ReflectionException
      * @throws ValidationException
      */
-    private function validateAssignment( ?Request $request , ?string $targetKey ) :?string
+    private function validateAssignment( ?Request $request , ?string $targetKey ) :?Refusal
     {
         if( empty( $targetKey ) )
         {
@@ -423,7 +428,7 @@ class AuthEdgesController extends EdgesController
      * @param Request|null $request The current request.
      * @param string $permissionKey The permission _key to validate.
      *
-     * @return string|null An error message if the user lacks the permission, null otherwise.
+     * @return Refusal|null Why the link is refused when the user lacks the permission, null otherwise.
      *
      * @throws ArangoException
      * @throws BindException
@@ -433,7 +438,7 @@ class AuthEdgesController extends EdgesController
      * @throws ReflectionException
      * @throws ValidationException
      */
-    private function validatePermissionAssignment( ?Request $request , string $permissionKey ) :?string
+    private function validatePermissionAssignment( ?Request $request , string $permissionKey ) :?Refusal
     {
         if( !$this->enforcer || !$this->to )
         {
@@ -444,7 +449,7 @@ class AuthEdgesController extends EdgesController
 
         if( !$userId )
         {
-            return 'Authentication required' ;
+            return new Refusal( ApiReason::PERMISSION_DENIED , 'Authentication required' ) ;
         }
 
         // Fetch the target permission
@@ -473,7 +478,12 @@ class AuthEdgesController extends EdgesController
             }
         }
 
-        return "Cannot assign permission \"$permissionKey\" — you do not possess it" ;
+        return new Refusal
+        (
+            ApiReason::PERMISSION_NOT_HELD ,
+            "Cannot assign permission \"$permissionKey\" — you do not possess it" ,
+            [ ApiRefusalField::PERMISSION => $this->readField( $permission , Oihana::SUBJECT ) ?: $permissionKey ]
+        ) ;
     }
 
     /**
@@ -487,7 +497,7 @@ class AuthEdgesController extends EdgesController
      * @param Request|null $request The current request.
      * @param string $policyKey The policy _key to validate.
      *
-     * @return string|null An error message if a contained permission is missing, null otherwise.
+     * @return Refusal|null Why the link is refused when the user lacks a permission of the policy, null otherwise.
      *
      * @throws ArangoException
      * @throws BindException
@@ -499,7 +509,7 @@ class AuthEdgesController extends EdgesController
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    private function validateScopeAssignment( ?Request $request , string $policyKey ) :?string
+    private function validateScopeAssignment( ?Request $request , string $policyKey ) :?Refusal
     {
         if( !$this->enforcer || !$this->policyPermissionsEdges )
         {
@@ -510,7 +520,7 @@ class AuthEdgesController extends EdgesController
 
         if( !$userId )
         {
-            return 'Authentication required' ;
+            return new Refusal( ApiReason::PERMISSION_DENIED , 'Authentication required' ) ;
         }
 
         $userPermissions = $this->enforcer->getImplicitPermissionsForUser( casbinSafeSubject( (string) $userId ) , $this->domain ) ;
@@ -519,7 +529,18 @@ class AuthEdgesController extends EdgesController
 
         if( $missing !== null )
         {
-            return "Cannot assign policy \"$policyKey\" — you do not possess the contained permission \"$missing\"" ;
+            $permissionKey = $this->readField( $missing , Schema::_KEY )
+                          ?: $this->readField( $missing , Oihana::OBJECT ) . Char::COLON . $this->readField( $missing , Oihana::ACTION ) ;
+
+            return new Refusal
+            (
+                ApiReason::PERMISSION_NOT_HELD ,
+                "Cannot assign policy \"$policyKey\" — you do not possess the contained permission \"$permissionKey\"" ,
+                [
+                    ApiRefusalField::PERMISSION => $this->readField( $missing , Oihana::SUBJECT ) ?: $permissionKey ,
+                    ApiRefusalField::POLICY     => $policyKey ,
+                ]
+            ) ;
         }
 
         return null ;
@@ -531,7 +552,7 @@ class AuthEdgesController extends EdgesController
      * @param string $policyKey The policy _key whose permissions are traversed.
      * @param array $userPermissions The caller's implicit Casbin permissions.
      *
-     * @return string|null The missing permission's _key, or null if the user owns all of them.
+     * @return object|array<mixed>|null The missing permission, or null if the user owns all of them.
      *
      * @throws ArangoException
      * @throws BindException
@@ -542,7 +563,7 @@ class AuthEdgesController extends EdgesController
      * @throws ReflectionException
      * @throws ConstantException
      */
-    private function findMissingScopePermission( string $policyKey , array $userPermissions ) :?string
+    private function findMissingScopePermission( string $policyKey , array $userPermissions ) :object|array|null
     {
         $permissions = $this->policyPermissionsEdges->getOutboundVertices( $policyKey , [ AQL::RAW => true ] ) ;
 
@@ -553,6 +574,11 @@ class AuthEdgesController extends EdgesController
 
         foreach( $permissions as $permission )
         {
+            if( !is_array( $permission ) && !is_object( $permission ) )
+            {
+                continue ;
+            }
+
             $object = $this->readField( $permission , Oihana::OBJECT ) ;
             $action = $this->readField( $permission , Oihana::ACTION ) ;
 
@@ -563,7 +589,7 @@ class AuthEdgesController extends EdgesController
 
             if( !$this->userHasPermission( $userPermissions , $object , $action ) )
             {
-                return $this->readField( $permission , Schema::_KEY ) ?: "$object:$action" ;
+                return $permission ;
             }
         }
 
@@ -603,7 +629,7 @@ class AuthEdgesController extends EdgesController
      * @param Request|null $request The current request.
      * @param string $roleKey The role _key to validate.
      *
-     * @return string|null An error message if the role level exceeds the user's, null otherwise.
+     * @return Refusal|null Why the link is refused when the role level exceeds the user's, null otherwise.
      *
      * @throws ArangoException
      * @throws BindException
@@ -612,7 +638,7 @@ class AuthEdgesController extends EdgesController
      * @throws ReflectionException
      * @throws ValidationException
      */
-    private function validateRoleLevelAssignment( ?Request $request , string $roleKey ) :?string
+    private function validateRoleLevelAssignment( ?Request $request , string $roleKey ) :?Refusal
     {
         if( !$this->to )
         {
@@ -631,7 +657,16 @@ class AuthEdgesController extends EdgesController
 
         if( $roleLevel > $maxLevel )
         {
-            return "Cannot assign role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ;
+            return new Refusal
+            (
+                ApiReason::ROLE_LEVEL_TOO_HIGH ,
+                "Cannot assign role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ,
+                [
+                    ApiRefusalField::ACTOR_LEVEL => $maxLevel ,
+                    ApiRefusalField::ROLE        => $role->name ,
+                    ApiRefusalField::ROLE_LEVEL  => $roleLevel ,
+                ]
+            ) ;
         }
 
         return null ;

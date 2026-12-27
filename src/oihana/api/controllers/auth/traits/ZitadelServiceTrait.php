@@ -4,6 +4,7 @@ namespace oihana\api\controllers\auth\traits;
 
 use DI\Container;
 
+use oihana\api\enums\ApiReason;
 use oihana\arango\auth\traits\edges\ServiceHasPoliciesTrait;
 use oihana\arango\auth\traits\models\PoliciesModelTrait;
 use oihana\arango\enums\Arango;
@@ -197,7 +198,8 @@ trait ZitadelServiceTrait
                 request  : $request ,
                 response : $this->withFreshBody( $result ) ,
                 code     : HttpStatusCode::BAD_GATEWAY ,
-                details  : 'Zitadel refused the service creation'
+                details  : 'Zitadel refused the service creation' ,
+                options  : [ Output::REASON => ApiReason::ZITADEL_REFUSED ]
             ) ;
         }
 
@@ -468,7 +470,8 @@ trait ZitadelServiceTrait
             request  : $request ,
             response : $response ,
             code     : HttpStatusCode::SERVICE_UNAVAILABLE ,
-            details  : 'Zitadel client is not configured'
+            details  : 'Zitadel client is not configured' ,
+            options  : [ Output::REASON => ApiReason::ZITADEL_NOT_CONFIGURED ]
         ) ;
     }
 
@@ -622,7 +625,8 @@ trait ZitadelServiceTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::CONFLICT ,
-                details  : 'The service is not linked to a Zitadel account'
+                details  : 'The service is not linked to a Zitadel account' ,
+                options  : [ Output::REASON => ApiReason::SERVICE_NOT_LINKED ]
             ) ;
         }
 
@@ -635,7 +639,8 @@ trait ZitadelServiceTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::BAD_GATEWAY ,
-                details  : 'The key rotation failed, the previous key stays valid'
+                details  : 'The key rotation failed, the previous key stays valid' ,
+                options  : [ Output::REASON => ApiReason::ZITADEL_REFUSED ]
             ) ;
         }
 

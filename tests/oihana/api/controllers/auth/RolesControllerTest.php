@@ -3,6 +3,8 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\RolesController;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
@@ -41,6 +43,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 use stdClass;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
@@ -53,6 +56,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 class RolesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     /**
      * Creates a RolesController with mocked model and usersModel.
      *
@@ -215,7 +220,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'DELETE' , '/roles/1' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '1' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '1' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_PROTECTED , [ ApiRefusalField::ROLE => 'superadmin' ] ) ;
     }
 
     public function testDeleteSystemRoleReturnsForbidden() :void
@@ -225,7 +230,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'DELETE' , '/roles/2' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '2' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '2' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_SYSTEM , [ ApiRefusalField::ROLE => 'admin' ] ) ;
     }
 
     // =========================================================================
@@ -239,7 +244,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'DELETE' , '/roles/5' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '5' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '5' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE => 'director' , ApiRefusalField::ROLE_LEVEL => 500 ] ) ;
     }
 
     public function testDeleteEqualLevelRoleReturnsForbidden() :void
@@ -253,7 +258,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'DELETE' , '/roles/3' ) ;
 
-        $this->assertEquals( 403 , $controller->delete( $request , new Response() , [ Arango::ID => '3' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->delete( $request , new Response() , [ Arango::ID => '3' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 50 , ApiRefusalField::ROLE => 'editor' , ApiRefusalField::ROLE_LEVEL => 50 ] ) ;
     }
 
     public function testDeleteLowerLevelRoleDelegatesToParent() :void
@@ -277,7 +282,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'POST' , '/roles' , [ 'name' => 'director' , 'level' => 500 ] ) ;
 
-        $this->assertEquals( 403 , $controller->post( $request , new Response() )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->post( $request , new Response() ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE_LEVEL => 500 ] ) ;
     }
 
     public function testPostEqualLevelRoleDoesNotReturnForbidden() :void
@@ -316,7 +321,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'POST' , '/roles' , [ 'name' => 'fake-superadmin' , 'level' => 1000 ] ) ;
 
-        $this->assertEquals( 403 , $controller->post( $request , new Response() )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->post( $request , new Response() ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 999 , ApiRefusalField::ROLE_LEVEL => 1000 ] ) ;
     }
 
     public function testPostReservedTopLevelByTopUserDoesNotReturnForbidden() :void
@@ -343,7 +348,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'PATCH' , '/roles/5' , [ 'color' => '#FF0000' ] ) ;
 
-        $this->assertEquals( 403 , $controller->patch( $request , new Response() , [ Arango::ID => '5' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '5' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE => 'director' , ApiRefusalField::ROLE_LEVEL => 500 ] ) ;
     }
 
     public function testPatchSetHigherLevelReturnsForbidden() :void
@@ -353,7 +358,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'PATCH' , '/roles/3' , [ 'level' => 500 ] ) ;
 
-        $this->assertEquals( 403 , $controller->patch( $request , new Response() , [ Arango::ID => '3' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '3' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE_LEVEL => 500 ] ) ;
     }
 
     public function testPatchSetEqualLevelDoesNotReturnForbidden() :void
@@ -378,7 +383,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'PATCH' , '/roles/3' , [ 'level' => 1000 ] ) ;
 
-        $this->assertEquals( 403 , $controller->patch( $request , new Response() , [ Arango::ID => '3' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '3' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 999 , ApiRefusalField::ROLE_LEVEL => 1000 ] ) ;
     }
 
     // =========================================================================
@@ -400,7 +405,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'POST' , '/roles' , [ 'name' => 'Editor' , 'level' => 20 ] ) ;
 
-        $this->assertEquals( 409 , $controller->post( $request , new Response() )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->post( $request , new Response() ) , HttpStatusCode::CONFLICT , ApiReason::ROLE_NAME_ALREADY_USED ) ;
     }
 
     public function testPatchToDuplicateNameReturnsConflict() :void
@@ -414,7 +419,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'PATCH' , '/roles/3' , [ 'name' => 'editor' ] ) ;
 
-        $this->assertEquals( 409 , $controller->patch( $request , new Response() , [ Arango::ID => '3' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '3' ] ) , HttpStatusCode::CONFLICT , ApiReason::ROLE_NAME_ALREADY_USED ) ;
     }
 
     public function testPatchSelfRenameDoesNotReturnConflict() :void
@@ -437,7 +442,7 @@ class RolesControllerTest extends TestCase
 
         $request = $this->createAuthRequest( 'PATCH' , '/roles/1' , [ 'name' => 'renamed' ] ) ;
 
-        $this->assertEquals( 403 , $controller->patch( $request , new Response() , [ Arango::ID => '1' ] )->getStatusCode() ) ;
+        $this->assertRefusal( $controller->patch( $request , new Response() , [ Arango::ID => '1' ] ) , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_SYSTEM , [ ApiRefusalField::ROLE => 'superadmin' ] ) ;
     }
 
     public function testPatchSystemRoleColorDoesNotReturnForbidden() :void
@@ -562,6 +567,7 @@ class RolesControllerTest extends TestCase
         $response = $this->constructController( $model )->delete( $this->createAuthRequest( 'DELETE' , '/roles' ) , new Response() , [ Arango::ID => [ '1' , '2' ] ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected role "owner"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_PROTECTED , [ ApiRefusalField::ROLE => 'owner' ] ) ;
     }
 
     /**
@@ -578,6 +584,7 @@ class RolesControllerTest extends TestCase
         $response = $this->constructController( $model )->delete( $request , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot delete the protected role "superadmin"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_PROTECTED , [ ApiRefusalField::ROLE => 'superadmin' ] ) ;
     }
 
     /**
@@ -606,6 +613,7 @@ class RolesControllerTest extends TestCase
         $response = $this->constructController( $model )->patch( $request , new Response() , [ Arango::ID => '2' ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot change the level of the protected role "owner"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_PROTECTED , [ ApiRefusalField::ROLE => 'owner' ] ) ;
     }
 
     public function testPatchTheDefaultFlagOfAProtectedRoleReturnsForbidden() :void
@@ -617,6 +625,7 @@ class RolesControllerTest extends TestCase
         $response = $this->constructController( $model )->patch( $request , new Response() , [ Arango::ID => '2' ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot change the default flag of the protected role "owner"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_PROTECTED , [ ApiRefusalField::ROLE => 'owner' ] ) ;
     }
 
     /**

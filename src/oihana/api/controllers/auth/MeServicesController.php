@@ -16,6 +16,9 @@ use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
+use oihana\api\http\Refusal;
 use oihana\api\medias\controllers\traits\MediaHeldDocumentsTrait;
 use oihana\api\medias\enums\MediaRelation;
 use oihana\arango\controllers\DocumentsController;
@@ -24,6 +27,7 @@ use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use oihana\exceptions\ValidationException;
 use function oihana\arango\db\binds\aqlBind;
@@ -263,7 +267,7 @@ class MeServicesController extends DocumentsController
 
             if( $this->enforcer && !$this->enforcer->enforce( casbinSafeSubject( (string) $userId ) , $this->domain , '/me/services' , HttpMethod::POST ) )
             {
-                return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'Permission denied for service creation' ) ;
+                return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'Permission denied for service creation' , options: [ Output::REASON => ApiReason::PERMISSION_DENIED ] ) ;
             }
 
             $expiresAt = $body[ Service::EXPIRES_AT ] ?? null ;
@@ -279,24 +283,25 @@ class MeServicesController extends DocumentsController
             // who protects a service on the user's behalf cannot bypass the
             // quota. Admins bypass this guard entirely by going through
             // POST /services (a different controller).
-            $quotaError = $this->checkSelfServiceQuota( $userKey ) ;
+            $quotaRefusal = $this->checkSelfServiceQuota( $userKey ) ;
 
-            if( $quotaError !== null )
+            if( $quotaRefusal !== null )
             {
                 return $this->fail
                 (
                     request  : $request ,
                     response : $response ,
                     code     : HttpStatusCode::FORBIDDEN ,
-                    details  : $quotaError
+                    details  : $quotaRefusal->details ,
+                    options  : $quotaRefusal->options()
                 ) ;
             }
 
-            $validationError = $this->validatePolicyAttachmentPermissions( (string) $userId , $policies ) ;
+            $policyRefusal = $this->validatePolicyAttachmentPermissions( (string) $userId , $policies ) ;
 
-            if( $validationError !== null )
+            if( $policyRefusal !== null )
             {
-                return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: $validationError ) ;
+                return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: $policyRefusal->details , options: $policyRefusal->options() ) ;
             }
 
             $policyKeys = $policies ;
@@ -566,11 +571,11 @@ class MeServicesController extends DocumentsController
      *
      * @param string $userKey The owner's `_key`.
      *
-     * @return string|null The 403 reason, or null when free to proceed.
+     * @return Refusal|null Why the service is refused, or null when free to proceed.
      *
      * @throws BindException
      */
-    private function checkSelfServiceQuota( string $userKey ) :?string
+    private function checkSelfServiceQuota( string $userKey ) :?Refusal
     {
         if( $this->selfServiceQuota <= 0 )
         {
@@ -593,10 +598,11 @@ class MeServicesController extends DocumentsController
             return null ;
         }
 
-        return sprintf
+        return new Refusal
         (
-            'Maximum services limit reached (%d). Delete an existing service before creating a new one.' ,
-            $this->selfServiceQuota
+            ApiReason::SERVICE_LIMIT_REACHED ,
+            sprintf( 'Maximum services limit reached (%d). Delete an existing service before creating a new one.' , $this->selfServiceQuota ) ,
+            [ ApiRefusalField::LIMIT => $this->selfServiceQuota ]
         ) ;
     }
 
@@ -645,7 +651,7 @@ class MeServicesController extends DocumentsController
 
         if( ( $service->owner ?? null ) !== $userKey )
         {
-            return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'This service does not belong to you' ) ;
+            return $this->fail( request: $request , response: $response , code: HttpStatusCode::FORBIDDEN , details: 'This service does not belong to you' , options: [ Output::REASON => ApiReason::SERVICE_NOT_OWNED ] ) ;
         }
 
         return null ;

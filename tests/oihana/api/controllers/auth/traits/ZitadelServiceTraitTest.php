@@ -6,6 +6,7 @@ use RuntimeException;
 
 use oihana\api\controllers\auth\ServicesController;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
+use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -31,6 +32,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\Response;
 
+use tests\oihana\api\http\RefusalAssertionTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 use xyz\oihana\schema\auth\Keyfile;
@@ -51,6 +53,8 @@ use xyz\oihana\schema\constants\Oihana;
 #[CoversTrait( ZitadelServiceTrait::class )]
 final class ZitadelServiceTraitTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string SERVICE_KEY = '100001' ;
     private const string USER_ID     = '200001' ;
     private const string OLD_KEY_ID  = '300001' ;
@@ -161,6 +165,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->complete( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'project grant failed for "fictional-service" — rolling back machine user ' . self::USER_ID . ': HTTP 403' ) ;
     }
 
@@ -179,6 +184,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->complete( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'user key creation failed for "fictional-service" — rolling back machine user ' . self::USER_ID . ': HTTP unknown (transport failure)' ) ;
     }
 
@@ -193,6 +199,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->complete( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'Zitadel Service Account creation failed: fictional transport failure' ) ;
     }
 
@@ -207,6 +214,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->complete( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::ERROR , '(' . self::SERVICE_KEY . ') Zitadel refused to create could not be deleted — it is left without a Zitadel account: fictional write failure' ) ;
     }
 
@@ -304,6 +312,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'The key rotation failed, the previous key stays valid' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'Zitadel keyfile rotation failed for "fictional-service": fictional transport failure' ) ;
     }
 
@@ -322,6 +331,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'The key rotation failed, the previous key stays valid' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , '(fictional write failure ; fictional transport failure) — it could NOT be deleted on Zitadel (keyId: ' . self::NEW_KEY_ID . ')' ) ;
     }
 

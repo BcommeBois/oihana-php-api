@@ -21,6 +21,8 @@ use Slim\Psr7\Response;
 use Symfony\Component\Mailer\Exception\TransportException;
 
 use oihana\api\controllers\auth\UsersInviteController;
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\api\enums\Config;
 use oihana\api\mail\MailerService;
 use oihana\arango\enums\Arango;
@@ -41,6 +43,7 @@ use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
@@ -69,6 +72,8 @@ use tests\oihana\api\middlewares\RecordingLogger;
 #[AllowMockObjectsWithoutExpectations]
 final class UsersInviteControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string ADMIN_IDENTIFIER = 'zitadel-bob'   ;
     private const string ADMIN_KEY        = 'bob'           ;
     private const string CODE             = 'W0UX8R'        ;
@@ -235,7 +240,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
         $this->assertSame( 'Zitadel client is not configured' , $this->detailsOf( $response ) ) ;
     }
 
@@ -245,7 +250,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::MAILER_NOT_CONFIGURED ) ;
         $this->assertSame( 'Mailer is not configured' , $this->detailsOf( $response ) ) ;
     }
 
@@ -264,7 +269,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::CONFLICT , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::CONFLICT , ApiReason::USER_ALREADY_ACTIVATED ) ;
     }
 
     public function testInvitingAUserWithoutAZitadelIdentifierIsUnprocessable() :void
@@ -273,7 +278,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::UNPROCESSABLE_ENTITY , ApiReason::USER_WITHOUT_ACCOUNT ) ;
         $this->assertSame( 'User has no Zitadel identifier' , $this->detailsOf( $response ) ) ;
     }
 
@@ -283,7 +288,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::UNPROCESSABLE_ENTITY , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::UNPROCESSABLE_ENTITY , ApiReason::USER_WITHOUT_EMAIL ) ;
         $this->assertSame( 'User has no email address' , $this->detailsOf( $response ) ) ;
     }
 
@@ -416,7 +421,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::TOO_MANY_REQUESTS , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::TOO_MANY_REQUESTS , ApiReason::INVITATION_LIMIT_REACHED , [ ApiRefusalField::LIMIT => 3 ] ) ;
         $this->assertInstanceOf( ResponseInterface::class , $response ) ;
 
         $retryAfter = (int) $response->getHeaderLine( HttpHeader::RETRY_AFTER ) ;
@@ -434,7 +439,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::TOO_MANY_REQUESTS , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::TOO_MANY_REQUESTS , ApiReason::INVITATION_LIMIT_REACHED , [ ApiRefusalField::LIMIT => 3 ] ) ;
         $this->assertInstanceOf( ResponseInterface::class , $response ) ;
         $this->assertFalse( $response->hasHeader( HttpHeader::RETRY_AFTER ) ) ;
     }
@@ -481,7 +486,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertSame( [ self::INVITATION_KEY ] , $this->deleted ) ;
         $this->assertNull( $this->mail ) ;
     }
@@ -553,7 +558,7 @@ final class UsersInviteControllerTest extends TestCase
 
         $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
 
-        $this->assertSame( HttpStatusCode::BAD_GATEWAY , $this->statusOf( $response ) ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::EMAIL_NOT_SENT ) ;
         $this->assertSame( 'Email dispatch failed, invitation saved for retry.' , $this->detailsOf( $response ) ) ;
         $this->assertCount( 1 , $this->invitationWrites , 'Only the token is written : the invitation is not marked as sent.' ) ;
         $this->assertSame( [] , $this->userWrites ) ;

@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\enums\ApiReason;
 use oihana\api\enums\AuditResource;
 use oihana\api\enums\RouteArgument;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
@@ -14,6 +15,7 @@ use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\enums\Param;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -164,7 +166,7 @@ class MeServicesActivitiesController extends DocumentsController
 
         if( ( $service->owner ?? null ) !== $userKey )
         {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' , [ Output::REASON => ApiReason::SERVICE_NOT_OWNED ] ) ;
         }
 
         return null ;

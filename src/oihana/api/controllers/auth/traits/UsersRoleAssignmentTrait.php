@@ -10,7 +10,10 @@ use DI\NotFoundException;
 use ReflectionException;
 use Throwable;
 
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\api\enums\RoleName;
+use oihana\api\http\Refusal;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
 
@@ -131,7 +134,7 @@ trait UsersRoleAssignmentTrait
      * @param array $roleKeys The list of role _keys to assign.
      * @param Request|null $request The current request (for user level resolution).
      *
-     * @return string|null An error message if validation fails, null otherwise.
+     * @return Refusal|null Why a role is out of reach, null when all can be assigned.
      *
      * @throws ArangoException
      * @throws BindException
@@ -139,7 +142,7 @@ trait UsersRoleAssignmentTrait
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    private function validateRoleAssignment( array $roleKeys , ?Request $request ) :?string
+    private function validateRoleAssignment( array $roleKeys , ?Request $request ) :?Refusal
     {
         if( !$this->rolesModel )
         {
@@ -154,14 +157,23 @@ trait UsersRoleAssignmentTrait
 
             if( !$role )
             {
-                return "Role \"$roleKey\" not found" ;
+                return new Refusal( ApiReason::ROLE_UNKNOWN , "Role \"$roleKey\" not found" , [ ApiRefusalField::ROLE => $roleKey ] ) ;
             }
 
             $roleLevel = (int) ( $role->level ?? 0 ) ;
 
             if( $roleLevel > $maxLevel )
             {
-                return "Cannot assign role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ;
+                return new Refusal
+                (
+                    ApiReason::ROLE_LEVEL_TOO_HIGH ,
+                    "Cannot assign role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ,
+                    [
+                        ApiRefusalField::ACTOR_LEVEL => $maxLevel ,
+                        ApiRefusalField::ROLE        => $role->name ,
+                        ApiRefusalField::ROLE_LEVEL  => $roleLevel ,
+                    ]
+                ) ;
             }
         }
 

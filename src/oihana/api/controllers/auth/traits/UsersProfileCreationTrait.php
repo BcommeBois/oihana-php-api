@@ -15,10 +15,13 @@ use Psr\Container\NotFoundExceptionInterface;
 use ReflectionException;
 use Throwable;
 
+use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use oihana\exceptions\http\Error409;
 
 use Psr\Http\Message\ResponseInterface as Response;
@@ -187,7 +190,8 @@ trait UsersProfileCreationTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                details  : '"profile" and "owner" must be provided together.'
+                details  : '"profile" and "owner" must be provided together.' ,
+                options  : [ Output::REASON => ApiReason::PROFILE_OWNER_REQUIRED ]
             ) ] ;
         }
 
@@ -200,7 +204,8 @@ trait UsersProfileCreationTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                details  : "Profile \"$profileKey\" not found."
+                details  : "Profile \"$profileKey\" not found." ,
+                options  : [ Output::REASON => ApiReason::PROFILE_UNKNOWN ]
             ) ] ;
         }
 
@@ -218,7 +223,8 @@ trait UsersProfileCreationTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                details  : "Profile \"$profileKey\" has no role to assign."
+                details  : "Profile \"$profileKey\" has no role to assign." ,
+                options  : [ Output::REASON => ApiReason::PROFILE_WITHOUT_ROLE ]
             ) ] ;
         }
 
@@ -231,7 +237,8 @@ trait UsersProfileCreationTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                details  : "Owner \"$ownerKey\" not found."
+                details  : "Owner \"$ownerKey\" not found." ,
+                options  : [ Output::REASON => ApiReason::PROFILE_OWNER_UNKNOWN ]
             ) ] ;
         }
 
@@ -242,7 +249,8 @@ trait UsersProfileCreationTrait
                 request  : $request ,
                 response : $response ,
                 code     : HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                details  : "Owner \"$ownerKey\" is not a \"$expectedType\"."
+                details  : "Owner \"$ownerKey\" is not a \"$expectedType\"." ,
+                options  : [ Output::REASON => ApiReason::PROFILE_OWNER_MISMATCH , ApiRefusalField::EXPECTED_TYPE => $expectedType ]
             ) ] ;
         }
 

@@ -10,9 +10,11 @@ use oihana\api\controllers\auth\enums\PasswordResetSummary;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\PasswordResetTrait;
+use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -137,7 +139,8 @@ class UsersPasswordResetController extends Controller
                     $request ,
                     $response ,
                     HttpStatusCode::BAD_GATEWAY ,
-                    'Password-reset request refused by the identity provider.'
+                    'Password-reset request refused by the identity provider.' ,
+                    [ Output::REASON => ApiReason::ZITADEL_REFUSED ]
                 ) ;
             }
 

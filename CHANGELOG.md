@@ -94,6 +94,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The refusals a person meets on the rights, the accounts and the services tell their reason** (2026-12-27) — most of them
+  answered a sentence alone, in English, that an interface can neither translate nor recognise. The status and the sentence do
+  not change : `reason` comes beside them. 28 codes join `ApiReason` :
+  - everywhere : `permission_denied`, `maintenance`, and `route_not_found`, which tells an address that does not exist from a
+    resource that does not ;
+  - the roles and the policies : `role_system`, `role_protected`, `role_level_too_high`, `role_name_already_used`,
+    `role_unknown`, `policy_system`, `policy_protected`, `policy_unknown`, `permission_not_held` ;
+  - a new account : `profile_unknown`, `profile_without_role`, `profile_sets_the_role`, `profile_owner_required`,
+    `profile_owner_unknown`, `profile_owner_mismatch`, and `email_already_used`, which already existed ;
+  - the invitations : `user_already_activated`, `user_without_account`, `user_without_email`, `invitation_limit_reached`,
+    `email_not_sent`, `mailer_not_configured` ;
+  - the services : `service_limit_reached`, `service_not_owned`, `service_not_linked` ;
+  - the identity provider : `zitadel_refused`, and `zitadel_not_configured` where it was missing.
+  - Some come with the values that explain them, named by `ApiRefusalField` : `role`, `policy`, `permission`, `actor_level`,
+    `role_level`, `limit`, `expected_type`.
+  - `Refusal`, a sentence with its reason and its values, is what a check answers instead of a sentence alone.
+
+  ⚠️ `PolicyAttachmentValidationTrait::validatePolicyAttachmentPermissions()` answers a `Refusal`, no longer a string.
 - **A role a folder or a media is shared with has its color and its icon** (2026-12-27) — the shares gave a role by its names
   only : an interface that draws the roles in their color drew these ones in grey.
   - `MediaShares::present()` and `MediaShareRecipientsController` add `color` to a role, `null` when it has none.

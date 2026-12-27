@@ -9,6 +9,7 @@ use Stringable;
 
 use oihana\api\controllers\auth\ServicesController;
 use oihana\api\enums\ApiReason;
+use oihana\api\enums\ApiRefusalField;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -40,6 +41,7 @@ use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\Response;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 
 use xyz\oihana\schema\auth\Keyfile;
 use xyz\oihana\schema\auth\Permission;
@@ -67,6 +69,8 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
 #[AllowMockObjectsWithoutExpectations]
 final class ServicesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string SERVICE_KEY    = '100001' ;
     private const string UNKNOWN_KEY    = '100002' ;
     private const string USER_ID        = '200001' ;
@@ -105,6 +109,7 @@ final class ServicesControllerTest extends TestCase
         $response = $controller->post( $request , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     /**
@@ -140,6 +145,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->completeServiceCreation( $this->controller( $model , $zitadel ) , $this->createdResponse() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'Zitadel refused the service creation' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'HTTP 400' ) ;
         $this->assertLogged( LogLevel::WARNING , 'fictional refusal' ) ;
     }
@@ -188,6 +194,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->rotate( $this->controller( $this->documents( $this->service() ) , null ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     public function testRotatingAServiceWithoutZitadelAccountAnswers409() :void
@@ -198,6 +205,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->rotate( $this->controller( $this->documents( $this->service( identifier : null ) ) , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::CONFLICT , 'The service is not linked to a Zitadel account' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::CONFLICT , ApiReason::SERVICE_NOT_LINKED ) ;
     }
 
     public function testRotationRefusedByZitadelAnswers502AndKeepsThePreviousKey() :void
@@ -212,6 +220,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->rotate( $this->controller( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'The key rotation failed, the previous key stays valid' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'HTTP 404' ) ;
     }
 
@@ -227,6 +236,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->rotate( $this->controller( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'The key rotation failed, the previous key stays valid' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'fictional write failure' ) ;
         $this->assertLogged( LogLevel::WARNING , 'it was deleted on Zitadel' ) ;
     }
@@ -243,6 +253,7 @@ final class ServicesControllerTest extends TestCase
         $response = $this->rotate( $this->controller( $model , $zitadel ) ) ;
 
         $this->assertFailure( $response , HttpStatusCode::BAD_GATEWAY , 'The key rotation failed, the previous key stays valid' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
         $this->assertLogged( LogLevel::WARNING , 'the service row is gone' ) ;
     }
 
@@ -284,6 +295,7 @@ final class ServicesControllerTest extends TestCase
         $response = $controller->delete( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::SERVICE_UNAVAILABLE , 'Zitadel client is not configured' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::ZITADEL_NOT_CONFIGURED ) ;
     }
 
     public function testAZitadelAccountAlreadyGoneIsNotAWarning() :void
@@ -616,6 +628,7 @@ final class ServicesControllerTest extends TestCase
         $response = $controller->post( $this->request( 'POST' , '/services' , [ Schema::NAME => 'fictional-service' , Service::POLICIES => [ self::POLICY_KEY ] ] ) , new Response() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'You do not have permission "things:list" required by policy "fictional-policy"' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::PERMISSION_NOT_HELD , [ ApiRefusalField::PERMISSION => 'things:list' , ApiRefusalField::POLICY => 'fictional-policy' ] ) ;
     }
 
     public function testACreationTheDatabaseDoesNotWriteIsNeverSentToZitadel() :void

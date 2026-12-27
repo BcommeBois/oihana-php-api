@@ -3,6 +3,7 @@
 namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\MeServicesActivitiesController;
+use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\enums\filters\FilterComparator;
@@ -24,6 +25,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 use tests\oihana\api\controllers\ControllerContainer;
+use tests\oihana\api\http\RefusalAssertionTrait;
 
 use xyz\oihana\schema\constants\Oihana;
 
@@ -36,6 +38,8 @@ use xyz\oihana\schema\constants\Oihana;
 #[CoversClass( MeServicesActivitiesController::class )]
 final class MeServicesActivitiesControllerTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     private const string ACTIVITY_KEY = '900001' ;
     private const string CALLER_ID    = '600001' ;
     private const string CALLER_KEY   = '500001' ;
@@ -84,6 +88,7 @@ final class MeServicesActivitiesControllerTest extends TestCase
         $response = $this->controller( $this->model() , $this->services( $this->service( owner : self::OTHER_KEY ) ) )->get( $this->callerRequest() , new Response() , $this->args() ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testTheActivityOfAnotherServiceIsRefusedAsUnknown() :void
@@ -116,6 +121,7 @@ final class MeServicesActivitiesControllerTest extends TestCase
         $response = $this->controller( $this->model() , $this->services( $this->service( owner : self::OTHER_KEY ) ) )->list( $this->callerRequest() , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
 
         $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'This service does not belong to you' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::SERVICE_NOT_OWNED ) ;
     }
 
     public function testTheListIsScopedToTheWritesOnOwnService() :void
