@@ -5,6 +5,7 @@ namespace tests\oihana\api\commands\auth ;
 use DI\Container;
 
 use oihana\api\commands\auth\AuthSuperadminDeleteCommand;
+use oihana\api\middlewares\AuditLog;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -410,7 +411,7 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
                 invitations : $invitations ,
                 sessions    : $sessions ,
                 zitadel     : $zitadel
-            ) ,
+            ) + [ AuthSuperadminDeleteCommand::PURGE_AFTER => 10 ] ,
             $this->options() + [ '--' . AuthSuperadminDeleteCommand::OPTION_YES => true ]
         ) ;
 
@@ -426,6 +427,7 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
         $this->assertSame( self::TARGET_KEY , $audit[ 'target' ][ '_key' ] ) ;
         $this->assertSame( [ 'superadmin' ] , $audit[ 'target' ][ 'roles' ] ) ;
         $this->assertSame( self::TARGET_KEY , $audit[ Oihana::RESOURCE_ID ] ) ;
+        $this->assertEqualsWithDelta( time() + 864000 , strtotime( (string) ( $audit[ AuditLog::PURGE_AT ] ?? '' ) ) , 60 ) ;
 
         $this->assertStringContainsString( 'Pending invitations cancelled.' , $output ) ;
         $this->assertStringContainsString( 'Sessions revoked + anonymised.' , $output ) ;

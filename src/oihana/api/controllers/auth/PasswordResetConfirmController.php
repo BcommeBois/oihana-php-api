@@ -121,6 +121,7 @@ class PasswordResetConfirmController extends Controller
      * @param array     $init Supports:
      *                        - {@see self::AUDIT_LOGS_MODEL}      : Documents model for `audit_logs`
      *                        - {@see self::PASSWORD_RESETS_MODEL} : Documents model for `password_resets`
+     *                        - {@see self::PURGE_AFTER}           : the days an audit entry is kept, 0 for ever
      *                        - {@see self::SESSIONS_MODEL}        : Documents model for `sessions`
      *                        - {@see self::ZITADEL_CLIENT}        : ZitadelClient instance or DI key
      *
@@ -136,6 +137,7 @@ class PasswordResetConfirmController extends Controller
 
         $this->initializeAuditLogsModel      ( $init , $container ) ;
         $this->initializePasswordResetsModel ( $init , $container ) ;
+        $this->initializePurgeAfter          ( $init ) ;
         $this->initializeSessionsModel       ( $init , $container ) ;
         $this->initializeZitadelClient       ( $init , $container ) ;
     }

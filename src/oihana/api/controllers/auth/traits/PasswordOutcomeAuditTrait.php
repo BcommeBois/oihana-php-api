@@ -5,6 +5,7 @@ namespace oihana\api\controllers\auth\traits;
 use Throwable;
 
 use oihana\api\middlewares\ClientIp;
+use oihana\api\middlewares\traits\AuditRetentionTrait;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpMethod;
@@ -40,12 +41,16 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  * persisted; only the target Zitadel `userId` is recorded so admins can
  * correlate attempts.
  *
+ * With {@see self::PURGE_AFTER}, a number of days, an entry carries the
+ * date it is removed ; without it, it is kept for ever.
+ *
  * @package oihana\api\controllers\auth\traits
  * @author  Marc Alcaraz
  */
 trait PasswordOutcomeAuditTrait
 {
-    use AuditLogsModelTrait ;
+    use AuditLogsModelTrait ,
+        AuditRetentionTrait ;
 
     /**
      * Field name used to persist Zitadel's HTTP status alongside the
@@ -127,7 +132,7 @@ trait PasswordOutcomeAuditTrait
                 $doc[ self::AUDIT_FIELD_ZITADEL_MESSAGE ] = $zitadelMessage ;
             }
 
-            $this->auditLogsModel->insert([ Arango::DOC => $doc ]) ;
+            $this->auditLogsModel->insert([ Arango::DOC => $this->withPurgeAt( $doc ) ]) ;
         }
         catch( Throwable $e )
         {

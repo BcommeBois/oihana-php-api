@@ -15,6 +15,7 @@ use oihana\api\commands\traits\EagerServicesTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\enums\AuditResource;
 use oihana\api\enums\RoleName;
+use oihana\api\middlewares\traits\AuditRetentionTrait;
 use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
@@ -65,7 +66,9 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
  * run produces a single audit log entry that records the actor, the
  * target, the IP, the free-text reason and the outcome ; the audit row
  * is written **before** any destructive step so a partial cascade
- * (Zitadel down, Arango lock, …) still leaves a forensic trace.
+ * (Zitadel down, Arango lock, …) still leaves a forensic trace. With
+ * {@see self::PURGE_AFTER}, a number of days, that entry is removed by
+ * the TTL index of the audit ; without it, it is kept for ever.
  *
  * Authentication :
  *
@@ -104,6 +107,7 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
 class AuthSuperadminDeleteCommand extends Kernel
 {
     use AuditLogsModelTrait    ,
+        AuditRetentionTrait    ,
         EagerServicesTrait     ,
         InvitationsModelTrait  ,
         RolesModelTrait        ,
@@ -176,6 +180,7 @@ class AuthSuperadminDeleteCommand extends Kernel
         $this->initializeAuditLogsModel    ( $init , $container )
              ->initializeEagers            ( $init )
              ->initializeInvitationsModel  ( $init , $container )
+             ->initializePurgeAfter        ( $init )
              ->initializeRolesModel        ( $init , $container )
              ->initializeSessionsModel     ( $init , $container )
              ->initializeUserHasRoles      ( $init , $container )
@@ -548,7 +553,7 @@ class AuthSuperadminDeleteCommand extends Kernel
                 Oihana::RESOURCE_ID       => $target->_key ?? null ,
             ] ;
 
-            $inserted = $this->auditLogsModel->insert([ Arango::DOC => $doc ]) ;
+            $inserted = $this->auditLogsModel->insert([ Arango::DOC => $this->withPurgeAt( $doc ) ]) ;
 
             return is_object( $inserted ) && isset( $inserted->_key ) && is_string( $inserted->_key )
                 ? $inserted->_key

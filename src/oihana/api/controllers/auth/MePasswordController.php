@@ -117,6 +117,7 @@ class MePasswordController extends Controller
      * @param array     $init Supports:
      *                        - {@see self::AUDIT_LOGS_MODEL} : Documents model for `audit_logs`
      *                        - {@see self::MEMCACHED}        : Memcached instance or DI key
+     *                        - {@see self::PURGE_AFTER}      : the days an audit entry is kept, 0 for ever
      *                        - {@see self::ZITADEL_CLIENT}   : ZitadelClient instance or DI key
      *
      * @throws ContainerExceptionInterface
@@ -131,6 +132,7 @@ class MePasswordController extends Controller
 
         $this->initializeAuditLogsModel( $init , $container ) ;
         $this->initializeMemcached     ( $init , $container ) ;
+        $this->initializePurgeAfter    ( $init ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
     }
 

@@ -8,7 +8,7 @@ use DI\NotFoundException;
 
 use oihana\api\enums\AuditResource;
 use oihana\api\enums\RoleName;
-use oihana\api\middlewares\AuditLog;
+use oihana\api\middlewares\traits\AuditRetentionTrait;
 use oihana\arango\auth\traits\CasbinSyncTrait;
 use oihana\arango\auth\traits\edges\RoleHasPermissionsTrait;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
@@ -19,7 +19,6 @@ use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\exceptions\http\Error409;
 
-use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -106,16 +105,15 @@ class AuthRolesPermissionsCommand extends Kernel
         $this->initializeAuditLogsModel    ( $init , $container )
              ->initializeCasbinSync        ( $init , $container )
              ->initializePermissionsModel  ( $init , $container )
+             ->initializePurgeAfter        ( $init )
              ->initializeRoleHasPermissions( $init , $container )
              ->initializeRolesModel        ( $init , $container ) ;
 
-        $purgeAfter = $init[ self::PURGE_AFTER ] ?? 0 ;
-
-        $this->baseRole   = toString( $init[ self::BASE_ROLE ] ?? '' ) ;
-        $this->purgeAfter = is_int( $purgeAfter ) ? $purgeAfter : 0 ;
+        $this->baseRole = toString( $init[ self::BASE_ROLE ] ?? '' ) ;
     }
 
     use AuditLogsModelTrait     ,
+        AuditRetentionTrait     ,
         CasbinSyncTrait         ,
         PermissionsModelTrait   ,
         RoleHasPermissionsTrait ,
@@ -192,11 +190,6 @@ class AuthRolesPermissionsCommand extends Kernel
     public const string OPTION_YES = 'yes' ;
 
     /**
-     * `$init` key carrying the days a trace is kept before it is purged ; 0 keeps it.
-     */
-    public const string PURGE_AFTER = 'purgeAfter' ;
-
-    /**
      * The pattern that names every permission, refused.
      */
     public const string WILDCARD = '*' ;
@@ -220,11 +213,6 @@ class AuthRolesPermissionsCommand extends Kernel
      * The name of the role every other role inherits from ; empty, none.
      */
     protected string $baseRole = '' ;
-
-    /**
-     * The days a trace is kept ; 0 keeps it.
-     */
-    protected int $purgeAfter = 0 ;
 
     /**
      * Declares the arguments and the options.
@@ -592,14 +580,9 @@ class AuthRolesPermissionsCommand extends Kernel
             Schema::OBJECT          => $subjects ,
         ] ;
 
-        if( $this->purgeAfter > 0 )
-        {
-            $doc[ AuditLog::PURGE_AT ] = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->purgeAfter * 86400 ) ) ;
-        }
-
         try
         {
-            $this->auditLogsModel->insert([ Arango::DOC => $doc ]) ;
+            $this->auditLogsModel->insert([ Arango::DOC => $this->withPurgeAt( $doc ) ]) ;
         }
         catch( Throwable $e )
         {

@@ -4,6 +4,7 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\InvitationAcceptPasswordController;
 use oihana\api\controllers\auth\enums\InvitationAcceptPasswordOutcome;
+use oihana\api\middlewares\AuditLog;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
@@ -409,6 +410,7 @@ class InvitationAcceptPasswordControllerTest extends TestCase
             ControllerContainer::create() ,
             [
                 InvitationAcceptPasswordController::AUDIT_LOGS_MODEL => $auditLogs ,
+                InvitationAcceptPasswordController::PURGE_AFTER      => 10 ,
                 InvitationAcceptPasswordController::ZITADEL_CLIENT   => $zitadel ,
             ]
         ) ;
@@ -427,6 +429,8 @@ class InvitationAcceptPasswordControllerTest extends TestCase
         $this->assertCount( 1 , $audits ) ;
         $this->assertSame( InvitationAcceptPasswordOutcome::ERROR , $audits[ 0 ][ Oihana::OUTCOME     ] ?? null ) ;
         $this->assertSame( HttpStatusCode::BAD_GATEWAY            , $audits[ 0 ][ Oihana::STATUS_CODE ] ?? null ) ;
+
+        $this->assertEqualsWithDelta( time() + 864000 , strtotime( (string) ( $audits[ 0 ][ AuditLog::PURGE_AT ] ?? '' ) ) , 60 ) ;
 
         $written = json_encode( [ $audits , $logger->lines ] ) ;
 

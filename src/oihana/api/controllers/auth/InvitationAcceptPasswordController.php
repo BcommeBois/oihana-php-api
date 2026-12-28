@@ -84,6 +84,7 @@ class InvitationAcceptPasswordController extends Controller
      * @param Container $container
      * @param array     $init Supports:
      *                        - {@see self::AUDIT_LOGS_MODEL} : Documents model for `audit_logs`
+     *                        - {@see self::PURGE_AFTER}      : the days an audit entry is kept, 0 for ever
      *                        - {@see self::ZITADEL_CLIENT}   : ZitadelClient instance or DI key
      *
      * @throws ContainerExceptionInterface
@@ -97,6 +98,7 @@ class InvitationAcceptPasswordController extends Controller
         parent::__construct( $container , $init ) ;
 
         $this->initializeAuditLogsModel( $init , $container ) ;
+        $this->initializePurgeAfter    ( $init ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
     }
 

@@ -1821,6 +1821,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The traces of the passwords, and of the deletion of a superadmin, may have an end** (2026-12-28) — the audit removes a trace
+  on the date it carries, `purgeAt`. The middleware `AuditLog` writes it, but these traces are written apart, without a date :
+  they stayed for ever. The option `purgeAfter`, a number of days, now gives them one.
+  - It is an option of `MePasswordController`, `InvitationAcceptPasswordController`, `PasswordResetConfirmController` and
+    `AuthSuperadminDeleteCommand`.
+  - `AuditRetentionTrait` holds it, and `AuthRolesPermissionsCommand`, which already had the option, uses it too.
+
+  Without the option, or with `0`, a trace is kept for ever, as before. The traces already written are not changed.
 - **`GET /me` may be read with a lighter skin** (2026-12-27) — an application asks for it at each page, and it always read the
   account with the skin `full`, so every field of every permission of every role. `MeController` takes two options, the ones of
   the other controllers :

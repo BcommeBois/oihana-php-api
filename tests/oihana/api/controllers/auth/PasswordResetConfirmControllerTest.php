@@ -4,6 +4,7 @@ namespace tests\oihana\api\controllers\auth;
 
 use oihana\api\controllers\auth\PasswordResetConfirmController;
 use oihana\api\controllers\auth\enums\PasswordResetConfirmOutcome;
+use oihana\api\middlewares\AuditLog;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
@@ -531,6 +532,7 @@ class PasswordResetConfirmControllerTest extends TestCase
             [
                 PasswordResetConfirmController::AUDIT_LOGS_MODEL      => $audit ,
                 PasswordResetConfirmController::PASSWORD_RESETS_MODEL => $resets ,
+                PasswordResetConfirmController::PURGE_AFTER           => 10 ,
                 PasswordResetConfirmController::ZITADEL_CLIENT        => $zitadel ,
             ] ,
             $logger
@@ -547,6 +549,7 @@ class PasswordResetConfirmControllerTest extends TestCase
         $this->assertSame( PasswordResetConfirmOutcome::ERROR  , $audited[ Oihana::OUTCOME     ] ?? null ) ;
         $this->assertSame( HttpStatusCode::BAD_GATEWAY         , $audited[ Oihana::STATUS_CODE ] ?? null ) ;
         $this->assertSame( PasswordResetConfirmController::EVENT , $audited[ Oihana::EVENT     ] ?? null ) ;
+        $this->assertEqualsWithDelta( time() + 864000 , strtotime( (string) ( $audited[ AuditLog::PURGE_AT ] ?? '' ) ) , 60 ) ;
     }
 
     /**

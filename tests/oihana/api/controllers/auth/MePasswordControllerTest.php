@@ -6,7 +6,9 @@ use Memcached;
 
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\enums\MePasswordChangeOutcome;
+use oihana\api\middlewares\AuditLog;
 use oihana\api\middlewares\CheckJwtAuthentication;
+use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
@@ -597,6 +599,34 @@ class MePasswordControllerTest extends TestCase
     // =========================================================================
     // The real constructor and the failures of the flow
     // =========================================================================
+
+    /**
+     * With the days of the definition, the audit entry carries the date it is removed.
+     */
+    public function testTheAuditEntryCarriesTheDateItIsRemoved() :void
+    {
+        $audited = null ;
+        $audit   = $this->createStub( Documents::class ) ;
+        $audit->method( 'insert' )->willReturnCallback( function( array $init ) use ( &$audited ) :object
+        {
+            $audited = $init[ Arango::DOC ] ;
+            return (object) $audited ;
+        }) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                MePasswordController::AUDIT_LOGS_MODEL => $audit ,
+                MePasswordController::PURGE_AFTER      => 10 ,
+                MePasswordController::ZITADEL_CLIENT   => $this->createStub( ZitadelClient::class ) ,
+            ] ,
+            new RecordingLogger()
+        ) ;
+
+        $controller->post( $this->createRequest() , new Response() ) ;
+
+        $this->assertEqualsWithDelta( time() + 864000 , strtotime( (string) ( $audited[ AuditLog::PURGE_AT ] ?? '' ) ) , 60 ) ;
+    }
 
     /**
      * The constructor wires the audit model, the cache and the client.
