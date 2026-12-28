@@ -5,9 +5,11 @@ namespace oihana\api\middlewares ;
 use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
+use oihana\api\enums\ApiReason;
 use oihana\controllers\Controller;
 use oihana\enums\Char;
 use oihana\enums\http\HttpStatusCode;
+use oihana\enums\Output;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -18,7 +20,7 @@ use ReflectionException;
 use Slim\Psr7\Response;
 
 /**
- * Answers `301 Moved Permanently` to every request once this version of the API is retired, and
+ * Answers `410 Gone` to every request once this version of the API is retired, and
  * names the version to use instead.
  *
  * Configuration is injected via `$init` (DI factory pattern) — the middleware never reads
@@ -117,8 +119,9 @@ class Retired extends Controller implements MiddlewareInterface
         (
             $request ,
             new Response() ,
-            HttpStatusCode::MOVED_PERMANENTLY ,
-            "You use the version `$this->version` which you need to retire. Use now the version `$this->next`."
+            HttpStatusCode::GONE ,
+            "You use the version `$this->version` which you need to retire. Use now the version `$this->next`." ,
+            [ Output::REASON => ApiReason::RETIRED ]
         ) ;
     }
 }

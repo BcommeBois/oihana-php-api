@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\middlewares ;
 
+use oihana\api\enums\ApiReason ;
 use oihana\api\middlewares\Retired ;
 use oihana\enums\http\HttpStatusCode ;
 
@@ -15,14 +16,17 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\http\RefusalAssertionTrait ;
 
 /**
- * A version of the API that is retired answers every request with a `301` naming
+ * A version of the API that is retired answers every request with a `410` naming
  * the version to use instead ; a version in service lets every request through.
  */
 #[CoversClass( Retired::class )]
 final class RetiredTest extends TestCase
 {
+    use RefusalAssertionTrait ;
+
     public function testAVersionInServiceLetsTheRequestThrough() :void
     {
         $response = $this->process( [ Retired::ENABLED => false ] ) ;
@@ -42,7 +46,7 @@ final class RetiredTest extends TestCase
     {
         $response = $this->process( [ Retired::ENABLED => true , Retired::VERSION => '1.0.0' , Retired::NEXT => '2.0.0' ] ) ;
 
-        $this->assertSame( HttpStatusCode::MOVED_PERMANENTLY , $response->getStatusCode() ) ;
+        $this->assertRefusal( $response , HttpStatusCode::GONE , ApiReason::RETIRED ) ;
         $this->assertStringContainsString( 'You use the version `1.0.0` which you need to retire. Use now the version `2.0.0`.' , (string) $response->getBody() ) ;
     }
 

@@ -308,6 +308,12 @@ class ApiReason
     public const string RATE_LIMITED = 'rate_limited' ;
 
     /**
+     * `410`. This version of the API is retired, for good. `details` names the
+     * version to use instead. Sending the request again changes nothing.
+     */
+    public const string RETIRED = 'retired' ;
+
+    /**
      * `403`. The level of the role is out of reach of the caller. `actor_level`
      * tells the level of the caller, `role_level` that of the role, or the one
      * asked for it. A caller gives and changes a role up to their own level,

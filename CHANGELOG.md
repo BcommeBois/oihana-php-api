@@ -2311,6 +2311,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A retired version answers `410 Gone`, with the reason `retired`** (2026-12-28) — `Retired` answered `301 Moved Permanently`,
+  which announces a new address, and gave none ; it had no `reason` either, unlike the other refusals. A client now reads
+  `ApiReason::RETIRED`. The sentence that names the version to use instead does not change.
 - **`auth:sessions:anonymize` takes a session opened without a user agent** (2026-12-28) — a session without a user agent
   passed for a session already anonymized. A client may send none : the session kept its whole IP address and its identifier
   until it was purged. A session is now left alone when it has neither a user agent nor a token hash. No session is anonymized
