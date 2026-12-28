@@ -2303,6 +2303,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The tests of the GDPR commands no longer touch the real rows** (2026-12-28) — `auth:test:audit:anonymize`,
+  `auth:test:sessions:anonymize` and `auth:test:sessions:purge` insert old rows, then run the real command on the whole collection. They
+  gave it a threshold of one day, or sixty : every real audit log and every real revoked session older than that was anonymized, or
+  purged, with the fixtures. The fixtures are now 20 000 days old and the threshold is 10 000 days, an age no real row reaches.
+  - The two numbers live in `FarPastFixturesTrait`. `ANONYMIZE_THRESHOLD_DAYS`, `PURGE_THRESHOLD_DAYS`, `OLD_CREATED_DAYS` and
+    `OLD_REVOKED_AT_DAYS` are gone from the three commands.
+
+  ⚠️ What these tests anonymized or purged before does not come back.
 - **A resource without a label is told by its `name`** (2026-12-26) — `GET /medias/{id}/usages` reads the label its type names,
   `alternateName` for a role or a catalogue. It may be left out : the name was then `null`, which says that the caller may not read the
   resource. `null` is now kept for that, and for a resource that is gone. The media a property no longer takes are named the same way.

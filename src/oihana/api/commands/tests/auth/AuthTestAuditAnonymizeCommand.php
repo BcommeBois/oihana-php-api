@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\commands\tests\traits\FarPastFixturesTrait;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
@@ -37,8 +38,9 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  * `audit_logs` collection, each carrying a different IP shape (IPv4,
  * IPv6, `null`, malformed string) plus two safety fixtures (too-young
  * row, already-anonymized row) that the command MUST leave untouched.
- * Then invokes `command:auth:audit:anonymize` with a short `--days`
- * value so every retro-dated row crosses the threshold.
+ * Then invokes `command:auth:audit:anonymize` with a threshold that only
+ * the retro-dated rows cross : no real audit log is that old, none is
+ * touched ({@see FarPastFixturesTrait}).
  *
  * Assertions :
  *
@@ -86,26 +88,13 @@ class AuthTestAuditAnonymizeCommand extends Kernel
                                     : null ;
     }
 
-    use AuditLogsModelTrait ;
+    use AuditLogsModelTrait  ,
+        FarPastFixturesTrait ;
 
     /**
      * `$init` key carrying the canonical name of the anonymize command.
      */
     public const string ANONYMIZE_COMMAND = 'anonymizeCommand' ;
-
-    /**
-     * Number of days back used to retro-date rows that MUST be
-     * anonymized. The anonymize command is then invoked with
-     * `--days=1` so every retro-dated row crosses the threshold.
-     */
-    public const int OLD_CREATED_DAYS = 5 ;
-
-    /**
-     * `--days` value passed to the anonymize command. Lower than
-     * {@see self::OLD_CREATED_DAYS} so every retro-dated row is
-     * eligible.
-     */
-    public const int ANONYMIZE_THRESHOLD_DAYS = 1 ;
 
     /**
      * Resolved canonical name of the anonymize command.
@@ -151,14 +140,14 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         {
             $io->section( 'Setup — inserting fixtures' ) ;
 
-            $ipv4Key    = $this->insertFakeAuditLog( $io , createdDaysAgo : self::OLD_CREATED_DAYS , agent : 'agent-ipv4'   , identifier : 'sub-ipv4'   , ip : '203.0.113.42'     , tag : 'ipv4'    ) ;
-            $ipv6Key    = $this->insertFakeAuditLog( $io , createdDaysAgo : self::OLD_CREATED_DAYS , agent : 'agent-ipv6'   , identifier : 'sub-ipv6'   , ip : '2001:db8:cafe::1' , tag : 'ipv6'    ) ;
-            $nullIpKey  = $this->insertFakeAuditLog( $io , createdDaysAgo : self::OLD_CREATED_DAYS , agent : 'agent-nullip' , identifier : null         , ip : null               , tag : 'nullip'  ) ;
-            $weirdKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : self::OLD_CREATED_DAYS , agent : 'agent-weird'  , identifier : 'sub-weird'  , ip : 'not-an-ip'        , tag : 'weird'   ) ;
+            $ipv4Key    = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : 'agent-ipv4'   , identifier : 'sub-ipv4'   , ip : '203.0.113.42'     , tag : 'ipv4'    ) ;
+            $ipv6Key    = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : 'agent-ipv6'   , identifier : 'sub-ipv6'   , ip : '2001:db8:cafe::1' , tag : 'ipv6'    ) ;
+            $nullIpKey  = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : 'agent-nullip' , identifier : null         , ip : null               , tag : 'nullip'  ) ;
+            $weirdKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : 'agent-weird'  , identifier : 'sub-weird'  , ip : 'not-an-ip'        , tag : 'weird'   ) ;
 
             // Safety fixtures — MUST stay untouched.
-            $youngKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : 0                       , agent : 'agent-young'  , identifier : 'sub-young'  , ip : '198.51.100.2' , tag : 'young'   ) ;
-            $alreadyKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::OLD_CREATED_DAYS , agent : null            , identifier : null         , ip : '198.51.100.3' , tag : 'already' ) ;
+            $youngKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : 0                      , agent : 'agent-young'  , identifier : 'sub-young'  , ip : '198.51.100.2' , tag : 'young'   ) ;
+            $alreadyKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : null            , identifier : null         , ip : '198.51.100.3' , tag : 'already' ) ;
 
             $required = [ $ipv4Key , $ipv6Key , $nullIpKey , $weirdKey , $youngKey , $alreadyKey ] ;
 
@@ -171,7 +160,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
             $io->writeln( sprintf( '  <info>·</info> inserted %d retro-dated fixtures' , count( $this->fakeKeys ) ) ) ;
             $io->newLine() ;
 
-            $io->section( 'Run — command:auth:audit:anonymize --days=' . self::ANONYMIZE_THRESHOLD_DAYS ) ;
+            $io->section( 'Run — command:auth:audit:anonymize --days=' . self::FIXTURE_THRESHOLD_DAYS ) ;
 
             $exitCode = $this->invokeAnonymize( $output ) ;
 
@@ -532,7 +521,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
 
         $input = new ArrayInput
         ([
-            '--days' => (string) self::ANONYMIZE_THRESHOLD_DAYS ,
+            '--days' => (string) self::FIXTURE_THRESHOLD_DAYS ,
         ]) ;
 
         $input->setInteractive( false ) ;

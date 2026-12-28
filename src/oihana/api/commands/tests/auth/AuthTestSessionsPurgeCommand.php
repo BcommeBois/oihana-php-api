@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\commands\tests\traits\FarPastFixturesTrait;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\traits\ArangoTrait;
 use oihana\commands\enums\ExitCode;
@@ -35,10 +36,12 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
  * `sessions` collection — some retro-dated past the purge threshold,
  * some too young to be eligible, plus one row whose `active=true`
  * status keeps it out of scope regardless of age — then invokes
- * `command:auth:sessions:purge` with a short `--older-than` value
- * (chosen above the default `anonymizeAfter` so the invariant guard
- * does not trip). Asserts that exactly the eligible rows have
- * disappeared and that the ineligible ones survive.
+ * `command:auth:sessions:purge` with a threshold that only the
+ * retro-dated rows cross : no real session is that old, none is purged
+ * ({@see FarPastFixturesTrait}). It also stands above any
+ * `anonymizeAfter`, so the invariant guard does not trip. Asserts that
+ * exactly the eligible rows have disappeared and that the ineligible
+ * ones survive.
  *
  * The fixtures are tracked in `$fakeKeys` and dropped in a `finally`
  * block so a partial failure cannot leak rows.
@@ -54,7 +57,8 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
  */
 class AuthTestSessionsPurgeCommand extends Kernel
 {
-    use ArangoTrait ;
+    use ArangoTrait          ,
+        FarPastFixturesTrait ;
 
     /**
      * `$init` key carrying the Arango collection holding session rows.
@@ -75,21 +79,8 @@ class AuthTestSessionsPurgeCommand extends Kernel
     public const string PURGE_COMMAND = 'purgeCommand' ;
 
     /**
-     * The `--older-than` value passed to the purge command. Set well
-     * above the default `anonymizeAfter` of 30 so the invariant guard
-     * stays green. Values below 30 are ineligible by construction.
-     */
-    public const int PURGE_THRESHOLD_DAYS = 60 ;
-
-    /**
-     * Number of days back used to retro-date the rows that MUST be
-     * purged. Comfortably above `PURGE_THRESHOLD_DAYS`.
-     */
-    public const int OLD_REVOKED_AT_DAYS = 400 ;
-
-    /**
      * Number of days back used to retro-date the row that MUST
-     * survive because it is too young. Below `PURGE_THRESHOLD_DAYS`.
+     * survive because it is too young. Below {@see self::FIXTURE_THRESHOLD_DAYS}.
      */
     public const int RECENT_REVOKED_AT_DAYS = 20 ;
 
@@ -166,13 +157,13 @@ class AuthTestSessionsPurgeCommand extends Kernel
 
             $oldKeys =
             [
-                $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , tag : 'old-1' ) ,
-                $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , tag : 'old-2' ) ,
-                $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , tag : 'old-3' ) ,
+                $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , tag : 'old-1' ) ,
+                $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , tag : 'old-2' ) ,
+                $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , tag : 'old-3' ) ,
             ] ;
 
             $youngKey  = $this->insertFakeSession( $io , revokedDaysAgo : self::RECENT_REVOKED_AT_DAYS , active : false , tag : 'young' ) ;
-            $activeKey = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS    , active : true  , tag : 'active' ) ;
+            $activeKey = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS       , active : true  , tag : 'active' ) ;
 
             $oldKeys = array_values( array_filter( $oldKeys , fn( ?string $k ) => is_string( $k ) && $k !== '' ) ) ;
 
@@ -185,7 +176,7 @@ class AuthTestSessionsPurgeCommand extends Kernel
             $io->writeln( sprintf( '  <info>·</info> inserted %d retro-dated fixtures', count( $this->fakeKeys ) ) ) ;
             $io->newLine() ;
 
-            $io->section( 'Run — command:auth:sessions:purge --yes --older-than=' . self::PURGE_THRESHOLD_DAYS ) ;
+            $io->section( 'Run — command:auth:sessions:purge --yes --older-than=' . self::FIXTURE_THRESHOLD_DAYS ) ;
 
             $purgeStatus = $this->invokePurge( $output ) ;
 
@@ -439,7 +430,7 @@ class AuthTestSessionsPurgeCommand extends Kernel
         $input = new ArrayInput
         ([
             '--yes'        => true ,
-            '--older-than' => (string) self::PURGE_THRESHOLD_DAYS ,
+            '--older-than' => (string) self::FIXTURE_THRESHOLD_DAYS ,
         ]) ;
 
         $input->setInteractive( false ) ;

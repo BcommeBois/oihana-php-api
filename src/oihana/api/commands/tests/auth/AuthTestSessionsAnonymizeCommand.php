@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\commands\tests\traits\FarPastFixturesTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
@@ -37,7 +38,8 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
  * malformed string) plus two safety fixtures (active row, too-young
  * revoked row, already-anonymized row) that the command MUST leave
  * untouched. Then invokes `command:auth:sessions:anonymize` with a
- * short `--days` value so every retro-dated row crosses the threshold.
+ * threshold that only the retro-dated rows cross : no real session is
+ * that old, none is touched ({@see FarPastFixturesTrait}).
  *
  * Assertions :
  *
@@ -86,7 +88,8 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
                                     : null ;
     }
 
-    use SessionsModelTrait ;
+    use FarPastFixturesTrait ,
+        SessionsModelTrait   ;
 
     /**
      * `$init` key carrying the canonical name of the anonymize command
@@ -94,20 +97,6 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
      * Commands enum).
      */
     public const string ANONYMIZE_COMMAND = 'anonymizeCommand' ;
-
-    /**
-     * Number of days back used to retro-date rows that MUST be
-     * anonymized. The anonymize command is then invoked with
-     * `--days=1` so every retro-dated row crosses the threshold.
-     */
-    public const int OLD_REVOKED_AT_DAYS = 5 ;
-
-    /**
-     * `--days` value passed to the anonymize command. Lower than
-     * {@see self::OLD_REVOKED_AT_DAYS} so every retro-dated row is
-     * eligible.
-     */
-    public const int ANONYMIZE_THRESHOLD_DAYS = 1 ;
 
     /**
      * Resolved canonical name of the anonymize command.
@@ -153,15 +142,15 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
         {
             $io->section( 'Setup — inserting fixtures' ) ;
 
-            $ipv4Key      = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , ip : '203.0.113.42'      , userAgent : 'Test/IPv4'     , tag : 'ipv4'    ) ;
-            $ipv6Key      = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , ip : '2001:db8:cafe::1'  , userAgent : 'Test/IPv6'     , tag : 'ipv6'    ) ;
-            $nullIpKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , ip : null                , userAgent : 'Test/NullIp'   , tag : 'nullip'  ) ;
-            $weirdKey     = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , ip : 'not-an-ip'         , userAgent : 'Test/Weird'    , tag : 'weird'   ) ;
+            $ipv4Key      = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '203.0.113.42'      , userAgent : 'Test/IPv4'     , tag : 'ipv4'    ) ;
+            $ipv6Key      = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '2001:db8:cafe::1'  , userAgent : 'Test/IPv6'     , tag : 'ipv6'    ) ;
+            $nullIpKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : null                , userAgent : 'Test/NullIp'   , tag : 'nullip'  ) ;
+            $weirdKey     = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : 'not-an-ip'         , userAgent : 'Test/Weird'    , tag : 'weird'   ) ;
 
             // Safety fixtures — MUST stay untouched.
-            $activeKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : true  , ip : '198.51.100.1'     , userAgent : 'Test/Active'   , tag : 'active'  ) ;
-            $youngKey     = $this->insertFakeSession( $io , revokedDaysAgo : 0                          , active : false , ip : '198.51.100.2'     , userAgent : 'Test/Young'    , tag : 'young'   ) ;
-            $alreadyKey   = $this->insertFakeSession( $io , revokedDaysAgo : self::OLD_REVOKED_AT_DAYS , active : false , ip : '198.51.100.3'     , userAgent : null            , tag : 'already' ) ;
+            $activeKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : true  , ip : '198.51.100.1'     , userAgent : 'Test/Active'   , tag : 'active'  ) ;
+            $youngKey     = $this->insertFakeSession( $io , revokedDaysAgo : 0                      , active : false , ip : '198.51.100.2'     , userAgent : 'Test/Young'    , tag : 'young'   ) ;
+            $alreadyKey   = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '198.51.100.3'     , userAgent : null            , tag : 'already' ) ;
 
             $required =
             [
@@ -178,7 +167,7 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
             $io->writeln( sprintf( '  <info>·</info> inserted %d retro-dated fixtures' , count( $this->fakeKeys ) ) ) ;
             $io->newLine() ;
 
-            $io->section( 'Run — command:auth:sessions:anonymize --days=' . self::ANONYMIZE_THRESHOLD_DAYS ) ;
+            $io->section( 'Run — command:auth:sessions:anonymize --days=' . self::FIXTURE_THRESHOLD_DAYS ) ;
 
             $exitCode = $this->invokeAnonymize( $output ) ;
 
@@ -517,7 +506,7 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
 
         $input = new ArrayInput
         ([
-            '--days' => (string) self::ANONYMIZE_THRESHOLD_DAYS ,
+            '--days' => (string) self::FIXTURE_THRESHOLD_DAYS ,
         ]) ;
 
         $input->setInteractive( false ) ;
