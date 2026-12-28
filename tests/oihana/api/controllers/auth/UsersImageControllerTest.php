@@ -9,8 +9,6 @@ use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
 use oihana\api\controllers\auth\UsersImageController ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
-use oihana\medias\controllers\traits\MediaPortraitTrait ;
-use oihana\medias\controllers\traits\MediaPortraitWriteTrait ;
 use oihana\medias\enums\MediaRelation ;
 use oihana\medias\MediaCopier ;
 use oihana\medias\MediaPortraits ;
@@ -37,8 +35,6 @@ use tests\oihana\api\medias\PortraitTestCase ;
  */
 #[CoversClass( UsersImageController::class )]
 #[CoversTrait( AccountPhotoWriteTrait::class )]
-#[CoversTrait( MediaPortraitTrait::class )]
-#[CoversTrait( MediaPortraitWriteTrait::class )]
 final class UsersImageControllerTest extends PortraitTestCase
 {
     /**

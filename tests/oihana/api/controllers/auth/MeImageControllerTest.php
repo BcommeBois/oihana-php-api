@@ -5,7 +5,6 @@ namespace tests\oihana\api\controllers\auth ;
 use oihana\api\auth\AccountPhotos ;
 use oihana\api\controllers\auth\MeImageController ;
 use oihana\api\controllers\auth\traits\AccountPhotoWriteTrait ;
-use oihana\medias\controllers\traits\MediaPortraitWriteTrait ;
 use oihana\medias\enums\MediaRelation ;
 use oihana\medias\MediaPortraits ;
 
@@ -26,7 +25,6 @@ use tests\oihana\api\medias\PortraitTestCase ;
  */
 #[CoversClass( MeImageController::class )]
 #[CoversTrait( AccountPhotoWriteTrait::class )]
-#[CoversTrait( MediaPortraitWriteTrait::class )]
 final class MeImageControllerTest extends PortraitTestCase
 {
     /**

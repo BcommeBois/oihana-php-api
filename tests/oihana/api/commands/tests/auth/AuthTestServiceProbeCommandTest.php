@@ -4,7 +4,7 @@ namespace tests\oihana\api\commands\tests\auth ;
 
 use oihana\api\commands\tests\auth\AuthTestServiceProbeCommand ;
 
-use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\CoversNothing ;
 use PHPUnit\Framework\TestCase ;
 
 use ReflectionClass ;
@@ -12,7 +12,7 @@ use ReflectionClass ;
 /**
  * Tests which routes the probe of the services leaves aside : those read without a token refuse no one.
  */
-#[CoversClass( AuthTestServiceProbeCommand::class )]
+#[CoversNothing]
 final class AuthTestServiceProbeCommandTest extends TestCase
 {
     public function testARouteReadWithoutATokenIsLeftAsideForItsMethodAlone() :void

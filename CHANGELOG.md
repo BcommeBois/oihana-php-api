@@ -2303,6 +2303,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The coverage counts the tests of the photos and of the icons again** (2026-12-28) — four test classes said they cover classes that moved to
+  `oihana/php-medias`, and `AuthTestServiceProbeCommandTest` a command the coverage leaves out. PHPUnit gave 58 warnings, ended
+  `composer coverage` in failure, and dropped what these tests run. They now name the classes of this package alone.
 - **`auth:audit:anonymize` takes every old audit log** (2026-12-28) — it took the ones that carry an `agent` alone, since that was how it
   told a trace it had already done. The try of a password, the refusal of an account the API does not know and the trace of a command
   carry none : they kept their IP, their identifier, the name of an account of the server or the emails of a superadmin.

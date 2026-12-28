@@ -8,14 +8,12 @@ use oihana\api\controllers\auth\MeController ;
 use oihana\api\controllers\auth\UsersController ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
-use oihana\medias\controllers\traits\MediaPortraitTrait ;
 use oihana\medias\enums\MediaRelation ;
 use oihana\medias\MediaPortraits ;
 use oihana\models\interfaces\ListModel ;
 use oihana\zitadel\ZitadelClient ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
-use PHPUnit\Framework\Attributes\CoversTrait ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
@@ -31,7 +29,6 @@ use tests\oihana\api\medias\PortraitTestCase ;
  */
 #[CoversClass( MeController::class )]
 #[CoversClass( UsersController::class )]
-#[CoversTrait( MediaPortraitTrait::class )]
 final class PortraitsTest extends PortraitTestCase
 {
     /**

@@ -17,12 +17,10 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\medias\controllers\MediaDocumentsController ;
-use oihana\medias\controllers\traits\MediaHeldDocumentsTrait ;
 use oihana\medias\enums\MediaRelation ;
 use oihana\models\interfaces\ListModel ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
-use PHPUnit\Framework\Attributes\CoversTrait ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
@@ -46,11 +44,9 @@ use tests\oihana\api\medias\MediaHeldFixtureTrait ;
 #[CoversClass( MeController::class )]
 #[CoversClass( MeServicesController::class )]
 #[CoversClass( MePropertyController::class )]
-#[CoversClass( MediaDocumentsController::class )]
 #[CoversClass( ServicesController::class )]
 #[CoversClass( UserServicesController::class )]
 #[CoversClass( UsersController::class )]
-#[CoversTrait( MediaHeldDocumentsTrait::class )]
 final class HeldIconsTest extends TestCase
 {
     use MediaHeldFixtureTrait ;
