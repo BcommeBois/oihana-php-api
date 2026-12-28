@@ -6,44 +6,68 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 use oihana\api\enums\ApiReason;
-use oihana\api\enums\Config;
 use oihana\controllers\Controller;
 use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
-use Psr\Http\Message\ResponseFactoryInterface;
-use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface as RequestHandler;
 use ReflectionException;
+use Slim\Psr7\Response;
 
 /**
- * Answers `503 Service Unavailable` to every request while `[app] maintenance` is on.
+ * Answers `503 Service Unavailable` to every request while the API is under maintenance.
  *
- * The `503` carries a `Retry-After` (`[app] maintenanceRetryAfter`, 300 seconds by default) : a
- * client queue then waits that delay without counting an attempt, and holds for as long as the
- * maintenance lasts. Without it, each `503` counts as an attempt, and a maintenance longer than the
- * queue's back-off would mark every waiting action as exhausted.
+ * The `503` carries a `Retry-After` ({@see self::RETRY_AFTER}, 300 seconds by default) : a client
+ * queue then waits that delay without counting an attempt, and holds for as long as the maintenance
+ * lasts. Without it, each `503` counts as an attempt, and a maintenance longer than the queue's
+ * back-off would mark every waiting action as exhausted.
+ *
+ * Configuration is injected via `$init` (DI factory pattern) — the middleware never reads
+ * `$this->config[...]` directly.
+ *
+ * 🚨 Without a definition that sets {@see self::ENABLED}, the maintenance is never on : the
+ * container builds the middleware on its own, with the defaults.
+ *
+ * ```php
+ * UnderMaintenance::class => fn( Container $container ) => new UnderMaintenance( $container ,
+ * [
+ *     UnderMaintenance::ENABLED     => true ,
+ *     UnderMaintenance::RETRY_AFTER => 600  ,
+ * ]) ,
+ * ```
+ *
+ * @package oihana\api\middlewares
+ * @author  Marc Alcaraz
  */
 class UnderMaintenance extends Controller implements MiddlewareInterface
 {
     /**
-     * Creates a new UnderMaintenance instance.
-     * @param ResponseFactoryInterface $responseFactory The response factory
-     * @param Container $container
+     * Creates a new UnderMaintenance middleware instance.
+     *
+     * @param Container            $container The DI container reference.
+     * @param array<string, mixed> $init Supports :
+     *                             - {@see self::ENABLED}: bool, `true` alone starts the maintenance
+     *                             - {@see self::RETRY_AFTER}: int (positive), in seconds
+     *
      * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      * @throws DependencyException
      * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    public function __construct( ResponseFactoryInterface $responseFactory , Container $container )
+    public function __construct( Container $container , array $init = [] )
     {
-        parent::__construct( $container ) ;
-        $this->responseFactory = $responseFactory;
+        parent::__construct( $container , $init ) ;
+
+        $retryAfter = $init[ self::RETRY_AFTER ] ?? self::DEFAULT_RETRY_AFTER ;
+
+        $this->enabled    = ( $init[ self::ENABLED ] ?? false ) === true ;
+        $this->retryAfter = is_int( $retryAfter ) && $retryAfter > 0 ? $retryAfter : self::DEFAULT_RETRY_AFTER ;
     }
 
     /**
@@ -52,42 +76,47 @@ class UnderMaintenance extends Controller implements MiddlewareInterface
     public const int DEFAULT_RETRY_AFTER = 300 ;
 
     /**
-     * Indicates whether the API is currently in maintenance mode.
-     *
-     * When set to `true`, certain endpoints or operations may be temporarily disabled
-     * or return a maintenance response. Defaults to `false`.
-     *
-     * @var bool
+     * Initialization key for the flag that starts the maintenance.
      */
-    public bool $maintenance = false ; // FIXME use the property and not the config !!
+    public const string ENABLED = 'enabled' ;
 
     /**
-     * @var ResponseFactoryInterface
+     * Initialization key for the delay suggested in `Retry-After`, in seconds.
      */
-    private ResponseFactoryInterface $responseFactory;
+    public const string RETRY_AFTER = 'retryAfter' ;
 
     /**
-     * @param Request $request
+     * Whether the API is under maintenance. When `false`, the request is forwarded untouched.
+     */
+    protected bool $enabled = false ;
+
+    /**
+     * The delay suggested in `Retry-After`, in seconds.
+     */
+    protected int $retryAfter = self::DEFAULT_RETRY_AFTER ;
+
+    /**
+     * Refuses the request while the API is under maintenance, or forwards it.
+     *
+     * @param Request        $request
      * @param RequestHandler $handler
-     * @return Response
+     *
+     * @return ResponseInterface
      */
-    public function process( Request $request , RequestHandler $handler ) : Response
+    public function process( Request $request , RequestHandler $handler ) : ResponseInterface
     {
-        $app = $this->config[ Config::APP ] ?? [] ;
-        $app = is_array( $app ) ? $app : [] ;
-
-        $maintenance = $app[ Config::MAINTENANCE ] ?? false ; // TODO use a property and the DI container injection in the definitions
-        if( $maintenance === true )
+        if( !$this->enabled )
         {
-            $retryAfter = $app[ Config::MAINTENANCE_RETRY_AFTER ] ?? self::DEFAULT_RETRY_AFTER ;
-            $retryAfter = is_int( $retryAfter ) && $retryAfter > 0 ? $retryAfter : self::DEFAULT_RETRY_AFTER ;
-
-            $response = $this->responseFactory->createResponse() ;
-            $response = $this->fail( $request , $response , HttpStatusCode::SERVICE_UNAVAILABLE , options : [ Output::REASON => ApiReason::MAINTENANCE ] )
-                      ?? $response->withStatus( HttpStatusCode::SERVICE_UNAVAILABLE ) ;
-
-            return $response->withHeader( HttpHeader::RETRY_AFTER , (string) $retryAfter ) ;
+            return $handler->handle( $request ) ;
         }
-        return $handler->handle( $request ) ;
+
+        return $this->fail
+        (
+            $request ,
+            new Response() ,
+            HttpStatusCode::SERVICE_UNAVAILABLE ,
+            options : [ Output::REASON => ApiReason::MAINTENANCE ]
+        )
+        ->withHeader( HttpHeader::RETRY_AFTER , (string) $this->retryAfter ) ;
     }
 }

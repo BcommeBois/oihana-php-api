@@ -1821,6 +1821,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ⚠️ **`UnderMaintenance` and `Retired` receive their settings from their definition** (2026-12-28) — the two middlewares that
+  stop the API for everyone read them in the configuration of the application ; `UnderMaintenance` even had a property
+  `$maintenance` that nothing read. They now take `( Container $container , array $init = [] )`, as the other middlewares :
+  - `UnderMaintenance::ENABLED` and `UnderMaintenance::RETRY_AFTER` ;
+  - `Retired::ENABLED`, `Retired::NEXT` and `Retired::VERSION`.
+
+  🚨 **Add a definition for each when updating** : without one, the container builds the middleware with its defaults, and
+  `[app] maintenance = true` or `[app] retired = true` no longer stops anything. The property `$maintenance` is gone.
 - **The traces of the passwords, and of the deletion of a superadmin, may have an end** (2026-12-28) — the audit removes a trace
   on the date it carries, `purgeAt`. The middleware `AuditLog` writes it, but these traces are written apart, without a date :
   they stayed for ever. The option `purgeAfter`, a number of days, now gives them one.

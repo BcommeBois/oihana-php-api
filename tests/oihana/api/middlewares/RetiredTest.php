@@ -2,7 +2,6 @@
 
 namespace tests\oihana\api\middlewares ;
 
-use oihana\api\enums\Config ;
 use oihana\api\middlewares\Retired ;
 use oihana\enums\http\HttpStatusCode ;
 
@@ -12,7 +11,6 @@ use PHPUnit\Framework\TestCase ;
 use Psr\Http\Message\ResponseInterface ;
 use Psr\Http\Server\RequestHandlerInterface ;
 
-use Slim\Psr7\Factory\ResponseFactory ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
@@ -27,38 +25,54 @@ final class RetiredTest extends TestCase
 {
     public function testAVersionInServiceLetsTheRequestThrough() :void
     {
-        $response = $this->process( [ Config::APP => [ Config::RETIRED => false ] ] ) ;
+        $response = $this->process( [ Retired::ENABLED => false ] ) ;
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
     }
 
     public function testOnlyTheBooleanTrueRetiresTheVersion() :void
     {
-        $response = $this->process( [ Config::APP => [ Config::RETIRED => 'yes' ] ] ) ;
-
-        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        foreach( [ 'yes' , 'true' , 1 , null ] as $value )
+        {
+            $this->assertSame( HttpStatusCode::OK , $this->process( [ Retired::ENABLED => $value ] )->getStatusCode() , var_export( $value , true ) ) ;
+        }
     }
 
     public function testARetiredVersionNamesTheNextOne() :void
     {
-        $response = $this->process( [ Config::APP => [ Config::RETIRED => true ] , Config::VERSION => '1.0.0' , Config::NEXT => '2.0.0' ] ) ;
+        $response = $this->process( [ Retired::ENABLED => true , Retired::VERSION => '1.0.0' , Retired::NEXT => '2.0.0' ] ) ;
 
         $this->assertSame( HttpStatusCode::MOVED_PERMANENTLY , $response->getStatusCode() ) ;
         $this->assertStringContainsString( 'You use the version `1.0.0` which you need to retire. Use now the version `2.0.0`.' , (string) $response->getBody() ) ;
     }
 
     /**
-     * @param array<string, mixed> $config
+     * The container builds the middleware on its own when no definition sets it : the API stays open.
      */
-    private function process( array $config ) :ResponseInterface
+    public function testWithoutASettingTheRequestPasses() :void
     {
-        $middleware = new Retired( new ResponseFactory() , ControllerContainer::create() ) ;
+        $this->assertSame( HttpStatusCode::OK , $this->process( [] )->getStatusCode() ) ;
+    }
 
-        $middleware->config = $config ;
+    public function testAMistypedVersionLeavesItsNameOut() :void
+    {
+        $response = $this->process( [ Retired::ENABLED => true , Retired::VERSION => 1 , Retired::NEXT => [ '2.0.0' ] ] ) ;
 
+        $this->assertStringContainsString( 'You use the version `` which you need to retire. Use now the version ``.' , (string) $response->getBody() ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $init The settings of the middleware.
+     */
+    private function process( array $init ) :ResponseInterface
+    {
         $handler = $this->createStub( RequestHandlerInterface::class ) ;
         $handler->method( 'handle' )->willReturn( new Response( HttpStatusCode::OK ) ) ;
 
-        return $middleware->process( new ServerRequestFactory()->createServerRequest( 'GET' , '/products' ) , $handler ) ;
+        return new Retired( ControllerContainer::create() , $init )->process
+        (
+            new ServerRequestFactory()->createServerRequest( 'GET' , '/products' ) ,
+            $handler
+        ) ;
     }
 }

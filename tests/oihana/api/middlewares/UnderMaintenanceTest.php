@@ -3,21 +3,16 @@
 namespace tests\oihana\api\middlewares ;
 
 use oihana\api\enums\ApiReason ;
-use oihana\api\enums\Config ;
 use oihana\api\middlewares\UnderMaintenance ;
 use oihana\enums\http\HttpHeader ;
 use oihana\enums\http\HttpStatusCode ;
 
-use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations ;
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
 
 use Psr\Http\Message\ResponseInterface ;
 use Psr\Http\Server\RequestHandlerInterface ;
 
-use ReflectionClass ;
-
-use Slim\Psr7\Factory\ResponseFactory ;
 use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
@@ -26,57 +21,39 @@ use tests\oihana\api\http\RefusalAssertionTrait ;
 
 /**
  * Tests for the UnderMaintenance middleware.
- *
- * Uses reflection to bypass the DI-heavy parent constructor and set the configuration directly.
  */
 #[CoversClass( UnderMaintenance::class )]
-#[AllowMockObjectsWithoutExpectations]
-class UnderMaintenanceTest extends TestCase
+final class UnderMaintenanceTest extends TestCase
 {
     use RefusalAssertionTrait ;
 
-    public function testTheConstructorKeepsItsResponseFactory() :void
-    {
-        $factory    = new ResponseFactory() ;
-        $middleware = new UnderMaintenance( $factory , ControllerContainer::create() ) ;
-
-        $this->assertSame( $factory , new ReflectionClass( $middleware )->getProperty( 'responseFactory' )->getValue( $middleware ) ) ;
-    }
-
-    /**
-     * @param array<string, mixed> $app The `[app]` section.
-     */
-    private function createMiddleware( array $app ) :UnderMaintenance
-    {
-        $ref        = new ReflectionClass( UnderMaintenance::class ) ;
-        $middleware = $ref->newInstanceWithoutConstructor() ;
-
-        $ref->getProperty( 'responseFactory' )->setValue( $middleware , new ResponseFactory() ) ;
-
-        $middleware->config = [ Config::APP => $app ] ;
-
-        return $middleware ;
-    }
-
-    private function process( array $app ) :ResponseInterface
-    {
-        $handler = $this->createStub( RequestHandlerInterface::class ) ;
-        $handler->method( 'handle' )->willReturn( new Response( HttpStatusCode::OK ) ) ;
-
-        return $this->createMiddleware( $app )->process( new ServerRequestFactory()->createServerRequest( 'POST' , '/appointments' ) , $handler ) ;
-    }
-
     public function testOutsideMaintenanceTheRequestPasses() :void
     {
-        $response = $this->process( [ Config::MAINTENANCE => false ] ) ;
+        $response = $this->process( [ UnderMaintenance::ENABLED => false ] ) ;
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertFalse( $response->hasHeader( HttpHeader::RETRY_AFTER ) ) ;
     }
 
+    /**
+     * The container builds the middleware on its own when no definition sets it : the API stays open.
+     */
+    public function testWithoutASettingTheRequestPasses() :void
+    {
+        $this->assertSame( HttpStatusCode::OK , $this->process( [] )->getStatusCode() ) ;
+    }
+
+    public function testOnlyTheBooleanTrueStartsTheMaintenance() :void
+    {
+        foreach( [ 'yes' , 'true' , 1 , null ] as $value )
+        {
+            $this->assertSame( HttpStatusCode::OK , $this->process( [ UnderMaintenance::ENABLED => $value ] )->getStatusCode() , var_export( $value , true ) ) ;
+        }
+    }
+
     public function testInMaintenanceTheAnswerIsA503WithFiveMinutesToWait() :void
     {
-        $response = $this->process( [ Config::MAINTENANCE => true ] ) ;
+        $response = $this->process( [ UnderMaintenance::ENABLED => true ] ) ;
 
         $this->assertRefusal( $response , HttpStatusCode::SERVICE_UNAVAILABLE , ApiReason::MAINTENANCE ) ;
         $this->assertSame( '300' , $response->getHeaderLine( HttpHeader::RETRY_AFTER ) ) ;
@@ -84,7 +61,7 @@ class UnderMaintenanceTest extends TestCase
 
     public function testTheDelayCanBeConfigured() :void
     {
-        $response = $this->process( [ Config::MAINTENANCE => true , Config::MAINTENANCE_RETRY_AFTER => 60 ] ) ;
+        $response = $this->process( [ UnderMaintenance::ENABLED => true , UnderMaintenance::RETRY_AFTER => 60 ] ) ;
 
         $this->assertSame( '60' , $response->getHeaderLine( HttpHeader::RETRY_AFTER ) ) ;
     }
@@ -93,9 +70,24 @@ class UnderMaintenanceTest extends TestCase
     {
         foreach( [ 0 , -5 , '60' , null ] as $value )
         {
-            $response = $this->process( [ Config::MAINTENANCE => true , Config::MAINTENANCE_RETRY_AFTER => $value ] ) ;
+            $response = $this->process( [ UnderMaintenance::ENABLED => true , UnderMaintenance::RETRY_AFTER => $value ] ) ;
 
             $this->assertSame( '300' , $response->getHeaderLine( HttpHeader::RETRY_AFTER ) , var_export( $value , true ) ) ;
         }
+    }
+
+    /**
+     * @param array<string, mixed> $init The settings of the middleware.
+     */
+    private function process( array $init ) :ResponseInterface
+    {
+        $handler = $this->createStub( RequestHandlerInterface::class ) ;
+        $handler->method( 'handle' )->willReturn( new Response( HttpStatusCode::OK ) ) ;
+
+        return new UnderMaintenance( ControllerContainer::create() , $init )->process
+        (
+            new ServerRequestFactory()->createServerRequest( 'POST' , '/appointments' ) ,
+            $handler
+        ) ;
     }
 }
