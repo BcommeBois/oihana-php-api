@@ -27,8 +27,8 @@ use org\schema\constants\Schema;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\functions\dates\dateDiff;
 use function oihana\arango\db\functions\dates\dateNow;
+use function oihana\arango\db\operators\equal;
 use function oihana\arango\db\operators\greaterThanOrEqual;
-use function oihana\arango\db\operators\notEqual;
 use function oihana\core\date\now;
 use function oihana\core\strings\key;
 use function oihana\http\helpers\ips\anonymizeIp;
@@ -38,8 +38,16 @@ use function oihana\http\helpers\ips\anonymizeIp;
  *
  * GDPR compliance : routes each row's IP through {@see anonymizeIp()}
  * (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI), removes the agent, hashes
- * the identifier, and clears the request body. Targets audit logs older
- * than `$anonymizeAfter` days.
+ * the identifier, and clears {@see self::PERSONAL_FIELDS}. What was done,
+ * on which resource, when and with which outcome stays. Targets audit
+ * logs older than `$anonymizeAfter` days.
+ *
+ * 🔑 **Every old row is taken, with an agent or without.** The try of a
+ * password, the refusal of an account the API does not know and the
+ * trace of a command have no agent, but they do hold an IP, an identifier
+ * or a name. A row already done is therefore told by the date it carries,
+ * {@see self::ANONYMIZED}, and by nothing else : an IP that was truncated
+ * is still an IP, so it would come back for ever.
  *
  * Usage :
  * ```shell
@@ -88,6 +96,10 @@ class AuthAuditAnonymizeCommand extends Kernel
      */
     public const string ANONYMIZE_AFTER = 'anonymizeAfter' ;
 
+    /**
+     * The attribute of an audit log that says when it was anonymized. A row without it was never anonymized.
+     */
+    public const string ANONYMIZED = 'anonymized' ;
 
     public const string OPTION_DAYS = 'days' ;
 
@@ -106,6 +118,25 @@ class AuthAuditAnonymizeCommand extends Kernel
      * the same source identifier produces the same MD5 across runs.
      */
     private const string IDENTIFIER_ANONYMIZATION_PREFIX = 'anonymized:' ;
+
+    /**
+     * What a trace may hold about a person, besides its agent, its identifier and its IP. Cleared when the trace has it.
+     *
+     * - `actor`, `target` : who ran a command and on whom, with their emails.
+     * - `errorMessage`, `reason` : a free text.
+     * - `object`, `result` : what was sent, and what came of it.
+     *
+     * @var list<string>
+     */
+    private const array PERSONAL_FIELDS =
+    [
+        Schema::ACTOR  ,
+        AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE ,
+        Schema::OBJECT ,
+        Oihana::REASON ,
+        Schema::RESULT ,
+        Schema::TARGET ,
+    ] ;
 
     /**
      * Number of days before anonymization. Hydrated from
@@ -180,7 +211,7 @@ class AuthAuditAnonymizeCommand extends Kernel
                 model       : $this->auditLogsModel ,
                 conditions  :
                 [
-                    notEqual          ( key( Schema::AGENT   , AQL::DOC ) , AQL::NULL ) ,
+                    equal             ( key( self::ANONYMIZED , AQL::DOC ) , AQL::NULL ) ,
                     greaterThanOrEqual
                     (
                         dateDiff( key( Schema::CREATED , AQL::DOC ) , dateNow() , self::DATE_DIFF_UNIT_DAY ) ,
@@ -188,16 +219,7 @@ class AuthAuditAnonymizeCommand extends Kernel
                     ) ,
                 ] ,
                 binds       : $binds ,
-                transformer : fn( object $row ) :array =>
-                [
-                    Schema::AGENT      => null ,
-                    Schema::IDENTIFIER => isset( $row->identifier )
-                                       ? md5( self::IDENTIFIER_ANONYMIZATION_PREFIX . (string) $row->identifier )
-                                       : null ,
-                    Oihana::IP         => anonymizeIp( isset( $row->ip ) ? (string) $row->ip : null ) ,
-                    Schema::OBJECT     => null ,
-                    Schema::MODIFIED   => now() ,
-                ] ,
+                transformer : $this->anonymizeAuditLog( ... ) ,
                 dryRun      : $dryRun ,
             ) ;
 
@@ -234,5 +256,37 @@ class AuthAuditAnonymizeCommand extends Kernel
         }
 
         return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
+    }
+
+    /**
+     * Returns what an audit log becomes : the attributes to write over the ones it has.
+     *
+     * @param object $row The audit log, as it is stored.
+     *
+     * @return array<string, string|null>
+     */
+    private function anonymizeAuditLog( object $row ) :array
+    {
+        $now   = now() ;
+        $patch =
+        [
+            Schema::AGENT      => null ,
+            Schema::IDENTIFIER => isset( $row->identifier )
+                               ? md5( self::IDENTIFIER_ANONYMIZATION_PREFIX . (string) $row->identifier )
+                               : null ,
+            Oihana::IP         => anonymizeIp( isset( $row->ip ) ? (string) $row->ip : null ) ,
+            Schema::MODIFIED   => $now ,
+            self::ANONYMIZED   => $now ,
+        ] ;
+
+        foreach( self::PERSONAL_FIELDS as $field )
+        {
+            if( property_exists( $row , $field ) )
+            {
+                $patch[ $field ] = null ;
+            }
+        }
+
+        return $patch ;
     }
 }

@@ -151,7 +151,7 @@ class AuthSuperadminDeleteCommand extends Kernel
     /**
      * The field the failure of a deletion is written in, on its audit row.
      */
-    private const string AUDIT_FIELD_ERROR_MESSAGE = 'errorMessage' ;
+    public const string AUDIT_FIELD_ERROR_MESSAGE = 'errorMessage' ;
 
     /**
      * The `method` of the audit row : the deletion goes through the console, not through HTTP.

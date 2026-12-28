@@ -1,0 +1,344 @@
+<?php
+
+namespace tests\oihana\api\commands\auth ;
+
+use DI\Container;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\TestCase;
+
+use RuntimeException;
+
+use Symfony\Component\Console\Tester\CommandTester;
+
+use oihana\api\commands\auth\AuthAuditAnonymizeCommand;
+use oihana\arango\enums\Arango;
+use oihana\arango\models\Documents;
+use oihana\commands\enums\ExitCode;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\constants\Oihana;
+
+/**
+ * What `auth:audit:anonymize` takes, and what is left of an audit log it anonymized.
+ *
+ * The store is a double : it answers the rows that do not carry the date of the anonymization, and applies the patches it
+ * receives. The filter it cannot run is read in the query.
+ *
+ * @package tests\oihana\api\commands\auth
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( AuthAuditAnonymizeCommand::class )]
+final class AuthAuditAnonymizeCommandTest extends TestCase
+{
+    /**
+     * The audit logs of the store, by key.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $logs = [] ;
+
+    /**
+     * Every query the store received.
+     *
+     * @var list<array{ query: string , binds: array<string, mixed> }>
+     */
+    private array $queries = [] ;
+
+    /**
+     * The conditions of the count, and its binds.
+     *
+     * @var array<string, mixed>
+     */
+    private array $count = [] ;
+
+    // =========================================================================
+    // Which audit logs are taken
+    // =========================================================================
+
+    public function testAnAuditLogIsTakenByItsAgeAndByTheDateItLacksAlone() :void
+    {
+        $this->logs = [ 'a' => [ Schema::AGENT => '1' ] ] ;
+
+        $this->launch() ;
+
+        $read = $this->queries[ 0 ][ 'query' ] ;
+
+        $this->assertStringContainsString( 'doc.anonymized == null' , $read ) ;
+        $this->assertMatchesRegularExpression( '/DATE_DIFF\(doc\.created,DATE_NOW\(\),"d"[^)]*\) >= @days/' , $read ) ;
+        $this->assertStringNotContainsString( 'doc.agent' , $read , 'an audit log without an agent would be left out' ) ;
+
+        $this->assertSame( 1095 , $this->queries[ 0 ][ 'binds' ][ 'days' ] ) ;
+        $this->assertCount( 2 , $this->count[ Arango::CONDITIONS ] , 'the count and the read take the same rows' ) ;
+    }
+
+    public function testTheNumberOfDaysComesFromTheOptionThenFromTheConfiguration() :void
+    {
+        $this->logs = [ 'a' => [] ] ;
+
+        $this->launch( init : [ AuthAuditAnonymizeCommand::ANONYMIZE_AFTER => 400 ] ) ;
+
+        $this->assertSame( 400 , $this->count[ Arango::BINDS ][ 'days' ] ) ;
+
+        $this->launch( [ '--days' => '30' ] , [ AuthAuditAnonymizeCommand::ANONYMIZE_AFTER => 400 ] ) ;
+
+        $this->assertSame( 30 , $this->count[ Arango::BINDS ][ 'days' ] ) ;
+    }
+
+    // =========================================================================
+    // What is left of them
+    // =========================================================================
+
+    public function testTheTraceOfARequestKeepsWhatWasDoneAndLosesWhoDidIt() :void
+    {
+        $this->logs[ 'a' ] =
+        [
+            Schema::ADDITIONAL_TYPE => 'UpdateAction' ,
+            Schema::AGENT           => '1' ,
+            Schema::CREATED         => '2001-01-01T00:00:00Z' ,
+            Schema::IDENTIFIER      => 'sub-1' ,
+            Schema::MODIFIED        => '2001-01-01T00:00:00Z' ,
+            Schema::OBJECT          => (object) [ Schema::EMAIL => 'lea@example.com' ] ,
+            Oihana::IP              => '203.0.113.42' ,
+            Oihana::METHOD          => 'PATCH' ,
+            Oihana::PATH            => '/users/7' ,
+            Oihana::RESOURCE        => 'users' ,
+            Oihana::RESOURCE_ID     => '7' ,
+            Oihana::STATUS_CODE     => 200 ,
+        ] ;
+
+        $tester = $this->launch() ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( '1 audit log(s) anonymized.' , $tester->getDisplay() ) ;
+
+        $log  = $this->logs[ 'a' ] ;
+        $date = $log[ AuthAuditAnonymizeCommand::ANONYMIZED ] ;
+
+        $this->assertNotEmpty( $date ) ;
+        $this->assertNotSame( '2001-01-01T00:00:00Z' , $date ) ;
+
+        $this->assertSame
+        (
+            [
+                Schema::ADDITIONAL_TYPE               => 'UpdateAction' ,
+                Schema::AGENT                         => null ,
+                Schema::CREATED                       => '2001-01-01T00:00:00Z' ,
+                Schema::IDENTIFIER                    => md5( 'anonymized:sub-1' ) ,
+                Schema::MODIFIED                      => $date ,
+                Schema::OBJECT                        => null ,
+                Oihana::IP                            => '203.0.113.0' ,
+                Oihana::METHOD                        => 'PATCH' ,
+                Oihana::PATH                          => '/users/7' ,
+                Oihana::RESOURCE                      => 'users' ,
+                Oihana::RESOURCE_ID                   => '7' ,
+                Oihana::STATUS_CODE                   => 200 ,
+                AuthAuditAnonymizeCommand::ANONYMIZED => $date ,
+            ] ,
+            $log
+        ) ;
+    }
+
+    public function testTheTryOfAPasswordHasNoAgentAndIsAnonymized() :void
+    {
+        $this->logs[ 'a' ] =
+        [
+            Schema::IDENTIFIER => 'sub-1' ,
+            Oihana::EVENT      => 'password.changed' ,
+            Oihana::IP         => '2001:db8:cafe::1' ,
+            Oihana::OUTCOME    => 'failure' ,
+        ] ;
+
+        $this->launch() ;
+
+        $this->assertSame( '2001:db8:cafe::'          , $this->logs[ 'a' ][ Oihana::IP         ] ) ;
+        $this->assertSame( md5( 'anonymized:sub-1' )  , $this->logs[ 'a' ][ Schema::IDENTIFIER ] ) ;
+        $this->assertSame( 'password.changed'         , $this->logs[ 'a' ][ Oihana::EVENT      ] ) ;
+        $this->assertSame( 'failure'                  , $this->logs[ 'a' ][ Oihana::OUTCOME    ] ) ;
+    }
+
+    public function testTheTraceOfACommandLosesThePeopleAndTheFreeTexts() :void
+    {
+        $this->logs[ 'a' ] =
+        [
+            Schema::ACTOR   => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
+            Schema::RESULT  => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
+            Schema::TARGET  => (object) [ Schema::EMAIL => 'lea@example.com'   ] ,
+            Oihana::EVENT   => 'superadmin.deleted_via_cli' ,
+            Oihana::OUTCOME => 'failure' ,
+            Oihana::REASON  => 'Lea left' ,
+            'errorMessage'  => 'lea@example.com was not found' ,
+        ] ;
+
+        $this->launch() ;
+
+        foreach( [ Schema::ACTOR , Schema::RESULT , Schema::TARGET , Oihana::REASON , 'errorMessage' ] as $field )
+        {
+            $this->assertArrayHasKey( $field , $this->logs[ 'a' ] ) ;
+            $this->assertNull( $this->logs[ 'a' ][ $field ] , $field ) ;
+        }
+
+        $this->assertStringNotContainsStringIgnoringCase( 'lea'   , (string) json_encode( $this->logs[ 'a' ] ) ) ;
+        $this->assertStringNotContainsStringIgnoringCase( 'marie' , (string) json_encode( $this->logs[ 'a' ] ) ) ;
+
+        $this->assertSame( 'superadmin.deleted_via_cli' , $this->logs[ 'a' ][ Oihana::EVENT   ] ) ;
+        $this->assertSame( 'failure'                    , $this->logs[ 'a' ][ Oihana::OUTCOME ] ) ;
+    }
+
+    public function testAnAttributeATraceDoesNotHaveIsNotGivenToIt() :void
+    {
+        $this->logs[ 'a' ] = [ Schema::IDENTIFIER => null ] ;
+
+        $this->launch() ;
+
+        foreach( [ Schema::ACTOR , Schema::OBJECT , Schema::RESULT , Schema::TARGET , Oihana::REASON , 'errorMessage' ] as $field )
+        {
+            $this->assertArrayNotHasKey( $field , $this->logs[ 'a' ] , $field ) ;
+        }
+
+        $this->assertNull( $this->logs[ 'a' ][ Schema::IDENTIFIER ] , 'an absent identifier has no hash' ) ;
+    }
+
+    // =========================================================================
+    // The run
+    // =========================================================================
+
+    public function testASecondRunChangesNothing() :void
+    {
+        $this->logs = [ 'a' => [ Schema::IDENTIFIER => 'sub-1' ] , 'b' => [ Oihana::IP => '203.0.113.42' ] ] ;
+
+        $this->launch() ;
+
+        $first  = $this->logs ;
+        $tester = $this->launch() ;
+
+        $this->assertStringContainsString( 'No audit log was anonymized.' , $tester->getDisplay() ) ;
+        $this->assertSame( $first , $this->logs , 'the hash of an identifier would be hashed again' ) ;
+    }
+
+    public function testADryRunCountsAndWritesNothing() :void
+    {
+        $this->logs = $before = [ 'a' => [ Schema::AGENT => '1' ] , 'b' => [ Oihana::IP => '203.0.113.42' ] ] ;
+
+        $tester = $this->launch([ '--dry-run' => true ]) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( '2 audit log(s) would be anonymized.' , $tester->getDisplay() ) ;
+        $this->assertSame( $before , $this->logs    ) ;
+        $this->assertSame( []      , $this->queries ) ;
+
+        $this->logs = [] ;
+
+        $this->assertStringContainsString( 'No audit logs to anonymize.' , $this->launch([ '--dry-run' => true ])->getDisplay() ) ;
+    }
+
+    public function testWithoutAModelNothingIsDoneAndTheCommandSaysSo() :void
+    {
+        $tester = new CommandTester( new AuthAuditAnonymizeCommand( 'audit:anonymize' , new Container() ) ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'No audit logs model configured' , $tester->getDisplay() ) ;
+    }
+
+    public function testAFailureOfTheStoreIsAFailureOfTheCommand() :void
+    {
+        $model = $this->createStub( Documents::class ) ;
+
+        $model->method( 'count' )->willThrowException( new RuntimeException( 'the store is down' ) ) ;
+
+        $tester = $this->launch( model : $model ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'the store is down' , $tester->getDisplay() ) ;
+    }
+
+    // =========================================================================
+    // Harness
+    // =========================================================================
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $init
+     */
+    private function launch( array $input = [] , array $init = [] , ?Documents $model = null ) :CommandTester
+    {
+        $this->queries = [] ;
+
+        $command = new AuthAuditAnonymizeCommand( 'audit:anonymize' , new Container() ,
+        [
+            AuthAuditAnonymizeCommand::AUDIT_LOGS_MODEL => $model ?? $this->store() ,
+            ...$init ,
+        ]) ;
+
+        $tester = new CommandTester( $command ) ;
+
+        $tester->execute( $input ) ;
+
+        return $tester ;
+    }
+
+    /**
+     * The audit logs that do not carry the date of the anonymization, as the store answers them.
+     *
+     * @return list<object>
+     */
+    private function pending() :array
+    {
+        $rows = [] ;
+
+        foreach( $this->logs as $key => $log )
+        {
+            if( !isset( $log[ 'anonymized' ] ) )
+            {
+                $rows[] = (object) [ Schema::_KEY => $key , ...$log ] ;
+            }
+        }
+
+        return $rows ;
+    }
+
+    /**
+     * A model over {@see self::$logs}.
+     */
+    private function store() :Documents
+    {
+        $model = $this->createStub( Documents::class ) ;
+
+        $model->collection = 'audit_logs' ;
+
+        $model->method( 'count' )->willReturnCallback( function( array $init ) :int
+        {
+            $this->count = $init ;
+
+            return count( $this->pending() ) ;
+        }) ;
+
+        $model->method( 'getDocuments' )->willReturnCallback( function( string $query , array $binds = [] ) :array
+        {
+            $this->queries[] = [ 'query' => $query , 'binds' => $binds ] ;
+
+            if( !str_contains( $query , 'UPDATE' ) )
+            {
+                return $this->pending() ;
+            }
+
+            $written = [] ;
+
+            foreach( $binds[ Arango::DOCUMENTS ] as $patch )
+            {
+                $key = $patch[ Schema::_KEY ] ;
+
+                unset( $patch[ Schema::_KEY ] ) ;
+
+                $this->logs[ $key ] = [ ...$this->logs[ $key ] , ...$patch ] ;
+
+                $written[] = $key ;
+            }
+
+            return $written ;
+        }) ;
+
+        return $model ;
+    }
+}

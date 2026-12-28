@@ -60,8 +60,8 @@ use function oihana\core\strings\compile;
  * holds.
  *
  * 🔑 **Why no `OFFSET`.** The walk relies on the caller's filter naming a row that has
- * *not been anonymised yet* — `userAgent != null` for the sessions, `agent != null` for the
- * audit — and on the transformer clearing it. A written row therefore leaves the filter,
+ * *not been anonymised yet* — `userAgent != null` for the sessions, `anonymized == null` for
+ * the audit — and on the transformer changing it. A written row therefore leaves the filter,
  * and the next pass never meets it again. Two stops close the loop : a pass shorter than
  * its slice is the last one, and a pass that writes nothing breaks out, because a slice
  * read without being written would otherwise come back for ever.
