@@ -1,0 +1,293 @@
+<?php
+
+namespace tests\oihana\api\commands\auth ;
+
+use DI\Container;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\TestCase;
+
+use RuntimeException;
+
+use Symfony\Component\Console\Tester\CommandTester;
+
+use oihana\api\commands\auth\AuthSessionsAnonymizeCommand;
+use oihana\arango\enums\Arango;
+use oihana\arango\models\Documents;
+use oihana\commands\enums\ExitCode;
+
+use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\Session;
+
+/**
+ * Which closed sessions `auth:sessions:anonymize` takes, and what is left of them.
+ *
+ * The store is a double : it answers the sessions that still have a user agent or a token hash, and applies the patches it
+ * receives. The filter it cannot run is read in the query.
+ *
+ * @package tests\oihana\api\commands\auth
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( AuthSessionsAnonymizeCommand::class )]
+final class AuthSessionsAnonymizeCommandTest extends TestCase
+{
+    /**
+     * The conditions of the count, and its binds.
+     *
+     * @var array<string, mixed>
+     */
+    private array $count = [] ;
+
+    /**
+     * Every query the store received.
+     *
+     * @var list<array{ query: string , binds: array<string, mixed> }>
+     */
+    private array $queries = [] ;
+
+    /**
+     * The sessions of the store, by key.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $sessions = [] ;
+
+    // =========================================================================
+    // Which sessions are taken
+    // =========================================================================
+
+    /**
+     * 🚨 The "or" is put between parentheses : without them, a session still open would be taken for its user agent alone.
+     */
+    public function testASessionIsTakenWhenItIsClosedOldAndNotAnonymizedYet() :void
+    {
+        $this->sessions = [ 'a' => $this->session() ] ;
+
+        $this->launch() ;
+
+        $read = $this->queries[ 0 ][ 'query' ] ;
+
+        $this->assertStringContainsString( 'doc.active == false && doc.revokedAt != null && ' , $read ) ;
+        $this->assertStringContainsString( ' && (doc.tokenHash != null || doc.userAgent != null)' , $read ) ;
+        $this->assertMatchesRegularExpression( '/DATE_DIFF\(doc\.revokedAt,DATE_NOW\(\),"d"[^)]*\) >= @days/' , $read ) ;
+
+        $this->assertSame( 30 , $this->queries[ 0 ][ 'binds' ][ 'days' ] ) ;
+        $this->assertCount( 4 , $this->count[ Arango::CONDITIONS ] , 'the count and the read take the same rows' ) ;
+    }
+
+    public function testTheNumberOfDaysComesFromTheOptionThenFromTheConfiguration() :void
+    {
+        $this->sessions = [ 'a' => $this->session() ] ;
+
+        $this->launch( init : [ AuthSessionsAnonymizeCommand::ANONYMIZE_AFTER => 40 ] ) ;
+
+        $this->assertSame( 40 , $this->count[ Arango::BINDS ][ 'days' ] ) ;
+
+        $this->launch( [ '--days' => '10' ] , [ AuthSessionsAnonymizeCommand::ANONYMIZE_AFTER => 40 ] ) ;
+
+        $this->assertSame( 10 , $this->count[ Arango::BINDS ][ 'days' ] ) ;
+    }
+
+    // =========================================================================
+    // What is left of them
+    // =========================================================================
+
+    public function testASessionLosesTheAddressTheBrowserTheTokenAndTheIdentifier() :void
+    {
+        $this->sessions = [ 'a' => $this->session() ] ;
+
+        $tester = $this->launch() ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->getStatusCode() ) ;
+
+        $this->assertAnonymized( $this->sessions[ 'a' ] ) ;
+        $this->assertSame( 'the-application' , $this->sessions[ 'a' ][ Session::CLIENT_ID ] ) ;
+    }
+
+    /**
+     * A client may send no user agent : the session kept its whole IP address, taken for a session already anonymized.
+     */
+    public function testASessionOpenedWithoutAUserAgentIsAnonymizedToo() :void
+    {
+        $this->sessions = [ 'a' => [ ...$this->session() , Session::USER_AGENT => null ] ] ;
+
+        $this->launch() ;
+
+        $this->assertAnonymized( $this->sessions[ 'a' ] ) ;
+    }
+
+    // =========================================================================
+    // The run
+    // =========================================================================
+
+    public function testASecondRunChangesNothing() :void
+    {
+        $this->sessions = [ 'a' => $this->session() , 'b' => [ ...$this->session() , Session::USER_AGENT => null ] ] ;
+
+        $this->launch() ;
+
+        $first  = $this->sessions ;
+        $tester = $this->launch() ;
+
+        $this->assertStringContainsString( 'No session was anonymized.' , $tester->getDisplay() ) ;
+        $this->assertSame( $first , $this->sessions , 'the hash of an identifier would be hashed again' ) ;
+    }
+
+    public function testADryRunCountsAndWritesNothing() :void
+    {
+        $this->sessions = $before = [ 'a' => $this->session() , 'b' => $this->session() ] ;
+
+        $tester = $this->launch([ '--dry-run' => true ]) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( '2 session(s) would be anonymized.' , $tester->getDisplay() ) ;
+        $this->assertSame( $before , $this->sessions ) ;
+        $this->assertSame( []      , $this->queries  ) ;
+
+        $this->sessions = [] ;
+
+        $this->assertStringContainsString( 'No sessions to anonymize.' , $this->launch([ '--dry-run' => true ])->getDisplay() ) ;
+    }
+
+    public function testWithoutAModelNothingIsDoneAndTheCommandSaysSo() :void
+    {
+        $tester = new CommandTester( new AuthSessionsAnonymizeCommand( 'sessions:anonymize' , new Container() ) ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->execute( [] ) ) ;
+        $this->assertStringContainsString( 'No sessions model configured' , $tester->getDisplay() ) ;
+    }
+
+    public function testAFailureOfTheStoreIsAFailureOfTheCommand() :void
+    {
+        $model = $this->createStub( Documents::class ) ;
+
+        $model->method( 'count' )->willThrowException( new RuntimeException( 'the store is down' ) ) ;
+
+        $tester = $this->launch( model : $model ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( 'the store is down' , $tester->getDisplay() ) ;
+    }
+
+    // =========================================================================
+    // Harness
+    // =========================================================================
+
+    /**
+     * @param array<string, mixed> $session
+     */
+    private function assertAnonymized( array $session ) :void
+    {
+        $this->assertSame( '203.0.113.0'             , $session[ Session::IP         ] ) ;
+        $this->assertSame( md5( 'anonymized:sub-1' ) , $session[ Schema::IDENTIFIER  ] ) ;
+        $this->assertNull( $session[ Session::TOKEN_HASH ] ) ;
+        $this->assertNull( $session[ Session::USER_AGENT ] ) ;
+        $this->assertEquals( (object) [] , $session[ Session::METADATA ] ) ;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $init
+     */
+    private function launch( array $input = [] , array $init = [] , ?Documents $model = null ) :CommandTester
+    {
+        $this->queries = [] ;
+
+        $command = new AuthSessionsAnonymizeCommand( 'sessions:anonymize' , new Container() ,
+        [
+            AuthSessionsAnonymizeCommand::SESSIONS_MODEL => $model ?? $this->store() ,
+            ...$init ,
+        ]) ;
+
+        $tester = new CommandTester( $command ) ;
+
+        $tester->execute( $input ) ;
+
+        return $tester ;
+    }
+
+    /**
+     * The sessions that still have a user agent or a token hash, as the store answers them.
+     *
+     * @return list<object>
+     */
+    private function pending() :array
+    {
+        $rows = [] ;
+
+        foreach( $this->sessions as $key => $session )
+        {
+            if( isset( $session[ Session::TOKEN_HASH ] ) || isset( $session[ Session::USER_AGENT ] ) )
+            {
+                $rows[] = (object) [ Schema::_KEY => $key , ...$session ] ;
+            }
+        }
+
+        return $rows ;
+    }
+
+    /**
+     * A session closed long ago.
+     *
+     * @return array<string, mixed>
+     */
+    private function session() :array
+    {
+        return
+        [
+            Schema::ACTIVE      => false ,
+            Schema::IDENTIFIER  => 'sub-1' ,
+            Session::CLIENT_ID  => 'the-application' ,
+            Session::IP         => '203.0.113.42' ,
+            Session::METADATA   => (object) [ 'device' => 'phone' ] ,
+            Session::REVOKED_AT => '2001-01-01T00:00:00Z' ,
+            Session::TOKEN_HASH => 'the-hash-of-a-token' ,
+            Session::USER_AGENT => 'Mozilla/5.0' ,
+        ] ;
+    }
+
+    /**
+     * A model over {@see self::$sessions}.
+     */
+    private function store() :Documents
+    {
+        $model = $this->createStub( Documents::class ) ;
+
+        $model->collection = 'sessions' ;
+
+        $model->method( 'count' )->willReturnCallback( function( array $init ) :int
+        {
+            $this->count = $init ;
+
+            return count( $this->pending() ) ;
+        }) ;
+
+        $model->method( 'getDocuments' )->willReturnCallback( function( string $query , array $binds = [] ) :array
+        {
+            $this->queries[] = [ 'query' => $query , 'binds' => $binds ] ;
+
+            if( !str_contains( $query , 'UPDATE' ) )
+            {
+                return $this->pending() ;
+            }
+
+            $written = [] ;
+
+            foreach( $binds[ Arango::DOCUMENTS ] as $patch )
+            {
+                $key = $patch[ Schema::_KEY ] ;
+
+                unset( $patch[ Schema::_KEY ] ) ;
+
+                $this->sessions[ $key ] = [ ...$this->sessions[ $key ] , ...$patch ] ;
+
+                $written[] = $key ;
+            }
+
+            return $written ;
+        }) ;
+
+        return $model ;
+    }
+}

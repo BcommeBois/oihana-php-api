@@ -31,6 +31,7 @@ use function oihana\arango\db\functions\dates\dateDiff;
 use function oihana\arango\db\functions\dates\dateNow;
 use function oihana\arango\db\operators\equal;
 use function oihana\arango\db\operators\greaterThanOrEqual;
+use function oihana\arango\db\operators\logicalOr;
 use function oihana\arango\db\operators\notEqual;
 use function oihana\core\date\now;
 use function oihana\core\strings\key;
@@ -43,6 +44,9 @@ use function oihana\http\helpers\ips\anonymizeIp;
  * {@see anonymizeIp()} (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI), removes
  * the user agent, hashes the identifier, and clears the token hash and
  * metadata. Targets sessions revoked more than `$anonymizeAfter` days ago.
+ *
+ * A session is left alone, as already anonymized, when it has neither a user agent nor
+ * a token hash. The user agent alone does not tell : a client may send none.
  *
  * Usage :
  * ```shell
@@ -185,7 +189,11 @@ class AuthSessionsAnonymizeCommand extends Kernel
                         dateDiff( key( Session::REVOKED_AT , AQL::DOC ) , dateNow() , self::DATE_DIFF_UNIT_DAY ) ,
                         $daysBind
                     ) ,
-                    notEqual          ( key( Session::USER_AGENT , AQL::DOC ) , AQL::NULL ) ,
+                    logicalOr
+                    (
+                        notEqual( key( Session::TOKEN_HASH , AQL::DOC ) , AQL::NULL ) ,
+                        notEqual( key( Session::USER_AGENT , AQL::DOC ) , AQL::NULL ) ,
+                    ) ,
                 ] ,
                 binds     : $binds ,
                 transformer : fn( object $row ) :array =>

@@ -33,13 +33,14 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
 /**
  * End-to-end smoke for the GDPR sessions anonymize command.
  *
- * Inserts four deterministic fake session rows in the Arango `sessions`
- * collection, each carrying a different IP shape (IPv4, IPv6, `null`,
- * malformed string) plus two safety fixtures (active row, too-young
- * revoked row, already-anonymized row) that the command MUST leave
- * untouched. Then invokes `command:auth:sessions:anonymize` with a
- * threshold that only the retro-dated rows cross : no real session is
- * that old, none is touched ({@see FarPastFixturesTrait}).
+ * Inserts five deterministic fake session rows in the Arango `sessions`
+ * collection, four with a different IP shape (IPv4, IPv6, `null`,
+ * malformed string) and one opened without a user agent, plus three
+ * safety fixtures (active row, too-young revoked row, already-anonymized
+ * row) that the command MUST leave untouched. Then invokes
+ * `command:auth:sessions:anonymize` with a threshold that only the
+ * retro-dated rows cross : no real session is that old, none is touched
+ * ({@see FarPastFixturesTrait}).
  *
  * Assertions :
  *
@@ -47,13 +48,14 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
  *   - IPv6 → truncated to `/48` (last 80 bits → 0).
  *   - `null` IP → stays `null`.
  *   - Malformed IP → pass-through (no-op contract of `anonymizeIp()`).
+ *   - A row without a user agent is anonymized as the others.
  *   - `userAgent` cleared on every anonymized row.
  *   - `identifier` replaced by `md5('anonymized:' + original)` and shape
  *     matches a 32-char lowercase hex string.
  *   - `tokenHash` cleared.
  *   - Active row untouched (still has IP, userAgent, raw identifier).
  *   - Too-young revoked row untouched.
- *   - Already-anonymized row untouched (filter excludes `userAgent IS NULL`).
+ *   - Already-anonymized row untouched (neither a user agent nor a token hash).
  *
  * The fixtures are tracked in `$fakeKeys` and dropped in a `finally`
  * block so a partial failure cannot leak rows. Pass `--keep-fixtures`
@@ -146,15 +148,16 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
             $ipv6Key      = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '2001:db8:cafe::1'  , userAgent : 'Test/IPv6'     , tag : 'ipv6'    ) ;
             $nullIpKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : null                , userAgent : 'Test/NullIp'   , tag : 'nullip'  ) ;
             $weirdKey     = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : 'not-an-ip'         , userAgent : 'Test/Weird'    , tag : 'weird'   ) ;
+            $noAgentKey   = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '203.0.113.99'      , userAgent : null            , tag : 'noagent' ) ;
 
             // Safety fixtures — MUST stay untouched.
             $activeKey    = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : true  , ip : '198.51.100.1'     , userAgent : 'Test/Active'   , tag : 'active'  ) ;
             $youngKey     = $this->insertFakeSession( $io , revokedDaysAgo : 0                      , active : false , ip : '198.51.100.2'     , userAgent : 'Test/Young'    , tag : 'young'   ) ;
-            $alreadyKey   = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '198.51.100.3'     , userAgent : null            , tag : 'already' ) ;
+            $alreadyKey   = $this->insertFakeSession( $io , revokedDaysAgo : self::FIXTURE_AGE_DAYS , active : false , ip : '198.51.100.3'     , userAgent : null            , tag : 'already' , hasToken : false ) ;
 
             $required =
             [
-                $ipv4Key , $ipv6Key , $nullIpKey , $weirdKey ,
+                $ipv4Key , $ipv6Key , $nullIpKey , $weirdKey , $noAgentKey ,
                 $activeKey , $youngKey , $alreadyKey ,
             ] ;
 
@@ -184,10 +187,11 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
 
             $io->section( 'Asserting anonymised rows' ) ;
 
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv4Key   , '203.0.113.0'        , 'IPv4 → /24'                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv6Key   , '2001:db8:cafe::'    , 'IPv6 → /48'                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $nullIpKey , null                 , 'null IP → null'              , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $weirdKey  , 'not-an-ip'          , 'malformed IP → pass-through' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv4Key    , '203.0.113.0'     , 'IPv4 → /24'                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv6Key    , '2001:db8:cafe::' , 'IPv6 → /48'                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $nullIpKey  , null              , 'null IP → null'              , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $weirdKey   , 'not-an-ip'       , 'malformed IP → pass-through' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $noAgentKey , '203.0.113.0'     , 'no user agent → /24'         , $passed , $errors ) ;
 
             $io->section( 'Asserting safety fixtures (left untouched)' ) ;
 
@@ -425,7 +429,7 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
 
     /**
      * Inserts a single fake session row. Returns the `_key` or `null`
-     * on error.
+     * on error. A row already anonymized has no token hash.
      */
     private function insertFakeSession
     (
@@ -435,6 +439,7 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
         ?string      $ip ,
         ?string      $userAgent ,
         string       $tag ,
+        bool         $hasToken = true ,
     )
     :?string
     {
@@ -458,7 +463,7 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
                 Session::CLIENT_ID         => 'test-sessions-anonymize' ,
                 Session::IP                => $ip ,
                 Session::USER_AGENT        => $userAgent ,
-                Session::TOKEN_HASH        => hash( HashAlgorithm::SHA256 , 'fake-token-' . $tag ) ,
+                Session::TOKEN_HASH        => $hasToken ? hash( HashAlgorithm::SHA256 , 'fake-token-' . $tag ) : null ,
                 Schema::ACTIVE             => $active ,
                 Session::REVOKED_AT        => $revokedAt ,
                 Session::REVOCATION_REASON => $active ? null : SessionRevocationReason::USER_REVOKED ,

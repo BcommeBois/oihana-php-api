@@ -2303,6 +2303,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`auth:sessions:anonymize` takes a session opened without a user agent** (2026-12-28) — a session without a user agent
+  passed for a session already anonymized. A client may send none : the session kept its whole IP address and its identifier
+  until it was purged. A session is now left alone when it has neither a user agent nor a token hash. No session is anonymized
+  twice : the command has always cleared both.
+  - `auth:test:sessions:anonymize` opens one, and its session already anonymized no longer has a token hash.
 - **The coverage counts the tests of the photos and of the icons again** (2026-12-28) — four test classes said they cover classes that moved to
   `oihana/php-medias`, and `AuthTestServiceProbeCommandTest` a command the coverage leaves out. PHPUnit gave 58 warnings, ended
   `composer coverage` in failure, and dropped what these tests run. They now name the classes of this package alone.
