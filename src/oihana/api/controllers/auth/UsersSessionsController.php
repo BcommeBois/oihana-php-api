@@ -65,6 +65,7 @@ class UsersSessionsController extends DocumentsController
         $this->initializeSessionsModel ( $init , $container ) ;
         $this->initializeUsersModel    ( $init , $container ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
+        $this->initializeExpectedLocks ( $init , $container ) ;
     }
 
     use InjectFilterTrait       ,

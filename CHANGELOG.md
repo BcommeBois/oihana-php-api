@@ -125,6 +125,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An email tells that someone tries passwords on an account, or that an account was locked** (2026-12-29) — nobody learnt it
+  without opening the console of Zitadel. `LoginAlerter`, new, sends the email and writes a line in the audit logs :
+  - from the 5th wrong password in 15 minutes on an account, then nothing for an hour on that account : one line each time
+    would let a stranger fill the audit logs. The three numbers are settings ;
+  - each time an account is locked.
+  - `ZitadelLoginAlertWebhookController`, new, receives both events of Zitadel, `user.human.password.check.failed` and
+    `user.locked`. Zitadel signs each Target with its own secret : an application declares one route and one instance for each.
+  - Zitadel gives neither the address nor the browser of who tries, and tells nothing about a name that does not exist. The
+    audit line names the account, and nobody as the author.
+  - An account the API does not know is told too, by its identifier : it may administrate Zitadel.
+  - `ExpectedAccountLocks`, new : to close every session of an account, the API locks it in Zitadel then unlocks it, and that
+    lock would alert. `MeSessionsController`, `UsersSessionsController` and `UserStatusController` announce it first, given
+    `UserTokensRevokerTrait::EXPECTED_LOCKS`.
+  - No account is locked by the API : it tells, a person decides. Nothing changes until an application declares the routes.
 - **An email tells the team that an account received the role `superadmin`** (2026-12-29) — a stolen or a careless account
   could make another superadmin, and nobody learnt it without reading the audit logs. `RoleGrantAlerter`, new, listens to the
   edges user → role, which every way of giving a role goes through : the page of an account, its creation, a command of the

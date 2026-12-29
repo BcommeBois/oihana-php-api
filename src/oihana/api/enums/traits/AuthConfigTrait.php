@@ -178,6 +178,16 @@ trait AuthConfigTrait
      */
     public const string WEBHOOK_PASSWORD_CHANGED = 'password_changed' ;
 
+    /**
+     * `[zitadel.webhooks.password_failed]` — the call received when a wrong password is given.
+     */
+    public const string WEBHOOK_PASSWORD_FAILED = 'password_failed' ;
+
+    /**
+     * `[zitadel.webhooks.user_locked]` — the call received when an account is locked.
+     */
+    public const string WEBHOOK_USER_LOCKED = 'user_locked' ;
+
     // ------- Roles
 
     /**

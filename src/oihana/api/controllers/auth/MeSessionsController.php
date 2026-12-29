@@ -72,6 +72,7 @@ class MeSessionsController extends DocumentsController
         $this->initializeUsersModel    ( $init , $container ) ;
         $this->initializeSessionsModel ( $init , $container ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
+        $this->initializeExpectedLocks ( $init , $container ) ;
     }
 
     use CurrentSessionTrait     ,

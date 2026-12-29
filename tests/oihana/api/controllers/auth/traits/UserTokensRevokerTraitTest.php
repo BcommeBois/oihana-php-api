@@ -6,6 +6,7 @@ use ReflectionMethod;
 use RuntimeException;
 use stdClass;
 
+use oihana\api\auth\ExpectedAccountLocks;
 use oihana\api\controllers\auth\traits\UserTokensRevokerTrait;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
@@ -17,12 +18,14 @@ use org\schema\constants\Schema;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversTrait;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
 
+use tests\oihana\api\auth\casbin\mocks\InMemoryMemcached;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 use xyz\oihana\schema\auth\User;
@@ -50,6 +53,16 @@ class UserTokensRevokerFixture
     public function callRevoke( string $userKey ) :bool
     {
         return $this->revokeAllUserTokens( $userKey ) ;
+    }
+
+    /**
+     * Sets where the locks are announced, as a controller does.
+     *
+     * @param ExpectedAccountLocks|null $locks Where.
+     */
+    public function setExpectedLocks( ?ExpectedAccountLocks $locks ) :void
+    {
+        $this->initializeExpectedLocks( [ self::EXPECTED_LOCKS => $locks ] , null ) ;
     }
 
     /**
@@ -405,6 +418,45 @@ class UserTokensRevokerTraitTest extends TestCase
     }
 
     /**
+     * The lock the API sets is announced before Zitadel is called : the alert of the locks must not take it for a true one.
+     */
+    public function testTheLockIsAnnouncedBeforeItIsSet() :void
+    {
+        $locks   = new ExpectedAccountLocks( new InMemoryMemcached() ) ;
+        $zitadel = $this->createZitadelClientMock() ;
+
+        $zitadel->expects( $this->once() )->method( 'lockUser' )->willReturnCallback( function() use ( $locks ) :array
+        {
+            $this->assertTrue( $locks->take( 'zid-1' ) , 'Announced before the call.' ) ;
+            $locks->expect( 'zid-1' ) ;
+
+            return $this->rawSuccess() ;
+        } ) ;
+        $zitadel->method( 'unlockUser' )->willReturn( $this->rawSuccess() ) ;
+
+        $this->assertTrue( $this->announcing( $locks , $zitadel )->callRevoke( 'u-1' ) ) ;
+        $this->assertTrue( $locks->take( 'zid-1' ) , 'Still announced : Zitadel tells the lock a little after it.' ) ;
+    }
+
+    /**
+     * An account already locked, or a call that failed, sets no lock : the announcement would hide a true one.
+     */
+    #[TestWith([ 409 ])]
+    #[TestWith([ 500 ])]
+    public function testTheAnnouncementIsTakenBackWhenNoLockWasSet( int $status ) :void
+    {
+        $locks   = new ExpectedAccountLocks( new InMemoryMemcached() ) ;
+        $zitadel = $this->createZitadelClientMock() ;
+
+        $zitadel->method( 'lockUser'   )->willReturn( $this->rawFailure( $status ) ) ;
+        $zitadel->method( 'unlockUser' )->willReturn( $this->rawSuccess() ) ;
+
+        $this->announcing( $locks , $zitadel )->callRevoke( 'u-1' ) ;
+
+        $this->assertFalse( $locks->take( 'zid-1' ) ) ;
+    }
+
+    /**
      * The three private steps guard themselves against what `revokeAllUserTokens()` already
      * checks — a missing client or a missing model. No public path reaches these guards, so
      * they are called directly.
@@ -416,6 +468,28 @@ class UserTokensRevokerTraitTest extends TestCase
         $this->assertFalse( new ReflectionMethod( $fixture , 'attemptUnlockWithRetry'   )->invoke( $fixture , 'zid-1' ) ) ;
         $this->assertNull ( new ReflectionMethod( $fixture , 'resolveUserIdentifier'    )->invoke( $fixture , 'u-1'   ) ) ;
         $this->assertFalse( new ReflectionMethod( $fixture , 'stampTokensInvalidBefore' )->invoke( $fixture , 'u-1'   ) ) ;
+    }
+
+    /**
+     * A fixture that announces its locks, for the account `zid-1`.
+     *
+     * @param ExpectedAccountLocks $locks   Where they are announced.
+     * @param ZitadelClient        $zitadel The client of Zitadel.
+     *
+     * @return UserTokensRevokerFixture
+     */
+    private function announcing( ExpectedAccountLocks $locks , ZitadelClient $zitadel ) :UserTokensRevokerFixture
+    {
+        $users = $this->createUsersModelMock() ;
+        $users->method( 'get'    )->willReturn( $this->userObject( 'zid-1' ) ) ;
+        $users->method( 'update' )->willReturn( null ) ;
+
+        $fixture = new UserTokensRevokerFixture() ;
+        $fixture->setExpectedLocks( $locks   ) ;
+        $fixture->setUsersModel   ( $users   ) ;
+        $fixture->setZitadelClient( $zitadel ) ;
+
+        return $fixture ;
     }
 
     // -----------------------------------------------------------

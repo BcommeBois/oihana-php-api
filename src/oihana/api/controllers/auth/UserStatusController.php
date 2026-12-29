@@ -111,6 +111,7 @@ class UserStatusController extends AddressedPropertyController
      * @param array<string, mixed> $init      Supports the standard `PropertyController`
      *                             init keys (`Arango::MODEL`, `Arango::PROPERTY`,
      *                             …) plus :
+     *                             - {@see self::EXPECTED_LOCKS} (announces the lock of the lock/unlock dance on disable)
      *                             - {@see self::ROLES_MODEL}
      *                             - {@see self::SESSIONS_MODEL}
      *                             - {@see self::USER_HAS_ROLES}
@@ -127,7 +128,8 @@ class UserStatusController extends AddressedPropertyController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeRolesModel       ( $init , $container )
+        $this->initializeExpectedLocks    ( $init , $container )
+             ->initializeRolesModel       ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeUserHasRoles     ( $init , $container )
              ->initializeUsersModel       ( $init , $container )

@@ -4,6 +4,10 @@ namespace oihana\api\controllers\auth\traits;
 
 use Throwable;
 
+use DI\Container;
+
+use oihana\api\auth\ExpectedAccountLocks;
+
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
@@ -13,6 +17,11 @@ use oihana\zitadel\traits\ZitadelClientTrait;
 use xyz\oihana\schema\auth\User;
 
 use org\schema\constants\Schema;
+
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+
+use function oihana\core\container\resolveDependency;
 
 /**
  * Reusable cutter for a user's authentication chain.
@@ -47,6 +56,10 @@ use org\schema\constants\Schema;
  * (`DELETE /me/sessions/{id}` and admin equivalent) do NOT call this
  * trait — only the bulk flow needs to cut the refresh chain.
  *
+ * Zitadel tells that lock as it tells one that follows too many wrong
+ * passwords : with {@see self::EXPECTED_LOCKS}, it is announced first, and
+ * {@see \oihana\api\auth\LoginAlerter} alerts nobody.
+ *
  * Requires :
  * - {@see UsersModelTrait}    for `$usersModel` (Arango cutoff)
  * - {@see ZitadelClientTrait} for `$zitadelClient` (lock/unlock dance)
@@ -58,6 +71,16 @@ trait UserTokensRevokerTrait
 {
     use UsersModelTrait    ,
         ZitadelClientTrait ;
+
+    /**
+     * Init key for the {@see ExpectedAccountLocks} service.
+     */
+    public const string EXPECTED_LOCKS = 'expectedLocks' ;
+
+    /**
+     * Where the lock is announced ; `null` : it is not, and the alert of the locks takes it for a true one.
+     */
+    protected ?ExpectedAccountLocks $expectedLocks = null ;
 
     /**
      * Backoff delays (milliseconds) between unlock retry attempts.
@@ -74,6 +97,24 @@ trait UserTokensRevokerTrait
      * @var int[]
      */
     protected array $unlockRetryDelaysMs = [ 100 , 500 , 2000 ] ;
+
+    /**
+     * Sets where the locks are announced.
+     *
+     * @param array<string, mixed> $init      The options : {@see self::EXPECTED_LOCKS}.
+     * @param Container|null       $container The container the service is read from.
+     *
+     * @return static
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     */
+    protected function initializeExpectedLocks( array $init , ?Container $container ) :static
+    {
+        $this->expectedLocks = resolveDependency( $init[ self::EXPECTED_LOCKS ] ?? null , $container ) ;
+
+        return $this ;
+    }
 
     /**
      * Invalidates every active access and refresh token of the user.
@@ -168,6 +209,8 @@ trait UserTokensRevokerTrait
      *
      * @param string      $userKey    Arango `_key` of the user, for log context only.
      * @param string|null $identifier Zitadel user identifier, or null when unresolvable.
+     *
+     * @return void
      */
     private function cutZitadelRefreshChain( string $userKey , ?string $identifier ) :void
     {
@@ -192,9 +235,16 @@ trait UserTokensRevokerTrait
             return ;
         }
 
+        $this->expectedLocks?->expect( $identifier ) ;
+
         $lockResult   = $this->zitadelClient->lockUser( $identifier ) ;
         $lockStatus   = $lockResult[ ZitadelOutput::STATUS  ] ?? 0     ;
         $lockSuccess  = $lockResult[ ZitadelOutput::SUCCESS ] ?? false ;
+
+        if( !$lockSuccess )
+        {
+            $this->expectedLocks?->take( $identifier ) ; // no lock was set : the next one is a true one
+        }
 
         if( $lockStatus === HttpStatusCode::CONFLICT )
         {
