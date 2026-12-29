@@ -43,15 +43,24 @@ use tests\oihana\api\controllers\ControllerContainer;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 /**
- * Tests for the MeSessionsController: delete and deleteAll.
+ * The sessions of the caller : they are listed, closed one by one or all at once, and the current one is told apart.
  *
- * Note: list() delegates to DocumentsController which requires full DI initialization,
- * so we only test delete/deleteAll overrides here.
+ * @package tests\oihana\api\controllers\auth
+ * @author  Marc Alcaraz
  */
 #[CoversClass( MeSessionsController::class )]
 #[AllowMockObjectsWithoutExpectations]
 class MeSessionsControllerTest extends TestCase
 {
+    /**
+     * A controller built without its constructor, with the given services.
+     *
+     * @param Documents|null     $sessionsModel The model of the sessions.
+     * @param Documents|null     $usersModel    The model of the users.
+     * @param ZitadelClient|null $zitadelClient The client of the identity provider.
+     *
+     * @return MeSessionsController
+     */
     private function createController
     (
         ?Documents     $sessionsModel = null ,
@@ -72,6 +81,11 @@ class MeSessionsControllerTest extends TestCase
         return $controller ;
     }
 
+    /**
+     * A client of the identity provider that accepts to lock and unlock a user.
+     *
+     * @return ZitadelClient
+     */
     private function createZitadelClientMock() :ZitadelClient
     {
         $mock = $this->getMockBuilder( ZitadelClient::class )
@@ -90,6 +104,10 @@ class MeSessionsControllerTest extends TestCase
     /**
      * Builds the `user` row returned by `usersModel->get()` so the trait
      * can resolve the Zitadel identifier needed by the lock/unlock dance.
+     *
+     * @param string $identifier The identifier of the user at the identity provider.
+     *
+     * @return stdClass
      */
     private function userObject( string $identifier = 'zid-1' ) :stdClass
     {
@@ -99,6 +117,14 @@ class MeSessionsControllerTest extends TestCase
         return $u ;
     }
 
+    /**
+     * A model that answers the given documents, and accepts every update.
+     *
+     * @param object|null        $getResult  The document a read answers.
+     * @param array<object>|null $listResult The documents a list answers, none when null.
+     *
+     * @return Documents
+     */
     private function createDocumentsMock( ?object $getResult = null , ?array $listResult = null ) :Documents
     {
         $mock = $this->getMockBuilder( Documents::class )
@@ -113,6 +139,14 @@ class MeSessionsControllerTest extends TestCase
         return $mock ;
     }
 
+    /**
+     * A request, and who it comes from.
+     *
+     * @param string|null $userId The identifier of the caller, null when nobody is signed in.
+     * @param string|null $bearer The access token of the request, if any.
+     *
+     * @return \Psr\Http\Message\ServerRequestInterface
+     */
     private function createRequest( ?string $userId = null , ?string $bearer = null ) :\Psr\Http\Message\ServerRequestInterface
     {
         $factory = new ServerRequestFactory() ;
@@ -434,7 +468,10 @@ class MeSessionsControllerTest extends TestCase
      * reflection. `$init` is passed by reference in the real signature so we
      * use `invokeArgs()` with an explicit reference slot.
      *
-     * @param array<string, mixed> $init
+     * @param MeSessionsController                          $controller The controller.
+     * @param \Psr\Http\Message\ServerRequestInterface|null $request    The request.
+     * @param array<string, mixed>                          $init       The options given to the model.
+     *
      * @return array<string, mixed> The mutated init array.
      */
     private function invokeInject( MeSessionsController $controller , ?\Psr\Http\Message\ServerRequestInterface $request , array $init = [] ) :array
@@ -446,11 +483,26 @@ class MeSessionsControllerTest extends TestCase
         return $init ;
     }
 
+    /**
+     * Writes a filter as the address holds it.
+     *
+     * @param array<mixed> $filter The filter.
+     *
+     * @return string
+     */
     private function encodeFilter( array $filter ) :string
     {
         return json_encode( $filter , JSON_THROW_ON_ERROR ) ;
     }
 
+    /**
+     * A request whose address holds a filter.
+     *
+     * @param string      $filter The filter, as the address holds it.
+     * @param string|null $bearer The access token of the request, if any.
+     *
+     * @return \Psr\Http\Message\ServerRequestInterface
+     */
     private function createRequestWithFilter( string $filter , ?string $bearer = 'mytoken' ) :\Psr\Http\Message\ServerRequestInterface
     {
         $factory = new ServerRequestFactory() ;
@@ -803,13 +855,14 @@ class MeSessionsControllerTest extends TestCase
     }
 
     /**
-     * The listing is narrowed to the sessions of the caller, and the session carrying the
-     * caller's token is flagged as the current one.
+     * The listing is narrowed to the sessions of the caller, and the session of the request is flagged as the current one :
+     * the rows do not have to hold the hash of the token.
      */
     public function testListIsNarrowedToTheCallerAndFlagsTheCurrentSession() :void
     {
         $captured = null ;
-        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'foundRows' ])->getMock() ;
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'foundRows' , 'get' ])->getMock() ;
+        $sessions->expects( $this->never() )->method( 'get' ) ;
         $sessions->expects( $this->once() )->method( 'list' )->willReturnCallback
         (
             function( array $init ) use ( &$captured ) :array
@@ -818,8 +871,8 @@ class MeSessionsControllerTest extends TestCase
 
                 return
                 [
-                    (object) [ Schema::_KEY => 's1' , Session::TOKEN_HASH => hash( HashAlgorithm::SHA256 , 'mytoken' ) ] ,
-                    (object) [ Schema::_KEY => 's2' , Session::TOKEN_HASH => hash( HashAlgorithm::SHA256 , 'another' ) ] ,
+                    (object) [ Schema::_KEY => 's1' ] ,
+                    (object) [ Schema::_KEY => 's2' ] ,
                 ] ;
             }
         ) ;
@@ -832,7 +885,8 @@ class MeSessionsControllerTest extends TestCase
             MeSessionsController::USERS_MODEL => $this->createDocumentsMock( getResult: $this->userObject() ) ,
         ]) ;
 
-        $result = $controller->list( $this->createRequest( 'zitadel-123' , 'mytoken' ) , new Response() ) ;
+        $request = $this->createRequest( 'zitadel-123' , 'mytoken' )->withAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY , 's1' ) ;
+        $result  = $controller->list( $request , new Response() ) ;
 
         $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
         $this->assertStringContainsString( Session::USER_ID , json_encode( $captured[ Arango::FILTER ] ?? null ) ) ;
@@ -842,12 +896,46 @@ class MeSessionsControllerTest extends TestCase
         $this->assertSame( [ true , false ] , array_column( $documents , Session::CURRENT ) ) ;
     }
 
+    /**
+     * When the middleware did not tell the session, it is looked for once by the hash of the token.
+     */
+    public function testListLooksForTheCurrentSessionByItsTokenOtherwise() :void
+    {
+        $asked    = [] ;
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' , 'foundRows' , 'get' ])->getMock() ;
+
+        $sessions->method( 'foundRows' )->willReturn( 2 ) ;
+        $sessions->method( 'list' )->willReturn([ (object) [ Schema::_KEY => 's1' ] , (object) [ Schema::_KEY => 's2' ] ]) ;
+        $sessions->method( 'get'  )->willReturnCallback
+        (
+            function( array $init ) use ( &$asked ) :object
+            {
+                $asked[] = [ $init[ Arango::KEY ] ?? null , $init[ Arango::VALUE ] ?? null ] ;
+                return (object) [ Schema::_KEY => 's2' ] ;
+            }
+        ) ;
+
+        $controller = $this->wiredController
+        ([
+            ModelParam::MODEL                 => $sessions ,
+            MeSessionsController::USERS_MODEL => $this->createDocumentsMock( getResult: $this->userObject() ) ,
+        ]) ;
+
+        $result    = $controller->list( $this->createRequest( 'zitadel-123' , 'mytoken' ) , new Response() ) ;
+        $documents = json_decode( (string) $result->getBody() , true )[ Output::RESULT ] ?? [] ;
+
+        $this->assertSame( [ false , true ] , array_column( $documents , Session::CURRENT ) ) ;
+        $this->assertSame( [ [ Session::TOKEN_HASH , hash( HashAlgorithm::SHA256 , 'mytoken' ) ] ] , $asked ) ;
+    }
+
     // =========================================================================
     // Helpers of the real constructor
     // =========================================================================
 
     /**
      * A model whose read fails.
+     *
+     * @return Documents
      */
     private function failingModel() :Documents
     {
@@ -862,6 +950,8 @@ class MeSessionsControllerTest extends TestCase
      *
      * @param array<string, mixed>  $init   The initialization keys.
      * @param RecordingLogger|null $logger The logger the container hands over, if any.
+     *
+     * @return MeSessionsController
      */
     private function wiredController( array $init , ?RecordingLogger $logger = null ) :MeSessionsController
     {

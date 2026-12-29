@@ -7,32 +7,22 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\AuthResponse;
+use oihana\api\controllers\auth\traits\CurrentSessionTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\controllers\auth\traits\UserTokensRevokerTrait;
 use oihana\api\middlewares\CheckJwtAuthentication;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
-use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 use oihana\arango\controllers\traits\inject\InjectFilterTrait;
-use oihana\arango\models\enums\filters\FilterParam;
-use oihana\controllers\enums\ControllerParam;
-use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 use oihana\enums\Param;
 use oihana\exceptions\BindException;
-use oihana\zitadel\enums\ZitadelCookie;
 
 use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\SessionRevocationReason;
-
-use function oihana\arango\db\binds\aqlBind;
-use function oihana\arango\db\operators\equal;
-use function oihana\arango\db\operators\notEqual;
-use function oihana\core\strings\key;
-use function oihana\http\helpers\auth\getBearerToken;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -67,8 +57,8 @@ class MeSessionsController extends DocumentsController
      *   same `Models::SESSIONS` reference under both keys; the two
      *   properties are aliases of each other on this controller.
      *
-     * @param Container $container
-     * @param array     $init Supports all DocumentsController keys + {@see self::USERS_MODEL}
+     * @param Container            $container The DI container.
+     * @param array<string, mixed> $init      Supports all DocumentsController keys + {@see self::USERS_MODEL}
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -84,7 +74,8 @@ class MeSessionsController extends DocumentsController
         $this->initializeZitadelClient ( $init , $container ) ;
     }
 
-    use CurrentUserTrait        ,
+    use CurrentSessionTrait     ,
+        CurrentUserTrait        ,
         InjectFilterTrait       ,
         SessionsRevokerTrait    ,
         UserTokensRevokerTrait  ;
@@ -92,12 +83,12 @@ class MeSessionsController extends DocumentsController
     /**
      * Revokes a specific session for the current user.
      *
-     * @param Request|null $request
-     * @param Response|null $response
-     * @param array $args
-     * @param array $init
+     * @param Request|null         $request  The request.
+     * @param Response|null        $response The response.
+     * @param array<string, mixed> $args     The arguments of the route.
+     * @param array<string, mixed> $init     The options given to the model.
      *
-     * @return mixed
+     * @return mixed The answer.
      *
      * @throws BindException
      * @throws ContainerExceptionInterface
@@ -182,10 +173,10 @@ class MeSessionsController extends DocumentsController
      * is logged but does NOT change the 200 response — the trait's own
      * structured logging carries the diagnostic detail.
      *
-     * @param Request|null $request
-     * @param Response|null $response
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
      *
-     * @return mixed
+     * @return mixed The answer.
      *
      * @throws BindException
      * @throws ContainerExceptionInterface
@@ -211,20 +202,12 @@ class MeSessionsController extends DocumentsController
 
         try
         {
-            // Prefer the session `_key` resolved upstream by the JWT
-            // middleware (request attribute) — it is the authoritative
-            // identifier of the originating session row. Fall back to a
-            // local lookup-by-tokenHash for legacy code paths where the
-            // attribute is unavailable (e.g. tests stubbing the auth
-            // middleware out).
-            $excludeKey = is_string( $request?->getAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY ) )
-                ? $request->getAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY )
-                : $this->resolveCurrentSessionKey( $request ) ;
-
+            // Without a current session, every session of the user is revoked : the caller's own browser too is then
+            // logged out, the safe side for such a gesture.
             $revoked = $this->revokeActiveSessions
             (
                 $userKey ,
-                excludeSessionKey : $excludeKey ,
+                excludeSessionKey : $this->currentSessionKey( $request ) ,
                 reason            : SessionRevocationReason::USER_REVOKED ,
             ) ;
 
@@ -265,9 +248,9 @@ class MeSessionsController extends DocumentsController
      * Flow :
      *
      * 1. Reads the upstream-populated {@see CheckJwtAuthentication::ATTR_SESSION_KEY}
-     *    attribute. Falls back to a tokenHash lookup via
-     *    {@see self::resolveCurrentSessionKey()} when the attribute is
-     *    missing (test harnesses, custom middleware chains).
+     *    attribute through {@see self::currentSessionKey()}, which falls back
+     *    to a tokenHash lookup when the attribute is missing (test harnesses,
+     *    custom middleware chains).
      * 2. Reloads the row by `_key` to capture its Zitadel `sid`,
      *    forwarded to the propagation branch of
      *    {@see SessionsRevokerTrait::revokeOneSession()} so
@@ -281,8 +264,8 @@ class MeSessionsController extends DocumentsController
      * an M2M (Service Account) caller that never owns a session row,
      * or an out-of-band call without a Bearer / cookie.
      *
-     * @param Request|null  $request
-     * @param Response|null $response
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
      *
      * @return mixed
      *
@@ -301,14 +284,9 @@ class MeSessionsController extends DocumentsController
             return $this->fail( $request , $response , HttpStatusCode::UNAUTHORIZED , 'Authentication required' ) ;
         }
 
-        $sessionKey = $request?->getAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY ) ;
+        $sessionKey = $this->currentSessionKey( $request ) ;
 
-        if( !is_string( $sessionKey ) || $sessionKey === '' )
-        {
-            $sessionKey = $this->resolveCurrentSessionKey( $request ) ;
-        }
-
-        if( !is_string( $sessionKey ) || $sessionKey === '' )
+        if( $sessionKey === null )
         {
             return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'No current session to revoke' ) ;
         }
@@ -348,12 +326,12 @@ class MeSessionsController extends DocumentsController
      * current session and the other sessions independently. When no `current`
      * clause is present, every session of the user is returned.
      *
-     * @param Request|null $request
-     * @param Response|null $response
-     * @param array $args
-     * @param array $init
+     * @param Request|null         $request  The request.
+     * @param Response|null        $response The response.
+     * @param array<string, mixed> $args     The arguments of the route.
+     * @param array<string, mixed> $init     The options given to the model.
      *
-     * @return mixed
+     * @return mixed The answer.
      *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
@@ -386,8 +364,8 @@ class MeSessionsController extends DocumentsController
     /**
      * Enriches documents with the `current` flag before output.
      *
-     * Overrides OutputDocumentsTrait to mark the session matching
-     * the current access token as `current: true`.
+     * Overrides OutputDocumentsTrait to mark the session the request
+     * comes from as `current: true`.
      *
      * {@inheritDoc}
      */
@@ -403,159 +381,9 @@ class MeSessionsController extends DocumentsController
     {
         if( $documents )
         {
-            $currentHash = $this->getCurrentTokenHash( $request ) ;
-
-            foreach( $documents as $session )
-            {
-                $session->current = ( $currentHash && ( $session->tokenHash ?? null ) === $currentHash ) ;
-            }
+            $this->flagCurrentSession( $request , $documents ) ;
         }
 
         return parent::outputDocuments( $request , $response , $documents , $params , $options ) ;
-    }
-
-    // =========================================================================
-    // Protected
-    // =========================================================================
-
-    /**
-     * Extracts the current access token hash from the request.
-     *
-     * @param Request|null $request The PSR-7 request.
-     *
-     * @return string|null The SHA-256 hash of the access token.
-     */
-    protected function getCurrentTokenHash( ?Request $request ) :?string
-    {
-        if( !$request )
-        {
-            return null ;
-        }
-
-        // RFC 6750 §2.1 — Authorization scheme matched case-insensitively via oihana\http\helpers\auth\getBearerToken().
-        $token = getBearerToken( $request ) ?? ( $request->getCookieParams()[ ZitadelCookie::ACCESS_TOKEN ] ?? null ) ;
-
-        return $token ? hash( HashAlgorithm::SHA256 , $token ) : null ;
-    }
-
-    /**
-     * Resolves the ArangoDB `_key` of the session that originated the current
-     * request by looking up its `tokenHash`.
-     *
-     * Fallback for `deleteAll()` when the upstream JWT middleware did not
-     * populate the {@see CheckJwtAuthentication::ATTR_SESSION_KEY} request
-     * attribute (e.g. tests, custom middleware chains). Returns `null` when
-     * the token cannot be extracted or no matching row exists — `deleteAll()`
-     * then revokes every session of the user without exclusion, which is the
-     * safe default (the worst case is that the caller's own browser is also
-     * logged out, which is the conservative behaviour for a privacy-sensitive
-     * operation).
-     *
-     * @param Request|null $request The PSR-7 request.
-     *
-     * @return string|null The session `_key`, or null when unresolved.
-     */
-    protected function resolveCurrentSessionKey( ?Request $request ) :?string
-    {
-        $tokenHash = $this->getCurrentTokenHash( $request ) ;
-
-        if( $tokenHash === null )
-        {
-            return null ;
-        }
-
-        try
-        {
-            $session = $this->model?->get([ Arango::KEY => Session::TOKEN_HASH , Arango::VALUE => $tokenHash ]) ;
-
-            $key = $session->_key ?? null ;
-
-            return is_string( $key ) && $key !== '' ? $key : null ;
-        }
-        catch( Throwable $e )
-        {
-            $this->logger?->warning( "Failed to resolve current session key: " . $e->getMessage() ) ;
-            return null ;
-        }
-    }
-
-    /**
-     * Injects a `tokenHash` comparison derived from the client's current access
-     * token when the URL filter contains a `current:true|false` clause.
-     *
-     * - `current:true`  → `doc.tokenHash == @<bind>`
-     * - `current:false` → `doc.tokenHash != @<bind>`
-     *
-     * `tokenHash` is deliberately kept out of the sessions DI `AQL::FILTERS`
-     * whitelist (it is a SHA-256 hash of the client's access token and must
-     * never be exposed to a URL-level `?filter=` consumer). Using
-     * `AQL::CONDITIONS` + `AQL::BINDS` bypasses the whitelist and — since
-     * `$init` is not stored in `$params[FILTER]` — guarantees the hash never
-     * leaks into the `url` field of the response.
-     *
-     * The `current` clause itself is NOT stripped from the request: a no-op
-     * callable is registered for `Prop::CURRENT` in the sessions DI
-     * `AQL::FILTERS` whitelist so the filter pipeline accepts it without
-     * emitting a warning and keeps the original `?filter=current:...` visible
-     * in the response url.
-     *
-     * The current token hash is always resolvable here because the request
-     * has been authenticated upstream by `CheckJwtAuthentication`. If that
-     * invariant ever breaks, the clause is silently dropped and the response
-     * falls back to every session of the user.
-     *
-     * @param Request|null $request The incoming PSR-7 request.
-     * @param array        $init    The controller init array — modified in
-     *                              place with `AQL::CONDITIONS` + `AQL::BINDS`
-     *                              entries when a `current` clause is found.
-     *
-     * @throws BindException
-     */
-    protected function injectCurrentFilterCondition( ?Request $request , array &$init ) :void
-    {
-        if( !$request )
-        {
-            return ;
-        }
-
-        $filterParam = $request->getQueryParams()[ ControllerParam::FILTER ] ?? null ;
-
-        if( !is_string( $filterParam ) || !json_validate( $filterParam ) )
-        {
-            return ;
-        }
-
-        $decoded = json_decode( $filterParam , true ) ;
-
-        if( !is_array( $decoded ) )
-        {
-            return ;
-        }
-
-        $clauses     = isset( $decoded[ FilterParam::KEY ] ) ? [ $decoded ] : $decoded ;
-        $currentHash = $this->getCurrentTokenHash( $request ) ;
-
-        if( !$currentHash )
-        {
-            return ;
-        }
-
-        foreach( $clauses as $clause )
-        {
-            if( !is_array( $clause ) || ( $clause[ FilterParam::KEY ] ?? null ) !== Session::CURRENT )
-            {
-                continue ;
-            }
-
-            $wantCurrent = filter_var( $clause[ FilterParam::VAL ] ?? null , FILTER_VALIDATE_BOOLEAN ) ;
-            $localBinds  = is_array( $init[ AQL::BINDS ] ?? null ) ? $init[ AQL::BINDS ] : [] ;
-
-            $condition = $wantCurrent
-                       ? equal   ( key( Session::TOKEN_HASH , AQL::DOC ) , aqlBind( $currentHash , $localBinds , 'meSessionsCurrentHash' ) )
-                       : notEqual( key( Session::TOKEN_HASH , AQL::DOC ) , aqlBind( $currentHash , $localBinds , 'meSessionsCurrentHash' ) ) ;
-
-            $init[ AQL::CONDITIONS ][] = $condition ;
-            $init[ AQL::BINDS ]        = $localBinds ;
-        }
     }
 }

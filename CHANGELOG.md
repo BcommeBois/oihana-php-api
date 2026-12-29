@@ -125,6 +125,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SessionsController` lists the sessions of every account** (2026-12-29) — `GET /users/{id}/sessions` shows those of one
+  account : to see who is connected, every account had to be opened. The list tells the session of the caller (`current`), and
+  gives the photo of the person each session belongs to when its model joins them (`user`) and `MediaRelation::PORTRAITS` is
+  set. It only reads : a session is closed by the route of its account.
 - **An account has one business identity of each type, and a person one account** (2026-12-27) — an account could be linked to
   two salespersons, and one salesperson to two accounts : what reads « the » salesperson of an account then took the first
   one the base gave. `UserIdentitiesController`, new, serves `POST` and `DELETE /users/{id}/identities/{person}` in place of
@@ -1852,6 +1856,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The hash of the access token no longer has to be served to tell the session of the caller** (2026-12-29) —
+  `GET /me/sessions` wrote `current` by comparing `tokenHash`, so the model had to give it to the client. The session is now
+  recognized by its key, which the authentication gives with the request ; without it, it is looked for by the hash, as
+  before. The model of the sessions may leave `tokenHash` out of its `AQL::FIELDS`.
+  - `CurrentSessionTrait` holds it, with the filter `current` : `MeSessionsController` and `SessionsController` share it.
 - **`auth:indexes` adds an index on the date of the audit logs** (2026-12-29) — `[ created ]`, next to `[ agent, created ]`,
   which only serves the activities of one account. The listing of every account, the most recent first, read and sorted the
   whole collection for each page ; it now reads that page alone. On a database that is already there, run the command again :
