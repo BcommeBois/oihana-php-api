@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\legal ;
 
+use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 
 /**
@@ -58,6 +59,14 @@ final class LegalPersonsModel extends Documents
         $this->counted[] = $init ;
 
         return array_shift( $this->counts ) ?? 0 ;
+    }
+
+    /**
+     * @param array<array-key, mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        return array_find( $this->rows , static fn( object $row ) :bool => $row->_key === $init[ Arango::VALUE ] ) ;
     }
 
     /**

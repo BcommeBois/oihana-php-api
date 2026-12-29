@@ -7,6 +7,7 @@ use LogicException ;
 
 use oihana\api\legal\LegalReader ;
 use oihana\api\legal\LegalRecipients ;
+use oihana\api\legal\LegalReminderLog ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Edges ;
 use oihana\exceptions\http\Error404 ;
@@ -18,6 +19,7 @@ use PHPUnit\Framework\TestCase ;
 use xyz\oihana\schema\constants\LegalStrategy ;
 use xyz\oihana\schema\legal\LegalAgreement ;
 use xyz\oihana\schema\legal\LegalRecipient ;
+use xyz\oihana\schema\legal\LegalReminder ;
 
 /**
  * Who a text is for, and who has not answered yet.
@@ -253,6 +255,88 @@ final class LegalRecipientsTest extends TestCase
     }
 
     // =========================================================================
+    // Who is reminded
+    // =========================================================================
+
+    /**
+     * Another reminder may be sent to who came, who has not answered, and who was not reminded a short time ago.
+     */
+    public function testEachPersonTellsTheirLastReminder() :void
+    {
+        $this->users->rows = array_map
+        (
+            static fn( int $key ) :object => (object) [ '_key' => (string) $key , 'activated' => $key !== 5 ] ,
+            range( 1 , 6 )
+        ) ;
+
+        $this->agreements->rows = [ (object) [ 'agent' => '6' , 'version' => 3 , 'startTime' => '2030-03-17T08:00:00Z' ] ] ;
+
+        $reminders = new LegalModel() ;
+
+        $reminders->rows =
+        [
+            '2' => [ '_key' => '2' , 'agent' => '42' , 'actionStatus' => 'sent'    , 'startTime' => '2030-03-31T00:00:00Z' ] ,
+            '3' => [ '_key' => '3' , 'agent' => '42' , 'actionStatus' => 'sent'    , 'startTime' => '2030-03-20T00:00:00Z' ] ,
+            '4' => [ '_key' => '4' , 'agent' => '42' , 'actionStatus' => 'pending' , 'startTime' => '2030-03-31T00:00:00Z' ] ,
+        ] ;
+
+        $log     = new LegalReminderLog( $reminders , clock : static fn() => new DateTimeImmutable( '2030-04-01T00:00:00Z' ) ) ;
+        $persons = $this->recipients( log : $log )->list( 'personal-data' ) ;
+
+        $this->assertSame( [ true , false , true , true , false , false ] , array_column( $persons , 'remindable' ) ) ;
+        $this->assertFalse( isset( $persons[ 0 ]->reminder ) ) ;
+        $this->assertInstanceOf( LegalReminder::class , $persons[ 1 ]->reminder ) ;
+        $this->assertSame( [ 'sent' , '2030-03-31T00:00:00Z' ] , [ $persons[ 1 ]->reminder->actionStatus , $persons[ 1 ]->reminder->startTime ] ) ;
+        $this->assertSame( 'failed' , $persons[ 3 ]->reminder->actionStatus ) ; // it has been about to leave for a day
+        $this->assertFalse( isset( $persons[ 1 ]->reminder->agent ) ) ; // who asked is not told
+    }
+
+    public function testNothingIsToldOfTheRemindersThatAreNotKept() :void
+    {
+        $this->users->rows = [ (object) [ '_key' => '1' , 'activated' => true ] ] ;
+
+        $this->assertFalse( isset( $this->recipients()->list( 'personal-data' )[ 0 ]->remindable ) ) ;
+    }
+
+    public function testSomePersonsAreReadAmongThoseATextIsFor() :void
+    {
+        $this->users->rows = [ (object) [ '_key' => '12' , 'activated' => true ] ] ;
+
+        $service  = $this->recipients() ;
+        $audience = new LegalReader( $this->documents , $this->versions , 'fr' )->audience( 'personal-data' ) ;
+        $persons  = $service->among( $audience , [ '12' , '13' ] ) ;
+
+        $this->assertSame( [ 12 ] , array_keys( $persons ) ) ;
+        $this->assertSame( '12' , $persons[ '12' ]->_key ) ;
+
+        $asked = $this->users->listed[ 0 ] ;
+
+        $this->assertSame( [ self::ACTIVE , 'doc._key IN @legalPersons' ] , $asked[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'legalActive' => 'active' , 'legalPersons' => [ '12' , '13' ] ] , $asked[ Arango::BINDS ] ) ;
+        $this->assertSame( 2 , $asked[ Arango::LIMIT ] ) ;
+
+        $this->assertSame( [] , $service->among( $audience , [] ) ) ;
+        $this->assertCount( 1 , $this->users->listed ) ;
+    }
+
+    public function testTheRolesOfAnAccountAreThoseItWasGiven() :void
+    {
+        $asked = null ;
+        $bonds = static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'list' ])->getStub() ;
+
+        $bonds->method( 'list' )->willReturnCallback( function( array $init ) use ( &$asked ) :array
+        {
+            $asked = $init ;
+
+            return [ (object) [ '_to' => 'roles/12' ] , (object) [ '_to' => 'roles/13' ] ] ;
+        }) ;
+
+        $this->assertSame( [ '12' , '13' ] , $this->recipients( bonds : $bonds )->rolesOf( '4242' ) ) ;
+        $this->assertSame( [ 'doc._from == @legalPerson' ] , $asked[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'legalPerson' => 'users/4242' ] , $asked[ Arango::BINDS ] ) ;
+    }
+
+    // =========================================================================
     // How many they are
     // =========================================================================
 
@@ -332,17 +416,19 @@ final class LegalRecipientsTest extends TestCase
     /**
      * Returns the service, on April 1st.
      *
-     * @param string|null $roles The collection of the roles, as the bond tells it.
+     * @param string|null           $roles The collection of the roles, as the bond tells it.
+     * @param LegalReminderLog|null $log   The last reminder of each person.
+     * @param Edges|null            $bonds The bond between the accounts and their roles.
      */
-    private function recipients( ?string $roles = 'roles' ) :LegalRecipients
+    private function recipients( ?string $roles = 'roles' , ?LegalReminderLog $log = null , ?Edges $bonds = null ) :LegalRecipients
     {
-        $bonds = static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+        $bonds ??= static::getStubBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
 
         $bonds->collection = 'user_has_roles' ;
         $bonds->to         = $roles === null ? null : new LegalPersonsModel( $roles ) ;
 
         $reader = new LegalReader( $this->documents , $this->versions , 'fr' , static fn() => new DateTimeImmutable( '2030-04-01T00:00:00Z' ) ) ;
 
-        return new LegalRecipients( $this->users , $bonds , $this->agreements , $reader ) ;
+        return new LegalRecipients( $this->users , $bonds , $this->agreements , $reader , $log ) ;
     }
 }

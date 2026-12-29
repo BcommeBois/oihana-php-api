@@ -150,6 +150,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reminding the persons a text waits for** (2026-12-29) — who follows a text knew who had not answered, and had to write to
+  them one by one.
+  - `LegalReminders::remind()`, new, sends a mail to the persons somebody chose. The mail names every text that waits for the
+    person, not only the one that was asked for. Nothing is sent by itself.
+  - Who is not reminded is told with the reason (`LegalSkipReason`) : nothing waits for them, they never came, or they were
+    reminded a short time ago. The others receive their mail. A retired text is refused (`legal_document_retired`).
+  - `LegalReminderLog`, new, keeps the last reminder of each person, whose line goes with the account, without any address. A
+    person receives one mail in seven days at most, whatever the text ; the application sets the number of days. A mail that
+    failed does not count, nor one that is still about to leave after an hour. Two requests at the same moment send one mail.
+  - The mails leave after the response (`AfterResponse`). The texts are read at that moment : nothing leaves to who has just
+    answered, nor to an account disabled meanwhile.
+  - `LegalReminderMailer`, new, gives the template `legal-reminder` the title of each text, the date to answer by, and what
+    changed for who answered to an earlier version. The application provides the template. `MailVariable` gains `documents`,
+    `title`, `summary`, `deadline` and `openUrl`.
+  - `LegalRecipients` tells the last reminder of each person, and whether another one may be sent now (`remindable`), once it
+    receives the log. `among()` reads chosen persons, and `rolesOf()` the roles given to an account.
 - **Who a text waits for** (2026-12-29) — each person knew which texts wait for them, and nothing told those who publish a
   text who had not read it yet : they had no one to remind.
   - `LegalRecipients`, new, lists the active accounts a text is for, by their names. Each one tells whether the text waits for

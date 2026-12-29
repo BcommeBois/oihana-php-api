@@ -40,6 +40,16 @@ class MailVariable
     public const string CONFIRM_URL = 'confirmUrl' ;
 
     /**
+     * The date a text waits for an answer until, formatted for the reader ; empty when there is none.
+     */
+    public const string DEADLINE = 'deadline' ;
+
+    /**
+     * The texts that wait for the recipient, each with its `title`, its `summary` and its `deadline`.
+     */
+    public const string DOCUMENTS = 'documents' ;
+
+    /**
      * The e-mail address of the recipient.
      */
     public const string EMAIL = 'email' ;
@@ -95,6 +105,11 @@ class MailVariable
     public const string OLD_EMAIL = 'oldEmail' ;
 
     /**
+     * The link that opens the application.
+     */
+    public const string OPEN_URL = 'openUrl' ;
+
+    /**
      * The date a change was requested, formatted for the reader.
      */
     public const string REQUESTED_AT = 'requestedAt' ;
@@ -105,9 +120,19 @@ class MailVariable
     public const string RESET_URL = 'resetUrl' ;
 
     /**
+     * What changed in a text since the last time the recipient answered ; empty when there is nothing to tell.
+     */
+    public const string SUMMARY = 'summary' ;
+
+    /**
      * The e-mail address the recipient writes to for help.
      */
     public const string SUPPORT_EMAIL = 'supportEmail' ;
+
+    /**
+     * The title of a text.
+     */
+    public const string TITLE = 'title' ;
 
     /**
      * The link that confirms a new e-mail address.

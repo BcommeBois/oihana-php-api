@@ -169,7 +169,7 @@ final class LegalModel extends Documents
     }
 
     /**
-     * Whether a document holds what the conditions ask : each one is `doc.field == @value`.
+     * Whether a document holds what the conditions ask : each one is `doc.field == @value`, or `doc.field IN @values`.
      *
      * @param array<string, mixed>    $row
      * @param array<array-key, mixed> $init
@@ -178,7 +178,15 @@ final class LegalModel extends Documents
     {
         foreach( $init[ Arango::CONDITIONS ] ?? [] as $condition )
         {
-            if( sscanf( $condition , 'doc.%s == @%s' , $field , $bind ) !== 2 || ( $row[ $field ] ?? null ) !== $init[ Arango::BINDS ][ $bind ] )
+            if( sscanf( $condition , 'doc.%s %s @%s' , $field , $operator , $bind ) !== 3 )
+            {
+                return false ;
+            }
+
+            $value = $row[ $field ] ?? null ;
+            $asked = $init[ Arango::BINDS ][ $bind ] ;
+
+            if( $operator === 'IN' ? !in_array( $value , $asked , true ) : $value !== $asked )
             {
                 return false ;
             }

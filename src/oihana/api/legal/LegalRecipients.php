@@ -20,6 +20,7 @@ use xyz\oihana\schema\auth\User ;
 use xyz\oihana\schema\constants\UserStatus ;
 use xyz\oihana\schema\legal\LegalAgreement ;
 use xyz\oihana\schema\legal\LegalRecipient ;
+use xyz\oihana\schema\legal\LegalReminder ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\binds\aqlBindCollection ;
@@ -61,17 +62,19 @@ class LegalRecipients
     /**
      * Creates the service.
      *
-     * @param Documents   $users      The model of the accounts : {@see User}.
-     * @param Edges       $userRoles  The bond between the accounts and their roles.
-     * @param Documents   $agreements The model of the answers : {@see LegalAgreement}.
-     * @param LegalReader $reader     Reads the texts and their versions.
+     * @param Documents             $users      The model of the accounts : {@see User}.
+     * @param Edges                 $userRoles  The bond between the accounts and their roles.
+     * @param Documents             $agreements The model of the answers : {@see LegalAgreement}.
+     * @param LegalReader           $reader     Reads the texts and their versions.
+     * @param LegalReminderLog|null $reminders  The last reminder of each person ; `null` to tell nothing about them.
      */
     public function __construct
     (
-        protected readonly Documents   $users ,
-        protected readonly Edges       $userRoles ,
-        protected readonly Documents   $agreements ,
-        protected readonly LegalReader $reader
+        protected readonly Documents         $users ,
+        protected readonly Edges             $userRoles ,
+        protected readonly Documents         $agreements ,
+        protected readonly LegalReader       $reader ,
+        protected readonly ?LegalReminderLog $reminders = null
     )
     {
     }
@@ -142,6 +145,11 @@ class LegalRecipients
     private const string BIND_NAME = 'legalName' ;
 
     /**
+     * The bind variable of an account.
+     */
+    private const string BIND_PERSON = 'legalPerson' ;
+
+    /**
      * The bind variable of the keys of the accounts.
      */
     private const string BIND_PERSONS = 'legalPersons' ;
@@ -173,6 +181,32 @@ class LegalRecipients
     ] ;
 
     /**
+     * Reads some persons, among those a text is for.
+     *
+     * @param LegalAudience $audience The audience of the text.
+     * @param list<string>  $persons  The keys of their accounts.
+     *
+     * @return array<array-key, LegalRecipient> The persons, by the key of the account. Who the text is not for is not there.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function among( LegalAudience $audience , array $persons ) :array
+    {
+        $scope = $persons === [] ? null : $this->scope( $audience ) ;
+
+        if( $scope === null )
+        {
+            return [] ;
+        }
+
+        $keys = aqlBind( $persons , $scope[ Arango::BINDS ] , self::BIND_PERSONS ) ;
+
+        $scope[ Arango::CONDITIONS ][] = in( key( Schema::_KEY , AQL::DOC ) , $keys ) ;
+
+        return array_column( $this->read( $audience , [ ...$scope , Arango::LIMIT => count( $persons ) ] ) , null , Schema::_KEY ) ;
+    }
+
+    /**
      * Counts the persons a text is for.
      *
      * @param string      $name      The short name of the text.
@@ -191,8 +225,8 @@ class LegalRecipients
     }
 
     /**
-     * Reads the persons a text is for, by their names. Each one tells whether the text waits for them, and their last answer that
-     * still counts, when there is one.
+     * Reads the persons a text is for, by their names. Each one tells whether the text waits for them, their last answer that still
+     * counts, their last reminder, and whether another one may be sent now.
      *
      * @param string      $name      The short name of the text.
      * @param bool|null   $pending   Those it waits for, or those it does not ; `null` for both.
@@ -225,23 +259,36 @@ class LegalRecipients
             return [] ;
         }
 
-        $persons = $this->users->list
-        ([
+        return $this->read( $audience ,
+        [
             ...$scope ,
-            Arango::LIMIT        => max( 1 , $limit ) , // zero would read them all
-            Arango::OFFSET       => max( 0 , $offset ) ,
-            Arango::QUERY_FIELDS => self::PERSON_FIELDS ,
-            Arango::SORT         => self::order() ,
+            Arango::LIMIT  => max( 1 , $limit ) , // zero would read them all
+            Arango::OFFSET => max( 0 , $offset ) ,
+        ]) ;
+    }
+
+    /**
+     * Reads the roles given to an account, as the texts look at them.
+     *
+     * @param string $userKey The key of the account.
+     *
+     * @return list<string> The keys of the roles.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function rolesOf( string $userKey ) :array
+    {
+        $binds = [] ;
+        $user  = $this->users->collection . Char::SLASH . $userKey ;
+
+        $bonds = $this->userRoles->list
+        ([
+            Arango::CONDITIONS   => [ equal( key( Schema::_FROM , AQL::DOC ) , aqlBind( $user , $binds , self::BIND_PERSON ) ) ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => [ Schema::_TO => Filter::DEFAULT ] ,
         ]) ;
 
-        $answers = $this->answersOf( $name , array_column( $persons , Schema::_KEY ) ) ;
-
-        $tell = function( object $person ) use ( $audience , $answers ) :LegalRecipient
-        {
-            return $this->recipient( $person , $audience , $answers[ $person->{ Schema::_KEY } ] ?? [] ) ;
-        } ;
-
-        return array_map( $tell , $persons ) ;
+        return array_map( static fn( string $role ) :string => basename( $role ) , array_column( $bonds , Schema::_TO ) ) ;
     }
 
     /**
@@ -422,6 +469,45 @@ class LegalRecipients
     }
 
     /**
+     * Reads the persons of an audience, with where each one is with the text.
+     *
+     * @param LegalAudience        $audience The audience of the text.
+     * @param array<string, mixed> $options  Which ones : the options of the model.
+     *
+     * @return list<LegalRecipient>
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function read( LegalAudience $audience , array $options ) :array
+    {
+        $persons = $this->users->list
+        ([
+            ...$options ,
+            Arango::QUERY_FIELDS => self::PERSON_FIELDS ,
+            Arango::SORT         => self::order() ,
+        ]) ;
+
+        $keys      = array_column( $persons , Schema::_KEY ) ;
+        $answers   = $this->answersOf( $audience->name , $keys ) ;
+        $reminders = $this->reminders?->of( $keys ) ;
+
+        $tell = function( object $person ) use ( $audience , $answers , $reminders ) :LegalRecipient
+        {
+            $key       = $person->{ Schema::_KEY } ;
+            $recipient = $this->recipient( $person , $audience , $answers[ $key ] ?? [] ) ;
+
+            if( $reminders !== null )
+            {
+                $this->remindable( $recipient , $reminders[ $key ] ?? null ) ;
+            }
+
+            return $recipient ;
+        } ;
+
+        return array_map( $tell , $persons ) ;
+    }
+
+    /**
      * Tells where a person is with a text.
      *
      * @param object             $person   The account, as it is stored.
@@ -458,6 +544,30 @@ class LegalRecipients
     }
 
     /**
+     * Completes a person with their last reminder, and whether another one may be sent now.
+     *
+     * @param LegalRecipient $recipient The person, completed.
+     * @param object|null    $reminder  Their last reminder, as it is stored ; `null` when there is none.
+     *
+     * @return void
+     *
+     * @throws Throwable When the date of the reminder cannot be read.
+     */
+    private function remindable( LegalRecipient $recipient , ?object $reminder ) :void
+    {
+        $recipient->remindable = $recipient->pending && $recipient->activated && !$this->reminders?->isRecent( $reminder ) ;
+
+        if( $reminder !== null )
+        {
+            $recipient->reminder = new LegalReminder
+            ([
+                Schema::ACTION_STATUS => $reminder->{ Schema::ACTION_STATUS } ,
+                Schema::START_TIME    => $reminder->{ Schema::START_TIME    } ,
+            ]) ;
+        }
+    }
+
+    /**
      * Writes which accounts are read : what a list and a count share.
      *
      * @param LegalAudience $audience  The audience of the text.
@@ -469,7 +579,14 @@ class LegalRecipients
      *
      * @throws Throwable When a bind variable is refused, or when a date of a version cannot be read.
      */
-    private function scope( LegalAudience $audience , ?bool $pending , ?bool $activated , ?string $search ) :?array
+    private function scope
+    (
+        LegalAudience $audience ,
+        ?bool         $pending   = null ,
+        ?bool         $activated = null ,
+        ?string       $search    = null
+    )
+    :?array
     {
         $waits = $audience->sufficient() !== [] ;
 
