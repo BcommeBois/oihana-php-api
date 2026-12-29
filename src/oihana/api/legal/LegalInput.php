@@ -226,7 +226,7 @@ class LegalInput
                 LegalDocumentVersion::STRATEGY => $this->oneOf( LegalStrategy::getAll() ) ,
             ] ,
             dates : [ LegalDocumentVersion::DEADLINE ] ,
-            flags : [ LegalDocumentVersion::REVIEW_REQUIRED ]
+            flags : [ LegalDocumentVersion::FULL_READ_REQUIRED , LegalDocumentVersion::REVIEW_REQUIRED ]
         ) ;
     }
 

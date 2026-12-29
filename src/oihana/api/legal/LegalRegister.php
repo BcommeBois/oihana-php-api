@@ -108,12 +108,13 @@ class LegalRegister
      */
     public const array DRAFT_FIELDS =
     [
-        LegalDocumentVersion::CHANGE_SUMMARY  ,
-        LegalDocumentVersion::DEADLINE        ,
-        LegalDocumentVersion::REVIEW_REQUIRED ,
-        LegalDocumentVersion::STRATEGY        ,
-        Schema::HEADLINE                      ,
-        Schema::TEXT                          ,
+        LegalDocumentVersion::CHANGE_SUMMARY     ,
+        LegalDocumentVersion::DEADLINE           ,
+        LegalDocumentVersion::FULL_READ_REQUIRED ,
+        LegalDocumentVersion::REVIEW_REQUIRED    ,
+        LegalDocumentVersion::STRATEGY           ,
+        Schema::HEADLINE                         ,
+        Schema::TEXT                             ,
     ] ;
 
     /**
@@ -141,20 +142,21 @@ class LegalRegister
      */
     private const array STORED_VERSION =
     [
-        LegalDocumentVersion::CANCELLED_AT    => Filter::DEFAULT ,
-        LegalDocumentVersion::CHANGE_SUMMARY  => Filter::DEFAULT ,
-        LegalDocumentVersion::DEADLINE        => Filter::DEFAULT ,
-        LegalDocumentVersion::REVIEW_REQUIRED => Filter::DEFAULT ,
-        LegalDocumentVersion::STRATEGY        => Filter::DEFAULT ,
-        LegalDocumentVersion::VALID_FROM      => Filter::DEFAULT ,
-        LegalDocumentVersion::VALID_THROUGH   => Filter::DEFAULT ,
-        Schema::_KEY                          => Filter::DEFAULT ,
-        Schema::AUTHOR                        => Filter::DEFAULT ,
-        Schema::DATE_PUBLISHED                => Filter::DEFAULT ,
-        Schema::HEADLINE                      => Filter::DEFAULT ,
-        Schema::MODIFIED                      => Filter::DEFAULT ,
-        Schema::TEXT                          => Filter::DEFAULT ,
-        Schema::VERSION                       => Filter::DEFAULT ,
+        LegalDocumentVersion::CANCELLED_AT       => Filter::DEFAULT ,
+        LegalDocumentVersion::CHANGE_SUMMARY     => Filter::DEFAULT ,
+        LegalDocumentVersion::DEADLINE           => Filter::DEFAULT ,
+        LegalDocumentVersion::FULL_READ_REQUIRED => Filter::DEFAULT ,
+        LegalDocumentVersion::REVIEW_REQUIRED    => Filter::DEFAULT ,
+        LegalDocumentVersion::STRATEGY           => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_FROM         => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_THROUGH      => Filter::DEFAULT ,
+        Schema::_KEY                             => Filter::DEFAULT ,
+        Schema::AUTHOR                           => Filter::DEFAULT ,
+        Schema::DATE_PUBLISHED                   => Filter::DEFAULT ,
+        Schema::HEADLINE                         => Filter::DEFAULT ,
+        Schema::MODIFIED                         => Filter::DEFAULT ,
+        Schema::TEXT                             => Filter::DEFAULT ,
+        Schema::VERSION                          => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -439,10 +441,10 @@ class LegalRegister
     /**
      * Writes the draft of a text : creates it, or changes what is told.
      *
-     * A new draft starts with the title, the content and the strategy of the version to come, or else of the one in force : what
-     * was just published is not lost by the next one. When there is neither, it starts with those of the last one published, so
-     * that a version cancelled for a mistake is corrected, not written again. What changes and the date limit are told anew each
-     * time.
+     * A new draft starts with the title, the content and the strategy of the version to come, or else of the one in force, and
+     * with whether it has to be read in full : what was just published is not lost by the next one. When there is neither, it
+     * starts with those of the last one published, so that a version cancelled for a mistake is corrected, not written again.
+     * What changes, the date limit and whether to read again are told anew each time.
      *
      * A text by language replaces the former one whole : a language left out is no longer there.
      *
@@ -704,10 +706,11 @@ class LegalRegister
 
         return
         [
-            LegalDocumentVersion::REVIEW_REQUIRED => true ,
-            LegalDocumentVersion::STRATEGY        => $from->{ LegalDocumentVersion::STRATEGY } ?? null ,
-            Schema::HEADLINE                      => $from->{ Schema::HEADLINE } ?? null ,
-            Schema::TEXT                          => $from->{ Schema::TEXT }     ?? null ,
+            LegalDocumentVersion::FULL_READ_REQUIRED => $from->{ LegalDocumentVersion::FULL_READ_REQUIRED } ?? false ,
+            LegalDocumentVersion::REVIEW_REQUIRED    => true ,
+            LegalDocumentVersion::STRATEGY           => $from->{ LegalDocumentVersion::STRATEGY } ?? null ,
+            Schema::HEADLINE                         => $from->{ Schema::HEADLINE } ?? null ,
+            Schema::TEXT                             => $from->{ Schema::TEXT }     ?? null ,
         ] ;
     }
 
@@ -805,10 +808,11 @@ class LegalRegister
         [
             ...array_map( static fn( mixed $byLanguage ) :array => array_intersect_key( (array) $byLanguage , $kept ) , $texts ) ,
             ...$dates ,
-            LegalDocumentVersion::REVIEW_REQUIRED => ( $draft->{ LegalDocumentVersion::REVIEW_REQUIRED } ?? true ) !== false ,
-            LegalDocumentVersion::STRATEGY        => $strategy ,
-            LegalDocumentVersion::VALID_FROM      => $this->written( $start ) ,
-            Schema::IN_LANGUAGE                   => $languages ,
+            LegalDocumentVersion::FULL_READ_REQUIRED => $draft->{ LegalDocumentVersion::FULL_READ_REQUIRED } ?? false ,
+            LegalDocumentVersion::REVIEW_REQUIRED    => ( $draft->{ LegalDocumentVersion::REVIEW_REQUIRED } ?? true ) !== false ,
+            LegalDocumentVersion::STRATEGY           => $strategy ,
+            LegalDocumentVersion::VALID_FROM         => $this->written( $start ) ,
+            Schema::IN_LANGUAGE                      => $languages ,
         ] ;
     }
 

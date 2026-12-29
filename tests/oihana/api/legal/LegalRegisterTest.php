@@ -269,6 +269,49 @@ final class LegalRegisterTest extends TestCase
     }
 
     /**
+     * Whether a text is read in full is kept with its version, and the next draft starts with it. Nothing told is false, and it
+     * never keeps a draft from being published.
+     */
+    public function testWhetherATextIsReadInFullIsKeptFromAVersionToTheNext() :void
+    {
+        $kept = fn( int|string $number ) :mixed => $this->version( $number )[ LegalDocumentVersion::FULL_READ_REQUIRED ] ;
+
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->assertFalse( $kept( 'draft' ) ) ;
+
+        $this->publish() ;
+        $this->assertFalse( $kept( 1 ) ) ;
+
+        $this->publish( [ LegalDocumentVersion::FULL_READ_REQUIRED => true ] ) ;
+        $this->assertTrue( $kept( 2 ) ) ;
+
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->assertTrue( $kept( 'draft' ) ) ;
+
+        $this->publish( [ LegalDocumentVersion::FULL_READ_REQUIRED => null ] ) ;
+        $this->assertFalse( $kept( 3 ) ) ;
+        $this->assertTrue( $kept( 2 ) ) ; // what was published does not change
+    }
+
+    /**
+     * A draft and a version written before it could be told are not to be read in full.
+     */
+    public function testWhatWasWrittenBeforeIsNotToBeReadInFull() :void
+    {
+        $this->publish() ;
+
+        unset( $this->versions->rows[ self::NAME . '-1' ][ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
+
+        $this->register->write( self::NAME , self::fields( [] ) , self::LEA ) ;
+        $this->assertFalse( $this->version( 'draft' )[ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
+
+        unset( $this->versions->rows[ self::NAME . '-draft' ][ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
+
+        $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ;
+        $this->assertFalse( $this->version( 2 )[ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
+    }
+
+    /**
      * What is missing is named, language by language ; a language left out whole is not missing.
      *
      * @return array<string, array{0: array<string, mixed>, 1: list<string>}>

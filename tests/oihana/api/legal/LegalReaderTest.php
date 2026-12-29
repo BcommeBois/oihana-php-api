@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\TestCase ;
 
 use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
 /**
  * What a reader sees of the texts people read or accept, and what only those who write see.
@@ -341,6 +342,44 @@ final class LegalReaderTest extends TestCase
         $text = $this->reader->document( 'personal-data' , $this->roles() , 'en' ) ;
 
         $this->assertSame( [ 'Vos données' , 'Une page' ] , [ $text->alternateName , $text->description ] ) ;
+    }
+
+    /**
+     * Wherever a version is shown, it tells whether it has to be read in full : never nothing, even when it was published before
+     * that could be told.
+     */
+    public function testAVersionAlwaysTellsWhetherItIsReadInFull() :void
+    {
+        $told = function() :array
+        {
+            $listed = $this->reader->documents( null )[ 0 ] ;
+            $text   = $this->reader->document( 'personal-data' , null ) ;
+            $answer = (object) [ 'document' => 'personal-data' , 'object' => 'personal-data-1' , 'inLanguage' => 'fr' ] ;
+
+            return array_column
+            (
+                [
+                    $listed->currentVersion , $listed->draft , $listed->upcomingVersion ,
+                    $text->currentVersion , $text->draft , $text->upcomingVersion ,
+                    $this->reader->document( 'personal-data' , $this->roles() )->currentVersion ,
+                    $this->reader->documents( $this->roles() )[ 0 ]->currentVersion ,
+                    $this->reader->draft( 'personal-data' ) ,
+                    $this->reader->version( 'personal-data' , 1 , $this->roles() ) ,
+                    $this->reader->answer( $answer )->object ,
+                    $this->reader->answers( [ $answer ] )[ 0 ]->object ,
+                ] ,
+                LegalDocumentVersion::FULL_READ_REQUIRED
+            ) ;
+        } ;
+
+        $this->assertSame( array_fill( 0 , 12 , false ) , $told() ) ;
+
+        foreach( array_keys( $this->versions->rows ) as $key )
+        {
+            $this->versions->rows[ $key ][ LegalDocumentVersion::FULL_READ_REQUIRED ] = true ;
+        }
+
+        $this->assertSame( array_fill( 0 , 12 , true ) , $told() ) ;
     }
 
     // =========================================================================

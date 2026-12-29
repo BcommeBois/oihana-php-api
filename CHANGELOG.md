@@ -150,6 +150,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A text to read in full before answering** (2026-12-29) — somebody could answer to a long text as soon as it opened.
+  - `PATCH /legal/{id}/draft` takes `fullReadRequired`, `true`, `false` or `null`, which is `false`. Anything else is refused with
+    `422`. It never keeps a draft from being published.
+  - It is kept with the version once published, and the next draft starts with it, as with the strategy.
+  - Every answer that shows a version tells it, `true` or `false`. A version published before is `false` : nothing is to be migrated.
+  - The application reads it, and chooses how to check that the text was gone through. The API cannot know it, and takes the answers
+    as before. The fingerprint of a version does not depend on it.
 - **Finding what is kept about a person** (2026-12-29) — somebody may ask for the data kept about them. The classes of
   `oihana\api\privacy` find them, count them and give them. No route uses them yet.
   - `PrivacyRegistry` tells where they are. A `PrivacyKind` is a kind of record a person is looked for in : an account, a contact. A

@@ -139,19 +139,20 @@ class LegalReader
      */
     public const array VERSION_FIELDS =
     [
-        LegalDocumentVersion::CHANGE_SUMMARY  => Filter::DEFAULT ,
-        LegalDocumentVersion::DEADLINE        => Filter::DEFAULT ,
-        LegalDocumentVersion::REVIEW_REQUIRED => Filter::DEFAULT ,
-        LegalDocumentVersion::SHA256          => Filter::DEFAULT ,
-        LegalDocumentVersion::STRATEGY        => Filter::DEFAULT ,
-        LegalDocumentVersion::VALID_FROM      => Filter::DEFAULT ,
-        LegalDocumentVersion::VALID_THROUGH   => Filter::DEFAULT ,
-        Schema::_KEY                          => Filter::DEFAULT ,
-        Schema::DATE_PUBLISHED                => Filter::DEFAULT ,
-        Schema::HEADLINE                      => Filter::DEFAULT ,
-        Schema::IN_LANGUAGE                   => Filter::DEFAULT ,
-        Schema::IS_PART_OF                    => Filter::DEFAULT ,
-        Schema::VERSION                       => Filter::DEFAULT ,
+        LegalDocumentVersion::CHANGE_SUMMARY     => Filter::DEFAULT ,
+        LegalDocumentVersion::DEADLINE           => Filter::DEFAULT ,
+        LegalDocumentVersion::FULL_READ_REQUIRED => Filter::DEFAULT ,
+        LegalDocumentVersion::REVIEW_REQUIRED    => Filter::DEFAULT ,
+        LegalDocumentVersion::SHA256             => Filter::DEFAULT ,
+        LegalDocumentVersion::STRATEGY           => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_FROM         => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_THROUGH      => Filter::DEFAULT ,
+        Schema::_KEY                             => Filter::DEFAULT ,
+        Schema::DATE_PUBLISHED                   => Filter::DEFAULT ,
+        Schema::HEADLINE                         => Filter::DEFAULT ,
+        Schema::IN_LANGUAGE                      => Filter::DEFAULT ,
+        Schema::IS_PART_OF                       => Filter::DEFAULT ,
+        Schema::VERSION                          => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -693,7 +694,7 @@ class LegalReader
     }
 
     /**
-     * Returns a version as it is shown.
+     * Returns a version as it is shown. One published before `fullReadRequired` existed does not hold it : it is `false`.
      *
      * @param object                       $version  The version, as it is stored. It is left as it was.
      * @param LegalTimeline                $timeline The versions of its text.
@@ -708,8 +709,9 @@ class LegalReader
     {
         $shown = clone $version ;
 
-        $shown->{ LegalDocumentVersion::VALID_THROUGH } = $timeline->endOf( $version ) ;
-        $shown->{ Schema::CREATIVE_WORK_STATUS }        = $timeline->statusOf( $version ) ;
+        $shown->{ LegalDocumentVersion::FULL_READ_REQUIRED } = $version->{ LegalDocumentVersion::FULL_READ_REQUIRED } ?? false ;
+        $shown->{ LegalDocumentVersion::VALID_THROUGH }      = $timeline->endOf( $version ) ;
+        $shown->{ Schema::CREATIVE_WORK_STATUS }             = $timeline->statusOf( $version ) ;
 
         $this->translated( $shown , self::VERSION_TEXTS , $language ) ;
 
