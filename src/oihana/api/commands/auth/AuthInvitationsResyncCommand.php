@@ -37,7 +37,9 @@ use xyz\oihana\schema\constants\Oihana;
  * Decision matrix (cf. {@see InvitationLifecycleTrait::computeMirrorTarget}):
  *
  *  - `user.loginsCount > 0`   → skipped (user activated, mirror irrelevant)
- *  - no invitation row at all → user.invitationStatus = `none`
+ *  - no invitation row at all → user.invitationStatus is kept : the invitation was
+ *    removed once it had ended long ago. `pending` becomes `expired`, and a user
+ *    without any status gets `none`
  *  - latest invitation found  → user.invitationStatus = invitation.actionStatus
  *
  * Dry-run by default. Pass `--force` to actually write the diffs.
@@ -61,24 +63,48 @@ class AuthInvitationsResyncCommand extends Kernel
         InvitationsModelTrait    ,
         UsersModelTrait          ;
 
+    /**
+     * The `--force` option : writes the diffs. Without it, the command only prints them.
+     */
     public const string OPTION_FORCE = 'force' ;
 
     /**
-     * The buckets the command sorts the users into : the diffs to write, the users already in step,
-     * those skipped, and the writes that failed.
+     * The bucket of the writes that failed.
      */
-    private const string BUCKET_ERRORS    = 'errors'    ;
-    private const string BUCKET_SKIPPED   = 'skipped'   ;
-    private const string BUCKET_SYNCED    = 'synced'    ;
+    private const string BUCKET_ERRORS = 'errors' ;
+
+    /**
+     * The bucket of the users left alone, because they are activated.
+     */
+    private const string BUCKET_SKIPPED = 'skipped' ;
+
+    /**
+     * The bucket of the diffs to write.
+     */
+    private const string BUCKET_SYNCED = 'synced' ;
+
+    /**
+     * The bucket of the users already in step.
+     */
     private const string BUCKET_UNCHANGED = 'unchanged' ;
 
     /**
-     * The status a diff reads on the user, and the one it writes.
+     * The status a diff reads on the user.
      */
     private const string ROW_CURRENT = 'current' ;
-    private const string ROW_TARGET  = 'target'  ;
 
     /**
+     * The status a diff writes on the user.
+     */
+    private const string ROW_TARGET = 'target' ;
+
+    /**
+     * Creates a new AuthInvitationsResyncCommand.
+     *
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The DI container, which gives the models.
+     * @param array<string, mixed> $init      The options of the command : the models of the invitations and of the users.
+     *
      * @throws DependencyException
      * @throws NotFoundException
      * @throws ContainerExceptionInterface
@@ -92,6 +118,11 @@ class AuthInvitationsResyncCommand extends Kernel
         $this->initializeUsersModel( $init , $container ) ;
     }
 
+    /**
+     * Declares the `--force` option.
+     *
+     * @return void
+     */
     protected function configure() :void
     {
         $this->addOption
@@ -102,6 +133,14 @@ class AuthInvitationsResyncCommand extends Kernel
         ) ;
     }
 
+    /**
+     * Prints the users whose status does not follow their latest invitation, and writes it with `--force`.
+     *
+     * @param InputInterface  $input  The input of the command, with its option.
+     * @param OutputInterface $output Where the diffs are told.
+     *
+     * @return int The exit code : a failure when a model is missing, or when a reading or a write fails.
+     */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
         [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
@@ -257,7 +296,7 @@ class AuthInvitationsResyncCommand extends Kernel
             $latest             = $latestByUser[ $userKey ] ?? null ;
             $latestActionStatus = $latest->actionStatus     ?? null ;
 
-            $target = $this->computeMirrorTarget( $loginsCount , $latestActionStatus ) ;
+            $target = $this->computeMirrorTarget( $loginsCount , $latestActionStatus , $current ) ;
 
             if( $target === null )
             {
@@ -321,6 +360,11 @@ class AuthInvitationsResyncCommand extends Kernel
      * uses `created` first (ISO 8601 strings sort lexicographically), then
      * falls back to `_key` to make ordering deterministic when two rows
      * carry the same timestamp.
+     *
+     * @param object $candidate The invitation to compare.
+     * @param object $current   The most recent invitation found so far.
+     *
+     * @return bool Whether `$candidate` takes its place.
      */
     protected function isMoreRecent( object $candidate , object $current ) :bool
     {

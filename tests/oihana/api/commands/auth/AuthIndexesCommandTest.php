@@ -9,6 +9,7 @@ use oihana\api\commands\auth\AuthIndexesCommand;
 use oihana\api\middlewares\AuditLog;
 use oihana\arango\clients\collection\Collection;
 use oihana\arango\clients\collection\indexes\IndexDefinition;
+use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\db\options\indexes\IndexOptions;
 use oihana\arango\db\options\indexes\PersistentIndexOptions;
 use oihana\arango\db\options\indexes\TTLIndexOptions;
@@ -35,6 +36,33 @@ final class AuthIndexesRefusingCommand extends AuthIndexesCommand
     public array $asked = [] ;
 
     /**
+     * The seconds each TTL index asked waits before it removes a document, by collection.
+     *
+     * @var array<string, int|float>
+     */
+    public array $delays = [] ;
+
+    /**
+     * The indexes dropped, in order.
+     *
+     * @var list<string>
+     */
+    public array $dropped = [] ;
+
+    /**
+     * Whether ArangoDB refuses to drop an index.
+     */
+    public bool $keepsIndexes = false ;
+
+    /**
+     * The TTL indexes ArangoDB already has : the seconds each one waits, by identifier, by collection. `null` : it cannot
+     * be asked.
+     *
+     * @var array<string, array<string, int>>|null
+     */
+    public ?array $stored = [] ;
+
+    /**
      * @param array<int, string> $refused The collections whose indexes ArangoDB refuses.
      */
     public function __construct( private readonly array $refused = [] )
@@ -55,7 +83,41 @@ final class AuthIndexesRefusingCommand extends AuthIndexesCommand
             $this->asked[] = [ (string) $collection , $indexOptions->fields , $indexOptions instanceof TTLIndexOptions ] ;
         }
 
+        if( $indexOptions instanceof TTLIndexOptions )
+        {
+            $this->delays[ (string) $collection ] = $indexOptions->expireAfter ;
+        }
+
         return in_array( $collection , $this->refused , true ) ? null : [ 'id' => 'index/1' ] ;
+    }
+
+    /**
+     * @param string $id The identifier of the index.
+     *
+     * @return bool Whether it is dropped.
+     */
+    protected function dropTtlIndex( string $id ) :bool
+    {
+        if( $this->keepsIndexes )
+        {
+            return false ;
+        }
+
+        $this->dropped[] = $id ;
+
+        return true ;
+    }
+
+    /**
+     * @param string $collection The name of the collection.
+     *
+     * @return array<string, int>
+     *
+     * @throws ArangoException When {@see self::$stored} is null.
+     */
+    protected function ttlIndexes( string $collection ) :array
+    {
+        return $this->stored === null ? throw new ArangoException( 'connection refused' ) : $this->stored[ $collection ] ?? [] ;
     }
 }
 
@@ -127,6 +189,96 @@ class AuthIndexesCommandTest extends TestCase
 
         $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertSame( 2 , new ReflectionProperty( AuthIndexesCommand::class , 'failedIndexes' )->getValue( $command ) ) ;
+    }
+
+    /**
+     * Without a number of days, an ended invitation is never removed, nor a password reset.
+     */
+    public function testNothingIsRemovedWithoutANumberOfDays() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+
+        [ $status , $output ] = $this->index( $command ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [ 'audit_logs' => 0 , 'sessions' => 0 ] , $command->delays , 'those carry the date of their removal' ) ;
+        $this->assertSame( [] , $command->dropped ) ;
+        $this->assertStringContainsString( 'No TTL index on invitations.endTime : an ended document is never removed' , $output ) ;
+    }
+
+    /**
+     * Each of the two waits for its own number of days after the end.
+     */
+    public function testAnEndedInvitationIsRemovedAfterItsDays() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+        $command->purgeAfter = [ AuthIndexesCommand::INVITATIONS => 30 , AuthIndexesCommand::PASSWORD_RESETS => 7 ] ;
+
+        [ $status , $output ] = $this->index( $command ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( 2592000 , $command->delays[ 'invitations'     ] ) ;
+        $this->assertSame( 604800  , $command->delays[ 'password_resets' ] ) ;
+        $this->assertContains( [ 'invitations' , [ Schema::END_TIME ] , true ] , $command->asked ) ;
+        $this->assertStringContainsString( '✓ TTL index on invitations.endTime, 30 day(s) after' , $output ) ;
+    }
+
+    /**
+     * ArangoDB refuses a second TTL index : the former one goes first, and stays when it already waits for the right time.
+     */
+    public function testAnIndexIsReplacedOnlyWhenTheDaysChange() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+        $command->purgeAfter = [ AuthIndexesCommand::INVITATIONS => 30 , AuthIndexesCommand::PASSWORD_RESETS => 30 ] ;
+        $command->stored     = [ 'invitations' => [ 'invitations/1' => 2592000 ] , 'password_resets' => [ 'password_resets/2' => 604800 ] ] ;
+
+        [ $status ] = $this->index( $command ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertSame( [ 'password_resets/2' ] , $command->dropped ) ;
+        $this->assertSame( 2592000 , $command->delays[ 'password_resets' ] ) ;
+    }
+
+    /**
+     * 🚨 An index left behind would go on removing what the configuration now says to keep.
+     */
+    public function testAnIndexIsDroppedWhenNothingIsToBeRemovedAnyMore() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+        $command->purgeAfter = [ AuthIndexesCommand::INVITATIONS => 0 ] ;
+        $command->stored     = [ 'invitations' => [ 'invitations/1' => 2592000 ] , 'password_resets' => [ 'password_resets/2' => 0 ] ] ;
+
+        $this->index( $command ) ;
+
+        $this->assertSame( [ 'invitations/1' , 'password_resets/2' ] , $command->dropped ) ;
+        $this->assertArrayNotHasKey( 'invitations'     , $command->delays ) ;
+        $this->assertArrayNotHasKey( 'password_resets' , $command->delays ) ;
+    }
+
+    /**
+     * An index that cannot be dropped, or indexes that cannot be read : the command says so, and fails.
+     */
+    public function testAnIndexThatCannotBeReplacedFailsTheCommand() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+        $command->keepsIndexes = true ;
+        $command->purgeAfter   = [ AuthIndexesCommand::INVITATIONS => 30 ] ;
+        $command->stored       = [ 'invitations' => [ 'invitations/1' => 604800 ] ] ;
+
+        [ $status , $output ] = $this->index( $command ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( '✗ TTL index on invitations.endTime, the former one cannot be dropped' , $output ) ;
+        $this->assertArrayNotHasKey( 'invitations' , $command->delays , 'no second index is asked' ) ;
+
+        $command = new AuthIndexesRefusingCommand() ;
+        $command->stored = null ;
+
+        [ $status , $output ] = $this->index( $command ) ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'the indexes cannot be read : connection refused' , $output ) ;
+        $this->assertStringContainsString( '2 index(es) failed' , $output ) ;
     }
 
     /**

@@ -37,10 +37,10 @@ class InvitationLifecycleTraitFixture
         $method->invoke( $this , $userKey , $status ) ;
     }
 
-    public function callComputeMirrorTarget( ?int $loginsCount , ?string $latestActionStatus ) :?string
+    public function callComputeMirrorTarget( ?int $loginsCount , ?string $latestActionStatus , ?string $current = null ) :?string
     {
         $method = new ReflectionMethod( $this , 'computeMirrorTarget' ) ;
-        return $method->invoke( $this , $loginsCount , $latestActionStatus ) ;
+        return $method->invoke( $this , $loginsCount , $latestActionStatus , $current ) ;
     }
 
     public function callWriteUserInvitationStatus( string $userKey , string $status ) :void
@@ -67,6 +67,25 @@ class InvitationLifecycleTraitFixture
 #[AllowMockObjectsWithoutExpectations]
 class InvitationLifecycleTraitTest extends TestCase
 {
+    /**
+     * An invitation is removed once it has ended long ago : the user keeps what he already says, except that he waits for
+     * an invitation that is gone.
+     */
+    public function testAnInvitationThatIsGoneLeavesTheUserWhatItSaid() :void
+    {
+        $fixture = new InvitationLifecycleTraitFixture() ;
+
+        $this->assertSame( 'expired'   , $fixture->callComputeMirrorTarget( 0 , null , 'pending'   ) ) ;
+        $this->assertSame( 'expired'   , $fixture->callComputeMirrorTarget( 0 , null , 'expired'   ) ) ;
+        $this->assertSame( 'cancelled' , $fixture->callComputeMirrorTarget( 0 , null , 'cancelled' ) ) ;
+        $this->assertSame( 'none'      , $fixture->callComputeMirrorTarget( 0 , null , 'none'      ) ) ;
+        $this->assertSame( 'none'      , $fixture->callComputeMirrorTarget( 0 , null , ''          ) ) ;
+        $this->assertSame( 'none'      , $fixture->callComputeMirrorTarget( 0 , null               ) ) ;
+
+        $this->assertSame( 'pending' , $fixture->callComputeMirrorTarget( 0 , 'pending' , 'expired' ) , 'an invitation still there decides' ) ;
+        $this->assertNull( $fixture->callComputeMirrorTarget( 3 , null , 'pending' ) , 'an activated user is left alone' ) ;
+    }
+
     public function testNominalCallWritesExpectedPayload() :void
     {
         $usersMock = $this->getMockBuilder( Documents::class )

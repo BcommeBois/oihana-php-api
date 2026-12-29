@@ -42,9 +42,12 @@ trait InvitationLifecycleTrait
      * The contract:
      *  - `loginsCount > 0`  → returns `null` (the user is activated; the
      *    mirror is irrelevant and must not be overwritten).
-     *  - no invitation row  → returns {@see InvitationStatus::NONE} (the
-     *    user has never been invited, or every historical invitation was
-     *    physically deleted).
+     *  - no invitation row  → the user was never invited, or the invitation
+     *    was removed once it had ended long ago. What the user already says
+     *    is then the only trace left, and it is returned as-is — except
+     *    `pending`, which becomes {@see InvitationStatus::EXPIRED} : an
+     *    invitation that is gone cannot be waited for. Without any trace,
+     *    {@see InvitationStatus::NONE}.
      *  - otherwise          → returns the `actionStatus` of the latest
      *    invitation as-is.
      *
@@ -55,10 +58,11 @@ trait InvitationLifecycleTrait
      * @param string|null $latestActionStatus  `actionStatus` of the most
      *                                         recent invitation row, or null
      *                                         when none exists.
+     * @param string|null $current             The user's `invitationStatus` field.
      *
      * @return string|null  The target status, or `null` to skip the mirror.
      */
-    protected function computeMirrorTarget( ?int $loginsCount , ?string $latestActionStatus ) :?string
+    protected function computeMirrorTarget( ?int $loginsCount , ?string $latestActionStatus , ?string $current = null ) :?string
     {
         if( $loginsCount !== null && $loginsCount > 0 )
         {
@@ -67,7 +71,12 @@ trait InvitationLifecycleTrait
 
         if( $latestActionStatus === null || $latestActionStatus === '' )
         {
-            return InvitationStatus::NONE ;
+            return match( $current )
+            {
+                null , ''                 => InvitationStatus::NONE ,
+                InvitationStatus::PENDING => InvitationStatus::EXPIRED ,
+                default                   => $current ,
+            } ;
         }
 
         return $latestActionStatus ;
@@ -84,6 +93,8 @@ trait InvitationLifecycleTrait
      *
      * @param string $userKey The ArangoDB user `_key`.
      * @param string $status  One of {@see \xyz\oihana\schema\constants\InvitationStatus} values.
+     *
+     * @return void
      */
     protected function setUserInvitationStatus( string $userKey , string $status ) :void
     {
@@ -105,6 +116,8 @@ trait InvitationLifecycleTrait
      *
      * @param string $userKey The ArangoDB user `_key`.
      * @param string $status  One of {@see \xyz\oihana\schema\constants\InvitationStatus} values.
+     *
+     * @return void
      *
      * @throws Throwable When the users model refuses the write.
      */

@@ -7,6 +7,9 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\middlewares\AuditLog;
+use oihana\arango\clients\collection\indexes\enums\IndexField;
+use oihana\arango\clients\exceptions\ArangoException;
+use oihana\arango\db\enums\IndexType;
 use oihana\arango\db\options\indexes\PersistentIndexOptions;
 use oihana\arango\db\options\indexes\TTLIndexOptions;
 use oihana\arango\models\traits\ArangoTrait;
@@ -42,6 +45,10 @@ use xyz\oihana\schema\auth\Session;
  *
  * Idempotent : ArangoDB answers an existing index as is, so a re-run prints the same `✓` lines.
  *
+ * An invitation and a password reset hold an email address. {@see self::PURGE_AFTER} says how many days they are kept once
+ * they have ended ; ArangoDB removes them, through an index this command creates, replaces when the number of days changes,
+ * and removes when nothing is to be purged.
+ *
  * An index ArangoDB refuses — a unique index over duplicated values, a definition clashing with an
  * existing one — is marked `✗`, its reason written to the API log, and the command exits with a
  * failure. `bun auth:materialize` chains its steps with `&&`, so it stops there too, before the seeds
@@ -64,6 +71,8 @@ class AuthIndexesCommand extends Kernel
      * @param Container|null       $container The DI container, which gives the database.
      * @param array<string, mixed> $init      The options of the command :
      *                                        - {@see self::COLLECTIONS} the collections to index, by semantic key
+     *                                        - {@see self::PURGE_AFTER} the days an ended invitation or password reset is
+     *                                          kept, by semantic key
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -77,6 +86,7 @@ class AuthIndexesCommand extends Kernel
         $this->initializeDatabase( $init , $container ) ;
 
         $this->collections = $init[ self::COLLECTIONS ] ?? [] ;
+        $this->purgeAfter  = $init[ self::PURGE_AFTER ] ?? [] ;
     }
 
     use ArangoTrait ;
@@ -85,6 +95,12 @@ class AuthIndexesCommand extends Kernel
      * `$init` key carrying the `[ semantic key => Arango collection name ]` map.
      */
     public const string COLLECTIONS = 'collections' ;
+
+    /**
+     * `$init` key carrying the `[ semantic key => number of days ]` map : how long a document is kept once it has ended.
+     * Read for {@see self::INVITATIONS} and {@see self::PASSWORD_RESETS}. `0`, or no entry : never removed.
+     */
+    public const string PURGE_AFTER = 'purgeAfter' ;
 
     // Semantic keys expected in the COLLECTIONS map. The command
     // processes only the entries actually present, so a project can
@@ -131,6 +147,11 @@ class AuthIndexesCommand extends Kernel
     public const string USERS = 'users' ;
 
     /**
+     * The seconds of a day : the days of {@see self::PURGE_AFTER} are given to ArangoDB in seconds.
+     */
+    private const int SECONDS_PER_DAY = 86400 ;
+
+    /**
      * Map of `[ semantic key => Arango collection name ]` populated from
      * the DI definition. Empty by default — every method below short-
      * circuits when its key is missing.
@@ -138,6 +159,14 @@ class AuthIndexesCommand extends Kernel
      * @var array<string, string>
      */
     public array $collections = [] ;
+
+    /**
+     * The days an ended document is kept, by semantic key, populated from the DI definition. Empty by default : nothing is
+     * removed.
+     *
+     * @var array<string, int>
+     */
+    public array $purgeAfter = [] ;
 
     /**
      * How many indexes failed during the current run.
@@ -252,9 +281,11 @@ class AuthIndexesCommand extends Kernel
      *   (SMTP retry state, sentCount=0) do not collide.
      * - Persistent index on [object, actionStatus]: fast listing of a user's
      *   pending invitations and admin/history views.
+     * - TTL index on endTime: removes an invitation, whatever became of it, once
+     *   it has ended for the days of {@see self::PURGE_AFTER}. Without them, none.
      *
-     * No TTL index: expired invitations are preserved for audit purposes.
-     * The `actionStatus` field is transitioned to 'expired' lazily on access.
+     * `endTime` is when the link stops working, written at the creation : the
+     * invitations stored before the index are removed too.
      *
      * @param SymfonyStyle $io Where each index is told.
      *
@@ -288,6 +319,8 @@ class AuthIndexesCommand extends Kernel
             $this->persistentIndex( [ Schema::OBJECT , Schema::ACTION_STATUS ] ) ,
             "Persistent index on <comment>$collection.[object, actionStatus]</comment>"
         ) ;
+
+        $this->purgeEnded( $io , self::INVITATIONS , $collection ) ;
     }
 
     /**
@@ -330,10 +363,8 @@ class AuthIndexesCommand extends Kernel
      *   (rows persisted before the Zitadel call returned the code) do not collide.
      * - Persistent index on [object, actionStatus]: fast listing of a user's
      *   pending reset requests, admin/history views, and lazy expiration scans.
-     *
-     * No TTL index: expired resets are preserved for audit purposes. The
-     * `actionStatus` field is transitioned to 'expired' lazily on access,
-     * same convention as the invitations collection.
+     * - TTL index on endTime: removes a request once it has ended for the days
+     *   of {@see self::PURGE_AFTER}, same convention as the invitations collection.
      *
      * @param SymfonyStyle $io Where each index is told.
      *
@@ -367,6 +398,8 @@ class AuthIndexesCommand extends Kernel
             $this->persistentIndex( [ Schema::OBJECT , Schema::ACTION_STATUS ] ) ,
             "Persistent index on <comment>$collection.[object, actionStatus]</comment>"
         ) ;
+
+        $this->purgeEnded( $io , self::PASSWORD_RESETS , $collection ) ;
     }
 
     /**
@@ -565,6 +598,42 @@ class AuthIndexesCommand extends Kernel
         ) ;
     }
 
+    /**
+     * Drops an index of a collection.
+     *
+     * @param string $id The identifier of the index, with the name of its collection : `invitations/1234`.
+     *
+     * @return bool Whether the index is dropped. The reason of a refusal is in the API log.
+     */
+    protected function dropTtlIndex( string $id ) :bool
+    {
+        return $this->getDatabase()->dropIndex( $id ) ;
+    }
+
+    /**
+     * Reads the TTL indexes of a collection.
+     *
+     * @param string $collection The name of the collection.
+     *
+     * @return array<string, int> The seconds each one waits before it removes a document, by identifier of index.
+     *
+     * @throws ArangoException When the indexes cannot be read.
+     */
+    protected function ttlIndexes( string $collection ) :array
+    {
+        $indexes = [] ;
+
+        foreach( $this->getDatabase()->getIndexes( $collection ) as $index )
+        {
+            if( ( $index[ IndexField::TYPE ] ?? null ) === IndexType::TTL )
+            {
+                $indexes[ (string) $index[ IndexField::ID ] ] = (int) ( $index[ IndexField::EXPIRE_AFTER ] ?? 0 ) ;
+            }
+        }
+
+        return $indexes ;
+    }
+
     // =========================================================================
     // Private
     // =========================================================================
@@ -588,22 +657,78 @@ class AuthIndexesCommand extends Kernel
     }
 
     /**
-     * Builds a TTL index definition that expires immediately at the
-     * timestamp held in the configured field. Auth-side TTLs always use
-     * `expireAfter = 0` because the document carries an absolute expiry
-     * timestamp ; the field naming (purgeAt / expiresAt) makes the
-     * intent explicit.
+     * Builds a TTL index definition that removes a document at the date held
+     * in the given field, or some time after it.
      *
-     * @param string $field The field that carries the date of removal.
+     * No delay when the field carries the date of removal itself (purgeAt,
+     * expiresAt) ; a delay when it carries another date, such as the end of
+     * an invitation.
+     *
+     * @param string $field       The field that carries the date.
+     * @param int    $expireAfter The seconds between that date and the removal.
      *
      * @return TTLIndexOptions The definition, ready for {@see self::tryCreateIndex()}.
      */
-    private function ttlIndex( string $field ) :TTLIndexOptions
+    private function ttlIndex( string $field , int $expireAfter = 0 ) :TTLIndexOptions
     {
         $index              = new TTLIndexOptions() ;
         $index->fields      = [ $field ] ;
-        $index->expireAfter = 0 ;
+        $index->expireAfter = $expireAfter ;
         return $index ;
+    }
+
+    /**
+     * Has the documents of a collection removed once they have ended for the days of {@see self::PURGE_AFTER}, or never.
+     *
+     * 🔑 **An index is never changed, only replaced.** ArangoDB refuses a second TTL index on a collection : when the number of
+     * days changes, the former one is dropped first. It is dropped too when nothing is to be removed any more — left there, it
+     * would go on removing what the configuration says to keep.
+     *
+     * @param SymfonyStyle $io         Where the result is told.
+     * @param string       $key        The semantic key of the collection.
+     * @param string       $collection The name of the collection.
+     *
+     * @return void
+     *
+     * @throws ReflectionException
+     */
+    private function purgeEnded( SymfonyStyle $io , string $key , string $collection ) :void
+    {
+        $days        = max( 0 , (int) ( $this->purgeAfter[ $key ] ?? 0 ) ) ;
+        $expireAfter = $days * self::SECONDS_PER_DAY ;
+        $label       = "TTL index on <comment>$collection.endTime</comment>" ;
+
+        try
+        {
+            foreach( $this->ttlIndexes( $collection ) as $id => $current )
+            {
+                if( $days > 0 && $current === $expireAfter )
+                {
+                    continue ;
+                }
+
+                if( !$this->dropTtlIndex( $id ) )
+                {
+                    $this->failedIndexes++ ;
+                    $io->writeln( "  <error>✗</error> $label, the former one cannot be dropped — see the API log for the reason" ) ;
+                    return ;
+                }
+            }
+        }
+        catch( ArangoException $exception )
+        {
+            $this->failedIndexes++ ;
+            $io->writeln( "  <error>✗</error> $label, the indexes cannot be read : " . $exception->getMessage() ) ;
+            return ;
+        }
+
+        if( $days === 0 )
+        {
+            $io->writeln( "  <comment>·</comment> No $label : an ended document is never removed" ) ;
+            return ;
+        }
+
+        $this->tryCreateIndex( $io , $collection , $this->ttlIndex( Schema::END_TIME , $expireAfter ) , "$label, $days day(s) after" ) ;
     }
 
     /**

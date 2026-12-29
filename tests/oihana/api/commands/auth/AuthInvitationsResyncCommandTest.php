@@ -249,20 +249,28 @@ class AuthInvitationsResyncCommandTest extends TestCase
      * @return void
      * @throws ReflectionException
      */
-    public function testBucketUsersTargetsNoneWhenUserHasNoInvitation() :void
+    public function testBucketUsersTargetsExpiredWhenTheAwaitedInvitationIsGone() :void
     {
         $command = $this->commandWithoutKernel() ;
 
-        // No invitation exists for u-42, so target = 'none'.
-        // current = 'pending' → diff detected.
-        $users        = [ $this->user( 'u-42' , 'pending' ) ] ;
+        // The invitation of u-42 was removed long after its end : it cannot be
+        // waited for any more, target = 'expired'. Those of u-43 and u-44 too,
+        // and what the users say is the only trace left : nothing to write.
+        $users =
+        [
+            $this->user( 'u-42' , 'pending'   ) ,
+            $this->user( 'u-43' , 'cancelled' ) ,
+            $this->user( 'u-44' , 'expired'   ) ,
+        ] ;
         $latestByUser = [] ;
 
         [ $buckets , $total ] = $this->bucket( $command , $users , $latestByUser ) ;
 
-        $this->assertSame( 1 , $total ) ;
+        $this->assertSame( 3 , $total ) ;
         $this->assertCount( 1 , $buckets[ 'synced' ] ) ;
-        $this->assertSame( 'none' , $buckets[ 'synced' ][ 0 ][ 'target' ] ) ;
+        $this->assertSame( 'u-42'    , $buckets[ 'synced' ][ 0 ][ 'userKey' ] ) ;
+        $this->assertSame( 'expired' , $buckets[ 'synced' ][ 0 ][ 'target'  ] ) ;
+        $this->assertSame( 2 , $buckets[ 'unchanged' ] ) ;
     }
 
     /**
@@ -299,7 +307,7 @@ class AuthInvitationsResyncCommandTest extends TestCase
             $this->user( 'u-1' , 'pending'   ) , // synced  : pending → cancelled
             $this->user( 'u-2' , 'cancelled' ) , // unchanged
             $this->user( 'u-3' , 'pending'   , loginsCount: 5 ) , // skipped (activated)
-            $this->user( 'u-4' , 'pending'   )  , // synced  : pending → none (no invitation)
+            $this->user( 'u-4' , 'pending'   )  , // synced  : pending → expired (no invitation)
         ] ;
 
         $latestByUser =

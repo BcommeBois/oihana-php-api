@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **An ended invitation or password reset can be removed** (2026-12-29) — both hold an email address, and were kept for ever.
+  `AuthIndexesCommand::PURGE_AFTER` gives the days each one is kept once it has ended (`endTime`), and ArangoDB removes it, by a
+  TTL index `auth:indexes` creates.
+  - Without it, or with `0`, nothing is removed, as before.
+  - When the number of days changes, the former index is dropped first : ArangoDB refuses a second one. It is dropped too when
+    nothing is to be removed any more.
+  - `auth:invitations:resync` keeps the status of a user whose invitation is gone. It wrote `none`, as if the user had never been
+    invited. `pending` becomes `expired`.
+
+  ⚠️ The first run with a number of days removes what ended before it. A link opened after its removal is told `not_found`, no
+  longer `expired` : both answer `410`.
 - **Changing a password closes the other sessions at once** (2026-12-29) — `POST /me/password` left it to the webhook Zitadel
   calls after the change. When the webhook did not arrive, whoever used the account elsewhere stayed connected, and nothing told
   it. `MePasswordController` now closes them itself once Zitadel accepted the new password, as `POST /password-reset/confirm`
