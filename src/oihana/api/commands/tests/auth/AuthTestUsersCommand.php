@@ -73,7 +73,7 @@ use function oihana\auth\helpers\casbinSafeSubject;
  *      nor `g, <userId>, <roleId>, ...` groupings — thanks to
  *      `CasbinPolicySync::registerUserDelete`.
  *   3. Every session bound to the user is `active=false` + `revokedAt` set +
- *      identifier hashed + tokenHash null — the JWT cannot keep validating.
+ *      identifier, userId and tokenHash cleared — the JWT cannot keep validating.
  *
  * Usage :
  * ```shell
@@ -88,6 +88,11 @@ class AuthTestUsersCommand extends Kernel
 {
     /**
      * Creates a new AuthTestUsersCommand instance.
+     *
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The container the models are read from.
+     * @param array<string, mixed> $init      Supports the keys of the API client, of the database, of the eager services and of
+     *                                        Memcached, plus the names of the collections and of the models below.
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -120,31 +125,95 @@ class AuthTestUsersCommand extends Kernel
         EagerServicesTrait    ,
         MemcachedInitTrait    ;
 
-    public const string INVITATIONS_COLLECTION          = 'invitationsCollection' ;
-    public const string RBAC_COLLECTION                 = 'rbacCollection' ;
-    public const string SESSIONS_COLLECTION             = 'sessionsCollection' ;
-    public const string SESSIONS_MODEL                  = 'sessionsModel' ;
+    /**
+     * `$init` key carrying the name of the collection of the invitations.
+     */
+    public const string INVITATIONS_COLLECTION = 'invitationsCollection' ;
+
+    /**
+     * `$init` key carrying the name of the collection of the Casbin policies.
+     */
+    public const string RBAC_COLLECTION = 'rbacCollection' ;
+
+    /**
+     * `$init` key carrying the name of the collection of the sessions.
+     */
+    public const string SESSIONS_COLLECTION = 'sessionsCollection' ;
+
+    /**
+     * `$init` key carrying the name of the model of the sessions, in the container.
+     */
+    public const string SESSIONS_MODEL = 'sessionsModel' ;
+
+    /**
+     * `$init` key carrying the name of the edges that give a permission to a user.
+     */
     public const string USER_HAS_PERMISSIONS_COLLECTION = 'userHasPermissionsCollection' ;
-    public const string USER_HAS_ROLES_COLLECTION       = 'userHasRolesCollection' ;
-    public const string USERS_COLLECTION                = 'usersCollection' ;
-    public const string USERS_MODEL                     = 'usersModel' ;
+
+    /**
+     * `$init` key carrying the name of the edges that give a role to a user.
+     */
+    public const string USER_HAS_ROLES_COLLECTION = 'userHasRolesCollection' ;
+
+    /**
+     * `$init` key carrying the name of the collection of the users.
+     */
+    public const string USERS_COLLECTION = 'usersCollection' ;
+
+    /**
+     * `$init` key carrying the name of the model of the users, in the container.
+     */
+    public const string USERS_MODEL = 'usersModel' ;
 
     /**
      * The name of the role the superadmin guard protects.
      */
     private const string SUPERADMIN_ROLE_NAME = 'superadmin' ;
 
-    protected ?string $invitationsCollection        = null ;
-    protected ?string $rbacCollection               = null ;
-    protected ?string $sessionsCollection           = null ;
-    protected ?string $sessionsModel                = null ;
-    protected ?string $userHasPermissionsCollection = null ;
-    protected ?string $userHasRolesCollection       = null ;
-    protected ?string $usersCollection              = null ;
-    protected ?string $usersModel                   = null ;
+    /**
+     * The name of the collection of the invitations.
+     */
+    protected ?string $invitationsCollection = null ;
 
     /**
-     * Configures the current command.
+     * The name of the collection of the Casbin policies.
+     */
+    protected ?string $rbacCollection = null ;
+
+    /**
+     * The name of the collection of the sessions.
+     */
+    protected ?string $sessionsCollection = null ;
+
+    /**
+     * The name of the model of the sessions, in the container.
+     */
+    protected ?string $sessionsModel = null ;
+
+    /**
+     * The name of the edges that give a permission to a user.
+     */
+    protected ?string $userHasPermissionsCollection = null ;
+
+    /**
+     * The name of the edges that give a role to a user.
+     */
+    protected ?string $userHasRolesCollection = null ;
+
+    /**
+     * The name of the collection of the users.
+     */
+    protected ?string $usersCollection = null ;
+
+    /**
+     * The name of the model of the users, in the container.
+     */
+    protected ?string $usersModel = null ;
+
+    /**
+     * Declares the options of the API client.
+     *
+     * @return void
      */
     protected function configure() :void
     {
@@ -152,7 +221,12 @@ class AuthTestUsersCommand extends Kernel
     }
 
     /**
-     * Executes the current command.
+     * Runs the scenario, then deletes what it created.
+     *
+     * @param InputInterface  $input  The options of the run.
+     * @param OutputInterface $output Where the report is written.
+     *
+     * @return int {@see ExitCode::SUCCESS} when every assertion holds, {@see ExitCode::FAILURE} otherwise.
      */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
@@ -680,8 +754,9 @@ class AuthTestUsersCommand extends Kernel
                     [ $passed , $errors ] = $this->check( $io , $rbacAfter     === 0 , "rbac purged for subject=$userIdentifier (found=$rbacAfter)" , $passed , $errors ) ;
 
                     // Sessions stay in place (audit trail) but every PII field
-                    // must be neutered + active=false + revokedAt set.
-                    $session = $this->fetchSession( $tmpKey ) ;
+                    // must be neutered + active=false + revokedAt set. The key of
+                    // the account is one of them : the row is read by its own key.
+                    $session = $sessionKey === null ? null : $this->fetchSessionByKey( $sessionKey ) ;
 
                     [ $passed , $errors ] = $this->check( $io , $session !== null , 'session for the deleted user is still present (audit trail kept)' , $passed , $errors ) ;
 
@@ -702,7 +777,8 @@ class AuthTestUsersCommand extends Kernel
                         [ $passed , $errors ] = $this->check( $io , !empty( $session[ Session::REVOKED_AT ] ) , '  session.revokedAt set' , $passed , $errors ) ;
                         [ $passed , $errors ] = $this->check( $io , $tokenAnonymised , '  session.tokenHash null or absent (anonymised)' , $passed , $errors ) ;
                         [ $passed , $errors ] = $this->check( $io , $uaAnonymised , '  session.userAgent null or absent (anonymised)' , $passed , $errors ) ;
-                        [ $passed , $errors ] = $this->check( $io , !empty( $session[ Schema::IDENTIFIER ] ) && $session[ Schema::IDENTIFIER ] !== $tmpIdentifier , '  session.identifier hashed (≠ original)' , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , !isset( $session[ Schema::IDENTIFIER ] ) , '  session.identifier null or absent (anonymised)' , $passed , $errors ) ;
+                        [ $passed , $errors ] = $this->check( $io , !isset( $session[ Session::USER_ID ] ) , '  session.userId null or absent (anonymised)' , $passed , $errors ) ;
 
                         // IPv4 must be truncated to its /24 subnet : last
                         // octet → 0. Empty / missing / IPv6 IPs are
@@ -1872,6 +1948,11 @@ class AuthTestUsersCommand extends Kernel
      * pending state only after a successful send. Says so on screen, so that a mail server
      * refusing the test addresses (`@example.com`, reserved by RFC 2606) is not taken for a
      * broken mirror.
+     *
+     * @param SymfonyStyle $io      Where it is said.
+     * @param mixed        $userKey The key of the user, as the API answered it.
+     *
+     * @return string A value of {@see InvitationStatus}.
      */
     private function expectedInvitationStatus( SymfonyStyle $io , mixed $userKey ) :string
     {
@@ -1910,6 +1991,10 @@ class AuthTestUsersCommand extends Kernel
      * Uses the Sessions Documents model from the container so the insert
      * goes through the same validation / signal pipeline as a regular write
      * (and so we never have to hand-roll AQL with object binds).
+     *
+     * @param SymfonyStyle $io             Where a failure is written.
+     * @param string       $userKey        The key of the user.
+     * @param string       $userIdentifier The identifier of the user at the identity provider.
      *
      * @return string|null The new session `_key`, or null if the insert failed.
      */
@@ -1957,7 +2042,9 @@ class AuthTestUsersCommand extends Kernel
     /**
      * Fetch a single session by its `_key`, normalised as an associative array.
      *
-     * @return array<string, mixed>|null
+     * @param string $sessionKey The key of the session.
+     *
+     * @return array<string, mixed>|null The session, or `null` when it is not there or cannot be read.
      */
     private function fetchSessionByKey( string $sessionKey ) :?array
     {
@@ -1979,32 +2066,4 @@ class AuthTestUsersCommand extends Kernel
             return null ;
         }
     }
-
-    /**
-     * Fetch every session bound to the given user, normalised as an
-     * associative array. Returns the first row (one session per test run).
-     *
-     * @return array<string, mixed>|null
-     */
-    private function fetchSession( string $userKey ) :?array
-    {
-        try
-        {
-            $query = 'FOR s IN @@collection FILTER s.userId == @userKey LIMIT 1 RETURN s' ;
-            $rows  = $this->getDocuments( $query , [ '@collection' => $this->sessionsCollection , 'userKey' => $userKey ] , [] , true ) ;
-            $row   = $rows[ 0 ] ?? null ;
-
-            if( is_object( $row ) )
-            {
-                return json_decode( json_encode( $row ) , true ) ;
-            }
-
-            return is_array( $row ) ? $row : null ;
-        }
-        catch( Throwable )
-        {
-            return null ;
-        }
-    }
-
 }

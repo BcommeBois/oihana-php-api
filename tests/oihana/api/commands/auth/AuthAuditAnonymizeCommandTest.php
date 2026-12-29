@@ -132,19 +132,55 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
                 Schema::ADDITIONAL_TYPE               => 'UpdateAction' ,
                 Schema::AGENT                         => null ,
                 Schema::CREATED                       => '2001-01-01T00:00:00Z' ,
-                Schema::IDENTIFIER                    => md5( 'anonymized:sub-1' ) ,
+                Schema::IDENTIFIER                    => null ,
                 Schema::MODIFIED                      => $date ,
                 Schema::OBJECT                        => null ,
                 Oihana::IP                            => '203.0.113.0' ,
                 Oihana::METHOD                        => 'PATCH' ,
-                Oihana::PATH                          => '/users/7' ,
+                Oihana::PATH                          => '/users/*' ,
                 Oihana::RESOURCE                      => 'users' ,
-                Oihana::RESOURCE_ID                   => '7' ,
+                Oihana::RESOURCE_ID                   => null ,
                 Oihana::STATUS_CODE                   => 200 ,
                 AuthAuditAnonymizeCommand::ANONYMIZED => $date ,
             ] ,
             $log
         ) ;
+    }
+
+    /**
+     * A role was given to an account : what is left says which role, no longer to which account.
+     *
+     * @return void
+     */
+    public function testTheKeyOfAnAccountLeavesThePathWhereverItIs() :void
+    {
+        $this->logs =
+        [
+            'a' => [ Oihana::PATH => '/users/42/roles/7'      , Oihana::RESOURCE => 'users' , Oihana::RESOURCE_ID => '42'        ] ,
+            'b' => [ Oihana::PATH => '/me/favorites/users/42' , Oihana::RESOURCE => 'me'    , Oihana::RESOURCE_ID => 'favorites' ] ,
+        ] ;
+
+        $this->launch() ;
+
+        $this->assertSame( '/users/*/roles/7'      , $this->logs[ 'a' ][ Oihana::PATH        ] ) ;
+        $this->assertNull(                           $this->logs[ 'a' ][ Oihana::RESOURCE_ID ] ) ;
+        $this->assertSame( '/me/favorites/users/*' , $this->logs[ 'b' ][ Oihana::PATH        ] ) ;
+        $this->assertSame( 'favorites'             , $this->logs[ 'b' ][ Oihana::RESOURCE_ID ] ) ;
+    }
+
+    /**
+     * What was done to an order stays readable : only an account is a person.
+     *
+     * @return void
+     */
+    public function testTheKeyOfAnotherResourceStays() :void
+    {
+        $this->logs[ 'a' ] = [ Oihana::PATH => '/orders/12/lines/3' , Oihana::RESOURCE => 'orders' , Oihana::RESOURCE_ID => '12' ] ;
+
+        $this->launch() ;
+
+        $this->assertSame( '/orders/12/lines/3' , $this->logs[ 'a' ][ Oihana::PATH        ] ) ;
+        $this->assertSame( '12'                 , $this->logs[ 'a' ][ Oihana::RESOURCE_ID ] ) ;
     }
 
     public function testTheTryOfAPasswordHasNoAgentAndIsAnonymized() :void
@@ -159,10 +195,10 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
 
         $this->launch() ;
 
-        $this->assertSame( '2001:db8:cafe::'          , $this->logs[ 'a' ][ Oihana::IP         ] ) ;
-        $this->assertSame( md5( 'anonymized:sub-1' )  , $this->logs[ 'a' ][ Schema::IDENTIFIER ] ) ;
-        $this->assertSame( 'password.changed'         , $this->logs[ 'a' ][ Oihana::EVENT      ] ) ;
-        $this->assertSame( 'failure'                  , $this->logs[ 'a' ][ Oihana::OUTCOME    ] ) ;
+        $this->assertNull(                      $this->logs[ 'a' ][ Schema::IDENTIFIER ] ) ;
+        $this->assertSame( '2001:db8:cafe::'  , $this->logs[ 'a' ][ Oihana::IP         ] ) ;
+        $this->assertSame( 'password.changed' , $this->logs[ 'a' ][ Oihana::EVENT      ] ) ;
+        $this->assertSame( 'failure'          , $this->logs[ 'a' ][ Oihana::OUTCOME    ] ) ;
     }
 
     public function testTheTraceOfACommandLosesThePeopleAndTheFreeTexts() :void
@@ -199,12 +235,10 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
 
         $this->launch() ;
 
-        foreach( [ Schema::ACTOR , Schema::OBJECT , Schema::RESULT , Schema::TARGET , Oihana::REASON , 'errorMessage' ] as $field )
+        foreach( [ Schema::ACTOR , Schema::OBJECT , Schema::RESULT , Schema::TARGET , Oihana::PATH , Oihana::REASON , Oihana::RESOURCE_ID , 'errorMessage' ] as $field )
         {
             $this->assertArrayNotHasKey( $field , $this->logs[ 'a' ] , $field ) ;
         }
-
-        $this->assertNull( $this->logs[ 'a' ][ Schema::IDENTIFIER ] , 'an absent identifier has no hash' ) ;
     }
 
     // =========================================================================
@@ -337,7 +371,7 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
         $tester = $this->launch() ;
 
         $this->assertStringContainsString( 'No audit log was anonymized.' , $tester->getDisplay() ) ;
-        $this->assertSame( $first , $this->logs , 'the hash of an identifier would be hashed again' ) ;
+        $this->assertSame( $first , $this->logs , 'the date of the anonymization would move' ) ;
     }
 
     public function testADryRunCountsAndWritesNothing() :void

@@ -26,12 +26,11 @@ use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use xyz\oihana\schema\auth\Session;
-use xyz\oihana\schema\constants\Oihana;
 
 use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
-use function oihana\http\helpers\ips\anonymizeIp;
+use function oihana\api\helpers\session\anonymizedSession;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
 use function oihana\core\strings\key;
@@ -164,13 +163,11 @@ trait SessionsRevokerTrait
      * method returns `0` — the outer admin / lifecycle flow must never be
      * blocked by a session bookkeeping incident.
      *
-     * When `$anonymize` is `true`, the trait additionally strips and
-     * masks the PII carried by every revoked row : `userAgent`,
-     * `tokenHash` and `metadata` are set to `null` / `{}`, `identifier`
-     * is replaced by a stable `md5("anonymized:" . original)` hash, and
-     * `ip` is truncated to its `/24` subnet (last octet → 0). This
-     * matches the GDPR-friendly anonymisation depth used by the bulk
-     * `auth:sessions:anonymize` AQL command. Reserved for terminal
+     * When `$anonymize` is `true`, every revoked row also becomes what
+     * {@see anonymizedSession()} says : nothing in it tells whose it
+     * was, the key of the account included, so a later call for the same
+     * `$userKey` no longer finds it. The `auth:sessions:anonymize`
+     * command writes the same attributes. Reserved for terminal
      * lifecycle transitions (typically the `DELETE /users/{id}`
      * cascade) — leave it `false` on reversible flows
      * (`PATCH /users/{id}/status` disable, self-service logout) so the
@@ -243,7 +240,7 @@ trait SessionsRevokerTrait
                 }
 
                 $zitadelSessionId = isset( $session->id ) ? (string) $session->id : null ;
-                $anonymisation    = $anonymize ? $this->buildAnonymisationFields( $session ) : null ;
+                $anonymisation    = $anonymize ? anonymizedSession( $session ) : null ;
 
                 $this->writeRevocation( (string) $session->_key , $now , $reason , $zitadelSessionId , $anonymisation ) ;
 
@@ -332,6 +329,8 @@ trait SessionsRevokerTrait
      *
      * @param string $zitadelSessionId The Zitadel `sid` captured at session bootstrap.
      * @param string $sessionKey       ArangoDB `_key` of the row, included in log context only.
+     *
+     * @return void
      */
     private function propagateRevocationToZitadel( string $zitadelSessionId , string $sessionKey ) :void
     {
@@ -375,38 +374,6 @@ trait SessionsRevokerTrait
     }
 
     /**
-     * Builds the PII-anonymisation delta to merge into the revocation
-     * payload when `$anonymize` is `true` in {@see self::revokeActiveSessions()}.
-     *
-     * Implements the same anonymisation depth as the bulk
-     * `auth:sessions:anonymize` command : route the IP through
-     * {@see anonymizeIp()} (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI),
-     * null out `userAgent` / `tokenHash` / `metadata`, and replace
-     * `identifier` with a stable
-     * `md5("anonymized:" . original)` hash so cross-row correlation
-     * stays possible for forensic purposes without exposing the raw
-     * value.
-     *
-     * @param object $session The hydrated session row, read from the
-     *                        `sessions` model right before the soft-delete.
-     *
-     * @return array<string,mixed> The fields to add to the soft-delete payload.
-     */
-    private function buildAnonymisationFields( object $session ) :array
-    {
-        $rawIdentifier = (string) ( $session->identifier ?? '' ) ;
-
-        return
-        [
-            Oihana::IP         => anonymizeIp( $session->ip ?? null ) ,
-            Oihana::USER_AGENT => null ,
-            Oihana::TOKEN_HASH => null ,
-            Schema::IDENTIFIER => md5( 'anonymized:' . $rawIdentifier ) ,
-            Oihana::METADATA   => (object) [] ,
-        ] ;
-    }
-
-    /**
      * Writes the canonical revocation payload on the session row.
      *
      * Single source of truth for the soft-delete shape used across the
@@ -422,8 +389,8 @@ trait SessionsRevokerTrait
      *
      * When `$anonymisationFields` is non-null, its entries are merged
      * into the payload (PII strip + mask). The update call disables the
-     * compress() null-stripping so the explicit `null` values on
-     * `userAgent` / `tokenHash` actually reach Arango — without this,
+     * compress() null-stripping so the explicit `null` values
+     * actually reach Arango — without this,
      * the model layer would silently drop them and the anonymisation
      * would be a no-op.
      *
@@ -433,7 +400,9 @@ trait SessionsRevokerTrait
      * @param string|null        $zitadelSessionId    Optional Zitadel `sid` captured at session bootstrap, triggering propagation to Zitadel when non-empty.
      * @param array<string,mixed>|null $anonymisationFields Optional PII-anonymisation
      *                                                delta produced by
-     *                                                {@see self::buildAnonymisationFields()}.
+     *                                                {@see anonymizedSession()}.
+     *
+     * @return void
      *
      * @throws Throwable
      * @throws DependencyException
@@ -491,8 +460,8 @@ trait SessionsRevokerTrait
         if( $anonymisationFields !== null )
         {
             // Disable the compress() null-stripping so the explicit
-            // `null` values for `userAgent` / `tokenHash` actually
-            // reach Arango. Without this the model layer drops them
+            // `null` values actually reach Arango. Without this the
+            // model layer drops them
             // silently before the write and the anonymisation is a
             // no-op for those fields.
             $update[ Arango::CONDITIONS ] = [] ;

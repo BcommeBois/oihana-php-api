@@ -23,8 +23,8 @@ use xyz\oihana\schema\auth\Session;
 /**
  * Which closed sessions `auth:sessions:anonymize` takes, and what is left of them.
  *
- * The store is a double : it answers the sessions that still have a user agent or a token hash, and applies the patches it
- * receives. The filter it cannot run is read in the query.
+ * The store is a double : it answers the sessions that still have something of {@see self::PERSONAL}, and applies the patches
+ * it receives. The filter it cannot run is read in the query.
  *
  * @package tests\oihana\api\commands\auth
  * @author  Marc Alcaraz
@@ -32,6 +32,13 @@ use xyz\oihana\schema\auth\Session;
 #[CoversClass( AuthSessionsAnonymizeCommand::class )]
 final class AuthSessionsAnonymizeCommandTest extends TestCase
 {
+    /**
+     * What tells whose session it was.
+     *
+     * @var list<string>
+     */
+    private const array PERSONAL = [ Schema::IDENTIFIER , Session::TOKEN_HASH , Session::USER_AGENT , Session::USER_ID ] ;
+
     /**
      * The conditions of the count, and its binds.
      *
@@ -69,7 +76,7 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
         $read = $this->queries[ 0 ][ 'query' ] ;
 
         $this->assertStringContainsString( 'doc.active == false && doc.revokedAt != null && ' , $read ) ;
-        $this->assertStringContainsString( ' && (doc.tokenHash != null || doc.userAgent != null)' , $read ) ;
+        $this->assertStringContainsString( ' && (doc.identifier != null || doc.tokenHash != null || doc.userAgent != null || doc.userId != null)' , $read ) ;
         $this->assertMatchesRegularExpression( '/DATE_DIFF\(doc\.revokedAt,DATE_NOW\(\),"d"[^)]*\) >= @days/' , $read ) ;
 
         $this->assertSame( 30 , $this->queries[ 0 ][ 'binds' ][ 'days' ] ) ;
@@ -117,6 +124,27 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
         $this->assertAnonymized( $this->sessions[ 'a' ] ) ;
     }
 
+    /**
+     * A session anonymized the former way still has the key of the account beside the hash : it is taken again, once.
+     *
+     * @return void
+     */
+    public function testASessionAnonymizedTheFormerWayLosesTheKeyOfTheAccount() :void
+    {
+        $this->sessions[ 'a' ] =
+        [
+            ...$this->session() ,
+            Schema::IDENTIFIER  => md5( 'anonymized:sub-1' ) ,
+            Session::TOKEN_HASH => null ,
+            Session::USER_AGENT => null ,
+        ] ;
+
+        $this->launch() ;
+
+        $this->assertAnonymized( $this->sessions[ 'a' ] ) ;
+        $this->assertStringContainsString( 'No session was anonymized.' , $this->launch()->getDisplay() ) ;
+    }
+
     // =========================================================================
     // The run
     // =========================================================================
@@ -131,7 +159,7 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
         $tester = $this->launch() ;
 
         $this->assertStringContainsString( 'No session was anonymized.' , $tester->getDisplay() ) ;
-        $this->assertSame( $first , $this->sessions , 'the hash of an identifier would be hashed again' ) ;
+        $this->assertSame( $first , $this->sessions , 'the date of the change would move' ) ;
     }
 
     public function testADryRunCountsAndWritesNothing() :void
@@ -175,20 +203,32 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
     // =========================================================================
 
     /**
-     * @param array<string, mixed> $session
+     * Asserts that nothing in a session tells whose it was.
+     *
+     * @param array<string, mixed> $session The session, once the command has run.
+     *
+     * @return void
      */
     private function assertAnonymized( array $session ) :void
     {
-        $this->assertSame( '203.0.113.0'             , $session[ Session::IP         ] ) ;
-        $this->assertSame( md5( 'anonymized:sub-1' ) , $session[ Schema::IDENTIFIER  ] ) ;
-        $this->assertNull( $session[ Session::TOKEN_HASH ] ) ;
-        $this->assertNull( $session[ Session::USER_AGENT ] ) ;
+        foreach( self::PERSONAL as $field )
+        {
+            $this->assertArrayHasKey( $field , $session ) ;
+            $this->assertNull( $session[ $field ] , $field ) ;
+        }
+
+        $this->assertSame( '203.0.113.0' , $session[ Session::IP ] ) ;
         $this->assertEquals( (object) [] , $session[ Session::METADATA ] ) ;
     }
 
     /**
-     * @param array<string, mixed> $input
-     * @param array<string, mixed> $init
+     * Runs the command on the store, or on the model given.
+     *
+     * @param array<string, mixed> $input The options of the run.
+     * @param array<string, mixed> $init  The settings of the command, on top of the model.
+     * @param Documents|null       $model The model, in place of {@see self::store()}.
+     *
+     * @return CommandTester
      */
     private function launch( array $input = [] , array $init = [] , ?Documents $model = null ) :CommandTester
     {
@@ -208,7 +248,7 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
     }
 
     /**
-     * The sessions that still have a user agent or a token hash, as the store answers them.
+     * The sessions that still have something of {@see self::PERSONAL}, as the store answers them.
      *
      * @return list<object>
      */
@@ -218,7 +258,7 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
 
         foreach( $this->sessions as $key => $session )
         {
-            if( isset( $session[ Session::TOKEN_HASH ] ) || isset( $session[ Session::USER_AGENT ] ) )
+            if( array_any( self::PERSONAL , static fn( string $field ) :bool => isset( $session[ $field ] ) ) )
             {
                 $rows[] = (object) [ Schema::_KEY => $key , ...$session ] ;
             }
@@ -244,11 +284,14 @@ final class AuthSessionsAnonymizeCommandTest extends TestCase
             Session::REVOKED_AT => '2001-01-01T00:00:00Z' ,
             Session::TOKEN_HASH => 'the-hash-of-a-token' ,
             Session::USER_AGENT => 'Mozilla/5.0' ,
+            Session::USER_ID    => '42' ,
         ] ;
     }
 
     /**
      * A model over {@see self::$sessions}.
+     *
+     * @return Documents
      */
     private function store() :Documents
     {

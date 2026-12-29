@@ -44,24 +44,52 @@ class SessionsRevokerFixture
         revokeOneSession                    as public ;
     }
 
+    /**
+     * Where the trait writes its warnings.
+     */
     public ?LoggerInterface $logger = null ;
 
+    /**
+     * The time the propagation to the identity provider is given.
+     *
+     * @return int A number of seconds.
+     */
     public function getZitadelPropagationTimeout() :int
     {
         return $this->zitadelPropagationTimeoutSeconds ;
     }
 
+    /**
+     * Gives the model of the sessions.
+     *
+     * @param Documents|null $model The model, or `null` for none.
+     *
+     * @return void
+     */
     public function setSessionsModel( ?Documents $model ) :void
     {
         $this->sessionsModel = $model ;
     }
 
+    /**
+     * Gives the client of the identity provider.
+     *
+     * @param ZitadelClient|null $client The client, or `null` for none.
+     *
+     * @return void
+     */
     public function setZitadelClient( ?ZitadelClient $client ) :void
     {
         $this->zitadelClient = $client ;
     }
 }
 
+/**
+ * What the revocation of a session writes, for one session or for every session of an account.
+ *
+ * @package tests\oihana\api\controllers\auth\traits
+ * @author  Marc Alcaraz
+ */
 #[CoversTrait( SessionsRevokerTrait::class )]
 #[AllowMockObjectsWithoutExpectations]
 class SessionsRevokerTraitTest extends TestCase
@@ -70,6 +98,14 @@ class SessionsRevokerTraitTest extends TestCase
     // Fixture helpers
     // =========================================================================
 
+    /**
+     * The trait, over the model and the client given.
+     *
+     * @param Documents|null     $sessionsModel The model of the sessions.
+     * @param ZitadelClient|null $zitadelClient The client of the identity provider.
+     *
+     * @return SessionsRevokerFixture
+     */
     private function createFixture
     (
         ?Documents     $sessionsModel = null ,
@@ -84,6 +120,11 @@ class SessionsRevokerTraitTest extends TestCase
         return $fixture ;
     }
 
+    /**
+     * A model of the sessions that reads and writes nothing by itself.
+     *
+     * @return Documents&MockObject
+     */
     private function createSessionsMock() :Documents&MockObject
     {
         return $this->getMockBuilder( Documents::class )
@@ -92,6 +133,11 @@ class SessionsRevokerTraitTest extends TestCase
             ->getMock() ;
     }
 
+    /**
+     * A client of the identity provider that calls nobody.
+     *
+     * @return ZitadelClient&MockObject
+     */
     private function createZitadelClientMock() :ZitadelClient&MockObject
     {
         return $this->getMockBuilder( ZitadelClient::class )
@@ -100,6 +146,15 @@ class SessionsRevokerTraitTest extends TestCase
             ->getMock() ;
     }
 
+    /**
+     * A session, as the model answers it.
+     *
+     * @param string      $key              The key of the session.
+     * @param string|null $userId           The key of its account.
+     * @param string|null $zitadelSessionId Its identifier at the identity provider.
+     *
+     * @return stdClass
+     */
     private function buildSessionRow( string $key , ?string $userId = null , ?string $zitadelSessionId = null ) :stdClass
     {
         $row         = new stdClass() ;
@@ -293,7 +348,7 @@ class SessionsRevokerTraitTest extends TestCase
 
         // PII anonymisation : IP truncated to /24, fields nulled out
         // explicitly (the keys must be present even though their value
-        // is null), identifier replaced with the stable md5 hash.
+        // is null), the identifier and the key of the account included.
         $this->assertSame( '198.51.100.0' , $doc[ Oihana::IP ] ?? 'missing' ) ;
 
         $this->assertArrayHasKey( Oihana::USER_AGENT , $doc ) ;
@@ -302,11 +357,12 @@ class SessionsRevokerTraitTest extends TestCase
         $this->assertArrayHasKey( Oihana::TOKEN_HASH , $doc ) ;
         $this->assertNull( $doc[ Oihana::TOKEN_HASH ] ) ;
 
-        $this->assertSame
-        (
-            md5( 'anonymized:zitadel-user-99' ) ,
-            $doc[ Schema::IDENTIFIER ] ?? null
-        ) ;
+        $this->assertArrayHasKey( Schema::IDENTIFIER , $doc ) ;
+        $this->assertNull( $doc[ Schema::IDENTIFIER ] ) ;
+
+        $this->assertArrayHasKey( Oihana::USER_ID , $doc ) ;
+        $this->assertNull( $doc[ Oihana::USER_ID ] ) ;
+
         $this->assertEquals( (object) [] , $doc[ Oihana::METADATA ] ?? null ) ;
     }
 

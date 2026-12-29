@@ -11,6 +11,7 @@ use DI\NotFoundException;
 use oihana\api\commands\auth\traits\AnonymizeArangoDocumentsTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\db\enums\AQL;
+use oihana\arango\db\enums\Logic;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\Boolean;
@@ -26,27 +27,27 @@ use org\schema\constants\Schema;
 
 use xyz\oihana\schema\auth\Session;
 
+use function oihana\api\helpers\session\anonymizedSession;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\functions\dates\dateDiff;
 use function oihana\arango\db\functions\dates\dateNow;
+use function oihana\arango\db\helpers\joinConditions;
 use function oihana\arango\db\operators\equal;
 use function oihana\arango\db\operators\greaterThanOrEqual;
-use function oihana\arango\db\operators\logicalOr;
 use function oihana\arango\db\operators\notEqual;
 use function oihana\core\date\now;
 use function oihana\core\strings\key;
-use function oihana\http\helpers\ips\anonymizeIp;
 
 /**
  * Anonymizes revoked sessions older than the configured threshold.
  *
- * GDPR compliance : routes each session's IP through
- * {@see anonymizeIp()} (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI), removes
- * the user agent, hashes the identifier, and clears the token hash and
- * metadata. Targets sessions revoked more than `$anonymizeAfter` days ago.
+ * GDPR compliance : each session becomes what {@see anonymizedSession()}
+ * says — nothing in it tells whose it was. Targets sessions revoked more
+ * than `$anonymizeAfter` days ago.
  *
- * A session is left alone, as already anonymized, when it has neither a user agent nor
- * a token hash. The user agent alone does not tell : a client may send none.
+ * 🔑 A session is left alone, as already anonymized, when nothing of {@see self::PERSONAL_FIELDS} is left in it. One of them
+ * alone does not tell : a client may send no user agent, and a session anonymized before the key of the account was cleared
+ * still has it — it is taken again.
  *
  * Usage :
  * ```shell
@@ -68,9 +69,11 @@ class AuthSessionsAnonymizeCommand extends Kernel
     /**
      * Creates a new AuthSessionsAnonymizeCommand instance.
      *
-     * @param string|null    $name
-     * @param Container|null $container
-     * @param array          $init
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The container the model is read from, when `$init` gives its name.
+     * @param array<string, mixed> $init      Supports :
+     *                                        - {@see self::ANONYMIZE_AFTER} : int (days)
+     *                                        - {@see self::SESSIONS_MODEL} : the model of the sessions, or its name in the container
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -95,8 +98,14 @@ class AuthSessionsAnonymizeCommand extends Kernel
      */
     public const string ANONYMIZE_AFTER = 'anonymizeAfter' ;
 
-    public const string OPTION_DAYS    = 'days' ;
+    /**
+     * The `--days` option : the number of days before anonymization, for this run only. Takes over {@see self::ANONYMIZE_AFTER}.
+     */
+    public const string OPTION_DAYS = 'days' ;
 
+    /**
+     * The `--dry-run` option : tells how many sessions would be anonymized, and writes nothing.
+     */
     public const string OPTION_DRY_RUN = 'dry-run' ;
 
     /**
@@ -106,12 +115,19 @@ class AuthSessionsAnonymizeCommand extends Kernel
     private const string DATE_DIFF_UNIT_DAY = '"d"' ;
 
     /**
-     * Stable prefix used to derive the anonymized identifier hash. Shared
-     * with the surgical anonymization performed by
-     * {@see \oihana\api\controllers\auth\traits\SessionsRevokerTrait} so
-     * the same source identifier produces the same MD5 across runs.
+     * What tells whose session it was. A session that still has one of them is not anonymized yet.
+     *
+     * 🚨 {@see anonymizedSession()} clears every one of them : a session that kept one would be taken again, for ever.
+     *
+     * @var list<string>
      */
-    private const string IDENTIFIER_ANONYMIZATION_PREFIX = 'anonymized:' ;
+    private const array PERSONAL_FIELDS =
+    [
+        Schema::IDENTIFIER  ,
+        Session::TOKEN_HASH ,
+        Session::USER_AGENT ,
+        Session::USER_ID    ,
+    ] ;
 
     /**
      * Number of days after revocation before anonymization. Hydrated
@@ -121,7 +137,9 @@ class AuthSessionsAnonymizeCommand extends Kernel
     public int $anonymizeAfter = 30 ;
 
     /**
-     * Configures the current command.
+     * Declares the options `--dry-run` and `--days`.
+     *
+     * @return void
      */
     protected function configure() :void
     {
@@ -189,22 +207,18 @@ class AuthSessionsAnonymizeCommand extends Kernel
                         dateDiff( key( Session::REVOKED_AT , AQL::DOC ) , dateNow() , self::DATE_DIFF_UNIT_DAY ) ,
                         $daysBind
                     ) ,
-                    logicalOr
+                    joinConditions
                     (
-                        notEqual( key( Session::TOKEN_HASH , AQL::DOC ) , AQL::NULL ) ,
-                        notEqual( key( Session::USER_AGENT , AQL::DOC ) , AQL::NULL ) ,
+                        array_map
+                        (
+                            static fn( string $field ) :string => notEqual( key( $field , AQL::DOC ) , AQL::NULL ) ,
+                            self::PERSONAL_FIELDS
+                        ) ,
+                        Logic::OR
                     ) ,
                 ] ,
                 binds     : $binds ,
-                transformer : fn( object $row ) :array =>
-                [
-                    Session::IP         => anonymizeIp( isset( $row->ip ) ? (string) $row->ip : null ) ,
-                    Session::USER_AGENT => null ,
-                    Schema::IDENTIFIER  => md5( self::IDENTIFIER_ANONYMIZATION_PREFIX . ( isset( $row->identifier ) ? (string) $row->identifier : '' ) ) ,
-                    Session::TOKEN_HASH => null ,
-                    Session::METADATA   => (object) [] ,
-                    Schema::MODIFIED    => now() ,
-                ] ,
+                transformer : static fn( object $row ) :array => [ ...anonymizedSession( $row ) , Schema::MODIFIED => now() ] ,
                 dryRun : $dryRun ,
             ) ;
 

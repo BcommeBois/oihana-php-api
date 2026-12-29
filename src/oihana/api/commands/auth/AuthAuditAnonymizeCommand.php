@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\commands\auth\traits\AnonymizeArangoDocumentsTrait;
+use oihana\api\enums\AuditResource;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\models\Documents;
@@ -26,6 +27,7 @@ use xyz\oihana\schema\constants\Oihana;
 
 use org\schema\constants\Schema;
 
+use function oihana\api\helpers\routing\maskResourceKey;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\functions\dates\dateDiff;
 use function oihana\arango\db\functions\dates\dateNow;
@@ -40,10 +42,16 @@ use function oihana\http\helpers\ips\anonymizeIp;
  * Anonymizes audit logs older than the configured threshold.
  *
  * GDPR compliance : routes each row's IP through {@see anonymizeIp()}
- * (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI), removes the agent, hashes
- * the identifier, and clears {@see self::PERSONAL_FIELDS}. What was done,
- * on which resource, when and with which outcome stays. Targets audit
- * logs older than `$anonymizeAfter` days.
+ * (IPv4 → `/24`, IPv6 → `/48` per BfDI/BSI), removes the agent, the
+ * identifier and {@see self::PERSONAL_FIELDS}. What was done, on which
+ * resource, when and with which outcome stays. Targets audit logs older
+ * than `$anonymizeAfter` days.
+ *
+ * 🔑 **An account is a person too.** Its key leaves the path of the request, `/users/42/roles/7`, and `resourceId` when the
+ * audit log is about it : a role was given to an account, no longer to which one. The other resources keep theirs.
+ *
+ * 🔑 **The identifier is cleared, never replaced by a hash.** Whoever holds the list of the accounts computes the hash of each
+ * one, and finds the name again.
  *
  * 🔑 **Every old row is taken, with an agent or without.** The try of a
  * password, the refusal of an account the API does not know and the
@@ -140,14 +148,6 @@ class AuthAuditAnonymizeCommand extends Kernel
      * unit as a string literal, not as a bind value.
      */
     private const string DATE_DIFF_UNIT_DAY = '"d"' ;
-
-    /**
-     * Stable prefix used to derive the anonymized identifier hash. Shared
-     * with the surgical session anonymization performed by
-     * {@see \oihana\api\controllers\auth\traits\SessionsRevokerTrait} so
-     * the same source identifier produces the same MD5 across runs.
-     */
-    private const string IDENTIFIER_ANONYMIZATION_PREFIX = 'anonymized:' ;
 
     /**
      * What a trace may hold about a person, besides its agent, its identifier and its IP. Cleared when the trace has it.
@@ -285,9 +285,7 @@ class AuthAuditAnonymizeCommand extends Kernel
         $patch =
         [
             Schema::AGENT      => null ,
-            Schema::IDENTIFIER => isset( $row->identifier )
-                               ? md5( self::IDENTIFIER_ANONYMIZATION_PREFIX . (string) $row->identifier )
-                               : null ,
+            Schema::IDENTIFIER => null ,
             Oihana::IP         => anonymizeIp( isset( $row->ip ) ? (string) $row->ip : null ) ,
             Schema::MODIFIED   => $now ,
             self::ANONYMIZED   => $now ,
@@ -299,6 +297,16 @@ class AuthAuditAnonymizeCommand extends Kernel
             {
                 $patch[ $field ] = null ;
             }
+        }
+
+        if( isset( $row->path ) )
+        {
+            $patch[ Oihana::PATH ] = maskResourceKey( (string) $row->path , AuditResource::USERS ) ;
+        }
+
+        if( ( $row->resource ?? null ) === AuditResource::USERS )
+        {
+            $patch[ Oihana::RESOURCE_ID ] = null ;
         }
 
         return $patch ;

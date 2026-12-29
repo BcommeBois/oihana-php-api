@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **An anonymized session or audit log no longer leads back to its account** (2026-12-29) — `identifier` was replaced by a
+  hash, `md5( 'anonymized:' + identifier )`. Whoever holds the list of the accounts computes the hash of each one, and finds
+  the name again. A session also kept the key of the account, `userId`, beside the same hash.
+  - `auth:sessions:anonymize` and the deletion of an account clear `identifier` and `userId`. Both write what the new
+    `anonymizedSession()` says, instead of two copies of the rule.
+  - `auth:audit:anonymize` clears `identifier`. The key of an account leaves `path`, where `/users/42/roles/7` becomes
+    `/users/*/roles/7`, and `resourceId` when the audit log is about an account. The other resources keep their key.
+  - `maskResourceKey()` hides, in a path, the key that follows the name of a resource.
+  - A session anonymized the former way is taken again by the next `auth:sessions:anonymize`, which clears what it kept. An
+    audit log already anonymized keeps its hash.
+  - `auth:test:sessions:anonymize`, `auth:test:audit:anonymize` and `auth:test:users` check it.
+
+  ⚠️ What is cleared does not come back : `--dry-run` tells how many sessions will be taken. An anonymized session no longer
+  answers to its account, so `GET /me/sessions` and `GET /users/{id}/sessions` stop listing it. A client that told an
+  anonymized audit log by the shape of its hash has to look for a missing `identifier` instead.
 - **What was sent may leave the audit logs before the rest** (2026-12-29) — an audit log holds a copy of the body of each
   write, `object` : names, emails, texts. It stayed until the anonymization. `auth:audit:anonymize` now clears it alone, after
   its own number of days : who did what, on which resource and when stays.

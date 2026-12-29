@@ -9,10 +9,12 @@ use DI\NotFoundException;
 use oihana\api\commands\auth\AuthAuditAnonymizeCommand;
 use oihana\api\commands\auth\AuthSuperadminDeleteCommand;
 use oihana\api\commands\tests\traits\FarPastFixturesTrait;
+use oihana\api\enums\AuditResource;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\enums\Arango;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
+use oihana\enums\Char;
 use oihana\enums\http\HttpMethod;
 use oihana\enums\http\HttpStatusCode;
 
@@ -36,11 +38,11 @@ use xyz\oihana\schema\enumerations\AuditActionType;
 /**
  * End-to-end smoke for the GDPR audit logs anonymize command.
  *
- * Inserts eight deterministic fake audit log rows in the Arango
+ * Inserts nine deterministic fake audit log rows in the Arango
  * `audit_logs` collection : four carrying a different IP shape (IPv4,
  * IPv6, `null`, malformed string), three without an agent (the try of a
- * password, the trace of a command, the deletion of a superadmin), and
- * one old enough to lose what was sent, not to be anonymized. Three
+ * password, the trace of a command, the deletion of a superadmin), one
+ * about an account, and one old enough to lose what was sent, not to be anonymized. Three
  * safety fixtures (too-young row, already-anonymized row, trace of a
  * command as old as the latter) MUST stay untouched.
  * Then invokes `command:auth:audit:anonymize` with two thresholds that only
@@ -54,12 +56,13 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  *   - `null` IP → stays `null`.
  *   - Malformed IP → pass-through (no-op contract of `anonymizeIp()`).
  *   - `agent` cleared on every anonymized row.
- *   - `identifier` replaced by `md5('anonymized:' + original)` when
- *     non-null; stays `null` when the source was `null`.
+ *   - `identifier` cleared on every anonymized row.
  *   - `actor`, `errorMessage`, `object`, `reason`, `result` and `target`
  *     cleared on every anonymized row.
  *   - `anonymized` carries the date on every anonymized row.
  *   - `outcome` kept.
+ *   - The key of an account gone from `path` and from `resourceId` ; the
+ *     key of another resource kept.
  *   - `object` alone cleared on the row between the two thresholds.
  *   - Too-young row untouched.
  *   - Already-anonymized row untouched (it carries `anonymized`).
@@ -109,6 +112,16 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         FarPastFixturesTrait ;
 
     /**
+     * The key of the account one fixture is about. No account has it.
+     */
+    private const string ACCOUNT_KEY = '__test_audit_anonymize_account' ;
+
+    /**
+     * The path of the fixture about an account, the key left out.
+     */
+    private const string ACCOUNT_PATH = '/users/%s/roles/7' ;
+
+    /**
      * The date the already-anonymized fixture carries, and must keep.
      */
     private const string ALREADY_ANONYMIZED = '2001-01-01T00:00:00Z' ;
@@ -142,6 +155,11 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         Schema::RESULT ,
         Schema::TARGET ,
     ] ;
+
+    /**
+     * Where the path of the fixtures starts : their tag follows, and is their `resourceId` too.
+     */
+    private const string FIXTURE_PATH = '/__test_audit_anonymize__/' ;
 
     /**
      * The outcome every fixture carries : the anonymization keeps it.
@@ -235,12 +253,21 @@ class AuthTestAuditAnonymizeCommand extends Kernel
             $youngKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : 0                      , agent : 'agent-young'  , identifier : 'sub-young'  , ip : '198.51.100.2' , tag : 'young'   ) ;
             $alreadyKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : null            , identifier : null         , ip : '198.51.100.3' , tag : 'already' , extra : [ AuthAuditAnonymizeCommand::ANONYMIZED => self::ALREADY_ANONYMIZED ] ) ;
 
+            // About an account : its key is in the path, and in `resourceId`.
+            $accountKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : 'agent-account' , identifier : 'sub-account' , ip : '203.0.113.88' , tag : 'account' , extra :
+            [
+                Oihana::PATH        => sprintf( self::ACCOUNT_PATH , self::ACCOUNT_KEY ) ,
+                Oihana::RESOURCE    => AuditResource::USERS ,
+                Oihana::RESOURCE_ID => self::ACCOUNT_KEY ,
+            ]) ;
+
             $required =
             [
                 $ipv4Key     , $ipv6Key    , $nullIpKey , $weirdKey ,
                 $passwordKey , $commandKey , $superadminKey ,
                 $bodyKey     , $eventKey   ,
                 $youngKey    , $alreadyKey ,
+                $accountKey  ,
             ] ;
 
             if( count( array_filter( $required , fn( ?string $k ) => is_string( $k ) && $k !== '' ) ) !== count( $required ) )
@@ -269,13 +296,15 @@ class AuthTestAuditAnonymizeCommand extends Kernel
 
             $io->section( 'Asserting anonymised rows' ) ;
 
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv4Key       , '203.0.113.0'     , true  , 'IPv4 → /24'                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv6Key       , '2001:db8:cafe::' , true  , 'IPv6 → /48'                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $nullIpKey     , null              , false , 'null IP → null + null id'    , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $weirdKey      , 'not-an-ip'       , true  , 'malformed IP → pass-through' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $passwordKey   , '203.0.113.0'     , true  , 'try of a password'           , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $commandKey    , null              , false , 'trace of a command'          , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $superadminKey , null              , true  , 'deletion of a superadmin'    , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv4Key       , '203.0.113.0'     , 'IPv4 → /24'                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $ipv6Key       , '2001:db8:cafe::' , 'IPv6 → /48'                  , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $nullIpKey     , null              , 'null IP → null'              , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $weirdKey      , 'not-an-ip'       , 'malformed IP → pass-through' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $passwordKey   , '203.0.113.0'     , 'try of a password'           , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $commandKey    , null              , 'trace of a command'          , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $superadminKey , null              , 'deletion of a superadmin'    , $passed , $errors ) ;
+
+            [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $accountKey    , '203.0.113.0'     , 'about an account'            , $passed , $errors , sprintf( self::ACCOUNT_PATH , Char::ASTERISK ) , null ) ;
 
             $io->section( 'Asserting what loses its body alone' ) ;
 
@@ -324,17 +353,18 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * Asserts that the row identified by `$key` was anonymized in line
      * with the pipeline contract : `agent` and what the trace holds about
      * a person are `null`, `anonymized` carries a date, `outcome` stays,
-     * `identifier` matches `md5(prefix + original)` when an identifier
-     * was provided at setup time (or stays `null` when it was already
-     * null), and `ip` matches the expected truncation.
+     * `ip` matches the expected truncation, `path` and `resourceId` no
+     * longer have the key of an account.
      *
-     * @param SymfonyStyle $io                     Where each assertion is written.
-     * @param string       $key                    The key of the row.
-     * @param string|null  $expectedIp             The IP it must have, once truncated.
-     * @param bool         $expectIdentifierIsHash Whether it had an identifier, which must be a hash now.
-     * @param string       $label                  What the row stands for, in the report.
-     * @param int          $passed                 How many assertions held so far.
-     * @param list<string> $errors                 The assertions that did not.
+     * @param SymfonyStyle $io                 Where each assertion is written.
+     * @param string       $key                The key of the row.
+     * @param string|null  $expectedIp         The IP it must have, once truncated.
+     * @param string       $label              What the row stands for, in the report.
+     * @param int          $passed             How many assertions held so far.
+     * @param list<string> $errors             The assertions that did not.
+     * @param string|null  $expectedPath       The path it must have. `null` : the one the fixtures are given, whole.
+     * @param string|null  $expectedResourceId The key of the resource it must have. Read only with `$expectedPath` : without
+     *                                         it, the fixture keeps the one it was given.
      *
      * @return array{0:int,1:list<string>} The assertions that held so far, and the errors.
      */
@@ -343,10 +373,11 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         SymfonyStyle $io ,
         string       $key ,
         ?string      $expectedIp ,
-        bool         $expectIdentifierIsHash ,
         string       $label ,
         int          $passed ,
-        array        $errors
+        array        $errors ,
+        ?string      $expectedPath       = null ,
+        ?string      $expectedResourceId = null
     )
     :array
     {
@@ -371,14 +402,14 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         $left   = array_filter( self::CLEARED , fn( string $field ) :bool => isset( $row->{ $field } ) ) ;
         $passed = $this->reportAssert( $io , $left === []                                                                                               , $label . ' — cleared'    , $passed , $errors , implode( ', ' , $left ) , '' ) ;
 
-        if( $expectIdentifierIsHash )
-        {
-            $passed = $this->reportAssert( $io , (bool) preg_match( '/^[a-f0-9]{32}$/' , (string) ( $row->identifier ?? '' ) )                          , $label . ' — identifier' , $passed , $errors , $row->identifier ?? null , 'md5 hex 32 chars' ) ;
-        }
-        else
-        {
-            $passed = $this->reportAssert( $io , ( $row->identifier ?? null ) === null                                                                  , $label . ' — identifier' , $passed , $errors , $row->identifier ?? null , null ) ;
-        }
+        $path       = (string) ( $row->path ?? Char::EMPTY ) ;
+        $resourceId = $row->resourceId ?? null ;
+        $kept       = $expectedPath === null
+                    ? str_starts_with( $path , self::FIXTURE_PATH ) && $path === self::FIXTURE_PATH . $resourceId
+                    : $path === $expectedPath && $resourceId === $expectedResourceId ;
+
+        $passed = $this->reportAssert( $io , ( $row->identifier ?? null ) === null                                                                      , $label . ' — identifier' , $passed , $errors , $row->identifier ?? null , null ) ;
+        $passed = $this->reportAssert( $io , $kept                                                                                                      , $label . ' — path'       , $passed , $errors , [ $path , $resourceId ] , [ $expectedPath ?? self::FIXTURE_PATH , $expectedResourceId ] ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -626,7 +657,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
                 Schema::IDENTIFIER      => $identifier ,
                 Oihana::IP              => $ip ,
                 Oihana::METHOD          => HttpMethod::POST ,
-                Oihana::PATH            => '/__test_audit_anonymize__/' . $tag ,
+                Oihana::PATH            => self::FIXTURE_PATH . $tag ,
                 Oihana::RESOURCE        => '__test_audit_anonymize__' ,
                 Oihana::RESOURCE_ID     => $tag ,
                 Oihana::STATUS_CODE     => HttpStatusCode::OK ,
