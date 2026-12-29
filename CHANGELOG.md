@@ -150,6 +150,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The versions of a text people read or accept, at any date** (2026-12-29) — an application that publishes the information on
+  personal data, or its terms of use, has to tell which version was in force on a given day, and that nobody changed it since.
+  - `LegalTimeline`, new, reads the versions of a text (`LegalDocumentVersion` of `oihana/php-schema`) at a date : the one in
+    force, the one to come, the state and the end of each. Nothing of it is stored : no task runs at midnight, and two versions
+    are never in force at once. A version cancelled brings back the one before ; one whose end has passed does not.
+  - `legalFingerprint()`, new, is the SHA-256 of the short name, the number, the title and the content, in every language. The
+    order of the languages does not count.
+  - `getMarkdownThreats()`, new, tells what a text in Markdown must not hold : HTML, an image, a link that does not start with
+    `https://`, `mailto:`, `tel:`, `/` or `#`. `MarkdownRule`, new, refuses it in a request, in each language, with a text over
+    100 000 characters.
+
+  ⚠️ `getMarkdownThreats()` prefers to refuse too much : a footnote, or a tag between backticks, is refused too. It cleans
+  nothing : the page that shows the text still does.
 - **A session tells whether it comes from a device its user had never used** (2026-12-29) — a list of sessions showed the browser
   of each one, and nothing told the one that person had never used.
   - `KnownDevices` keeps the devices of each user in a collection, and implements the `DeviceMemory` of `oihana/php-zitadel`. A

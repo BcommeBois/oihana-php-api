@@ -1,0 +1,268 @@
+<?php
+
+namespace oihana\api\legal ;
+
+use DateMalformedStringException ;
+use DateTimeImmutable ;
+use DateTimeInterface ;
+
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+use xyz\oihana\schema\legal\LegalDocumentVersion ;
+
+use function oihana\core\accessors\getKeyValue ;
+
+/**
+ * The versions of a text people read or accept, as they stood at a given date : the one in force, the one to come, and the state
+ * of each.
+ *
+ * Nothing of it is stored. Only what somebody did is — a version was published, a version was cancelled — and the rest follows
+ * from the dates : no task runs at midnight to put a version in force, and two versions are never in force at once.
+ *
+ * The version in force is the last one published, not cancelled, whose `validFrom` has come. When its `validThrough` has passed,
+ * nothing is in force : the version before does not come back. It does when a version is cancelled.
+ *
+ * What was not done yet at the date does not count : a version published later is still a draft, a version cancelled later is
+ * still in force. The class tells so what the text said on any past day.
+ *
+ * ```php
+ * // Version 1 since the 5th of January, version 2 from the 16th of March, cancelled on the 18th.
+ * new LegalTimeline( $versions , new DateTimeImmutable( '2030-03-10' ) )->current() ; // version 1
+ * new LegalTimeline( $versions , new DateTimeImmutable( '2030-03-17' ) )->current() ; // version 2
+ * new LegalTimeline( $versions , new DateTimeImmutable( '2030-03-19' ) )->current() ; // version 1 again
+ * ```
+ *
+ * @package oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+class LegalTimeline
+{
+    /**
+     * Reads the versions of a text.
+     *
+     * @param iterable<array<string, mixed>|object> $versions Every version of the text, in any order. The draft may be among them.
+     * @param DateTimeInterface                     $at       The date to stand at.
+     *
+     * @throws DateMalformedStringException When a date of a version cannot be read.
+     */
+    public function __construct( iterable $versions , private readonly DateTimeInterface $at )
+    {
+        $started  = [] ;
+        $upcoming = [] ;
+
+        foreach( $versions as $version )
+        {
+            if( !$this->isPublished( $version ) || $this->isCancelled( $version ) )
+            {
+                continue ;
+            }
+
+            if( $this->hasCome( $version , LegalDocumentVersion::VALID_FROM ) )
+            {
+                $started[ $this->numberOf( $version ) ] = $version ;
+            }
+            else
+            {
+                $upcoming[ $this->numberOf( $version ) ] = $version ;
+            }
+        }
+
+        ksort( $started  ) ;
+        ksort( $upcoming ) ;
+
+        $this->started  = $started  ;
+        $this->upcoming = $upcoming ;
+    }
+
+    /**
+     * The versions that came into force and were not cancelled, by number, the first one first.
+     *
+     * @var array<int, array<string, mixed>|object>
+     */
+    private readonly array $started ;
+
+    /**
+     * The versions published for a later date and not cancelled, by number, the first one first.
+     *
+     * @var array<int, array<string, mixed>|object>
+     */
+    private readonly array $upcoming ;
+
+    /**
+     * Returns the version in force.
+     *
+     * @return array<string, mixed>|object|null The version, as it was given ; null when none is in force.
+     *
+     * @throws DateMalformedStringException When a date of the version cannot be read.
+     */
+    public function current() :array|object|null
+    {
+        $last = array_key_last( $this->started ) ;
+
+        if( $last === null || $this->hasCome( $this->started[ $last ] , LegalDocumentVersion::VALID_THROUGH ) )
+        {
+            return null ;
+        }
+
+        return $this->started[ $last ] ;
+    }
+
+    /**
+     * Returns the date a version stopped being in force, or the end it was given.
+     *
+     * It is the first of three dates : the end given when it was published, the start of the version that replaced it, the date it
+     * was cancelled. A version still to come does not count : its date is not for every reader.
+     *
+     * @param array<string, mixed>|object $version The version.
+     *
+     * @return string|null The date, as it was stored ; null while there is none, and for a version that never came into force.
+     *
+     * @throws DateMalformedStringException When a date of the version cannot be read.
+     */
+    public function endOf( array|object $version ) :?string
+    {
+        $start = $this->dateOf( $version , LegalDocumentVersion::VALID_FROM ) ;
+
+        if( !$this->isPublished( $version ) || $start === null )
+        {
+            return null ;
+        }
+
+        $ends = [ getKeyValue( $version , LegalDocumentVersion::VALID_THROUGH ) ] ;
+
+        if( $this->isCancelled( $version ) )
+        {
+            if( $this->dateOf( $version , LegalDocumentVersion::CANCELLED_AT ) <= $start )
+            {
+                return null ;
+            }
+
+            $ends[] = getKeyValue( $version , LegalDocumentVersion::CANCELLED_AT ) ;
+        }
+
+        foreach( $this->started as $number => $next )
+        {
+            if( $number > $this->numberOf( $version ) )
+            {
+                $ends[] = getKeyValue( $next , LegalDocumentVersion::VALID_FROM ) ;
+            }
+        }
+
+        $ends = array_filter( $ends , static fn( mixed $end ) :bool => is_string( $end ) && trim( $end ) !== '' ) ;
+
+        usort( $ends , static fn( string $a , string $b ) :int => new DateTimeImmutable( $a ) <=> new DateTimeImmutable( $b ) ) ;
+
+        return $ends[ 0 ] ?? null ;
+    }
+
+    /**
+     * Tells the state of a version.
+     *
+     * A version whose `validThrough` has passed stays published : nothing replaced it.
+     *
+     * @param array<string, mixed>|object $version The version.
+     *
+     * @return string One of {@see LegalDocumentStatus}, never `RETIRED` : a text is withdrawn, not a version.
+     *
+     * @throws DateMalformedStringException When a date of the version cannot be read.
+     */
+    public function statusOf( array|object $version ) :string
+    {
+        return match( true )
+        {
+            !$this->isPublished( $version )                                         => LegalDocumentStatus::DRAFT ,
+            $this->isCancelled( $version )                                          => LegalDocumentStatus::CANCELLED ,
+            $this->numberOf( $version ) < ( array_key_last( $this->started ) ?? 0 ) => LegalDocumentStatus::REPLACED ,
+            default                                                                 => LegalDocumentStatus::PUBLISHED ,
+        } ;
+    }
+
+    /**
+     * Returns the version published for a later date.
+     *
+     * @return array<string, mixed>|object|null The version, as it was given ; null when none is to come. The first one, if there
+     *                                          were several.
+     */
+    public function upcoming() :array|object|null
+    {
+        $first = array_key_first( $this->upcoming ) ;
+
+        return $first === null ? null : $this->upcoming[ $first ] ;
+    }
+
+    /**
+     * Returns a date of a version.
+     *
+     * @param array<string, mixed>|object $version  The version.
+     * @param string                      $property The name of the date.
+     *
+     * @return DateTimeImmutable|null The date ; null when the version has none.
+     *
+     * @throws DateMalformedStringException When the date cannot be read.
+     */
+    private function dateOf( array|object $version , string $property ) :?DateTimeImmutable
+    {
+        $date = getKeyValue( $version , $property ) ;
+
+        // An empty text would be read as now.
+        return is_string( $date ) && trim( $date ) !== '' ? new DateTimeImmutable( $date ) : null ;
+    }
+
+    /**
+     * Tells whether a date of a version has come.
+     *
+     * @param array<string, mixed>|object $version  The version.
+     * @param string                      $property The name of the date.
+     *
+     * @return bool False when the version has no such date.
+     *
+     * @throws DateMalformedStringException When the date cannot be read.
+     */
+    private function hasCome( array|object $version , string $property ) :bool
+    {
+        $date = $this->dateOf( $version , $property ) ;
+
+        return $date !== null && $date <= $this->at ;
+    }
+
+    /**
+     * Tells whether a version was cancelled.
+     *
+     * @param array<string, mixed>|object $version The version.
+     *
+     * @return bool
+     *
+     * @throws DateMalformedStringException When the date cannot be read.
+     */
+    private function isCancelled( array|object $version ) :bool
+    {
+        return $this->hasCome( $version , LegalDocumentVersion::CANCELLED_AT ) ;
+    }
+
+    /**
+     * Tells whether a version was published.
+     *
+     * @param array<string, mixed>|object $version The version.
+     *
+     * @return bool
+     *
+     * @throws DateMalformedStringException When the date cannot be read.
+     */
+    private function isPublished( array|object $version ) :bool
+    {
+        return $this->hasCome( $version , Schema::DATE_PUBLISHED ) ;
+    }
+
+    /**
+     * Returns the number of a version.
+     *
+     * @param array<string, mixed>|object $version The version.
+     *
+     * @return int The number, `0` for a draft.
+     */
+    private function numberOf( array|object $version ) :int
+    {
+        return (int) getKeyValue( $version , Schema::VERSION , 0 ) ;
+    }
+}
