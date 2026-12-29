@@ -110,11 +110,31 @@ class SessionsController extends DocumentsController
         {
             $this->flagCurrentSession( $request , $documents ) ;
 
-            $users = array_values( array_filter( array_column( $documents , Session::USER ) , is_object( ... ) ) ) ;
-
-            $this->showMediaPortraits( $users ) ;
+            $this->showUsersPhotos( $documents ) ;
         }
 
         return parent::outputDocuments( $request , $response , $documents , $params , $options ) ;
+    }
+
+    /**
+     * Gives the person of each session their photo, all of them read at once.
+     *
+     * The model gives a person as an array, or as an object once hydrated : an array is a copy, written back on its session.
+     *
+     * @param array<object> $sessions The sessions about to be shown.
+     *
+     * @return void
+     */
+    private function showUsersPhotos( array $sessions ) :void
+    {
+        $sessions = array_values( array_filter( $sessions , static fn( object $session ) :bool => !empty( $session->{ Session::USER } ) ) ) ;
+        $users    = array_column( $sessions , Session::USER ) ;
+
+        $this->showMediaPortraits( $users ) ;
+
+        foreach( $sessions as $index => $session )
+        {
+            $session->{ Session::USER } = $users[ $index ] ;
+        }
     }
 }

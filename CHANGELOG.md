@@ -2355,6 +2355,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`SessionsController` shows the photo of each person** (2026-12-29) — it took a person given as an object alone, while a model
+  gives an array : no photo was shown. Both now receive theirs.
 - **A revoked session tells the account as it is now** (2026-12-29) — `CheckJwtAuthentication` trusted the reason written on
   the session when it was revoked, and looked at the account only without one. An account disabled then activated again was
   still told `account_disabled` with its former token, and an account disabled after its session was closed was told

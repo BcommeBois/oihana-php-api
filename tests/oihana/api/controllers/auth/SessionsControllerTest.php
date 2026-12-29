@@ -3,7 +3,6 @@
 namespace tests\oihana\api\controllers\auth ;
 
 use InvalidArgumentException ;
-use stdClass ;
 
 use oihana\api\controllers\auth\SessionsController ;
 use oihana\api\controllers\auth\traits\CurrentSessionTrait ;
@@ -23,6 +22,7 @@ use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\CoversTrait ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface ;
 use Psr\Http\Message\ServerRequestInterface ;
@@ -34,6 +34,7 @@ use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\medias\PortraitTestCase ;
 
 use xyz\oihana\schema\auth\Session ;
+use xyz\oihana\schema\auth\User ;
 
 /**
  * The sessions of every account are listed, with the person each belongs to and the one of the caller told apart.
@@ -115,18 +116,30 @@ final class SessionsControllerTest extends PortraitTestCase implements MediaPort
     }
 
     /**
+     * The person of a session : an array, as a model gives it, or a user once hydrated.
+     *
+     * @return array<string, array{0: bool}>
+     */
+    public static function persons() :array
+    {
+        return [ 'an array' => [ false ] , 'a user' => [ true ] ] ;
+    }
+
+    /**
      * The photo of each person is on their sessions, read once for the whole list ; a session that no longer tells whose it is
      * has nobody.
      */
-    public function testThePersonsHaveTheirPhoto() :void
+    #[DataProvider( 'persons' )]
+    public function testThePersonsHaveTheirPhoto( bool $hydrated ) :void
     {
-        $sessions = $this->read( $this->sessionsController( $this->rows() , $this->withFallback() ) , $this->requestFrom() )[ 1 ] ;
+        $sessions = $this->read( $this->sessionsController( $this->rows( $hydrated ) , $this->withFallback() ) , $this->requestFrom() )[ 1 ] ;
         $address  = self::USERS . '/73005/image' ;
 
         $this->assertSame( $address , $sessions[ 0 ][ Session::USER ][ Schema::IMAGE ][ Schema::CONTENT_URL ] ?? null ) ;
         $this->assertSame( $address , $sessions[ 2 ][ Session::USER ][ Schema::IMAGE ][ Schema::CONTENT_URL ] ?? null ) ;
-        $this->assertNull( $sessions[ 1 ][ Session::USER ][ Schema::IMAGE ] ) ;
-        $this->assertNull( $sessions[ 3 ][ Session::USER ] ) ;
+        $this->assertSame( 'Paul' , $sessions[ 1 ][ Session::USER ][ Schema::GIVEN_NAME ] ?? null ) ;
+        $this->assertNull( $sessions[ 1 ][ Session::USER ][ Schema::IMAGE ] ?? null ) ;
+        $this->assertNull( $sessions[ 3 ][ Session::USER ] ?? null ) ;
         $this->assertCount( 1 , $this->asked ) ;
         $this->assertSame( [ '73006' ] , array_values( array_unique( $this->asked[ 0 ] ) ) ) ;
     }
@@ -243,20 +256,19 @@ final class SessionsControllerTest extends PortraitTestCase implements MediaPort
     }
 
     /**
-     * Two sessions of Léa, one of Paul, and one that no longer tells whose it is.
+     * Two sessions of Léa, one of Paul, and one that no longer tells whose it is, built as a model builds them.
      *
-     * @return list<object>
+     * @param bool $hydrated Whether each person is a user, rather than an array.
+     *
+     * @return list<Session>
      */
-    private function rows() :array
+    private function rows( bool $hydrated = false ) :array
     {
-        $row = static function( string $key , ?string $user , ?string $name ) :object
+        $row = static function( string $key , ?string $user , ?string $name ) use ( $hydrated ) :Session
         {
-            $session = new stdClass() ;
+            $person = $user === null ? null : [ Schema::_KEY => $user , Schema::GIVEN_NAME => $name ] ;
 
-            $session->{ Schema::_KEY  } = $key ;
-            $session->{ Session::USER } = $user === null ? null : (object) [ Schema::_KEY => $user , Schema::GIVEN_NAME => $name ] ;
-
-            return $session ;
+            return new Session( [ Schema::_KEY => $key , Session::USER => $hydrated && $person !== null ? new User( $person ) : $person ] ) ;
         } ;
 
         return [ $row( 's1' , '73005' , 'Léa' ) , $row( 's2' , '73006' , 'Paul' ) , $row( 's3' , '73005' , 'Léa' ) , $row( 's4' , null , null ) ] ;
