@@ -150,6 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The register of the texts people read or accept** (2026-12-29) — reading the versions of a text is one half ; the other is to
+  write them without ever changing what somebody read.
+  - `LegalRegister`, new, creates a text, writes its draft, publishes it, cancels a version, retires a text and puts it back in
+    use. It works on two models of `oihana/php-arango` that the application gives, and on its languages : the first one is the
+    only one a version needs, and a translation is complete or left out.
+  - A version published is neither changed nor removed. What is published is what was read : the date of the draft shown is given
+    back, and a draft changed since is refused. The same request sent twice publishes one version, and a number is never given
+    twice.
+  - The next draft starts with the version to come, or else with the one in force : what was just published is not lost.
+  - `LegalRefusedException`, new, answers `409` with one of seven new reasons of `ApiReason` : `legal_document_exists`,
+    `legal_document_published`, `legal_document_retired`, `legal_draft_changed`, `legal_draft_missing`,
+    `legal_version_not_cancellable`, `legal_version_upcoming`. `LegalInvalidException`, new, names the fields that are missing.
+
+  ⚠️ A date without a time zone is read in UTC. The length of a title and the Markdown of a text are not checked here : the
+  routes do.
 - **The versions of a text people read or accept, at any date** (2026-12-29) — an application that publishes the information on
   personal data, or its terms of use, has to tell which version was in force on a given day, and that nobody changed it since.
   - `LegalTimeline`, new, reads the versions of a text (`LegalDocumentVersion` of `oihana/php-schema`) at a date : the one in

@@ -1,0 +1,193 @@
+<?php
+
+namespace tests\oihana\api\legal ;
+
+use Closure ;
+
+use oihana\arango\clients\exceptions\ArangoException ;
+use oihana\arango\clients\exceptions\ConflictException ;
+use oihana\arango\clients\exceptions\enums\ErrorCode ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\models\Documents ;
+
+use org\schema\constants\Schema ;
+
+/**
+ * Texts, or versions, kept in memory : a key is taken once, and a write asks the condition of
+ * {@see \oihana\api\legal\LegalRegister} as the base does.
+ *
+ * @package tests\oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+final class LegalModel extends Documents
+{
+    /**
+     * Creates the model.
+     */
+    public function __construct()
+    {
+    }
+
+    /**
+     * What happens just before the next write : what somebody else does at the same moment.
+     */
+    public ?Closure $before = null ;
+
+    /**
+     * Whether the next removal meets a write of somebody else.
+     */
+    public bool $conflict = false ;
+
+    /**
+     * The error the next insertion meets, if any.
+     */
+    public ?int $error = null ;
+
+    /**
+     * The options of the last write.
+     */
+    public mixed $options = null ;
+
+    /**
+     * The documents, by their key.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    public array $rows = [] ;
+
+    /**
+     * How many writes were made : it gives the dates.
+     */
+    private int $writes = 0 ;
+
+    /**
+     * @param array<array-key, mixed> $init
+     */
+    public function delete( array $init = [] ) :?object
+    {
+        if( $this->conflict )
+        {
+            throw new ConflictException() ;
+        }
+
+        $row = $this->find( $init ) ;
+
+        if( $row !== null )
+        {
+            unset( $this->rows[ $init[ Arango::VALUE ] ] ) ;
+        }
+
+        return $row ;
+    }
+
+    /**
+     * @param array<array-key, mixed> $init
+     */
+    public function get( array $init = [] ) :?object
+    {
+        return $this->find( $init ) ;
+    }
+
+    /**
+     * @param array<array-key, mixed> $init
+     */
+    public function insert( array $init = [] ) :object
+    {
+        $this->meanwhile() ;
+
+        $row = $init[ Arango::DOC ] ;
+        $key = $row[ Schema::_KEY ] ;
+
+        if( $this->error !== null || isset( $this->rows[ $key ] ) )
+        {
+            throw new ArangoException( 'refused' , $this->error ?? ErrorCode::ARANGO_UNIQUE_CONSTRAINT_VIOLATED ) ;
+        }
+
+        $this->options      = $init[ Arango::OPTIONS ] ;
+        $this->rows[ $key ] = [ ...array_filter( $row , static fn( mixed $value ) :bool => $value !== null ) , Schema::MODIFIED => $this->date() ] ;
+
+        return (object) $this->rows[ $key ] ;
+    }
+
+    /**
+     * @param array<array-key, mixed> $init
+     *
+     * @return list<object>
+     */
+    public function list( array $init = [] ) :array
+    {
+        return array_values( array_map( static fn( array $row ) :object => (object) $row , array_filter( $this->rows , fn( array $row ) :bool => $this->holds( $row , $init ) ) ) ) ;
+    }
+
+    /**
+     * @param array<array-key, mixed> $init
+     */
+    public function update( array $init = [] ) :?object
+    {
+        $this->meanwhile() ;
+
+        if( $this->find( $init ) === null )
+        {
+            return null ;
+        }
+
+        $key = $init[ Arango::VALUE ] ;
+
+        $this->options      = $init[ Arango::OPTIONS ] ;
+        $this->rows[ $key ] = [ ...$this->rows[ $key ] , ...$init[ Arango::DOC ] , Schema::MODIFIED => $this->date() ] ;
+
+        return (object) $this->rows[ $key ] ;
+    }
+
+    /**
+     * Returns another date each time.
+     */
+    private function date() :string
+    {
+        return sprintf( '2030-01-01T00:00:00.%03dZ' , ++$this->writes ) ;
+    }
+
+    /**
+     * Returns the document of a key, when it holds what is asked.
+     *
+     * @param array<array-key, mixed> $init
+     */
+    private function find( array $init ) :?object
+    {
+        $row = $this->rows[ $init[ Arango::VALUE ] ] ?? null ;
+
+        return $row !== null && $this->holds( $row , $init ) ? (object) $row : null ;
+    }
+
+    /**
+     * Whether a document holds what the conditions ask : each one is `doc.field == @value`.
+     *
+     * @param array<string, mixed>    $row
+     * @param array<array-key, mixed> $init
+     */
+    private function holds( array $row , array $init ) :bool
+    {
+        foreach( $init[ Arango::CONDITIONS ] ?? [] as $condition )
+        {
+            if( sscanf( $condition , 'doc.%s == @%s' , $field , $bind ) !== 2 || ( $row[ $field ] ?? null ) !== $init[ Arango::BINDS ][ $bind ] )
+            {
+                return false ;
+            }
+        }
+
+        return true ;
+    }
+
+    /**
+     * Lets somebody else write first, once.
+     */
+    private function meanwhile() :void
+    {
+        [ $before , $this->before ] = [ $this->before , null ] ;
+
+        if( $before !== null )
+        {
+            $before() ;
+        }
+    }
+}

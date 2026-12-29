@@ -1,0 +1,808 @@
+<?php
+
+namespace tests\oihana\api\legal ;
+
+use DateTimeImmutable ;
+
+use oihana\api\enums\ApiReason ;
+use oihana\api\exceptions\LegalInvalidException ;
+use oihana\api\exceptions\LegalRefusedException ;
+use oihana\api\legal\LegalRegister ;
+use oihana\api\legal\LegalTimeline ;
+use oihana\arango\clients\exceptions\ArangoException ;
+use oihana\arango\clients\exceptions\enums\ErrorCode ;
+use oihana\exceptions\http\Error404 ;
+
+use org\schema\constants\Schema ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+use xyz\oihana\schema\constants\LegalAgreementType ;
+use xyz\oihana\schema\constants\LegalStrategy ;
+use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+use xyz\oihana\schema\legal\LegalDocument ;
+use xyz\oihana\schema\legal\LegalDocumentVersion ;
+
+use function oihana\api\helpers\legal\legalFingerprint ;
+
+/**
+ * The life of a text people read or accept : its draft, its versions, and what its state refuses.
+ *
+ * @package tests\oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( LegalRegister::class )]
+final class LegalRegisterTest extends TestCase
+{
+    /**
+     * The person who writes.
+     */
+    private const string LEA = '42' ;
+
+    /**
+     * The person who publishes.
+     */
+    private const string MARIE = '7' ;
+
+    /**
+     * The text.
+     */
+    private const string NAME = 'personal-data' ;
+
+    protected function setUp() :void
+    {
+        $this->documents = new LegalModel() ;
+        $this->versions  = new LegalModel() ;
+        $this->register  = $this->register( [ 'fr' , 'en' ] ) ;
+
+        $this->register->create( self::NAME , [ LegalDocument::AGREEMENT_TYPE => LegalAgreementType::READ ] ) ;
+    }
+
+    /**
+     * The texts, in memory.
+     */
+    private LegalModel $documents ;
+
+    /**
+     * The current date.
+     */
+    private string $now = '2030-01-05T09:00:00Z' ;
+
+    /**
+     * The register.
+     */
+    private LegalRegister $register ;
+
+    /**
+     * The versions, in memory.
+     */
+    private LegalModel $versions ;
+
+    /**
+     * What a draft needs to be published, from the second version on too.
+     *
+     * @param array<string, mixed> $fields What is told otherwise.
+     *
+     * @return array<string, mixed>
+     */
+    private static function fields( array $fields = [] ) :array
+    {
+        return
+        [
+            LegalDocumentVersion::CHANGE_SUMMARY => [ 'fr' => 'Une durée change' ] ,
+            LegalDocumentVersion::STRATEGY       => LegalStrategy::REMINDER ,
+            Schema::HEADLINE                     => [ 'fr' => 'Vos données' ] ,
+            Schema::TEXT                         => [ 'fr' => 'Le texte' ] ,
+            ...$fields ,
+        ] ;
+    }
+
+    /**
+     * Runs a write that is not complete, and returns the fields it names.
+     *
+     * @return list<string>
+     */
+    private function invalid( callable $write ) :array
+    {
+        try
+        {
+            $write() ;
+        }
+        catch( LegalInvalidException $exception )
+        {
+            return array_keys( $exception->errors ) ;
+        }
+
+        return [] ;
+    }
+
+    /**
+     * The date of the draft, as the person who publishes it was shown.
+     */
+    private function modified() :string
+    {
+        return $this->versions->rows[ self::NAME . '-draft' ][ Schema::MODIFIED ] ;
+    }
+
+    /**
+     * Writes a draft and publishes it.
+     *
+     * @param array<string, mixed> $fields What the draft tells otherwise.
+     */
+    private function publish( array $fields = [] , ?string $from = null , ?string $through = null ) :int
+    {
+        $this->register->write( self::NAME , self::fields( $fields ) , self::LEA ) ;
+
+        return $this->register->publish( self::NAME , $this->modified() , self::MARIE , $from , $through ) ;
+    }
+
+    /**
+     * Runs a write that is refused, and returns the reason.
+     */
+    private function refusal( callable $write ) :?string
+    {
+        try
+        {
+            $write() ;
+        }
+        catch( LegalRefusedException $exception )
+        {
+            $this->assertSame( 409 , $exception->getCode() ) ;
+
+            return $exception->reason ;
+        }
+
+        return null ;
+    }
+
+    /**
+     * Returns the register of an application, on the clock of the test.
+     *
+     * @param list<string> $languages
+     */
+    private function register( array $languages ) :LegalRegister
+    {
+        return new LegalRegister( $this->documents , $this->versions , $languages , fn() :DateTimeImmutable => new DateTimeImmutable( $this->now ) ) ;
+    }
+
+    /**
+     * The state of each version today, by the end of its key.
+     *
+     * @return array<string, string>
+     */
+    private function states() :array
+    {
+        $states   = [] ;
+        $timeline = new LegalTimeline( $this->versions->rows , new DateTimeImmutable( $this->now ) ) ;
+
+        foreach( $this->versions->rows as $key => $version )
+        {
+            $states[ substr( $key , strlen( self::NAME ) + 1 ) ] = $timeline->statusOf( $version ) ;
+        }
+
+        ksort( $states ) ;
+
+        return $states ;
+    }
+
+    /**
+     * Returns a version as it is kept.
+     *
+     * @return array<string, mixed>
+     */
+    private function version( int|string $number ) :array
+    {
+        return $this->versions->rows[ self::NAME . '-' . $number ] ;
+    }
+
+    /**
+     * The first version, one published on the 3rd of March for the 16th, and cancelled on the 18th.
+     */
+    public function testAVersionCancelledGivesItsPlaceBack() :void
+    {
+        $this->assertSame( 1 , $this->publish() ) ;
+        $this->assertSame( [ 1 => LegalDocumentStatus::PUBLISHED ] , $this->states() ) ;
+
+        $this->now = '2030-03-03T09:00:00Z' ;
+
+        $this->assertSame( 2 , $this->publish( from : '2030-03-16T00:00:00+01:00' ) ) ;
+        $this->assertSame( '2030-03-15T23:00:00Z' , $this->version( 2 )[ LegalDocumentVersion::VALID_FROM ] ) ;
+        $this->assertSame( LegalDocumentStatus::PUBLISHED , $this->states()[ 1 ] ) ;
+
+        $this->now = '2030-03-18T09:00:00Z' ;
+
+        $this->assertSame( LegalDocumentStatus::REPLACED , $this->states()[ 1 ] ) ;
+
+        $this->register->cancel( self::NAME , 2 , ' La durée est fausse ' , self::MARIE ) ;
+
+        $this->assertSame( [ 1 => LegalDocumentStatus::PUBLISHED , 2 => LegalDocumentStatus::CANCELLED ] , $this->states() ) ;
+        $this->assertSame( '2030-03-18T09:00:00Z' , $this->version( 2 )[ LegalDocumentVersion::CANCELLED_AT ] ) ;
+        $this->assertSame( self::MARIE , $this->version( 2 )[ LegalDocumentVersion::CANCELLED_BY ] ) ;
+        $this->assertSame( 'La durée est fausse' , $this->version( 2 )[ LegalDocumentVersion::CANCELLED_REASON ] ) ;
+
+        // Its number is not given again.
+        $this->assertSame( 3 , $this->publish() ) ;
+    }
+
+    /**
+     * A version tells who wrote it, who published it, when, in which languages, and has its fingerprint. The draft is gone.
+     */
+    public function testAVersionKeepsWhatWasPublished() :void
+    {
+        $this->publish( [ Schema::HEADLINE => [ 'en' => 'Your data' , 'fr' => 'Vos données' ] , Schema::TEXT => [ 'en' => 'The text' , 'fr' => 'Le texte' ] ] ) ;
+
+        $version = $this->version( 1 ) ;
+
+        $this->assertSame( [ self::NAME . '-1' ] , array_keys( $this->versions->rows ) ) ;
+        $this->assertSame( 1 , $version[ Schema::VERSION ] ) ;
+        $this->assertSame( self::LEA , $version[ Schema::AUTHOR ] ) ;
+        $this->assertSame( self::MARIE , $version[ LegalDocumentVersion::PUBLISHED_BY ] ) ;
+        $this->assertSame( self::NAME , $version[ Schema::IS_PART_OF ] ) ;
+        $this->assertSame( '2030-01-05T09:00:00Z' , $version[ Schema::DATE_PUBLISHED ] ) ;
+        $this->assertSame( '2030-01-05T09:00:00Z' , $version[ LegalDocumentVersion::VALID_FROM ] ) ;
+        $this->assertSame( [ 'fr' , 'en' ] , $version[ Schema::IN_LANGUAGE ] ) ;
+        $this->assertTrue( $version[ LegalDocumentVersion::REVIEW_REQUIRED ] ) ;
+        $this->assertArrayNotHasKey( LegalDocumentVersion::CHANGE_SUMMARY , $version ) ; // the first one changes nothing
+        $this->assertArrayNotHasKey( LegalDocumentVersion::VALID_THROUGH , $version ) ;
+        $this->assertSame
+        (
+            legalFingerprint( self::NAME , 1 , [ 'fr' => 'Vos données' , 'en' => 'Your data' ] , [ 'fr' => 'Le texte' , 'en' => 'The text' ] ) ,
+            $version[ LegalDocumentVersion::SHA256 ]
+        ) ;
+    }
+
+    /**
+     * A correction that asks nobody to read again is kept so.
+     */
+    public function testACorrectionAsksNobodyToReadAgain() :void
+    {
+        $this->publish() ;
+        $this->publish( [ LegalDocumentVersion::REVIEW_REQUIRED => false ] ) ;
+
+        $this->assertFalse( $this->version( 2 )[ LegalDocumentVersion::REVIEW_REQUIRED ] ) ;
+
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+
+        $this->assertTrue( $this->version( 'draft' )[ LegalDocumentVersion::REVIEW_REQUIRED ] ) ; // told anew each time
+    }
+
+    /**
+     * What is missing is named, language by language ; a language left out whole is not missing.
+     *
+     * @return array<string, array{0: array<string, mixed>, 1: list<string>}>
+     */
+    public static function drafts() :array
+    {
+        return
+        [
+            'complete'                  => [ [] , [] ] ,
+            'no title'                  => [ [ Schema::HEADLINE => null ] , [ 'headline.fr' ] ] ,
+            'an empty text'             => [ [ Schema::TEXT => [ 'fr' => " \n" ] ] , [ 'text.fr' ] ] ,
+            'not in the first language' => [ [ Schema::HEADLINE => [ 'en' => 'Title' ] , Schema::TEXT => [ 'en' => 'Text' ] ] , [ 'headline.fr' , 'text.fr' , 'changeSummary.en' ] ] ,
+            'a translation begun'       => [ [ Schema::HEADLINE => [ 'fr' => 'Titre' , 'en' => 'Title' ] ] , [ 'text.en' , 'changeSummary.en' ] ] ,
+            'no summary of the changes' => [ [ LegalDocumentVersion::CHANGE_SUMMARY => null ] , [ 'changeSummary.fr' ] ] ,
+            'no strategy'               => [ [ LegalDocumentVersion::STRATEGY => null ] , [ LegalDocumentVersion::STRATEGY ] ] ,
+            'an unknown strategy'       => [ [ LegalDocumentVersion::STRATEGY => 'unknown' ] , [ LegalDocumentVersion::STRATEGY ] ] ,
+            'no date limit'             => [ [ LegalDocumentVersion::STRATEGY => LegalStrategy::DEADLINE ] , [ LegalDocumentVersion::DEADLINE ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param array<string, mixed> $fields   What the draft tells.
+     * @param list<string>         $expected The fields named.
+     */
+    #[DataProvider( 'drafts' )]
+    public function testADraftIsCompleteToBePublished( array $fields , array $expected ) :void
+    {
+        $this->publish() ;
+
+        $this->assertSame( $expected , $this->invalid( fn() => $this->publish( $fields ) ) ) ;
+        $this->assertArrayHasKey( self::NAME . ( $expected === [] ? '-2' : '-draft' ) , $this->versions->rows ) ;
+    }
+
+    /**
+     * A language of the application is added without a line of code ; one it does not have is not published.
+     */
+    public function testTheLanguagesAreThoseOfTheApplication() :void
+    {
+        $this->register = $this->register( [ 'es' , 'fr' ] ) ;
+
+        $this->assertSame( [ 'headline.es' , 'text.es' ] , $this->invalid( fn() => $this->publish() ) ) ;
+
+        $texts = [ 'es' => 'Hola' , 'fr' => 'Bonjour' , 'de' => 'Hallo' ] ;
+
+        $this->publish( [ Schema::HEADLINE => $texts , Schema::TEXT => $texts ] ) ;
+
+        $this->assertSame( [ 'es' , 'fr' ] , $this->version( 1 )[ Schema::IN_LANGUAGE ] ) ;
+        $this->assertSame( [ 'es' => 'Hola' , 'fr' => 'Bonjour' ] , $this->version( 1 )[ Schema::TEXT ] ) ;
+    }
+
+    /**
+     * The dates given when a version is published, and what is refused of them.
+     *
+     * @return array<string, array{0: string|null, 1: string|null, 2: string|null, 3: list<string>}>
+     */
+    public static function dates() :array
+    {
+        return
+        [
+            'now'                            => [ null , null , '2030-01-06' , [] ] ,
+            'this very second'               => [ '2030-01-05T09:00:00Z' , null , '2030-01-06' , [] ] ,
+            'a second ago'                   => [ '2030-01-05T08:59:59Z' , null , '2030-01-06' , [ LegalDocumentVersion::VALID_FROM ] ] ,
+            'not a date'                     => [ 'soon enough' , null , '2030-01-06' , [ LegalDocumentVersion::VALID_FROM ] ] ,
+            'ends after it starts'           => [ '2030-02-01' , '2030-02-02' , '2030-02-02' , [] ] ,
+            'ends when it starts'            => [ '2030-02-01' , '2030-02-01' , '2030-02-02' , [ LegalDocumentVersion::VALID_THROUGH ] ] ,
+            'an end that is not a date'      => [ null , 'later on' , '2030-02-02' , [ LegalDocumentVersion::VALID_THROUGH ] ] ,
+            'a limit before it is in force'  => [ '2030-02-01' , null , '2030-01-20' , [ LegalDocumentVersion::DEADLINE ] ] ,
+            'a start and an end both passed' => [ '2029-02-01' , '2029-03-01' , '2030-02-02' , [ LegalDocumentVersion::VALID_FROM , LegalDocumentVersion::VALID_THROUGH ] ] ,
+        ] ;
+    }
+
+    /**
+     * @param string|null  $from     When it comes into force.
+     * @param string|null  $through  When it ends.
+     * @param string|null  $deadline Until when it is read.
+     * @param list<string> $expected The fields named.
+     */
+    #[DataProvider( 'dates' )]
+    public function testTheDatesOfAVersionFollowOneAnother( ?string $from , ?string $through , ?string $deadline , array $expected ) :void
+    {
+        $fields = [ LegalDocumentVersion::DEADLINE => $deadline , LegalDocumentVersion::STRATEGY => LegalStrategy::DEADLINE ] ;
+
+        $this->now = '2030-01-05T09:00:00.750Z' ; // a date is written to the second
+
+        $this->assertSame( $expected , $this->invalid( fn() => $this->publish( $fields , $from , $through ) ) ) ;
+
+        if( $expected === [] )
+        {
+            $this->assertSame( $deadline . 'T00:00:00Z' , $this->version( 1 )[ LegalDocumentVersion::DEADLINE ] ) ;
+            $this->assertSame( $through === null ? null : $through . 'T00:00:00Z' , $this->version( 1 )[ LegalDocumentVersion::VALID_THROUGH ] ?? null ) ;
+        }
+    }
+
+    /**
+     * A date limit belongs to its strategy : one left in the draft of another strategy is not published.
+     */
+    public function testTheDateLimitBelongsToItsStrategy() :void
+    {
+        $this->publish( [ LegalDocumentVersion::DEADLINE => '2020-01-01' ] ) ;
+
+        $this->assertArrayNotHasKey( LegalDocumentVersion::DEADLINE , $this->version( 1 ) ) ;
+    }
+
+    /**
+     * The clock of the system is read when none is given, and a date is written to the second.
+     */
+    public function testTheClockOfTheSystemIsReadByDefault() :void
+    {
+        $this->register = new LegalRegister( $this->documents , $this->versions , [ 'fr' ] ) ;
+        $before         = time() ;
+
+        $this->publish() ;
+
+        $published = strtotime( $this->version( 1 )[ Schema::DATE_PUBLISHED ] ) ;
+
+        $this->assertGreaterThanOrEqual( $before , $published ) ;
+        $this->assertLessThanOrEqual( time() , $published ) ;
+    }
+
+    /**
+     * What is published is what was read.
+     */
+    public function testADraftChangedSinceItWasReadIsNotPublished() :void
+    {
+        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+
+        $read = $this->modified() ;
+
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , self::LEA ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ) ) ;
+        $this->assertSame( [ 'draft' => LegalDocumentStatus::DRAFT ] , $this->states() ) ;
+
+        // It is told first : what is missing is not what the person sees.
+        $this->register->write( self::NAME , [ Schema::TEXT => null ] , self::LEA ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ) ) ;
+    }
+
+    /**
+     * The draft changes between the moment it is read and the one it is taken.
+     */
+    public function testADraftChangedAtTheSameMomentIsNotPublished() :void
+    {
+        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+
+        $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , self::LEA ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ) ;
+        $this->assertSame( [ 'draft' ] , array_keys( $this->states() ) ) ;
+        $this->assertSame( [ 'fr' => 'Autre' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+    }
+
+    /**
+     * The same request sent twice publishes one version.
+     */
+    public function testTheSameRequestTwicePublishesOneVersion() :void
+    {
+        $this->publish() ;
+        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+
+        $read = $this->modified() ;
+
+        $this->versions->before = fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ) ) ;
+        $this->assertSame( [ 1 , 2 ] , array_keys( $this->states() ) ) ;
+    }
+
+    /**
+     * A number taken at the same moment is not given twice, and the draft stays.
+     */
+    public function testANumberTakenAtTheSameMomentIsNotGivenTwice() :void
+    {
+        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+
+        // The first write takes the draft, the second one inserts the version.
+        $this->versions->before = fn() => $this->versions->before = fn() => $this->versions->rows[ self::NAME . '-1' ] = [ Schema::VERSION => 1 ] ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ) ;
+        $this->assertArrayHasKey( self::NAME . '-draft' , $this->versions->rows ) ;
+        $this->assertSame( [ Schema::VERSION => 1 ] , $this->version( 1 ) ) ;
+    }
+
+    /**
+     * What somebody writes in the draft while it is published is kept for the next version.
+     */
+    public function testWhatIsWrittenWhileADraftIsPublishedIsKept() :void
+    {
+        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+
+        $this->versions->before = fn() => $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Suite' ] ] , self::LEA ) ;
+
+        $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ;
+
+        $this->assertSame( [ 'fr' => 'Le texte' ] , $this->version( 1 )[ Schema::TEXT ] ) ;
+        $this->assertSame( [ 'fr' => 'Suite' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+    }
+
+    /**
+     * A version is published even when its draft is being written, and cannot be removed.
+     */
+    public function testADraftBeingWrittenIsLeftThere() :void
+    {
+        $this->versions->conflict = true ;
+
+        $this->assertSame( 1 , $this->publish() ) ;
+        $this->assertArrayHasKey( self::NAME . '-draft' , $this->versions->rows ) ;
+    }
+
+    /**
+     * There is nothing to publish without a draft.
+     */
+    public function testThereIsNothingToPublishWithoutADraft() :void
+    {
+        $this->assertSame( ApiReason::LEGAL_DRAFT_MISSING , $this->refusal( fn() => $this->register->publish( self::NAME , 'x' , self::MARIE ) ) ) ;
+    }
+
+    /**
+     * One version at most waits for its date. Its next draft starts from it, not from the one it replaces.
+     */
+    public function testOneVersionAtMostWaitsForItsDate() :void
+    {
+        $this->publish() ;
+        $this->publish( [ Schema::TEXT => [ 'fr' => 'À venir' ] ] , '2030-02-01' ) ;
+
+        $this->register->write( self::NAME , [ LegalDocumentVersion::CHANGE_SUMMARY => [ 'fr' => 'Suite' ] ] , self::LEA ) ;
+
+        $this->assertSame( [ 'fr' => 'À venir' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+        $this->assertSame( ApiReason::LEGAL_VERSION_UPCOMING , $this->refusal( fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ) ;
+
+        $this->now = '2030-02-01T00:00:00Z' ;
+
+        $this->assertSame( 3 , $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ;
+    }
+
+    /**
+     * A version to come is cancelled too, and another one is published in its place.
+     */
+    public function testAVersionToComeIsCancelled() :void
+    {
+        $this->publish() ;
+        $this->publish( from : '2030-02-01' ) ;
+        $this->register->cancel( self::NAME , 2 , 'Trop tôt' , self::MARIE ) ;
+
+        $this->assertSame( 3 , $this->publish( from : '2030-03-01' ) ) ;
+        $this->assertSame( LegalDocumentStatus::PUBLISHED , $this->states()[ 1 ] ) ;
+    }
+
+    /**
+     * A version replaced, or already cancelled, is not cancelled ; nor is one that does not exist, nor the draft.
+     */
+    public function testAnotherVersionIsNotCancelled() :void
+    {
+        $this->publish() ;
+        $this->publish() ;
+
+        $this->assertSame( ApiReason::LEGAL_VERSION_NOT_CANCELLABLE , $this->refusal( fn() => $this->register->cancel( self::NAME , 1 , 'Non' , self::MARIE ) ) ) ;
+
+        $this->register->cancel( self::NAME , 2 , 'Oui' , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_VERSION_NOT_CANCELLABLE , $this->refusal( fn() => $this->register->cancel( self::NAME , 2 , 'Encore' , self::MARIE ) ) ) ;
+        $this->assertSame( 'Oui' , $this->version( 2 )[ LegalDocumentVersion::CANCELLED_REASON ] ) ;
+
+        $this->expectException( Error404::class ) ;
+        $this->register->cancel( self::NAME , 3 , 'Non' , self::MARIE ) ;
+    }
+
+    /**
+     * Two people cancel at once : the first reason stays.
+     */
+    public function testAVersionCancelledAtTheSameMomentKeepsItsFirstReason() :void
+    {
+        $this->publish() ;
+
+        $this->versions->before = fn() => $this->register->cancel( self::NAME , 1 , 'La première' , self::LEA ) ;
+
+        $this->assertSame( ApiReason::LEGAL_VERSION_NOT_CANCELLABLE , $this->refusal( fn() => $this->register->cancel( self::NAME , 1 , 'La seconde' , self::MARIE ) ) ) ;
+        $this->assertSame( 'La première' , $this->version( 1 )[ LegalDocumentVersion::CANCELLED_REASON ] ) ;
+    }
+
+    /**
+     * A version is not cancelled without a reason.
+     */
+    public function testAVersionIsNotCancelledWithoutAReason() :void
+    {
+        $this->publish() ;
+
+        $this->assertSame( [ LegalDocumentVersion::CANCELLED_REASON ] , $this->invalid( fn() => $this->register->cancel( self::NAME , 1 , "\t " , self::MARIE ) ) ) ;
+        $this->assertSame( LegalDocumentStatus::PUBLISHED , $this->states()[ 1 ] ) ;
+    }
+
+    /**
+     * The only version is cancelled for a mistake : nothing is in force, and the draft starts with what is to correct.
+     */
+    public function testTheDraftOfATextCancelledIsNotWrittenAgain() :void
+    {
+        $this->publish() ;
+        $this->register->cancel( self::NAME , 1 , 'Une faute' , self::MARIE ) ;
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+
+        $this->assertSame( [ 'fr' => 'Le texte' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+        $this->assertSame( [ 'fr' => 'Vos données' ] , $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
+        $this->assertSame( LegalStrategy::REMINDER , $this->version( 'draft' )[ LegalDocumentVersion::STRATEGY ] ) ;
+        $this->assertArrayNotHasKey( LegalDocumentVersion::CHANGE_SUMMARY , $this->version( 'draft' ) ) ;
+    }
+
+    /**
+     * Every version is cancelled : the draft starts with the last one, whatever the order the base gives them in.
+     */
+    public function testTheDraftStartsWithTheLastVersionWhenNoneIsInForce() :void
+    {
+        $this->publish() ;
+        $this->publish( [ Schema::TEXT => [ 'fr' => 'Le deuxième' ] ] ) ;
+        $this->register->cancel( self::NAME , 2 , 'Une faute' , self::MARIE ) ;
+        $this->register->cancel( self::NAME , 1 , 'Une faute' , self::MARIE ) ;
+
+        $this->versions->rows = array_reverse( $this->versions->rows , true ) ;
+
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+
+        $this->assertSame( [ 'fr' => 'Le deuxième' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+    }
+
+    /**
+     * A version cancelled does not come back in the next draft while another one is in force.
+     */
+    public function testTheDraftStartsWithTheVersionInForce() :void
+    {
+        $this->publish() ;
+        $this->publish( [ Schema::TEXT => [ 'fr' => 'Une erreur' ] ] ) ;
+        $this->register->cancel( self::NAME , 2 , 'Une erreur' , self::MARIE ) ;
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+
+        $this->assertSame( [ 'fr' => 'Le texte' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+    }
+
+    /**
+     * A draft keeps what is not told again, forgets a language left out, and does not take what is not its caller's to tell.
+     */
+    public function testADraftIsWrittenLittleByLittle() :void
+    {
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' , 'en' => 'One' ] , Schema::VERSION => 9 , LegalDocumentVersion::SHA256 => 'x' ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , self::MARIE ) ;
+
+        $draft = $this->version( 'draft' ) ;
+
+        $this->assertSame( [ 'fr' => 'Un' , 'en' => 'One' ] , $draft[ Schema::TEXT ] ) ;
+        $this->assertSame( self::MARIE , $draft[ Schema::AUTHOR ] ) ;
+        $this->assertArrayNotHasKey( Schema::VERSION , $draft ) ;
+        $this->assertArrayNotHasKey( LegalDocumentVersion::SHA256 , $draft ) ;
+
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] , Schema::HEADLINE => [] ] , self::LEA ) ;
+
+        $this->assertSame( [ 'fr' => 'Un' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+        $this->assertNull( $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
+        $this->assertFalse( $this->versions->options->mergeObjects ) ; // or the base would keep the language left out
+        $this->assertTrue ( $this->versions->options->exclusive ) ;
+    }
+
+    /**
+     * Two people begin the draft at once : there is one, and what both told is in it.
+     */
+    public function testADraftBegunAtTheSameMomentIsTheSame() :void
+    {
+        // The first write finds no draft, the second one creates it.
+        $this->versions->before = fn() => $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] ] , self::LEA ) ;
+
+        $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , self::MARIE ) ;
+
+        $this->assertCount( 1 , $this->versions->rows ) ;
+        $this->assertSame( [ 'fr' => 'Un' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+        $this->assertSame( [ 'fr' => 'Titre' ] , $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
+    }
+
+    /**
+     * A draft is thrown away, its versions stay ; there is nothing to throw away twice.
+     */
+    public function testADraftIsThrownAway() :void
+    {
+        $this->publish() ;
+        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->discard( self::NAME ) ;
+
+        $this->assertSame( [ self::NAME . '-1' ] , array_keys( $this->versions->rows ) ) ;
+
+        $this->expectException( Error404::class ) ;
+        $this->register->discard( self::NAME ) ;
+    }
+
+    /**
+     * A name is given once, and what is not the caller's to tell is left out.
+     */
+    public function testANameIsGivenOnce() :void
+    {
+        $this->assertSame( ApiReason::LEGAL_DOCUMENT_EXISTS , $this->refusal( fn() => $this->register->create( self::NAME , [] ) ) ) ;
+
+        $this->register->create( 'terms' , [ LegalDocument::RETIRED_AT => 'x' , LegalDocument::ROLES => [ '3' ] , Schema::NAME => 'other' ] ) ;
+
+        $this->assertSame( [ LegalDocument::ROLES => [ '3' ] , Schema::_KEY => 'terms' , Schema::NAME => 'terms' ] , array_slice( $this->documents->rows[ 'terms' ] , 0 , 3 ) ) ;
+        $this->assertTrue( $this->documents->options->exclusive ) ;
+    }
+
+    /**
+     * A failure of the base is not a name already given.
+     */
+    public function testAFailureOfTheBaseIsNotHidden() :void
+    {
+        $this->documents->error = ErrorCode::ARANGO_CONFLICT ;
+
+        $this->expectException( ArangoException::class ) ;
+        $this->register->create( 'terms' , [] ) ;
+    }
+
+    /**
+     * What a text asks no longer changes once it was published, even if its version is cancelled. The rest does.
+     */
+    public function testWhatATextAsksNoLongerChanges() :void
+    {
+        $accept = [ LegalDocument::AGREEMENT_TYPE => LegalAgreementType::ACCEPT ] ;
+        $read   = [ LegalDocument::AGREEMENT_TYPE => LegalAgreementType::READ ] ;
+
+        $this->register->change( self::NAME , $accept ) ;
+        $this->register->change( self::NAME , $read ) ;
+        $this->publish() ;
+        $this->register->cancel( self::NAME , 1 , 'Une faute' , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DOCUMENT_PUBLISHED , $this->refusal( fn() => $this->register->change( self::NAME , $accept ) ) ) ;
+
+        $this->register->change( self::NAME , [ ...$read , Schema::ALTERNATE_NAME => [ 'fr' => 'Autre titre' ] ] ) ;
+
+        $this->assertSame( LegalAgreementType::READ , $this->documents->rows[ self::NAME ][ LegalDocument::AGREEMENT_TYPE ] ) ;
+        $this->assertSame( [ 'fr' => 'Autre titre' ] , $this->documents->rows[ self::NAME ][ Schema::ALTERNATE_NAME ] ) ;
+    }
+
+    /**
+     * A change that tells nothing the caller may tell writes nothing.
+     */
+    public function testAChangeThatTellsNothingWritesNothing() :void
+    {
+        $rows = $this->documents->rows ;
+
+        $this->register->change( self::NAME , [ Schema::NAME => 'other' , LegalDocument::RETIRED_AT => 'x' ] ) ;
+
+        $this->assertSame( $rows , $this->documents->rows ) ;
+    }
+
+    /**
+     * A text never published is removed with its draft ; one that was, even cancelled, is not.
+     */
+    public function testATextPublishedIsNotRemoved() :void
+    {
+        $this->publish() ;
+        $this->register->cancel( self::NAME , 1 , 'Une faute' , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DOCUMENT_PUBLISHED , $this->refusal( fn() => $this->register->remove( self::NAME ) ) ) ;
+
+        $this->register->create( 'terms' , [] ) ;
+        $this->register->write ( 'terms' , [] , self::LEA ) ;
+        $this->register->remove( 'terms' ) ;
+
+        $this->assertSame( [ self::NAME ] , array_keys( $this->documents->rows ) ) ;
+        $this->assertSame( [ self::NAME . '-1' ] , array_keys( $this->versions->rows ) ) ;
+    }
+
+    /**
+     * A retired text takes nothing until it is restored, as it was.
+     */
+    public function testARetiredTextTakesNothing() :void
+    {
+        $this->publish() ;
+        $this->register->write ( self::NAME , [] , self::LEA ) ;
+        $this->register->retire( self::NAME , self::MARIE ) ;
+
+        $this->assertSame( '2030-01-05T09:00:00Z' , $this->documents->rows[ self::NAME ][ LegalDocument::RETIRED_AT ] ) ;
+        $this->assertSame( self::MARIE , $this->documents->rows[ self::NAME ][ LegalDocument::RETIRED_BY ] ) ;
+
+        $writes =
+        [
+            fn() => $this->register->cancel ( self::NAME , 1 , 'Non' , self::MARIE ) ,
+            fn() => $this->register->change ( self::NAME , [] ) ,
+            fn() => $this->register->discard( self::NAME ) ,
+            fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ,
+            fn() => $this->register->retire ( self::NAME , self::LEA ) ,
+            fn() => $this->register->write  ( self::NAME , [] , self::LEA ) ,
+        ] ;
+
+        foreach( $writes as $write )
+        {
+            $this->assertSame( ApiReason::LEGAL_DOCUMENT_RETIRED , $this->refusal( $write ) ) ;
+        }
+
+        $this->register->restore( self::NAME ) ;
+
+        $this->assertNull( $this->documents->rows[ self::NAME ][ LegalDocument::RETIRED_AT ] ) ;
+        $this->assertNull( $this->documents->rows[ self::NAME ][ LegalDocument::RETIRED_BY ] ) ;
+
+        $rows = $this->documents->rows ;
+
+        $this->register->restore( self::NAME ) ; // nothing changes twice
+
+        $this->assertSame( $rows , $this->documents->rows ) ;
+        $this->assertSame( [ 1 => LegalDocumentStatus::PUBLISHED , 'draft' => LegalDocumentStatus::DRAFT ] , $this->states() ) ;
+    }
+
+    /**
+     * A text that does not exist is not found, whatever is asked of it.
+     */
+    public function testAnUnknownTextIsNotFound() :void
+    {
+        $writes =
+        [
+            fn() => $this->register->cancel ( 'unknown' , 1 , 'Non' , self::MARIE ) ,
+            fn() => $this->register->change ( 'unknown' , [] ) ,
+            fn() => $this->register->discard( 'unknown' ) ,
+            fn() => $this->register->publish( 'unknown' , 'x' , self::MARIE ) ,
+            fn() => $this->register->remove ( 'unknown' ) ,
+            fn() => $this->register->restore( 'unknown' ) ,
+            fn() => $this->register->retire ( 'unknown' , self::MARIE ) ,
+            fn() => $this->register->write  ( 'unknown' , [] , self::LEA ) ,
+        ] ;
+
+        $found = 0 ;
+
+        foreach( $writes as $write )
+        {
+            try
+            {
+                $write() ;
+                $found++ ;
+            }
+            catch( Error404 ) {}
+        }
+
+        $this->assertSame( 0 , $found ) ;
+    }
+}

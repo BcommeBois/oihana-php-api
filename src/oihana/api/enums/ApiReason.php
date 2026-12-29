@@ -170,6 +170,46 @@ class ApiReason
     public const string INVITATION_LIMIT_REACHED = 'invitation_limit_reached' ;
 
     /**
+     * `409`. A text people read or accept already has this short name.
+     */
+    public const string LEGAL_DOCUMENT_EXISTS = 'legal_document_exists' ;
+
+    /**
+     * `409`. The text was published : it is no longer removed, and what
+     * it asks of its readers no longer changes. It may be retired.
+     */
+    public const string LEGAL_DOCUMENT_PUBLISHED = 'legal_document_published' ;
+
+    /**
+     * `409`. The text is retired : nothing is written, published nor
+     * cancelled until it is restored.
+     */
+    public const string LEGAL_DOCUMENT_RETIRED = 'legal_document_retired' ;
+
+    /**
+     * `409`. The draft is not the one the caller read : somebody changed
+     * it, or published it, in between. The UI shows it again.
+     */
+    public const string LEGAL_DRAFT_CHANGED = 'legal_draft_changed' ;
+
+    /**
+     * `409`. The text has no draft to publish.
+     */
+    public const string LEGAL_DRAFT_MISSING = 'legal_draft_missing' ;
+
+    /**
+     * `409`. Only the version in force and the one to come are cancelled :
+     * this one was replaced, has ended, or is already cancelled.
+     */
+    public const string LEGAL_VERSION_NOT_CANCELLABLE = 'legal_version_not_cancellable' ;
+
+    /**
+     * `409`. A version already waits for the date it comes into force. It
+     * is cancelled before another one is published.
+     */
+    public const string LEGAL_VERSION_UPCOMING = 'legal_version_upcoming' ;
+
+    /**
      * `403`. The caller tried to mutate a target whose maximum role
      * level is greater than or equal to their own (strict hierarchy
      * rule). Emitted by `LevelHierarchyGuardTrait` on DELETE / PATCH
