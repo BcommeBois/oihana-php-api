@@ -120,10 +120,9 @@ use function oihana\arango\helpers\parseKey;
  *    skips cleanly if `target == caller` (would self-lockout the
  *    admin). Disables the target via `PATCH .../status {disabled}`,
  *    then asserts `GET /me` with the target token returns 401 +
- *    `reason="account_disabled"` on both the fast path (the session
- *    row matching the bearer carries `revocationReason="user_disabled"`)
- *    and the fallback path (session row removed, the middleware
- *    consults `user.status` via `isAccountDisabled()`). Re-enables
+ *    `reason="account_disabled"`, with the session row matching the
+ *    bearer then without it (the middleware reads `user.status` in
+ *    both cases, via `isAccountDisabled()`). Re-enables
  *    the target at the end so the fixture stays usable on the next
  *    run, and confirms a fresh `GET /me` succeeds (lazyCreateSession
  *    bootstraps a new session).
@@ -152,6 +151,10 @@ class AuthTestUsersStatusCommand extends Kernel
 {
     /**
      * Creates a new AuthTestUsersStatusCommand instance.
+     *
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The DI container.
+     * @param array<string, mixed> $init      The keys of the API client, of the database, and of the collections and models above.
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -321,6 +324,8 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Configures the current command.
+     *
+     * @return void
      */
     protected function configure() :void
     {
@@ -331,6 +336,11 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Executes the current command.
+     *
+     * @param InputInterface  $input  The input of the console.
+     * @param OutputInterface $output The output of the console.
+     *
+     * @return int The exit code, a failure as soon as one check failed.
      */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
@@ -490,6 +500,11 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Step 1 — 200 happy GET on `/users/{id}/status`.
      *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
+     *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
     protected function runStep1( SymfonyStyle $io , Client $client , int $passed , int $errors ) :array
@@ -506,6 +521,11 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Step 2 — 200 happy PATCH active → disabled + persistence check.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -527,6 +547,11 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Step 3 — 200 happy PATCH disabled → active (round-trip).
      *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
+     *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
     protected function runStep3( SymfonyStyle $io , Client $client , int $passed , int $errors ) :array
@@ -544,6 +569,11 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Step 4 — 422 invalid status value.
      *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
+     *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
     protected function runStep4( SymfonyStyle $io , Client $client , int $passed , int $errors ) :array
@@ -560,6 +590,11 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Step 5 — 422 missing status field.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -583,6 +618,11 @@ class AuthTestUsersStatusCommand extends Kernel
      * returns 400 + `errors.status` (same shape as `email`, which
      * is also prohibited on the generic PATCH since the dedicated
      * email-change route exists).
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -619,6 +659,11 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Step 7 — 403 self-disable (anti-lockout).
      *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
+     *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
     protected function runStep7( SymfonyStyle $io , Client $client , int $passed , int $errors ) :array
@@ -635,6 +680,11 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Step 8 — 403 superadmin immutable.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -668,6 +718,11 @@ class AuthTestUsersStatusCommand extends Kernel
      * and role are captured on `$this->peerKey` / `$this->peerRoleKey`
      * so the cleanup phase can drop them via their models (the HTTP
      * DELETE would hit the same level-hierarchy guard).
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      *
@@ -774,6 +829,11 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Step 10 — 404 user inexistant.
      *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
+     *
      * @return array{0: int, 1: int} `[passed, errors]`.
      *
      * @throws RandomException
@@ -792,6 +852,11 @@ class AuthTestUsersStatusCommand extends Kernel
 
     /**
      * Step 11 — 401 anonyme (no bearer).
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -816,8 +881,7 @@ class AuthTestUsersStatusCommand extends Kernel
      * Arango and asserts the doctrine :
      *
      * - Session : `active=false`, `revokedAt` populated,
-     *   `revocationReason="user_disabled"` (drives the 401
-     *    `reason=account_disabled` contract checked by step 13),
+     *   `revocationReason="user_disabled"`,
      *   `tokenHash` / `userAgent` / `identifier` preserved
      *   (non-destructive revocation, audit trail kept).
      * - User : `tokensInvalidBefore` stamped to an epoch-seconds
@@ -841,6 +905,11 @@ class AuthTestUsersStatusCommand extends Kernel
      *
      * Cleanly skipped when the sessions collection / model are not
      * wired through DI.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      *
@@ -945,18 +1014,23 @@ class AuthTestUsersStatusCommand extends Kernel
      * `GET /me` with the target token returns 401 +
      * `reason="account_disabled"` :
      *
-     * - **Fast path** — the session row matching the bearer's
-     *   `tokenHash` carries `revocationReason="user_disabled"` set
-     *   by the cascade in step 12, the middleware maps it straight
-     *   to `reason=account_disabled`.
-     * - **Fallback path** — after dropping the matching session rows
-     *   (simulating client-side bearer rotation or a stale session),
-     *   the middleware falls back to `isAccountDisabled()` which
-     *   consults `user.status` directly.
+     * - **With its session** — the session row matching the bearer's
+     *   `tokenHash` was revoked by the cascade in step 12.
+     * - **Without its session** — after dropping the matching session
+     *   rows (simulating client-side bearer rotation or a stale
+     *   session).
+     *
+     * Both answer from the same place : `isAccountDisabled()`, which
+     * reads `user.status`.
      *
      * Re-enables the target at the end so the test fixture stays
      * usable on subsequent runs, and verifies the lazy session
      * bootstrap re-opens the surface for the legitimate user.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     * @param int          $passed The checks that passed so far.
+     * @param int          $errors The checks that failed so far.
      *
      * @return array{0: int, 1: int} `[passed, errors]`.
      */
@@ -1002,24 +1076,21 @@ class AuthTestUsersStatusCommand extends Kernel
             [ , $patchDisableStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ Oihana::STATUS => UserStatus::DISABLED ] ) ;
             [ $passed , $errors ] = $this->check( $io , $patchDisableStatus === HttpStatusCode::OK , "PATCH /users/$targetKey/status {disabled} → 200 (got $patchDisableStatus)" , $passed , $errors ) ;
 
-            // Fast path — session row matches bearer, revocationReason
-            // drives the 401 reason directly.
+            // With its session — the row matches the bearer, and is revoked.
             $realHash = hash( HashAlgorithm::SHA256 , (string) $this->resolvedTargetToken ) ;
 
             $body401a = $this->apiGetExpect401Body( $this->targetClient , '/me' ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fast-path : GET /me → 401'                                                                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  fast-path : body.reason=account_disabled (Session.revocationReason mapped)' , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , !empty( $body401a[ Output::DETAILS ] )                                  , '  fast-path : body.details non-empty'                       , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'with its session : GET /me → 401'                                                           , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401a[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  with its session : body.reason=account_disabled (read from user.status)'    , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , !empty( $body401a[ Output::DETAILS ] )                                  , '  with its session : body.details non-empty'                , $passed , $errors ) ;
 
-            // Fallback path — drop session rows matching the bearer.
-            // The middleware then falls back to isAccountDisabled()
-            // which consults user.status directly.
+            // Without its session — drop the session rows matching the bearer.
             $matched = $this->deleteAllSessionsForTokenHash( $realHash ) ;
-            [ $passed , $errors ] = $this->check( $io , $matched !== null , 'drop session rows matching the bearer (forces the fallback path)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , $matched !== null , 'drop session rows matching the bearer' , $passed , $errors ) ;
 
             $body401b = $this->apiGetExpect401Body( $this->targetClient , '/me' ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'fallback : GET /me → 401'                                                                                  , $passed , $errors ) ;
-            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  fallback : body.reason=account_disabled (isAccountDisabled consulted user.status)' , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::CODE ]   ?? null ) === HttpStatusCode::UNAUTHORIZED              , 'without its session : GET /me → 401'                                                                       , $passed , $errors ) ;
+            [ $passed , $errors ] = $this->check( $io , ( $body401b[ Output::REASON ] ?? null ) === ApiReason::ACCOUNT_DISABLED , '  without its session : body.reason=account_disabled (read from user.status)'      , $passed , $errors ) ;
 
             // Re-activate target.
             [ , $patchActiveStatus ] = $this->apiPatchVerbose( $client , "/users/$targetKey/status" , [ Oihana::STATUS => UserStatus::ACTIVE ] ) ;
@@ -1054,6 +1125,11 @@ class AuthTestUsersStatusCommand extends Kernel
      * Drops the lambda user, the level-hierarchy peer and its temporary
      * role (when they were provisioned). Best-effort — failures are logged
      * but the command still reports its previous pass/fail count.
+     *
+     * @param SymfonyStyle $io     The styled output.
+     * @param Client       $client The client of the caller.
+     *
+     * @return void
      */
     protected function cleanup( SymfonyStyle $io , Client $client ) :void
     {
@@ -1089,6 +1165,11 @@ class AuthTestUsersStatusCommand extends Kernel
      * caller's. Called after the peer is dropped, so no user holds it.
      *
      * Failures are logged but swallowed — cleanup is best-effort.
+     *
+     * @param SymfonyStyle $io      The styled output.
+     * @param string       $roleKey The key of the temporary role.
+     *
+     * @return void
      */
     private function dropPeerRoleRow( SymfonyStyle $io , string $roleKey ) :void
     {
@@ -1125,6 +1206,11 @@ class AuthTestUsersStatusCommand extends Kernel
      * accumulate orphans on the IdP side.
      *
      * Failures are logged but swallowed — cleanup is best-effort.
+     *
+     * @param SymfonyStyle $io      The styled output.
+     * @param string       $peerKey The key of the peer.
+     *
+     * @return void
      */
     private function dropPeerRow( SymfonyStyle $io , string $peerKey ) :void
     {
@@ -1173,6 +1259,9 @@ class AuthTestUsersStatusCommand extends Kernel
      * Returns an empty array on transport failure so callers can
      * assert with `?? null` checks.
      *
+     * @param Client $client The client of the target user.
+     * @param string $path   The path to ask.
+     *
      * @return array<string, mixed>
      */
     private function apiGetExpect401Body( Client $client , string $path ) :array
@@ -1199,6 +1288,10 @@ class AuthTestUsersStatusCommand extends Kernel
      * Drops every session row whose `tokenHash` matches the given
      * hash. Returns the number of removed rows, or `null` on
      * database error so callers can degrade gracefully.
+     *
+     * @param string $tokenHash The hash of an access token.
+     *
+     * @return int|null The number of rows removed, null when the database refused.
      */
     private function deleteAllSessionsForTokenHash( string $tokenHash ) :?int
     {
@@ -1227,6 +1320,10 @@ class AuthTestUsersStatusCommand extends Kernel
     /**
      * Drops a single session row by `_key`. Best-effort — failures
      * are swallowed so cleanup does not poison the test result.
+     *
+     * @param string $sessionKey The key of the session.
+     *
+     * @return void
      */
     private function deleteSessionRow( string $sessionKey ) :void
     {
@@ -1247,6 +1344,8 @@ class AuthTestUsersStatusCommand extends Kernel
      * skin whitelist). Returns the document as an associative array
      * or `null` when missing / on read error / when the model is not
      * wired through DI.
+     *
+     * @param string $userKey The key of the user.
      *
      * @return array<string, mixed>|null
      */
@@ -1290,6 +1389,8 @@ class AuthTestUsersStatusCommand extends Kernel
      * Re-reads a session row by `_key`. Returns the document as an
      * associative array (or `null` when missing / on AQL error).
      *
+     * @param string $sessionKey The key of the session.
+     *
      * @return array<string, mixed>|null
      */
     private function fetchSessionByKey( string $sessionKey ) :?array
@@ -1330,6 +1431,13 @@ class AuthTestUsersStatusCommand extends Kernel
      * real bearer token round-trip.
      *
      * Returns the new session `_key`, or `null` on insert error.
+     *
+     * @param SymfonyStyle $io                The styled output.
+     * @param string       $userKey           The key of the user.
+     * @param string       $userIdentifier    The identifier of the user at the identity provider.
+     * @param string       $sessionIdentifier The identifier to write on the session.
+     *
+     * @return string|null The key of the session, null when it could not be written.
      */
     private function insertFakeSession( SymfonyStyle $io , string $userKey , string $userIdentifier , string $sessionIdentifier ) :?string
     {
@@ -1388,6 +1496,10 @@ class AuthTestUsersStatusCommand extends Kernel
      *
      * Returns `null` on any database error so callers can skip the
      * step with a warning rather than fail the suite.
+     *
+     * @param string $excludedUserKey The key of the user to leave out.
+     *
+     * @return string|null The key of the user found, null without one.
      */
     private function findSuperadminUserKeyExcept( string $excludedUserKey ) :?string
     {

@@ -70,16 +70,36 @@ use xyz\oihana\schema\constants\UserStatus ;
 #[CoversClass( CheckJwtAuthentication::class )]
 final class CheckJwtAuthenticationProcessTest extends TestCase
 {
+    /**
+     * The algorithm the tokens are signed with.
+     */
     private const string ALGORITHM = 'RS256' ;
-    private const string ISSUER    = 'https://auth.example.test' ;
-    private const string KEY_ID    = 'key-1' ;
-    private const string SUB       = 'account-1' ;
 
     /**
+     * The identity provider.
+     */
+    private const string ISSUER = 'https://auth.example.test' ;
+
+    /**
+     * The identifier of the key the tokens are signed with.
+     */
+    private const string KEY_ID = 'key-1' ;
+
+    /**
+     * The identifier of the caller at the identity provider.
+     */
+    private const string SUB = 'account-1' ;
+
+    /**
+     * The private and the public key the tokens are signed with.
+     *
      * @var array{private:string,public:string}
      */
     private static array $pair = [ 'private' => '' , 'public' => '' ] ;
 
+    /**
+     * The lines the middleware logged.
+     */
     private RecordingLogger $logger ;
 
     /**
@@ -87,6 +107,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
      */
     private ?ServerRequestInterface $reached = null ;
 
+    /**
+     * Makes the pair of keys the tokens are signed with.
+     *
+     * @return void
+     */
     public static function setUpBeforeClass() :void
     {
         $resource = openssl_pkey_new([ 'private_key_bits' => 2048 , 'private_key_type' => OPENSSL_KEYTYPE_RSA ]) ;
@@ -102,6 +127,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         self::$pair = [ 'private' => (string) $private , 'public' => (string) $details[ 'key' ] ] ;
     }
 
+    /**
+     * Starts each test with an empty log, and no request received.
+     *
+     * @return void
+     */
     protected function setUp() :void
     {
         $this->logger  = new RecordingLogger() ;
@@ -334,16 +364,40 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $this->assertRefused( $response , 401 , ApiReason::TOKENS_REVOKED ) ;
     }
 
-    public function testARevokedSessionIsTurnedDownWithItsReason() :void
+    /**
+     * What a revoked session tells depends on the account as it is now, whatever the reason written when it was revoked.
+     *
+     * @return array<string, array{0: string|null, 1: string|null, 2: string}> The reason written on the session, the status of
+     *                                                                         the account (null when it is gone), and the answer.
+     */
+    public static function revokedSessions() :array
+    {
+        return
+        [
+            'an account still disabled'                      => [ SessionRevocationReason::USER_DISABLED , UserStatus::DISABLED , ApiReason::ACCOUNT_DISABLED ] ,
+            'an account activated again'                     => [ SessionRevocationReason::USER_DISABLED , UserStatus::ACTIVE   , ApiReason::SESSION_EXPIRED  ] ,
+            'a session closed before the account was disabled' => [ SessionRevocationReason::ADMIN_REVOKED , UserStatus::DISABLED , ApiReason::ACCOUNT_DISABLED ] ,
+            'a session closed on an active account'          => [ SessionRevocationReason::LOGOUT        , UserStatus::ACTIVE   , ApiReason::SESSION_EXPIRED  ] ,
+            'an account that is gone'                        => [ SessionRevocationReason::USER_DELETED  , null                 , ApiReason::ACCOUNT_DISABLED ] ,
+            'a session closed without a reason'              => [ null                                   , UserStatus::ACTIVE   , ApiReason::SESSION_EXPIRED  ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'revokedSessions' )]
+    public function testARevokedSessionTellsTheAccountAsItIsNow( ?string $revocation , ?string $status , string $reason ) :void
     {
         $session = $this->session( active : false ) ;
-        $session->revocationReason = SessionRevocationReason::USER_DISABLED ;
+        $session->revocationReason = $revocation ;
 
-        $middleware = $this->middleware( [ 'sessionsModel' => $this->model( [ 'get' => $session ] ) ] ) ;
+        $middleware = $this->middleware
+        ([
+            'sessionsModel' => $this->model( [ 'get' => $session ] ) ,
+            'usersModel'    => $this->model( [ 'get' => $status === null ? null : $this->user( $status ) ] ) ,
+        ]) ;
 
         $response = $middleware->process( $this->request( $this->token() ) , $this->handler() ) ;
 
-        $this->assertRefused( $response , 401 , ApiReason::ACCOUNT_DISABLED ) ;
+        $this->assertRefused( $response , 401 , $reason ) ;
     }
 
     /**
@@ -595,6 +649,14 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     // Fixtures
     // ------------------------------------------------------------------
 
+    /**
+     * Checks that the log holds a line of this level, with this message.
+     *
+     * @param string $level   The level of the line.
+     * @param string $message A part of its message.
+     *
+     * @return void
+     */
     private function assertLogged( string $level , string $message ) :void
     {
         foreach( $this->logger->lines as $line )
@@ -609,6 +671,15 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $this->fail( "No $level line holds « $message » : " . json_encode( $this->logger->lines ) ) ;
     }
 
+    /**
+     * Checks that the middleware answered itself, with this status and this reason.
+     *
+     * @param ResponseInterface $response The answer.
+     * @param int               $status   The status expected.
+     * @param string            $reason   The reason expected.
+     *
+     * @return void
+     */
     private function assertRefused( ResponseInterface $response , int $status , string $reason ) :void
     {
         $this->assertSame( $status , $response->getStatusCode() ) ;
@@ -623,7 +694,9 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     /**
      * An update of a model, kept as its key and its document.
      *
-     * @param list<array{value: mixed, doc: mixed}> $updates
+     * @param list<array{value: mixed, doc: mixed}> $updates What was written, one entry for each update (by reference).
+     *
+     * @return Closure
      */
     private function capture( array &$updates ) :Closure
     {
@@ -634,6 +707,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         } ;
     }
 
+    /**
+     * A request of a browser whose access token has expired, and that holds a refresh token.
+     *
+     * @return ServerRequestInterface
+     */
     private function cookieRequest() :ServerRequestInterface
     {
         return $this->request()->withCookieParams
@@ -643,6 +721,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         ]) ;
     }
 
+    /**
+     * The keys of the provider, always the ones of this test.
+     *
+     * @return JwksKeyFetcher
+     */
     private function fetcher() :JwksKeyFetcher
     {
         $keys    = [ self::KEY_ID => new Key( self::$pair[ 'public' ] , self::ALGORITHM ) ] ;
@@ -656,6 +739,8 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
 
     /**
      * The handler after the middleware, which keeps the request it is given.
+     *
+     * @return RequestHandlerInterface
      */
     private function handler() :RequestHandlerInterface
     {
@@ -674,7 +759,10 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     /**
      * A middleware that checks the id_token, whose claims are the given ones.
      *
-     * @param object|null $claims The claims, `{"sid":"zitadel-sid"}` when null.
+     * @param Documents   $sessions The model of the sessions.
+     * @param object|null $claims   The claims, `{"sid":"zitadel-sid"}` when null.
+     *
+     * @return CheckJwtAuthentication
      */
     private function idTokenMiddleware( Documents $sessions , ?object $claims = null ) :CheckJwtAuthentication
     {
@@ -686,6 +774,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         return $this->middleware( [ 'sessionsModel' => $sessions , 'idTokenValidator' => $validator ] ) ;
     }
 
+    /**
+     * A request signed in, that also sends an id_token.
+     *
+     * @return ServerRequestInterface
+     */
     private function idTokenRequest() :ServerRequestInterface
     {
         return $this->request( $this->token() )->withHeader( ApiHeader::X_ID_TOKEN , 'an-id-token' ) ;
@@ -695,7 +788,9 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
      * The middleware, built without its constructor : the issuer, the client and the
      * keys of the provider, then the given properties.
      *
-     * @param array<string, mixed> $properties
+     * @param array<string, mixed> $properties The properties to set, by their name.
+     *
+     * @return CheckJwtAuthentication
      */
     private function middleware( array $properties = [] ) :CheckJwtAuthentication
     {
@@ -723,7 +818,9 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     /**
      * A model answering each of its methods : a value, a closure, or a throwable it raises.
      *
-     * @param array<string, mixed> $answers
+     * @param array<string, mixed> $answers What each method answers, by its name.
+     *
+     * @return Documents
      */
     private function model( array $answers ) :Documents
     {
@@ -742,6 +839,14 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         return $model ;
     }
 
+    /**
+     * Reads a property the middleware keeps to itself.
+     *
+     * @param CheckJwtAuthentication $middleware The middleware.
+     * @param string                 $property   The name of the property.
+     *
+     * @return mixed
+     */
     private function read( CheckJwtAuthentication $middleware , string $property ) :mixed
     {
         return new ReflectionClass( CheckJwtAuthentication::class )->getProperty( $property )->getValue( $middleware ) ;
@@ -750,7 +855,10 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     /**
      * A read of a model that keeps what is asked, and answers the given document.
      *
-     * @param list<array<string, mixed>> $read
+     * @param list<array<string, mixed>> $read     What the model was asked, one entry for each read (by reference).
+     * @param object|null                $document The document to answer.
+     *
+     * @return Closure
      */
     private function reader( array &$read , ?object $document ) :Closure
     {
@@ -761,6 +869,13 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         } ;
     }
 
+    /**
+     * A request, with its access token if it has one.
+     *
+     * @param string|null $token The access token.
+     *
+     * @return ServerRequestInterface
+     */
     private function request( ?string $token = null ) :ServerRequestInterface
     {
         $request = new ServerRequestFactory()->createServerRequest( 'GET' , 'https://api.example.test/products' ) ;
@@ -768,6 +883,14 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         return $token === null ? $request : $request->withHeader( 'Authorization' , 'Bearer ' . $token ) ;
     }
 
+    /**
+     * A service account.
+     *
+     * @param bool        $active Whether the service is active.
+     * @param string|null $owner  The key of the user who owns it, if any.
+     *
+     * @return stdClass
+     */
     private function service( bool $active = true , ?string $owner = null ) :stdClass
     {
         $service             = new stdClass() ;
@@ -781,6 +904,13 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         return $service ;
     }
 
+    /**
+     * A session.
+     *
+     * @param bool $active Whether the session is open.
+     *
+     * @return stdClass
+     */
     private function session( bool $active = true ) :stdClass
     {
         $session         = new stdClass() ;
@@ -792,6 +922,9 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
 
     /**
      * The read of an account for its status.
+     *
+     * @param string $key   The property the account is looked for by.
+     * @param string $value The value of this property.
      *
      * @return array<string, mixed>
      */
@@ -809,6 +942,8 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
      * A token signed by the provider.
      *
      * @param array<string, mixed> $claims Claims added to, or replacing, the default ones.
+     *
+     * @return string
      */
     private function token( array $claims = [] ) :string
     {
@@ -824,13 +959,22 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     /**
      * The token endpoint of the provider, answering the given fields.
      *
-     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $fields The fields of the answer.
+     *
+     * @return Client
      */
     private function tokenEndpoint( array $fields ) :Client
     {
         return new Client( [ 'handler' => HandlerStack::create( new MockHandler( [ new GuzzleResponse( 200 , [] , (string) json_encode( $fields ) ) ] ) ) ] ) ;
     }
 
+    /**
+     * An account.
+     *
+     * @param string $status The status of the account.
+     *
+     * @return stdClass
+     */
     private function user( string $status ) :stdClass
     {
         $user         = new stdClass() ;

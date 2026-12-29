@@ -61,7 +61,6 @@ use oihana\zitadel\OAuthClientResolver;
 use oihana\zitadel\traits\SessionCreatorTrait;
 
 use xyz\oihana\schema\constants\auth\TokenResponseField;
-use xyz\oihana\schema\constants\SessionRevocationReason;
 use xyz\oihana\schema\constants\UserStatus;
 use xyz\oihana\schema\auth\Service;
 use xyz\oihana\schema\auth\Session;
@@ -795,6 +794,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * @param Request     $request    The incoming request, source of the
      *                                {@see self::ATTR_ID_TOKEN_CLAIMS}
      *                                attribute.
+     *
+     * @return void
      */
     private function backfillSessionIdFromIdToken
     (
@@ -1210,18 +1211,13 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * The `reason` is one of {@see ApiReason::SESSION_EXPIRED} or
      * {@see ApiReason::ACCOUNT_DISABLED}.
      *
-     * Discrimination strategy:
-     * 1. Fast path — when the session row matches the incoming `tokenHash`,
-     *    the persisted `Session.revocationReason` written by the lifecycle
-     *    cascades (see {@see \oihana\api\controllers\auth\traits\SessionsRevokerTrait::revokeActiveSessions()})
-     *    is the source of truth.
-     * 2. Account fallback — when the session row is unreachable (token
-     *    rotated client-side, multi-device session not in this user's
-     *    revoke loop, legacy session without `revocationReason`), the
-     *    `user.status` is consulted via the `sub` claim. A non-active
-     *    status maps to `account_disabled` so a disabled user always
-     *    receives the dedicated 401 body, regardless of session-row
-     *    coherence.
+     * What tells them apart is the account as it is now, read through the
+     * `sub` claim ({@see self::isAccountDisabled()}) : a status other than
+     * active, or an account that is gone, answers `account_disabled`,
+     * whether the session was found or not. The reason written on the
+     * session when it was revoked does not count : it tells the past, and
+     * an account disabled then activated again would still be told that it
+     * is disabled.
      *
      * @param string      $tokenHash The SHA-256 hash of the access token.
      * @param string|null $sub       The JWT `sub` claim (Zitadel user identifier).
@@ -1275,27 +1271,11 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
                 ] ;
             }
 
-            // Session revoked — discriminate based on the persisted reason,
-            // then fall back to `user.status` for legacy or stale rows
-            // where `revocationReason` was never written.
-            $revocationReason = $session->revocationReason ?? null ;
-
-            $isAccountDisabled = in_array
-            (
-                $revocationReason ,
-                [ SessionRevocationReason::USER_DISABLED , SessionRevocationReason::USER_DELETED ] ,
-                true
-            ) ;
-
-            if( !$isAccountDisabled && $revocationReason === null )
-            {
-                $isAccountDisabled = $this->isAccountDisabled( $sub ) ;
-            }
-
+            // Session revoked.
             return
             [
                 self::VALID         => false ,
-                self::REASON        => $isAccountDisabled ? ApiReason::ACCOUNT_DISABLED : ApiReason::SESSION_EXPIRED ,
+                self::REASON        => $this->isAccountDisabled( $sub ) ? ApiReason::ACCOUNT_DISABLED : ApiReason::SESSION_EXPIRED ,
                 self::SESSION_KEY   => null ,
                 self::SESSION_ID    => null ,
                 self::SESSION_FOUND => true ,
@@ -1342,6 +1322,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      *
      * @param int|null    $iat The JWT `iat` claim (epoch seconds).
      * @param string|null $sub The JWT `sub` claim (Zitadel user identifier).
+     *
+     * @return bool True when the token was issued before the cutoff of its user.
      */
     private function isTokenInvalidatedByCutoff( ?int $iat , ?string $sub ) :bool
     {
@@ -1409,6 +1391,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * over-reporting `account_disabled`.
      *
      * @param string|null $sub The JWT `sub` claim.
+     *
+     * @return bool True when the account is no longer active, or is gone.
      */
     private function isAccountDisabled( ?string $sub ) :bool
     {
@@ -1543,6 +1527,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * verified, and its service found — whether it is then accepted or refused.
      *
      * @param object $service The service document.
+     *
+     * @return void
      */
     private function recordServiceCall( object $service ) :void
     {
@@ -1616,6 +1602,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * @param object  $service The service document.
      * @param string  $reason  The {@see ApiReason} code of the refusal.
      * @param Request $request The current request (for the client address).
+     *
+     * @return void
      */
     private function logM2MRefusal( object $service , string $reason , Request $request ) :void
     {
@@ -1712,6 +1700,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      *
      * @param object  $service The service document.
      * @param Request $request The current request (for client IP extraction).
+     *
+     * @return void
      */
     private function updateLastUsedAtService( object $service , Request $request ) :void
     {

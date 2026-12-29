@@ -2346,6 +2346,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A revoked session tells the account as it is now** (2026-12-29) — `CheckJwtAuthentication` trusted the reason written on
+  the session when it was revoked, and looked at the account only without one. An account disabled then activated again was
+  still told `account_disabled` with its former token, and an account disabled after its session was closed was told
+  `session_expired`. The status of the account now decides alone, whether the session is found or not.
+
+  An application whose model does not serve `revocationReason` sees no difference : the account already decided there.
 - **A retired version answers `410 Gone`, with the reason `retired`** (2026-12-28) — `Retired` answered `301 Moved Permanently`,
   which announces a new address, and gave none ; it had no `reason` either, unlike the other refusals. A client now reads
   `ApiReason::RETIRED`. The sentence that names the version to use instead does not change.
