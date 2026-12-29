@@ -36,13 +36,14 @@ use xyz\oihana\schema\enumerations\AuditActionType;
 /**
  * End-to-end smoke for the GDPR audit logs anonymize command.
  *
- * Inserts seven deterministic fake audit log rows in the Arango
+ * Inserts eight deterministic fake audit log rows in the Arango
  * `audit_logs` collection : four carrying a different IP shape (IPv4,
  * IPv6, `null`, malformed string), three without an agent (the try of a
- * password, the trace of a command, the deletion of a superadmin). Two
- * safety fixtures (too-young row, already-anonymized row) MUST stay
- * untouched.
- * Then invokes `command:auth:audit:anonymize` with a threshold that only
+ * password, the trace of a command, the deletion of a superadmin), and
+ * one old enough to lose what was sent, not to be anonymized. Three
+ * safety fixtures (too-young row, already-anonymized row, trace of a
+ * command as old as the latter) MUST stay untouched.
+ * Then invokes `command:auth:audit:anonymize` with two thresholds that only
  * the retro-dated rows cross : no real audit log is that old, none is
  * touched ({@see FarPastFixturesTrait}).
  *
@@ -59,6 +60,7 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  *     cleared on every anonymized row.
  *   - `anonymized` carries the date on every anonymized row.
  *   - `outcome` kept.
+ *   - `object` alone cleared on the row between the two thresholds.
  *   - Too-young row untouched.
  *   - Already-anonymized row untouched (it carries `anonymized`).
  *
@@ -79,6 +81,14 @@ use xyz\oihana\schema\enumerations\AuditActionType;
 class AuthTestAuditAnonymizeCommand extends Kernel
 {
     /**
+     * Creates a new AuthTestAuditAnonymizeCommand instance.
+     *
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The container the model is read from, when `$init` gives its name.
+     * @param array<string, mixed> $init      Supports :
+     *                                        - {@see self::ANONYMIZE_COMMAND} : the name of the real command
+     *                                        - {@see self::AUDIT_LOGS_MODEL} : the model of the audit logs, or its name in the container
+     *
      * @throws DependencyException
      * @throws NotFoundException
      * @throws ContainerExceptionInterface
@@ -107,6 +117,16 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * `$init` key carrying the canonical name of the anonymize command.
      */
     public const string ANONYMIZE_COMMAND = 'anonymizeCommand' ;
+
+    /**
+     * How many days ago the fixture that loses what was sent, and nothing else, is dated.
+     */
+    private const int BODY_AGE_DAYS = 9000 ;
+
+    /**
+     * The threshold of what was sent, in days : about twenty-two years, older than any real row.
+     */
+    public const int BODY_THRESHOLD_DAYS = 8000 ;
 
     /**
      * What must be gone from every anonymized row.
@@ -141,6 +161,11 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      */
     protected array $fakeKeys = [] ;
 
+    /**
+     * Declares the option `--keep-fixtures`.
+     *
+     * @return void
+     */
     protected function configure() :void
     {
         $this->addOption
@@ -151,6 +176,14 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         ) ;
     }
 
+    /**
+     * Inserts the fixtures, runs the real command, reads each row again, then deletes the fixtures.
+     *
+     * @param InputInterface  $input  The options of the run.
+     * @param OutputInterface $output Where the report is written.
+     *
+     * @return int {@see ExitCode::SUCCESS} when every assertion holds, {@see ExitCode::FAILURE} otherwise.
+     */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
         [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
@@ -194,6 +227,10 @@ class AuthTestAuditAnonymizeCommand extends Kernel
                 AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => 'target@example.com was not found' ,
             ]) ;
 
+            // Between the two thresholds.
+            $bodyKey  = $this->insertFakeAuditLog( $io , createdDaysAgo : self::BODY_AGE_DAYS , agent : 'agent-body'  , identifier : 'sub-body' , ip : '198.51.100.4' , tag : 'body'  ) ;
+            $eventKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::BODY_AGE_DAYS , agent : 'agent-event' , identifier : null       , ip : '198.51.100.5' , tag : 'event' , extra : [ Oihana::EVENT => 'test.command' ] ) ;
+
             // Safety fixtures — MUST stay untouched.
             $youngKey   = $this->insertFakeAuditLog( $io , createdDaysAgo : 0                      , agent : 'agent-young'  , identifier : 'sub-young'  , ip : '198.51.100.2' , tag : 'young'   ) ;
             $alreadyKey = $this->insertFakeAuditLog( $io , createdDaysAgo : self::FIXTURE_AGE_DAYS , agent : null            , identifier : null         , ip : '198.51.100.3' , tag : 'already' , extra : [ AuthAuditAnonymizeCommand::ANONYMIZED => self::ALREADY_ANONYMIZED ] ) ;
@@ -202,6 +239,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
             [
                 $ipv4Key     , $ipv6Key    , $nullIpKey , $weirdKey ,
                 $passwordKey , $commandKey , $superadminKey ,
+                $bodyKey     , $eventKey   ,
                 $youngKey    , $alreadyKey ,
             ] ;
 
@@ -214,7 +252,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
             $io->writeln( sprintf( '  <info>·</info> inserted %d retro-dated fixtures' , count( $this->fakeKeys ) ) ) ;
             $io->newLine() ;
 
-            $io->section( 'Run — command:auth:audit:anonymize --days=' . self::FIXTURE_THRESHOLD_DAYS ) ;
+            $io->section( sprintf( 'Run — command:auth:audit:anonymize --days=%d --object-days=%d' , self::FIXTURE_THRESHOLD_DAYS , self::BODY_THRESHOLD_DAYS ) ) ;
 
             $exitCode = $this->invokeAnonymize( $output ) ;
 
@@ -239,8 +277,13 @@ class AuthTestAuditAnonymizeCommand extends Kernel
             [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $commandKey    , null              , false , 'trace of a command'          , $passed , $errors ) ;
             [ $passed , $errors ] = $this->assertAnonymizedRow( $io , (string) $superadminKey , null              , true  , 'deletion of a superadmin'    , $passed , $errors ) ;
 
+            $io->section( 'Asserting what loses its body alone' ) ;
+
+            [ $passed , $errors ] = $this->assertUntouchedRow( $io , (string) $bodyKey , '198.51.100.4' , 'agent-body' , null , 'body cleared, the rest untouched' , $passed , $errors , expectBody : false ) ;
+
             $io->section( 'Asserting safety fixtures (left untouched)' ) ;
 
+            [ $passed , $errors ] = $this->assertUntouchedRow( $io , (string) $eventKey   , '198.51.100.5' , 'agent-event' , null                     , 'trace of a command, body kept'    , $passed , $errors ) ;
             [ $passed , $errors ] = $this->assertUntouchedRow( $io , (string) $youngKey   , '198.51.100.2' , 'agent-young' , null                     , 'too-young row untouched'          , $passed , $errors ) ;
             [ $passed , $errors ] = $this->assertUntouchedRow( $io , (string) $alreadyKey , '198.51.100.3' , null          , self::ALREADY_ANONYMIZED , 'already-anonymized row untouched' , $passed , $errors ) ;
         }
@@ -285,9 +328,15 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * was provided at setup time (or stays `null` when it was already
      * null), and `ip` matches the expected truncation.
      *
-     * @param list<string> $errors
+     * @param SymfonyStyle $io                     Where each assertion is written.
+     * @param string       $key                    The key of the row.
+     * @param string|null  $expectedIp             The IP it must have, once truncated.
+     * @param bool         $expectIdentifierIsHash Whether it had an identifier, which must be a hash now.
+     * @param string       $label                  What the row stands for, in the report.
+     * @param int          $passed                 How many assertions held so far.
+     * @param list<string> $errors                 The assertions that did not.
      *
-     * @return array{0:int,1:list<string>}
+     * @return array{0:int,1:list<string>} The assertions that held so far, and the errors.
      */
     private function assertAnonymizedRow
     (
@@ -337,11 +386,20 @@ class AuthTestAuditAnonymizeCommand extends Kernel
     /**
      * Asserts that the row identified by `$key` was NOT modified —
      * the IP, the agent, the body and the date of the anonymization still
-     * match the values inserted at setup.
+     * match the values inserted at setup. With `$expectBody` on `false`,
+     * the body alone is gone.
      *
-     * @param list<string> $errors
+     * @param SymfonyStyle $io                 Where each assertion is written.
+     * @param string       $key                The key of the row.
+     * @param string       $expectedIp         The IP it was given.
+     * @param string|null  $expectedAgent      The agent it was given.
+     * @param string|null  $expectedAnonymized The date of the anonymization it was given, `null` for none.
+     * @param string       $label              What the row stands for, in the report.
+     * @param int          $passed             How many assertions held so far.
+     * @param list<string> $errors             The assertions that did not.
+     * @param bool         $expectBody         Whether it still has what was sent.
      *
-     * @return array{0:int,1:list<string>}
+     * @return array{0:int,1:list<string>} The assertions that held so far, and the errors.
      */
     private function assertUntouchedRow
     (
@@ -352,7 +410,8 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         ?string      $expectedAnonymized ,
         string       $label ,
         int          $passed ,
-        array        $errors
+        array        $errors ,
+        bool         $expectBody = true
     )
     :array
     {
@@ -368,7 +427,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
         $passed = $this->reportAssert( $io , ( $row->ip         ?? null ) === $expectedIp         , $label . ' — ip'         , $passed , $errors ) ;
         $passed = $this->reportAssert( $io , ( $row->agent      ?? null ) === $expectedAgent      , $label . ' — agent'      , $passed , $errors ) ;
         $passed = $this->reportAssert( $io , ( $row->anonymized ?? null ) === $expectedAnonymized , $label . ' — anonymized' , $passed , $errors , $row->anonymized ?? null , $expectedAnonymized ) ;
-        $passed = $this->reportAssert( $io , isset( $row->object )                                , $label . ' — object'     , $passed , $errors ) ;
+        $passed = $this->reportAssert( $io , isset( $row->object ) === $expectBody                , $label . ' — object'     , $passed , $errors ) ;
 
         return [ $passed , $errors ] ;
     }
@@ -377,7 +436,15 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * Asserts a sub-condition for row-level assertions. Mutates the
      * errors list by reference.
      *
-     * @param list<string> $errors
+     * @param SymfonyStyle $io        Where the assertion is written.
+     * @param bool         $condition Whether it holds.
+     * @param string       $label     What it tells, in the report.
+     * @param int          $passed    How many assertions held so far.
+     * @param list<string> $errors    The assertions that did not : this one is added when it fails.
+     * @param mixed        $actual    What was read, written with a failure.
+     * @param mixed        $expected  What was expected, written with a failure.
+     *
+     * @return int How many assertions held, this one included.
      */
     private function reportAssert( SymfonyStyle $io , bool $condition , string $label , int $passed , array &$errors , mixed $actual = null , mixed $expected = null ) :int
     {
@@ -399,9 +466,13 @@ class AuthTestAuditAnonymizeCommand extends Kernel
     /**
      * Top-level boolean assertion (for the command-exit-code check).
      *
-     * @param list<string> $errors
+     * @param SymfonyStyle $io        Where the assertion is written.
+     * @param bool         $condition Whether it holds.
+     * @param string       $label     What it tells, in the report.
+     * @param int          $passed    How many assertions held so far.
+     * @param list<string> $errors    The assertions that did not.
      *
-     * @return array{0:int,1:list<string>}
+     * @return array{0:int,1:list<string>} The assertions that held so far, and the errors.
      */
     private function check( SymfonyStyle $io , bool $condition , string $label , int $passed , array $errors ) :array
     {
@@ -420,6 +491,10 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * Drops every fixture inserted during the run. Best-effort —
      * failures are swallowed because the row may have already been
      * deleted.
+     *
+     * @param SymfonyStyle $io Where the number of rows deleted is written.
+     *
+     * @return void
      */
     private function cleanup( SymfonyStyle $io ) :void
     {
@@ -451,7 +526,11 @@ class AuthTestAuditAnonymizeCommand extends Kernel
     /**
      * Renders the final report.
      *
-     * @param list<string> $errors
+     * @param SymfonyStyle $io     Where the report is written.
+     * @param int          $passed How many assertions held.
+     * @param list<string> $errors The assertions that did not.
+     *
+     * @return void
      */
     private function displayReport( SymfonyStyle $io , int $passed , array $errors ) :void
     {
@@ -476,6 +555,10 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * Re-reads an audit log row by `_key`, as it is stored : the model
      * serves neither the date of the anonymization nor the attributes of
      * a command, so an assertion on what it answers would prove nothing.
+     *
+     * @param string $key The key of the row.
+     *
+     * @return object|null The row, or `null` when it is not there or cannot be read.
      */
     private function fetchAuditLog( string $key ) :?object
     {
@@ -505,7 +588,15 @@ class AuthTestAuditAnonymizeCommand extends Kernel
      * Inserts a single fake audit log row. Returns the `_key` or `null`
      * on error.
      *
-     * @param array<string, mixed> $extra The attributes only some traces have.
+     * @param SymfonyStyle         $io             Where a failure is written.
+     * @param int                  $createdDaysAgo How many days ago the row is dated.
+     * @param string|null          $agent          The key of the user.
+     * @param string|null          $identifier     The identifier of the user at the identity provider.
+     * @param string|null          $ip             The IP of the request.
+     * @param string               $tag            What tells the row from the others, in its path and its body.
+     * @param array<string, mixed> $extra          The attributes only some traces have.
+     *
+     * @return string|null
      */
     private function insertFakeAuditLog
     (
@@ -583,7 +674,12 @@ class AuthTestAuditAnonymizeCommand extends Kernel
 
     /**
      * Invokes the anonymize command in-process via the Symfony
-     * Application registry. Returns its exit code.
+     * Application registry, with both thresholds : without them it would take
+     * the ones of the configuration, and reach the real rows.
+     *
+     * @param OutputInterface $output Where the command writes.
+     *
+     * @return int Its exit code.
      *
      * @throws Throwable
      */
@@ -601,7 +697,8 @@ class AuthTestAuditAnonymizeCommand extends Kernel
 
         $input = new ArrayInput
         ([
-            '--days' => (string) self::FIXTURE_THRESHOLD_DAYS ,
+            '--days'        => (string) self::FIXTURE_THRESHOLD_DAYS ,
+            '--object-days' => (string) self::BODY_THRESHOLD_DAYS    ,
         ]) ;
 
         $input->setInteractive( false ) ;

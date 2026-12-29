@@ -148,4 +148,20 @@ class MeActivitiesController extends DocumentsController
 
         return parent::list( $request , $response , $args , $init ) ;
     }
+
+    /**
+     * Reads the activities of the caller without the authorizer : what they sent is theirs, even when the model keeps it for
+     * those who hold a permission ({@see \oihana\arango\enums\Field::REQUIRES}). Both reads are scoped to the caller first.
+     *
+     * @param Request|null         $request The request of the caller.
+     * @param array<string, mixed> $init    What the model is called with. An authorizer already there is kept.
+     *
+     * @return void
+     */
+    protected function beforeModelCall( ?Request $request , array &$init ) :void
+    {
+        $init += [ Arango::AUTHORIZER => null ] ;
+
+        parent::beforeModelCall( $request , $init ) ;
+    }
 }

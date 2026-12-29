@@ -7,6 +7,8 @@ use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\arango\models\enums\filters\FilterComparator;
 use oihana\arango\models\enums\filters\FilterParam;
+use oihana\auth\CapabilityEnforcerInterface;
+use oihana\auth\PermissionSubjectResolverInterface;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
@@ -19,6 +21,8 @@ use PHPUnit\Framework\TestCase;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+
+use ReflectionProperty;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
@@ -33,9 +37,20 @@ use tests\oihana\api\controllers\ControllerContainer;
 #[CoversClass( MeActivitiesController::class )]
 final class MeActivitiesControllerTest extends TestCase
 {
+    /**
+     * The key of an activity.
+     */
     private const string ACTIVITY_KEY = '900001' ;
-    private const string CALLER_ID    = '600001' ;
-    private const string CALLER_KEY   = '500001' ;
+
+    /**
+     * The identifier of the caller at the identity provider, read in the token.
+     */
+    private const string CALLER_ID = '600001' ;
+
+    /**
+     * The key of the caller, which an activity carries as its agent.
+     */
+    private const string CALLER_KEY = '500001' ;
 
     // =========================================================================
     // GET
@@ -58,6 +73,8 @@ final class MeActivitiesControllerTest extends TestCase
     /**
      * The activity of another agent is answered as an unknown one : the same 404, so the
      * answer never tells the caller that the id exists.
+     *
+     * @return void
      */
     public function testTheActivityOfAnotherAgentIsAnsweredAsAnUnknownOne() :void
     {
@@ -88,6 +105,8 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * Without an activity id, no ownership read is made before the generic read.
+     *
+     * @return void
      */
     public function testWithoutActivityIdOnlyTheGenericReadRuns() :void
     {
@@ -153,12 +172,55 @@ final class MeActivitiesControllerTest extends TestCase
         ) ;
     }
 
+    /**
+     * What the caller sent is theirs : both reads go to the model without the authorizer, so that a field kept for those who
+     * hold a permission stays in their own activities.
+     *
+     * @return void
+     */
+    public function testTheCallerReadsTheirActivitiesWithoutTheAuthorizer() :void
+    {
+        $inits = [] ;
+        $model = $this->model() ;
+
+        $model->method( 'get' )->willReturnCallback( function( array $init ) use ( &$inits ) :object
+        {
+            $inits[ 'get' ] = $init ;
+            return (object) [ Schema::_KEY => self::ACTIVITY_KEY , Schema::AGENT => self::CALLER_KEY ] ;
+        }) ;
+
+        $model->method( 'list' )->willReturnCallback( function( array $init ) use ( &$inits ) :array
+        {
+            $inits[ 'list' ] = $init ;
+            return [] ;
+        }) ;
+
+        $controller = $this->controller( $model , $this->usersModel( $this->caller() ) ) ;
+
+        $enforcer = $this->createStub( CapabilityEnforcerInterface::class ) ;
+        $resolver = $this->createStub( PermissionSubjectResolverInterface::class ) ;
+
+        new ReflectionProperty( $controller , 'capabilityEnforcer'        )->setValue( $controller , $enforcer ) ;
+        new ReflectionProperty( $controller , 'permissionSubjectResolver' )->setValue( $controller , $resolver ) ;
+
+        $controller->get ( $this->callerRequest() , new Response() , [ Arango::ID => self::ACTIVITY_KEY ] ) ;
+        $controller->list( $this->callerRequest() , new Response() ) ;
+
+        foreach( [ 'get' , 'list' ] as $method )
+        {
+            $this->assertArrayHasKey( Arango::AUTHORIZER , $inits[ $method ] , $method ) ;
+            $this->assertNull( $inits[ $method ][ Arango::AUTHORIZER ] , $method ) ;
+        }
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
 
     /**
      * A request without authenticated caller.
+     *
+     * @return ServerRequestInterface
      */
     private function anonymousRequest() :ServerRequestInterface
     {
@@ -167,6 +229,12 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * Asserts a failure response with its status and details.
+     *
+     * @param ResponseInterface $response The answer.
+     * @param int               $code     The status it must have.
+     * @param string            $details  The message it must carry.
+     *
+     * @return void
      */
     private function assertFailure( ResponseInterface $response , int $code , string $details ) :void
     {
@@ -177,6 +245,8 @@ final class MeActivitiesControllerTest extends TestCase
     /**
      * Decodes the JSON body of a response.
      *
+     * @param ResponseInterface $response The answer.
+     *
      * @return array<string, mixed>
      */
     private function body( ResponseInterface $response ) :array
@@ -186,6 +256,8 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * The user document of the caller.
+     *
+     * @return object
      */
     private function caller() :object
     {
@@ -194,6 +266,8 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * A request carrying the authenticated caller.
+     *
+     * @return ServerRequestInterface
      */
     private function callerRequest() :ServerRequestInterface
     {
@@ -202,6 +276,11 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * Builds the controller through its constructor.
+     *
+     * @param Documents      $model      The model of the activities.
+     * @param Documents|null $usersModel The model of the users, which gives the key of the caller.
+     *
+     * @return MeActivitiesController
      */
     private function controller( Documents $model , ?Documents $usersModel = null ) :MeActivitiesController
     {
@@ -217,6 +296,8 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * An activities model double, the reads left to each test.
+     *
+     * @return Documents
      */
     private function model() :Documents
     {
@@ -225,6 +306,10 @@ final class MeActivitiesControllerTest extends TestCase
 
     /**
      * A users model answering the given user to any read.
+     *
+     * @param object|null $user The user, or `null` for an unknown one.
+     *
+     * @return Documents
      */
     private function usersModel( ?object $user ) :Documents
     {

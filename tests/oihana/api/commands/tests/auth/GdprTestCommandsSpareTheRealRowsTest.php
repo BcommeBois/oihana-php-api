@@ -48,7 +48,10 @@ final class GdprTestCommandsSpareTheRealRowsTest extends TestCase
     private const string REAL_COMMAND = 'real:command' ;
 
     /**
-     * @return iterable<string, array{class-string<Command>, string, string, string}>
+     * The three test commands : the class, the init key that takes the name of the real command, the method that runs it, and the
+     * constant that gives the age of the fixtures, by option of the real command.
+     *
+     * @return iterable<string, array{class-string<Command>, string, string, array<string, string>}>
      */
     public static function commands() :iterable
     {
@@ -57,7 +60,10 @@ final class GdprTestCommandsSpareTheRealRowsTest extends TestCase
             AuthTestAuditAnonymizeCommand::class ,
             AuthTestAuditAnonymizeCommand::ANONYMIZE_COMMAND ,
             'invokeAnonymize' ,
-            AuthAuditAnonymizeCommand::OPTION_DAYS ,
+            [
+                AuthAuditAnonymizeCommand::OPTION_DAYS        => 'FIXTURE_AGE_DAYS' ,
+                AuthAuditAnonymizeCommand::OPTION_OBJECT_DAYS => 'BODY_AGE_DAYS'    ,
+            ] ,
         ] ;
 
         yield 'the sessions, anonymized' =>
@@ -65,7 +71,7 @@ final class GdprTestCommandsSpareTheRealRowsTest extends TestCase
             AuthTestSessionsAnonymizeCommand::class ,
             AuthTestSessionsAnonymizeCommand::ANONYMIZE_COMMAND ,
             'invokeAnonymize' ,
-            AuthSessionsAnonymizeCommand::OPTION_DAYS ,
+            [ AuthSessionsAnonymizeCommand::OPTION_DAYS => 'FIXTURE_AGE_DAYS' ] ,
         ] ;
 
         yield 'the sessions, purged' =>
@@ -73,19 +79,26 @@ final class GdprTestCommandsSpareTheRealRowsTest extends TestCase
             AuthTestSessionsPurgeCommand::class ,
             AuthTestSessionsPurgeCommand::PURGE_COMMAND ,
             'invokePurge' ,
-            AuthSessionsPurgeCommand::OPTION_OLDER_THAN ,
+            [ AuthSessionsPurgeCommand::OPTION_OLDER_THAN => 'FIXTURE_AGE_DAYS' ] ,
         ] ;
     }
 
     /**
-     * @param class-string<Command> $class
+     * Each threshold falls between the age of the real rows and the one of the fixtures.
+     *
+     * @param class-string<Command> $class  The test command.
+     * @param string                $key    The init key that takes the name of the real command.
+     * @param string                $invoke The method that runs the real command.
+     * @param array<string, string> $ages   The constant that gives the age of the fixtures, by option of the real command.
+     *
+     * @return void
      *
      * @throws ReflectionException
      */
     #[DataProvider( 'commands' )]
-    public function testTheRealCommandTakesTheFixturesAndNoRealRow( string $class , string $key , string $invoke , string $option ) :void
+    public function testTheRealCommandTakesTheFixturesAndNoRealRow( string $class , string $key , string $invoke , array $ages ) :void
     {
-        $real        = $this->realCommand( $option ) ;
+        $real        = $this->realCommand( array_keys( $ages ) ) ;
         $application = new Application() ;
         $command     = new $class( 'test:command' , new Container() , [ $key => self::REAL_COMMAND ] ) ;
 
@@ -96,37 +109,53 @@ final class GdprTestCommandsSpareTheRealRowsTest extends TestCase
 
         $this->assertSame( Command::SUCCESS , $reflection->getMethod( $invoke )->invoke( $command , new NullOutput() ) ) ;
 
-        $this->assertNotNull( $real->given , 'the real command takes its own threshold when it is given none' ) ;
+        foreach( $ages as $option => $age )
+        {
+            $this->assertNotNull( $real->given[ $option ] ?? null , "the real command takes its own threshold when it is given none : --$option" ) ;
 
-        $threshold = (int) $real->given ;
+            $threshold = (int) $real->given[ $option ] ;
 
-        $this->assertGreaterThan( self::NO_REAL_ROW , $threshold , 'a real row would be taken' ) ;
-        $this->assertGreaterThan( $threshold , $reflection->getConstant( 'FIXTURE_AGE_DAYS' ) , 'the fixtures would not be taken' ) ;
+            $this->assertGreaterThan( self::NO_REAL_ROW , $threshold , "a real row would be taken : --$option" ) ;
+            $this->assertGreaterThan( $threshold , $reflection->getConstant( $age ) , "the fixtures would not be taken : --$option" ) ;
+        }
     }
 
     /**
-     * A command that keeps the threshold it is given, and does nothing.
+     * A command that keeps the thresholds it is given, and does nothing.
+     *
+     * @param list<string> $options The options that take a threshold.
+     *
+     * @return Command
      */
-    private function realCommand( string $option ) :Command
+    private function realCommand( array $options ) :Command
     {
-        return new class( self::REAL_COMMAND , $option ) extends Command
+        return new class( self::REAL_COMMAND , $options ) extends Command
         {
-            public function __construct( string $name , private readonly string $option )
+            public function __construct( string $name , private readonly array $options )
             {
                 parent::__construct( $name ) ;
             }
 
-            public ?string $given = null ;
+            /**
+             * The thresholds it was given, by option.
+             *
+             * @var array<string, string|null>
+             */
+            public array $given = [] ;
 
             protected function configure() :void
             {
-                $this->addOption( $this->option , mode : InputOption::VALUE_REQUIRED ) ;
+                foreach( $this->options as $option )
+                {
+                    $this->addOption( $option , mode : InputOption::VALUE_REQUIRED ) ;
+                }
+
                 $this->addOption( AuthSessionsPurgeCommand::OPTION_YES , mode : InputOption::VALUE_NONE ) ;
             }
 
             protected function execute( InputInterface $input , OutputInterface $output ) :int
             {
-                $this->given = $input->getOption( $this->option ) ;
+                $this->given = array_intersect_key( $input->getOptions() , array_flip( $this->options ) ) ;
 
                 return self::SUCCESS ;
             }

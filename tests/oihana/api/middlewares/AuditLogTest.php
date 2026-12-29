@@ -122,7 +122,14 @@ class AuditLogTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $properties
+     * A read, a write that failed and a journal switched off write nothing.
+     *
+     * @param string               $method     The HTTP method.
+     * @param string               $path       The path of the request.
+     * @param int                  $status     The status of the answer.
+     * @param array<string, mixed> $properties The properties of the middleware set before the run.
+     *
+     * @return void
      */
     #[DataProvider( 'silences' )]
     public function testWhatIsNotAnActionIsNotWritten( string $method , string $path , int $status , array $properties ) :void
@@ -152,6 +159,8 @@ class AuditLogTest extends TestCase
 
     /**
      * The journal names the account by its `_key` : nothing else is read of it.
+     *
+     * @return void
      */
     public function testTheKeyAloneOfTheCallerIsRead() :void
     {
@@ -200,6 +209,8 @@ class AuditLogTest extends TestCase
 
     /**
      * The journal never fails the request : a write that fails is only logged.
+     *
+     * @return void
      */
     public function testAJournalThatCannotBeWrittenLetsTheAnswerThrough() :void
     {
@@ -251,6 +262,26 @@ class AuditLogTest extends TestCase
 
         $this->assertSame( [ 'name' => 'Oak' ] , $this->audit( $this->post( '/orders/12/links' , $body ) , $init )[ Schema::OBJECT ] ?? null ) ;
         $this->assertSame( [ 'name' => 'Oak' , 'email' => 'jane.doe@example.org' ] , $this->audit( $this->post( '/orders' , $body ) , $init )[ Schema::OBJECT ] ?? null ) ;
+    }
+
+    /**
+     * A refused write tells who, what and when, without the body ; the same one, accepted, keeps it.
+     *
+     * @return void
+     */
+    public function testTheBodyOfARefusedWriteIsNotKept() :void
+    {
+        foreach( [ 'POST' , 'PATCH' , 'PUT' ] as $method )
+        {
+            $request = new ServerRequestFactory()->createServerRequest( $method , '/appointments/12' )->withParsedBody([ 'report' => 'A text written by hand' ]) ;
+            $refused = $this->journal( $request , 403 ) ;
+
+            $this->assertSame( AuditActionType::REJECT , $refused[ Schema::ADDITIONAL_TYPE ] ?? null , $method ) ;
+            $this->assertSame( '/appointments/12'      , $refused[ Oihana::PATH ] ?? null            , $method ) ;
+            $this->assertArrayNotHasKey( Schema::OBJECT , $refused                                   , $method ) ;
+
+            $this->assertArrayHasKey( Schema::OBJECT , (array) $this->journal( $request , 200 ) , $method ) ;
+        }
     }
 
     public function testANonArrayBodyStoresNoObject() :void
@@ -339,6 +370,8 @@ class AuditLogTest extends TestCase
      *
      * @param string               $path The request path.
      * @param array<string, mixed> $body The parsed body.
+     *
+     * @return ServerRequestInterface
      */
     private function post( string $path , array $body ) :ServerRequestInterface
     {
@@ -349,7 +382,9 @@ class AuditLogTest extends TestCase
      * Runs a request answered with the given status through an enabled journal, and returns
      * the document it wrote, or null when it wrote nothing.
      *
-     * @param array<string, mixed> $properties Properties of the middleware set before the run.
+     * @param ServerRequestInterface $request    The request to audit.
+     * @param int                    $status     The status of the answer.
+     * @param array<string, mixed>   $properties Properties of the middleware set before the run.
      *
      * @return array<string, mixed>|null
      */

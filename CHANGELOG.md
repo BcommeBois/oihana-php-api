@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **What was sent may leave the audit logs before the rest** (2026-12-29) — an audit log holds a copy of the body of each
+  write, `object` : names, emails, texts. It stayed until the anonymization. `auth:audit:anonymize` now clears it alone, after
+  its own number of days : who did what, on which resource and when stays.
+  - `AuthAuditAnonymizeCommand::OBJECT_AFTER`, `objectAfter`, gives the number of days, and `--object-days` overrides it for one
+    run. Without it, or with `0`, nothing changes.
+  - The trace of a command keeps its own : it tells a setting of the server, or a permission given to a role.
+  - `--dry-run` tells how many would lose theirs.
+
+  ⚠️ What is cleared does not come back.
+- **The body of a refused write is not kept** (2026-12-29) — `AuditLog` wrote it with the refusal, though nothing had been
+  written. Who, what and when stay.
+- **One reads what they sent in their own activities, even when the model keeps it for a permission** (2026-12-29) —
+  `MeActivitiesController` reads without the authorizer. A model of the audit logs may then set `Field::REQUIRES` on `object`,
+  which closes it everywhere else.
+- `auth:test:audit:anonymize` gives both thresholds to the real command, so that no real audit log loses its body
+  (2026-12-29).
 - **Forcing the password reset of another user asks for a higher level** (2026-12-27) — `POST /users/{id}/password-reset`
   looked at the permission only : an administrator could send a reset mail to a superadmin, whose account the API refuses to
   let them change. The route now applies the rule of the levels, as the change of the account, of its email and of its photo.

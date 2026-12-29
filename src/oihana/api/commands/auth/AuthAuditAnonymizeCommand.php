@@ -9,6 +9,7 @@ use DI\NotFoundException;
 use oihana\api\commands\auth\traits\AnonymizeArangoDocumentsTrait;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\db\enums\AQL;
+use oihana\arango\models\Documents;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 
@@ -17,6 +18,7 @@ use Psr\Container\NotFoundExceptionInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
@@ -29,6 +31,7 @@ use function oihana\arango\db\functions\dates\dateDiff;
 use function oihana\arango\db\functions\dates\dateNow;
 use function oihana\arango\db\operators\equal;
 use function oihana\arango\db\operators\greaterThanOrEqual;
+use function oihana\arango\db\operators\notEqual;
 use function oihana\core\date\now;
 use function oihana\core\strings\key;
 use function oihana\http\helpers\ips\anonymizeIp;
@@ -49,11 +52,16 @@ use function oihana\http\helpers\ips\anonymizeIp;
  * {@see self::ANONYMIZED}, and by nothing else : an IP that was truncated
  * is still an IP, so it would come back for ever.
  *
+ * 🔑 **What was sent may go sooner than the rest.** {@see self::OBJECT_AFTER} clears `object` alone, after its own number of
+ * days : who did what, on which resource and when stays until the anonymization. The trace of a command keeps its own : it
+ * tells a setting of the server, or a permission given to a role.
+ *
  * Usage :
  * ```shell
  * bin/console.php command:auth:audit:anonymize
  * bin/console.php command:auth:audit:anonymize --dry-run
  * bin/console.php command:auth:audit:anonymize --days=365
+ * bin/console.php command:auth:audit:anonymize --object-days=90
  * ```
  *
  * Recommended cron (daily at 4 AM) :
@@ -69,9 +77,12 @@ class AuthAuditAnonymizeCommand extends Kernel
     /**
      * Creates a new AuthAuditAnonymizeCommand instance.
      *
-     * @param string|null    $name
-     * @param Container|null $container
-     * @param array          $init
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The container the model is read from, when `$init` gives its name.
+     * @param array<string, mixed> $init      Supports :
+     *                                        - {@see self::ANONYMIZE_AFTER} : int (days)
+     *                                        - {@see self::AUDIT_LOGS_MODEL} : the model of the audit logs, or its name in the container
+     *                                        - {@see self::OBJECT_AFTER} : int (days, 0 = never)
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -85,6 +96,7 @@ class AuthAuditAnonymizeCommand extends Kernel
         $this->initializeAuditLogsModel( $init , $container ) ;
 
         $this->anonymizeAfter = (int) ( $init[ self::ANONYMIZE_AFTER ] ?? 1095 ) ;
+        $this->objectAfter    = (int) ( $init[ self::OBJECT_AFTER    ] ?? 0    ) ;
     }
 
     use AnonymizeArangoDocumentsTrait ,
@@ -101,9 +113,27 @@ class AuthAuditAnonymizeCommand extends Kernel
      */
     public const string ANONYMIZED = 'anonymized' ;
 
+    /**
+     * `$init` key carrying the number of days before `object`, what was sent, is cleared.
+     * Defaults to 0 : it stays until the anonymization.
+     */
+    public const string OBJECT_AFTER = 'objectAfter' ;
+
+    /**
+     * The `--days` option : the number of days before anonymization, for this run only. Takes over {@see self::ANONYMIZE_AFTER}.
+     */
     public const string OPTION_DAYS = 'days' ;
 
+    /**
+     * The `--dry-run` option : tells how many audit logs would change, and writes nothing.
+     */
     public const string OPTION_DRY_RUN = 'dry-run' ;
+
+    /**
+     * The `--object-days` option : the number of days before what was sent is cleared, for this run only. Takes over
+     * {@see self::OBJECT_AFTER} ; `0` clears nothing.
+     */
+    public const string OPTION_OBJECT_DAYS = 'object-days' ;
 
     /**
      * AQL DATE_DIFF unit literal — days. Quoted because AQL expects the
@@ -146,7 +176,16 @@ class AuthAuditAnonymizeCommand extends Kernel
     public int $anonymizeAfter = 1095 ;
 
     /**
-     * Configures the current command.
+     * Number of days before `object` is cleared, 0 for never. Hydrated from
+     * `$init[ self::OBJECT_AFTER ]`, overridable per-call via the
+     * `--object-days` CLI option.
+     */
+    public int $objectAfter = 0 ;
+
+    /**
+     * Declares the options `--dry-run`, `--days` and `--object-days`.
+     *
+     * @return void
      */
     protected function configure() :void
     {
@@ -163,15 +202,23 @@ class AuthAuditAnonymizeCommand extends Kernel
             mode        : InputOption::VALUE_REQUIRED ,
             description : 'Override the number of days before anonymization.'
         ) ;
+
+        $this->addOption
+        (
+            name        : self::OPTION_OBJECT_DAYS ,
+            mode        : InputOption::VALUE_REQUIRED ,
+            description : 'Override the number of days before what was sent is cleared. 0 : never.'
+        ) ;
     }
 
     /**
-     * Executes the current command.
+     * Anonymizes the audit logs that are old enough, then clears what was sent in those that are not yet. Without a model of
+     * the audit logs, it warns and does nothing.
      *
-     * @param InputInterface  $input
-     * @param OutputInterface $output
+     * @param InputInterface  $input  The options of the run.
+     * @param OutputInterface $output Where the report is written.
      *
-     * @return int
+     * @return int {@see ExitCode::SUCCESS}, or {@see ExitCode::FAILURE} when the store refused.
      */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
@@ -179,10 +226,16 @@ class AuthAuditAnonymizeCommand extends Kernel
 
         $io->title( 'Audit Anonymization (GDPR)' ) ;
 
-        $dryRun = (bool) $input->getOption( self::OPTION_DRY_RUN ) ;
-        $days   = (int) ( $input->getOption( self::OPTION_DAYS ) ?? $this->anonymizeAfter ) ;
+        $dryRun     = (bool) $input->getOption( self::OPTION_DRY_RUN ) ;
+        $days       = (int) ( $input->getOption( self::OPTION_DAYS        ) ?? $this->anonymizeAfter ) ;
+        $objectDays = (int) ( $input->getOption( self::OPTION_OBJECT_DAYS ) ?? $this->objectAfter    ) ;
 
         $io->writeln( "  Anonymizing audit logs older than <comment>$days</comment> days." ) ;
+
+        if( $objectDays > 0 )
+        {
+            $io->writeln( "  Clearing what was sent in those older than <comment>$objectDays</comment> days." ) ;
+        }
 
         if( $dryRun )
         {
@@ -203,51 +256,12 @@ class AuthAuditAnonymizeCommand extends Kernel
 
         try
         {
-            $binds    = [] ;
-            $daysBind = aqlBind( $days , $binds , 'days' ) ;
+            $this->anonymizeOldLogs( $io , $this->auditLogsModel , $days , $dryRun ) ;
 
-            $anonymized = $this->anonymizeArangoDocuments
-            (
-                model       : $this->auditLogsModel ,
-                conditions  :
-                [
-                    equal             ( key( self::ANONYMIZED , AQL::DOC ) , AQL::NULL ) ,
-                    greaterThanOrEqual
-                    (
-                        dateDiff( key( Schema::CREATED , AQL::DOC ) , dateNow() , self::DATE_DIFF_UNIT_DAY ) ,
-                        $daysBind
-                    ) ,
-                ] ,
-                binds       : $binds ,
-                transformer : $this->anonymizeAuditLog( ... ) ,
-                dryRun      : $dryRun ,
-            ) ;
-
-            // 🔑 In dry-run the walk answers how many documents are eligible ; otherwise it
-            // answers how many the store confirmed written, which is the only figure worth
-            // reporting as anonymized.
-            if( $dryRun )
+            if( $objectDays > 0 )
             {
-                if( $anonymized === 0 )
-                {
-                    $io->writeln( '  <info>No audit logs to anonymize.</info>' ) ;
-                    return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
-                }
-
-                $io->writeln( "  Found <comment>$anonymized</comment> audit log(s) to anonymize." ) ;
-                $io->newLine() ;
-                $io->success( "Dry run complete. $anonymized audit log(s) would be anonymized." ) ;
-                return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
+                $this->clearOldBodies( $io , $this->auditLogsModel , $objectDays , $dryRun ) ;
             }
-
-            if( $anonymized === 0 )
-            {
-                $io->writeln( '  <info>No audit log was anonymized.</info>' ) ;
-                return $this->endCommand( $input , $output , ExitCode::SUCCESS , $timestamp ) ;
-            }
-
-            $io->newLine() ;
-            $io->success( "$anonymized audit log(s) anonymized." ) ;
         }
         catch( Throwable $e )
         {
@@ -288,5 +302,94 @@ class AuthAuditAnonymizeCommand extends Kernel
         }
 
         return $patch ;
+    }
+
+    /**
+     * Anonymizes the old audit logs, and tells how many.
+     *
+     * 🔑 In dry-run the walk answers how many documents are eligible ; otherwise it answers how many the store confirmed
+     * written, which is the only figure worth reporting as anonymized.
+     *
+     * @param SymfonyStyle $io     Where the outcome is written.
+     * @param Documents    $model  The model of the audit logs.
+     * @param int          $days   The age an audit log is anonymized from.
+     * @param bool         $dryRun Counts, and writes nothing.
+     *
+     * @return void
+     *
+     * @throws Throwable
+     */
+    private function anonymizeOldLogs( SymfonyStyle $io , Documents $model , int $days , bool $dryRun ) :void
+    {
+        $binds      = [] ;
+        $conditions = $this->olderThan( $days , $binds ) ;
+        $count      = $this->anonymizeArangoDocuments( $model , $conditions , $binds , $this->anonymizeAuditLog( ... ) , $dryRun ) ;
+
+        if( $count === 0 )
+        {
+            $io->writeln( $dryRun ? '  <info>No audit logs to anonymize.</info>' : '  <info>No audit log was anonymized.</info>' ) ;
+            return ;
+        }
+
+        $io->success( $dryRun ? "Dry run complete. $count audit log(s) would be anonymized." : "$count audit log(s) anonymized." ) ;
+    }
+
+    /**
+     * Clears what was sent in the old audit logs, and tells how many. The rest of the audit log does not change, its date of
+     * modification included.
+     *
+     * A dry run counts here an audit log old enough to be anonymized too.
+     *
+     * @param SymfonyStyle $io     Where the outcome is written.
+     * @param Documents    $model  The model of the audit logs.
+     * @param int          $days   The age an audit log loses what was sent from.
+     * @param bool         $dryRun Counts, and writes nothing.
+     *
+     * @return void
+     *
+     * @throws Throwable
+     */
+    private function clearOldBodies( SymfonyStyle $io , Documents $model , int $days , bool $dryRun ) :void
+    {
+        $binds      = [] ;
+        $conditions =
+        [
+            ...$this->olderThan( $days , $binds ) ,
+            notEqual( key( Schema::OBJECT , AQL::DOC ) , AQL::NULL ) ,
+            equal   ( key( Oihana::EVENT  , AQL::DOC ) , AQL::NULL ) ,
+        ] ;
+
+        $count = $this->anonymizeArangoDocuments( $model , $conditions , $binds , static fn() :array => [ Schema::OBJECT => null ] , $dryRun ) ;
+
+        if( $count === 0 )
+        {
+            $io->writeln( '  <info>No audit log holds an old body.</info>' ) ;
+            return ;
+        }
+
+        $io->success( $dryRun ? "Dry run complete. The body of $count audit log(s) would be cleared." : "The body of $count audit log(s) was cleared." ) ;
+    }
+
+    /**
+     * Returns the conditions of the audit logs older than a number of days and never anonymized.
+     *
+     * @param int                  $days  The age an audit log is taken from.
+     * @param array<string, mixed> $binds The bind variables of the query, which receive the number of days.
+     *
+     * @return list<string> The conditions, in AQL, to join with a logical AND.
+     *
+     * @throws Throwable
+     */
+    private function olderThan( int $days , array &$binds ) :array
+    {
+        return
+        [
+            equal             ( key( self::ANONYMIZED , AQL::DOC ) , AQL::NULL ) ,
+            greaterThanOrEqual
+            (
+                dateDiff( key( Schema::CREATED , AQL::DOC ) , dateNow() , self::DATE_DIFF_UNIT_DAY ) ,
+                aqlBind( $days , $binds , 'days' )
+            ) ,
+        ] ;
     }
 }

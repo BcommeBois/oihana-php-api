@@ -37,16 +37,18 @@ use function oihana\core\arrays\omit;
 /**
  * Audit logging middleware.
  *
- * Logs write operations (POST, PATCH, PUT, DELETE), auth events (login, logout),
- * and rejected requests (403) to an ArangoDB audit_logs collection.
+ * Logs the write operations that succeeded (POST, PATCH, PUT, DELETE) and the
+ * rejected requests (403) to an ArangoDB audit_logs collection. Signing in and
+ * out is not logged here : the sessions tell it.
  *
- * RGPD-compliant: stores only the user's ArangoDB _key and Zitadel identifier,
- * no PII (name, email). User identity is resolved via AQL join at display time.
+ * The user is told by their ArangoDB _key and Zitadel identifier, never by a
+ * name or an email. The row still holds personal data : the IP of the request,
+ * and what the body of a write holds.
  *
  * 🚨 The body of a write is copied into `object` **without its secret fields**
  * ({@see self::DEFAULT_SENSITIVE_FIELDS}) : a password or a verification code
  * must never land in the audit trail, whatever the route. A route may take another field that must not be kept, as the
- * address of someone without an account : {@see self::PATH_SENSITIVE_FIELDS}.
+ * address of someone without an account : {@see self::PATH_SENSITIVE_FIELDS}. The body of a refused write is not kept.
  *
  * @package oihana\api\middlewares
  * @author  Marc Alcaraz
@@ -258,8 +260,8 @@ class AuditLog extends Controller implements MiddlewareInterface
                 $doc[ self::PURGE_AT ] = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->purgeAfter * 86400 ) ) ;
             }
 
-            // Add request body snapshot for write operations (not for GET/403)
-            if( in_array( $method , [ HttpMethod::POST , HttpMethod::PATCH , HttpMethod::PUT ] , true ) )
+            // The body of a write that was done. A refused one wrote nothing : who, what and when are enough.
+            if( $actionType !== AuditActionType::REJECT && in_array( $method , [ HttpMethod::POST , HttpMethod::PATCH , HttpMethod::PUT ] , true ) )
             {
                 $body = $request->getParsedBody() ;
 

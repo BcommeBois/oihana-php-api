@@ -23,8 +23,8 @@ use xyz\oihana\schema\constants\Oihana;
 /**
  * What `auth:audit:anonymize` takes, and what is left of an audit log it anonymized.
  *
- * The store is a double : it answers the rows that do not carry the date of the anonymization, and applies the patches it
- * receives. The filter it cannot run is read in the query.
+ * The store is a double : it answers the rows old enough that do not carry the date of the anonymization, and applies the
+ * patches it receives. The filter it cannot run is read in the query.
  *
  * @package tests\oihana\api\commands\auth
  * @author  Marc Alcaraz
@@ -32,6 +32,13 @@ use xyz\oihana\schema\constants\Oihana;
 #[CoversClass( AuthAuditAnonymizeCommand::class )]
 final class AuthAuditAnonymizeCommandTest extends TestCase
 {
+    /**
+     * The age of the audit logs, in days, by key. One that is not here is older than any threshold.
+     *
+     * @var array<string, int>
+     */
+    private array $ages = [] ;
+
     /**
      * The audit logs of the store, by key.
      *
@@ -201,6 +208,122 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
     }
 
     // =========================================================================
+    // What was sent
+    // =========================================================================
+
+    /**
+     * At 90 days an audit log loses what was sent and nothing else ; at 1095 it is anonymized ; before, it does not change.
+     *
+     * @return void
+     */
+    public function testWhatWasSentGoesBeforeTheRest() :void
+    {
+        $log =
+        [
+            Schema::AGENT      => '1' ,
+            Schema::IDENTIFIER => 'sub-1' ,
+            Schema::MODIFIED   => '2001-01-01T00:00:00Z' ,
+            Schema::OBJECT     => (object) [ Schema::EMAIL => 'lea@example.com' ] ,
+            Oihana::IP         => '203.0.113.42' ,
+            Oihana::PATH       => '/users/7' ,
+        ] ;
+
+        $this->ages = [ 'recent' => 89 , 'middle' => 90 , 'old' => 1095 ] ;
+        $this->logs = [ 'recent' => $log , 'middle' => $log , 'old' => $log ] ;
+
+        $tester = $this->launch( init : [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $tester->getStatusCode() ) ;
+        $this->assertStringContainsString( '1 audit log(s) anonymized.'               , $tester->getDisplay() ) ;
+        $this->assertStringContainsString( 'The body of 1 audit log(s) was cleared.'  , $tester->getDisplay() ) ;
+
+        $this->assertSame( $log                                 , $this->logs[ 'recent' ] ) ;
+        $this->assertSame( [ ...$log , Schema::OBJECT => null ] , $this->logs[ 'middle' ] , 'the body alone goes, the date of modification stays' ) ;
+        $this->assertNull( $this->logs[ 'old' ][ Schema::AGENT  ] ) ;
+        $this->assertNull( $this->logs[ 'old' ][ Schema::OBJECT ] ) ;
+    }
+
+    /**
+     * The trace of a command, told by its `event`, keeps its `object`.
+     *
+     * @return void
+     */
+    public function testTheTraceOfACommandKeepsWhatItTells() :void
+    {
+        $this->ages = [ 'a' => 500 ] ;
+        $this->logs = $before = [ 'a' => [ Oihana::EVENT => 'roles.permissions.grant' , Schema::OBJECT => (object) [ Schema::NAME => 'admin' ] ] ] ;
+
+        $tester = $this->launch( init : [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $this->assertStringContainsString( 'No audit log holds an old body.' , $tester->getDisplay() ) ;
+        $this->assertSame( $before , $this->logs ) ;
+    }
+
+    /**
+     * The filter the store cannot run is read in the query : never anonymized, not a command, with a body, old enough.
+     *
+     * @return void
+     */
+    public function testWhatWasSentIsTakenByItsOwnConditions() :void
+    {
+        $this->ages = [ 'a' => 500 ] ;
+        $this->logs = [ 'a' => [ Schema::OBJECT => (object) [] ] ] ;
+
+        $this->launch( init : [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $read = $this->queries[ 0 ][ 'query' ] ;
+
+        $this->assertStringContainsString( 'doc.anonymized == null' , $read ) ;
+        $this->assertStringContainsString( 'doc.event == null'      , $read ) ;
+        $this->assertStringContainsString( 'doc.object != null'     , $read ) ;
+        $this->assertMatchesRegularExpression( '/DATE_DIFF\(doc\.created,DATE_NOW\(\),"d"[^)]*\) >= @days/' , $read ) ;
+        $this->assertSame( 90 , $this->queries[ 0 ][ 'binds' ][ 'days' ] ) ;
+    }
+
+    /**
+     * Nothing is cleared without a number of days, nor with 0 ; the option takes over the configuration.
+     *
+     * @return void
+     */
+    public function testTheDaysOfWhatWasSentComeFromTheOptionThenFromTheConfiguration() :void
+    {
+        $this->ages = [ 'a' => 500 ] ;
+        $this->logs = $before = [ 'a' => [ Schema::OBJECT => (object) [] ] ] ;
+
+        $this->assertStringNotContainsString( 'body' , $this->launch()->getDisplay() , 'without a number of days, what was sent stays' ) ;
+        $this->assertSame( $before , $this->logs ) ;
+
+        $this->launch( [ '--object-days' => '0' ] , [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $this->assertSame( $before , $this->logs ) ;
+
+        $this->launch( [ '--object-days' => '501' ] , [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $this->assertSame( $before , $this->logs ) ;
+
+        $this->launch( [ '--object-days' => '500' ] ) ;
+
+        $this->assertNull( $this->logs[ 'a' ][ Schema::OBJECT ] ) ;
+    }
+
+    /**
+     * A dry run counts, and sends no query that writes.
+     *
+     * @return void
+     */
+    public function testADryRunTellsHowManyWouldLoseWhatWasSent() :void
+    {
+        $this->ages = [ 'a' => 500 ] ;
+        $this->logs = $before = [ 'a' => [ Schema::OBJECT => (object) [] ] ] ;
+
+        $tester = $this->launch( [ '--dry-run' => true ] , [ AuthAuditAnonymizeCommand::OBJECT_AFTER => 90 ] ) ;
+
+        $this->assertStringContainsString( 'The body of 1 audit log(s) would be cleared.' , $tester->getDisplay() ) ;
+        $this->assertSame( $before , $this->logs    ) ;
+        $this->assertSame( []      , $this->queries ) ;
+    }
+
+    // =========================================================================
     // The run
     // =========================================================================
 
@@ -258,8 +381,13 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
     // =========================================================================
 
     /**
-     * @param array<string, mixed> $input
-     * @param array<string, mixed> $init
+     * Runs the command on the store, or on the model given.
+     *
+     * @param array<string, mixed> $input The options of the run.
+     * @param array<string, mixed> $init  The settings of the command, on top of the model.
+     * @param Documents|null       $model The model, in place of {@see self::store()}.
+     *
+     * @return CommandTester
      */
     private function launch( array $input = [] , array $init = [] , ?Documents $model = null ) :CommandTester
     {
@@ -279,17 +407,22 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
     }
 
     /**
-     * The audit logs that do not carry the date of the anonymization, as the store answers them.
+     * The audit logs old enough that do not carry the date of the anonymization, as the store answers them.
+     *
+     * @param string $filter What the filter reads : the pass that clears what was sent reads `doc.object`.
+     * @param int    $days   The age an audit log is taken from.
      *
      * @return list<object>
      */
-    private function pending() :array
+    private function pending( string $filter , int $days ) :array
     {
         $rows = [] ;
 
         foreach( $this->logs as $key => $log )
         {
-            if( !isset( $log[ 'anonymized' ] ) )
+            $body = !str_contains( $filter , 'doc.object' ) || ( isset( $log[ Schema::OBJECT ] ) && !isset( $log[ Oihana::EVENT ] ) ) ;
+
+            if( !isset( $log[ 'anonymized' ] ) && $body && ( $this->ages[ $key ] ?? PHP_INT_MAX ) >= $days )
             {
                 $rows[] = (object) [ Schema::_KEY => $key , ...$log ] ;
             }
@@ -300,6 +433,8 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
 
     /**
      * A model over {@see self::$logs}.
+     *
+     * @return Documents
      */
     private function store() :Documents
     {
@@ -311,7 +446,7 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
         {
             $this->count = $init ;
 
-            return count( $this->pending() ) ;
+            return count( $this->pending( implode( ' ' , $init[ Arango::CONDITIONS ] ) , $init[ Arango::BINDS ][ 'days' ] ) ) ;
         }) ;
 
         $model->method( 'getDocuments' )->willReturnCallback( function( string $query , array $binds = [] ) :array
@@ -320,7 +455,7 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
 
             if( !str_contains( $query , 'UPDATE' ) )
             {
-                return $this->pending() ;
+                return $this->pending( $query , $binds[ 'days' ] ) ;
             }
 
             $written = [] ;
