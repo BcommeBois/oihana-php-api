@@ -150,6 +150,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Finding what is kept about a person** (2026-12-29) — somebody may ask for the data kept about them. The classes of
+  `oihana\api\privacy` find them, count them and give them. No route uses them yet.
+  - `PrivacyRegistry` tells where they are. A `PrivacyKind` is a kind of record a person is looked for in : an account, a contact. A
+    `PrivacyPlace` holds something about them : the paths that lead to the person, the fields shown, how long the rows are kept.
+  - `PrivacyReader` searches by email address or by name, then somebody chooses the records that are really the person. `report()`
+    counts and dates, `export()` adds the rows : the last 5 000 of each place at most, with the total.
+  - Only the fields a place names are shown. A free text never is, as it may speak of other people : the keys of the rows that hold
+    one are given, to be read by somebody. A place that names no field is only counted.
+  - Somebody chosen who is not there is refused (`PrivacyInvalidException`) : an empty answer would tell that nothing is kept.
+  - `PrivacyRegistry::undeclared()` gives the collections nobody spoke of. A test that asks it fails the day one is forgotten.
 - **Searching in the texts people read or accept** (2026-12-29) — `GET /legal` gave every text, and only its title could be looked
   for. `?search=retention` now finds a text by its short name, its title or its description, or by the title, the summary of the
   changes or the content of its version.

@@ -63,6 +63,7 @@
             "src/oihana/api/helpers/markdown/getMarkdownThreats.php" ,
             "src/oihana/api/helpers/payload/referenceKey.php" ,
             "src/oihana/api/helpers/payload/routeArgument.php" ,
+            "src/oihana/api/helpers/privacy/whereAnyValue.php" ,
             "src/oihana/api/helpers/session/anonymizedSession.php" ,
             "src/oihana/api/helpers/session/buildSessionCookieParams.php" ,
             "src/oihana/api/helpers/session/needsPhpSession.php" ,
