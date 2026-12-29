@@ -13,6 +13,7 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\constants\LegalAgreementType ;
 use xyz\oihana\schema\constants\LegalDocumentType ;
 use xyz\oihana\schema\constants\LegalStrategy ;
+use xyz\oihana\schema\legal\LegalAgreement ;
 use xyz\oihana\schema\legal\LegalDocument ;
 use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
@@ -90,6 +91,25 @@ class LegalInput
      * What checks the values.
      */
     private readonly Factory $validator ;
+
+    /**
+     * Checks what a person tells when they answer to a text : its name, the version and the language they were shown.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, mixed> The fields taken.
+     *
+     * @throws LegalInvalidException When a field is missing or refused.
+     */
+    public function agreement( array $body ) :array
+    {
+        return $this->check( $body ,
+        [
+            LegalAgreement::DOCUMENT    => $this->text( self::MAX_NAME , required : true ) ,
+            LegalAgreement::IN_LANGUAGE => $this->oneOf( $this->languages , required : true ) ,
+            LegalAgreement::VERSION     => [ 'required' , 'integer' ] ,
+        ]) ;
+    }
 
     /**
      * Checks what is told of the cancellation of a version.

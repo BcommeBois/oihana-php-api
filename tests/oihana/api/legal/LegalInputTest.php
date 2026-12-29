@@ -19,6 +19,11 @@ use PHPUnit\Framework\TestCase ;
 final class LegalInputTest extends TestCase
 {
     /**
+     * What a person tells when they answer.
+     */
+    private const array ANSWERED = [ 'document' => 'personal-data' , 'version' => 3 , 'inLanguage' => 'en' ] ;
+
+    /**
      * A text as it is created.
      */
     private const array CREATED = [ 'name' => 'personal-data' , 'agreementType' => 'read' , 'alternateName' => [ 'fr' => 'Vos données' ] ] ;
@@ -58,6 +63,7 @@ final class LegalInputTest extends TestCase
         yield 'a publication now'            => [ 'publication' , [ 'modified' => '2030-01-05T09:00:00.000Z' ] ] ;
         yield 'a publication later'          => [ 'publication' , [ 'modified' => 'x' , 'validFrom' => '2030-03-16T00:00:00+01:00' , 'validThrough' => '2031-03-16T00:00:00.000Z' ] ] ;
         yield 'a cancellation'               => [ 'cancellation' , [ 'cancelledReason' => 'La durée est fausse' ] ] ;
+        yield 'an answer'                    => [ 'agreement' , self::ANSWERED ] ;
     }
 
     // =========================================================================
@@ -139,6 +145,14 @@ final class LegalInputTest extends TestCase
         yield 'a misspelt end'            => [ 'publication' , [ 'modified' => 'x' , 'validTrough' => '2031-03-16T00:00:00Z' ] , 'validTrough' , 'not expected' ] ;
 
         yield 'no reason'                 => [ 'cancellation' , []                                                       , 'cancelledReason' , 'required' ] ;
+        yield 'an answer to nothing'      => [ 'agreement' , array_diff_key( self::ANSWERED , [ 'document' => 1 ] )       , 'document' , 'required' ] ;
+        yield 'an answer to a number'     => [ 'agreement' , [ ...self::ANSWERED , 'document' => 7 ]                      , 'document' , 'string' ] ;
+        yield 'an answer, no version'     => [ 'agreement' , array_diff_key( self::ANSWERED , [ 'version' => 1 ] )        , 'version' , 'required' ] ;
+        yield 'an answer, a wrong version' => [ 'agreement' , [ ...self::ANSWERED , 'version' => '3.5' ]                  , 'version' , 'integer' ] ;
+        yield 'an answer, no language'    => [ 'agreement' , array_diff_key( self::ANSWERED , [ 'inLanguage' => 1 ] )     , 'inLanguage' , 'required' ] ;
+        yield 'an answer in German'       => [ 'agreement' , [ ...self::ANSWERED , 'inLanguage' => 'de' ]                 , 'inLanguage' , 'one of' ] ;
+        yield 'an answer for another'     => [ 'agreement' , [ ...self::ANSWERED , 'agent' => '77' ]                      , 'agent' , 'not expected' ] ;
+        yield 'an answer and its date'    => [ 'agreement' , [ ...self::ANSWERED , 'startTime' => '2030-01-01T00:00:00Z' ] , 'startTime' , 'not expected' ] ;
         yield 'a reason too long'         => [ 'cancellation' , [ 'cancelledReason' => str_repeat( 'é' , 2_001 ) ]       , 'cancelledReason' , '2000' ] ;
     }
 

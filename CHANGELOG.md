@@ -160,8 +160,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     corrected after it. An answer to a version cancelled since no longer counts. `LegalTimeline` computes it at each reading.
   - `answers()` and `answer()` give them back what they read, even once it was cancelled or retired, without why nor by whom.
   - `register()` removes the answers with their account.
-
-  Nothing calls it yet : the routes come next.
+  - `MeLegalController` gives it four routes, for the caller alone : `GET /me/legal` (`?pending=true` for the texts that wait),
+    `GET /me/legal/agreements`, `GET /me/legal/agreements/{id}` and `POST /me/legal/agreements`. A new answer is `201`, one that was
+    already there `200`. A caller without an account, such as a machine, receives `403`. Nothing ever blocks a superadmin, whom the
+    text waits for all the same.
+  - `tokenClientId()`, new, reads the application in a token. `CheckJwtAuthentication` uses it too.
 - **What becomes of a disabled account, and of the services it owns** (2026-12-29) — an application showed a disabled account
   without a word on its removal, a service whose calls are refused as an active one, and the sessions closed by a new password
   without a reason.

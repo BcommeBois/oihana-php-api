@@ -237,8 +237,6 @@ abstract class LegalController extends Controller
     /**
      * Returns what gives the keys of the roles of the caller, or `null` when they ask to see every text.
      *
-     * The roles are read once, and only when a text is for some roles.
-     *
      * @param Request|null         $request The request.
      * @param array<string, mixed> $init    The options of the route.
      *
@@ -250,12 +248,7 @@ abstract class LegalController extends Controller
     {
         if( $this->prepareBoolean( $request , $init , name : self::MANAGE ) !== true )
         {
-            $keys = null ;
-
-            return function() use ( $request , &$keys ) :array
-            {
-                return $keys ??= $this->getCurrentUserRoleKeys( $request ) ;
-            } ;
+            return $this->rolesOf( $request ) ;
         }
 
         $authorizer = $this->buildPermissionAuthorizer( $request ) ;
@@ -266,5 +259,22 @@ abstract class LegalController extends Controller
         }
 
         return null ;
+    }
+
+    /**
+     * Returns what gives the keys of the roles of the caller. They are read once, and only when a text is for some roles.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return callable():list<string>
+     */
+    protected function rolesOf( ?Request $request ) :callable
+    {
+        $keys = null ;
+
+        return function() use ( $request , &$keys ) :array
+        {
+            return $keys ??= $this->getCurrentUserRoleKeys( $request ) ;
+        } ;
     }
 }

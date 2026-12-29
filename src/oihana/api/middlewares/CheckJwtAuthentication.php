@@ -73,6 +73,7 @@ use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
 use function oihana\api\helpers\auth\serviceOwnerStatus;
+use function oihana\api\helpers\auth\tokenClientId;
 use function oihana\auth\jwt\helpers\extractSidFromClaims;
 use function oihana\core\container\resolveDependency;
 use function oihana\http\helpers\auth\getBearerToken;
@@ -948,13 +949,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
             return false ;
         }
 
-        $sub      = is_string( $decoded->sub       ?? null ) ? $decoded->sub       : null ;
-        $clientId = is_string( $decoded->client_id ?? null ) ? $decoded->client_id : null ;
-
-        if( !$clientId )
-        {
-            $clientId = is_string( $decoded->azp ?? null ) ? $decoded->azp : null ;
-        }
+        $sub      = is_string( $decoded->sub ?? null ) ? $decoded->sub : null ;
+        $clientId = tokenClientId( $decoded ) ;
 
         if( !$sub )
         {
