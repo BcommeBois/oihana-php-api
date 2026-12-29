@@ -8,8 +8,10 @@ use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\MePasswordChangeOutcome;
 use oihana\api\controllers\auth\enums\ZitadelPasswordBranch;
+use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\FailWithReasonTrait;
 use oihana\api\controllers\auth\traits\PasswordOutcomeAuditTrait;
+use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
 use oihana\api\controllers\traits\BodyExtractorTrait;
 use oihana\api\middlewares\CheckJwtAuthentication;
 use oihana\controllers\Controller;
@@ -64,20 +66,25 @@ use Throwable;
  * | 401 — Bearer service account unauthenticated | **502 Bad Gateway**       |
  * | 5xx / transport / missing service account    | **502 Bad Gateway**       |
  *
- * Session revocation. The controller does NOT revoke sessions inline.
- * Instead, the `user.human.password.changed` Zitadel webhook fires shortly
- * after the change and revokes the user's active sessions
- * ({@see \oihana\api\controllers\auth\webhooks\ZitadelPasswordChangedWebhookController}).
+ * Session revocation. Once Zitadel accepted the new password, the controller
+ * revokes the other active sessions of the user itself
+ * ({@see SessionsRevokerTrait::revokeActiveSessions()}), and spares the one that
+ * carried the request : the user stays logged in on the device they used. A
+ * request that names no session spares none. A failed revocation is logged and
+ * never turns the change into an error : the password IS changed.
  *
- * Keep-current-session. To preserve the originating session (the user
- * stays logged in on the device they used to change their password), the
- * controller writes a short-lived Memcached reservation
+ * The `user.human.password.changed` webhook runs the same revocation
+ * ({@see \oihana\api\controllers\auth\webhooks\ZitadelPasswordChangedWebhookController}).
+ * It stays the safety net of this one, and the only one of a password changed
+ * elsewhere, in the console of Zitadel for instance.
+ *
+ * Keep-current-session. The webhook does not know which session asked for the
+ * change, so the controller writes a short-lived Memcached reservation
  * `password_change_keep_session:{identifier} = {sessionKey}` (TTL 30s)
  * BEFORE calling Zitadel. The webhook reads this key and excludes the
- * matching session from the revocation. If the webhook never arrives
- * (Zitadel down, misconfigured Action), the key TTL-expires and the next
- * password change behaves identically — the worst case is the user gets
- * logged out from every device, which is the safer default.
+ * matching session from the revocation. Without it — Memcached down, or a
+ * webhook later than the TTL — the webhook logs the user out from every
+ * device, which is the safer default.
  *
  * Audit. Every attempt produces a `password_changed_self` entry in
  * `audit_logs`. The plaintext passwords are NEVER persisted nor logged;
@@ -102,10 +109,12 @@ class MePasswordController extends Controller
         MePasswordChangeOutcome::ZITADEL_OTHER ,
     ] ;
 
-    use BodyExtractorTrait        ,
-        FailWithReasonTrait       ,
-        MemcachedInitTrait        ,
-        PasswordOutcomeAuditTrait ,
+    use BodyExtractorTrait          ,
+        CurrentUserTrait            , // brings UsersModelTrait + resolveUserKey
+        FailWithReasonTrait         ,
+        MemcachedInitTrait          ,
+        PasswordOutcomeAuditTrait   ,
+        SessionsRevokerTrait        , // brings SessionsModelTrait + revokeActiveSessions
         ZitadelClientTrait          ,
         ZitadelOutcomeTrait         ,
         ZitadelPasswordOutcomeTrait ;
@@ -118,7 +127,12 @@ class MePasswordController extends Controller
      *                        - {@see self::AUDIT_LOGS_MODEL} : Documents model for `audit_logs`
      *                        - {@see self::MEMCACHED}        : Memcached instance or DI key
      *                        - {@see self::PURGE_AFTER}      : the days an audit entry is kept, 0 for ever
+     *                        - {@see self::SESSIONS_MODEL}   : Documents model for `sessions`
+     *                        - {@see self::USERS_MODEL}      : Documents model for `users`
      *                        - {@see self::ZITADEL_CLIENT}   : ZitadelClient instance or DI key
+     *
+     *                        Without the models of the sessions and of the users, the other
+     *                        sessions are left to the password-changed webhook.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -133,6 +147,8 @@ class MePasswordController extends Controller
         $this->initializeAuditLogsModel( $init , $container ) ;
         $this->initializeMemcached     ( $init , $container ) ;
         $this->initializePurgeAfter    ( $init ) ;
+        $this->initializeSessionsModel ( $init , $container ) ;
+        $this->initializeUsersModel    ( $init , $container ) ;
         $this->initializeZitadelClient ( $init , $container ) ;
     }
 
@@ -157,8 +173,15 @@ class MePasswordController extends Controller
      */
     public const int KEEP_SESSION_TTL = 30 ;
 
+    /**
+     * The field of the body that holds the current password.
+     */
     private const string BODY_CURRENT_PASSWORD = 'currentPassword' ;
-    private const string BODY_NEW_PASSWORD     = 'newPassword' ;
+
+    /**
+     * The field of the body that holds the new password.
+     */
+    private const string BODY_NEW_PASSWORD = 'newPassword' ;
 
     /**
      * Audit `resource` value (matches the URL prefix `/me`).
@@ -173,6 +196,9 @@ class MePasswordController extends Controller
 
     /**
      * Handles POST /me/password.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
      *
      * @return mixed Response with one of the status codes documented in the
      *               class-level mapping table.
@@ -244,6 +270,11 @@ class MePasswordController extends Controller
                 $newPassword
             ) ;
 
+            if( $mapped[ ZitadelOutcome::CODE ] === HttpStatusCode::NO_CONTENT )
+            {
+                $this->revokeOtherSessions( $identifier , $sessionKey ) ;
+            }
+
             return $this->answerPasswordOutcome( $request , $response , $identifier , $mapped , $result ) ;
         }
         catch( Throwable $e )
@@ -285,6 +316,11 @@ class MePasswordController extends Controller
      * 2. Keyword fallback from
      *    {@see ZitadelMessageKeyword::WRONG_CURRENT_PASSWORD} for instances
      *    that strip the ID tag.
+     *
+     * @param string $rawBody          The body, as Zitadel wrote it.
+     * @param string $lowercaseRawBody The same body, in lower case.
+     *
+     * @return bool True when the refusal is about the current password.
      */
     private function isWrongCurrentPasswordError( string $rawBody , string $lowercaseRawBody ) :bool
     {
@@ -324,9 +360,11 @@ class MePasswordController extends Controller
      * - a provider that cannot be reached stays unreachable : nothing was refused,
      *   so there is nothing to read.
      *
-     * @param array{ code: int , message: ?string , outcome: string } $mapped
+     * @param array{ code: int , message: ?string , outcome: string } $mapped The answer read from Zitadel.
+     * @param string $currentPassword The current password, as sent.
+     * @param string $newPassword     The new password, as sent.
      *
-     * @return array{ code: int , message: ?string , outcome: string }
+     * @return array{ code: int , message: ?string , outcome: string } The same answer, or the one of an unchanged password.
      */
     private function readAnUnchangedPassword( array $mapped , string $currentPassword , string $newPassword ) :array
     {
@@ -381,10 +419,10 @@ class MePasswordController extends Controller
      * 401/403 hook stays at its default — a refusal from Zitadel is a `502` here, because
      * nothing the caller types can fix it.
      *
-     * @param string $rawBody
-     * @param string $bodyText
+     * @param string $rawBody  The body, as Zitadel wrote it.
+     * @param string $bodyText The same body, in lower case.
      *
-     * @return array{ code: int , message: ?string , outcome: string }|null
+     * @return array{ code: int , message: ?string , outcome: string }|null The answer, or null when it is about the new one.
      */
     protected function zitadelBadRequestOutcome( string $rawBody , string $bodyText ) :?array
     {
@@ -411,6 +449,11 @@ class MePasswordController extends Controller
      * Best-effort: silently swallows Memcached failures so a cache outage
      * does not block the password change. The user simply gets logged out
      * everywhere when the webhook fires.
+     *
+     * @param string $identifier The identifier of the user in Zitadel.
+     * @param string $sessionKey The key of the session to preserve.
+     *
+     * @return void
      */
     private function reserveKeepSession( string $identifier , string $sessionKey ) :void
     {
@@ -433,6 +476,49 @@ class MePasswordController extends Controller
             $this->logger?->warning
             (
                 'Keep-current-session reservation failed for ' . $identifier . ': ' . $e->getMessage()
+            ) ;
+        }
+    }
+
+    /**
+     * Revokes the active sessions of the user, except the one that asked for the change.
+     *
+     * Zitadel has changed the password by now : nothing here may turn the answer into a failure. What
+     * cannot be done is logged, and left to the password-changed webhook.
+     *
+     * @param string  $identifier The identifier of the user in Zitadel.
+     * @param ?string $sessionKey The key of the session to preserve, or null to revoke them all.
+     *
+     * @return void
+     */
+    private function revokeOtherSessions( string $identifier , ?string $sessionKey ) :void
+    {
+        if( !$this->sessionsModel || !$this->usersModel )
+        {
+            return ;
+        }
+
+        try
+        {
+            $userKey = $this->resolveUserKey( $identifier ) ;
+
+            if( $userKey === null )
+            {
+                $this->logger?->warning
+                (
+                    'Me password-change: no account for ' . $identifier . ', its sessions are left to the password-changed webhook.'
+                ) ;
+
+                return ;
+            }
+
+            $this->revokeActiveSessions( $userKey , $sessionKey ) ;
+        }
+        catch( Throwable $e )
+        {
+            $this->logger?->warning
+            (
+                'Me password-change: the other sessions of ' . $identifier . ' could not be revoked: ' . $e->getMessage()
             ) ;
         }
     }

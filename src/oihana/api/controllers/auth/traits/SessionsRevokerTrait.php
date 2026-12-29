@@ -62,6 +62,8 @@ use function oihana\core\strings\key;
  * - {@see \oihana\api\controllers\LogoutController} — explicit user logout.
  * - {@see PasswordResetTrait} — opt-in inline revocation on password-reset
  *   request (currently disabled by all callers, deferred-revocation model).
+ * - {@see \oihana\api\controllers\auth\MePasswordController} — inline
+ *   revocation of the other sessions once a password is changed.
  * - {@see \oihana\api\controllers\auth\PasswordResetConfirmController} —
  *   inline revocation at the SET step (custom flow P1 / A4).
  * - {@see \oihana\api\controllers\auth\webhooks\ZitadelPasswordChangedWebhookController}

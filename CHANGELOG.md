@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Changing a password closes the other sessions at once** (2026-12-29) — `POST /me/password` left it to the webhook Zitadel
+  calls after the change. When the webhook did not arrive, whoever used the account elsewhere stayed connected, and nothing told
+  it. `MePasswordController` now closes them itself once Zitadel accepted the new password, as `POST /password-reset/confirm`
+  does.
+  - The session that asked for the change stays open. A request that names no session closes them all, as the webhook does.
+  - A failure to close them is logged, and the answer stays `204` : the password is changed.
+  - The webhook does the same work again, and stays the only one for a password changed elsewhere, in the console of Zitadel for
+    instance. It still sends the email.
+
+  ⚠️ The definition of the controller has to give `SESSIONS_MODEL` and `USERS_MODEL`. Without both, the sessions are left to the
+  webhook, as before.
 - **An anonymized session or audit log no longer leads back to its account** (2026-12-29) — `identifier` was replaced by a
   hash, `md5( 'anonymized:' + identifier )`. Whoever holds the list of the accounts computes the hash of each one, and finds
   the name again. A session also kept the key of the account, `userId`, beside the same hash.

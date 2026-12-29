@@ -69,9 +69,8 @@ class MePasswordChangeOutcome
 
     /**
      * Zitadel verified the current password and applied the new one. The
-     * webhook `user.human.password.changed` will revoke the user's other
-     * sessions shortly afterwards (the originating session is preserved
-     * via the keep-current-session reservation).
+     * other sessions of the user are revoked with it, the originating
+     * session is preserved.
      */
     public const string SUCCESS = 'success' ;
 
