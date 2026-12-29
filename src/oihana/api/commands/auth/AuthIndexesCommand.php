@@ -60,9 +60,10 @@ class AuthIndexesCommand extends Kernel
     /**
      * Creates a new AuthIndexesCommand instance.
      *
-     * @param string|null    $name
-     * @param Container|null $container
-     * @param array          $init
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The DI container, which gives the database.
+     * @param array<string, mixed> $init      The options of the command :
+     *                                        - {@see self::COLLECTIONS} the collections to index, by semantic key
      *
      * @throws DependencyException
      * @throws NotFoundException
@@ -89,14 +90,45 @@ class AuthIndexesCommand extends Kernel
     // processes only the entries actually present, so a project can
     // pick the subset it cares about.
 
-    public const string AUDIT_LOGS      = 'auditLogs'      ;
-    public const string INVITATIONS     = 'invitations'    ;
-    public const string OAUTH_CLIENTS   = 'oauthClients'   ;
+    /**
+     * The key of the audit logs in the {@see self::COLLECTIONS} map.
+     */
+    public const string AUDIT_LOGS = 'auditLogs' ;
+
+    /**
+     * The key of the invitations.
+     */
+    public const string INVITATIONS = 'invitations' ;
+
+    /**
+     * The key of the OAuth clients.
+     */
+    public const string OAUTH_CLIENTS = 'oauthClients' ;
+
+    /**
+     * The key of the password resets.
+     */
     public const string PASSWORD_RESETS = 'passwordResets' ;
-    public const string ROLES           = 'roles'          ;
-    public const string SERVICES        = 'services'       ;
-    public const string SESSIONS        = 'sessions'       ;
-    public const string USERS           = 'users'          ;
+
+    /**
+     * The key of the roles.
+     */
+    public const string ROLES = 'roles' ;
+
+    /**
+     * The key of the machine-to-machine services.
+     */
+    public const string SERVICES = 'services' ;
+
+    /**
+     * The key of the sessions.
+     */
+    public const string SESSIONS = 'sessions' ;
+
+    /**
+     * The key of the users.
+     */
+    public const string USERS = 'users' ;
 
     /**
      * Map of `[ semantic key => Arango collection name ]` populated from
@@ -119,6 +151,11 @@ class AuthIndexesCommand extends Kernel
      *
      * An index that cannot be created is marked `✗` and the command exits with a failure — which
      * also stops a chain such as `bun auth:materialize` before it imports the seeds.
+     *
+     * @param InputInterface  $input  The input of the command, which reads no argument.
+     * @param OutputInterface $output Where each index is told.
+     *
+     * @return int The exit code : a failure as soon as one index is refused.
      *
      * @throws ReflectionException
      */
@@ -159,8 +196,10 @@ class AuthIndexesCommand extends Kernel
      *
      * - TTL index on purgeAt: auto-delete old audit logs after configured delay
      * - Persistent index on [agent, created]: fast user activity listing
+     * - Persistent index on created: the listing of every account, the most recent first, and of a period. Without it
+     *   the whole collection is read and sorted for each page
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -194,6 +233,15 @@ class AuthIndexesCommand extends Kernel
             $this->persistentIndex( [ Schema::AGENT , Schema::CREATED ] ) ,
             "Persistent index on <comment>$collection.[agent, created]</comment>"
         ) ;
+
+        // Persistent index: the listing of every account, the most recent first
+        $this->tryCreateIndex
+        (
+            $io ,
+            $collection ,
+            $this->persistentIndex( [ Schema::CREATED ] ) ,
+            "Persistent index on <comment>$collection.created</comment>"
+        ) ;
     }
 
     /**
@@ -208,7 +256,7 @@ class AuthIndexesCommand extends Kernel
      * No TTL index: expired invitations are preserved for audit purposes.
      * The `actionStatus` field is transitioned to 'expired' lazily on access.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -248,7 +296,7 @@ class AuthIndexesCommand extends Kernel
      * - Persistent unique index on clientId: fast resolution at session creation time,
      *   enforces the 1-to-1 mapping between Zitadel OIDC client ID and local document.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -287,7 +335,7 @@ class AuthIndexesCommand extends Kernel
      * `actionStatus` field is transitioned to 'expired' lazily on access,
      * same convention as the invitations collection.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -334,7 +382,7 @@ class AuthIndexesCommand extends Kernel
      *   by RoleNameRule), so a plain unique index on the raw value already
      *   covers case-insensitive uniqueness — no `LOWER()` projection needed.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -372,7 +420,7 @@ class AuthIndexesCommand extends Kernel
      *   their Zitadel app is provisioned (clientId=null) do not
      *   collide with each other.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -412,7 +460,7 @@ class AuthIndexesCommand extends Kernel
      *   the Lot 6 backfill (a future audit + migration can promote it to
      *   unique once duplicates are reconciled).
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -483,7 +531,7 @@ class AuthIndexesCommand extends Kernel
      * the index is first created, ArangoDB returns an error pinpointing
      * the duplicates — clean them up manually then re-run the command.
      *
-     * @param SymfonyStyle $io
+     * @param SymfonyStyle $io Where each index is told.
      *
      * @return void
      *
@@ -524,11 +572,11 @@ class AuthIndexesCommand extends Kernel
     /**
      * Builds a persistent index definition with optional unique / sparse flags.
      *
-     * @param array $fields  Index fields, in order.
-     * @param bool  $unique  Whether the index should reject duplicates.
-     * @param bool  $sparse  Whether the index should ignore null values.
+     * @param list<string> $fields Index fields, in order.
+     * @param bool         $unique Whether the index should reject duplicates.
+     * @param bool         $sparse Whether the index should ignore null values.
      *
-     * @return PersistentIndexOptions
+     * @return PersistentIndexOptions The definition, ready for {@see self::tryCreateIndex()}.
      */
     private function persistentIndex( array $fields , bool $unique = false , bool $sparse = false ) :PersistentIndexOptions
     {
@@ -546,9 +594,9 @@ class AuthIndexesCommand extends Kernel
      * timestamp ; the field naming (purgeAt / expiresAt) makes the
      * intent explicit.
      *
-     * @param string $field
+     * @param string $field The field that carries the date of removal.
      *
-     * @return TTLIndexOptions
+     * @return TTLIndexOptions The definition, ready for {@see self::tryCreateIndex()}.
      */
     private function ttlIndex( string $field ) :TTLIndexOptions
     {
@@ -567,10 +615,10 @@ class AuthIndexesCommand extends Kernel
      * an index clashing with another definition — writes it to the API log as a warning and answers
      * `null` : that is the `✗`, counted in {@see self::$failedIndexes}.
      *
-     * @param SymfonyStyle                           $io
-     * @param string                                 $collection
-     * @param PersistentIndexOptions|TTLIndexOptions $index
-     * @param string                                 $label
+     * @param SymfonyStyle                           $io         Where the result is told.
+     * @param string                                 $collection The name of the collection.
+     * @param PersistentIndexOptions|TTLIndexOptions $index      The definition of the index.
+     * @param string                                 $label      How the index is told.
      *
      * @return bool Whether the index exists after the call.
      *

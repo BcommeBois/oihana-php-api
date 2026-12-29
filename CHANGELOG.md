@@ -1837,6 +1837,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`auth:indexes` adds an index on the date of the audit logs** (2026-12-29) — `[ created ]`, next to `[ agent, created ]`,
+  which only serves the activities of one account. The listing of every account, the most recent first, read and sorted the
+  whole collection for each page ; it now reads that page alone. On a database that is already there, run the command again :
+  it leaves the other indexes as they are.
 - ⚠️ **`UnderMaintenance` and `Retired` receive their settings from their definition** (2026-12-28) — the two middlewares that
   stop the API for everyone read them in the configuration of the application ; `UnderMaintenance` even had a property
   `$maintenance` that nothing read. They now take `( Container $container , array $init = [] )`, as the other middlewares :

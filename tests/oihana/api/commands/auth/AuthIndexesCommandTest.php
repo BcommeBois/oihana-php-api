@@ -6,9 +6,12 @@ use ReflectionMethod;
 use ReflectionProperty;
 
 use oihana\api\commands\auth\AuthIndexesCommand;
+use oihana\api\middlewares\AuditLog;
 use oihana\arango\clients\collection\Collection;
 use oihana\arango\clients\collection\indexes\IndexDefinition;
 use oihana\arango\db\options\indexes\IndexOptions;
+use oihana\arango\db\options\indexes\PersistentIndexOptions;
+use oihana\arango\db\options\indexes\TTLIndexOptions;
 use oihana\commands\enums\ExitCode;
 
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -17,11 +20,20 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
+use org\schema\constants\Schema;
+
 /**
  * An `auth:indexes` whose ArangoDB refuses the indexes of the collections it is told to.
  */
 final class AuthIndexesRefusingCommand extends AuthIndexesCommand
 {
+    /**
+     * The indexes asked, in order : their collection, their fields, and whether they remove what they date.
+     *
+     * @var list<array{ string, array<int, string>, bool }>
+     */
+    public array $asked = [] ;
+
     /**
      * @param array<int, string> $refused The collections whose indexes ArangoDB refuses.
      */
@@ -38,6 +50,11 @@ final class AuthIndexesRefusingCommand extends AuthIndexesCommand
      */
     public function createIndex( string|Collection $collection , IndexDefinition|IndexOptions|array $indexOptions ) :?array
     {
+        if( $indexOptions instanceof PersistentIndexOptions || $indexOptions instanceof TTLIndexOptions )
+        {
+            $this->asked[] = [ (string) $collection , $indexOptions->fields , $indexOptions instanceof TTLIndexOptions ] ;
+        }
+
         return in_array( $collection , $this->refused , true ) ? null : [ 'id' => 'index/1' ] ;
     }
 }
@@ -52,6 +69,9 @@ final class AuthIndexesRefusingCommand extends AuthIndexesCommand
 #[CoversClass( AuthIndexesCommand::class )]
 class AuthIndexesCommandTest extends TestCase
 {
+    /**
+     * Nothing is refused : the command says so, and ends well.
+     */
     public function testEveryIndexCreatedEndsReady() :void
     {
         [ $status , $output ] = $this->index( new AuthIndexesRefusingCommand() ) ;
@@ -59,6 +79,26 @@ class AuthIndexesCommandTest extends TestCase
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertStringContainsString( 'Indexes ready.' , $output ) ;
         $this->assertStringNotContainsString( '✗' , $output ) ;
+    }
+
+    /**
+     * The audit logs are read by account, or all together : each reading has its index, on top of the one that removes them.
+     */
+    public function testTheAuditLogsAreIndexedByAccountAndByDate() :void
+    {
+        $command = new AuthIndexesRefusingCommand() ;
+
+        $this->index( $command ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'audit_logs' , [ AuditLog::PURGE_AT ]              , true  ] ,
+                [ 'audit_logs' , [ Schema::AGENT , Schema::CREATED ] , false ] ,
+                [ 'audit_logs' , [ Schema::CREATED ]                 , false ] ,
+            ] ,
+            array_values( array_filter( $command->asked , static fn( array $index ) :bool => $index[ 0 ] === 'audit_logs' ) )
+        ) ;
     }
 
     /**
@@ -92,6 +132,8 @@ class AuthIndexesCommandTest extends TestCase
     /**
      * Runs `execute()` on the eight auth collections, and returns the exit status with the output, its
      * whitespace collapsed so a line the console wrapped still reads as one.
+     *
+     * @param AuthIndexesCommand $command The command to run.
      *
      * @return array{ 0: mixed, 1: string }
      */
