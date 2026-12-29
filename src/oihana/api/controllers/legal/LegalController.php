@@ -25,6 +25,7 @@ use oihana\controllers\traits\prepare\PrepareBoolean ;
 use oihana\controllers\traits\prepare\PrepareLang ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
+use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error403 ;
 use oihana\exceptions\http\Error404 ;
 
@@ -47,6 +48,7 @@ use function oihana\core\container\resolveDependency ;
  *
  * | Answer | When |
  * |---|---|
+ * | `400` | a parameter of the address cannot be read |
  * | `403` | `?manage=true` without the permission |
  * | `404` | nothing the caller may see has this name |
  * | `409` | the state of the text does not allow it : `reason` tells why ({@see \oihana\api\enums\ApiReason}) |
@@ -163,6 +165,10 @@ abstract class LegalController extends Controller
         try
         {
             return $work() ;
+        }
+        catch( Error400 $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , $exception->getMessage() ) ;
         }
         catch( Error403 $exception )
         {

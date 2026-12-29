@@ -64,6 +64,8 @@ final class LegalInputTest extends TestCase
         yield 'a publication later'          => [ 'publication' , [ 'modified' => 'x' , 'validFrom' => '2030-03-16T00:00:00+01:00' , 'validThrough' => '2031-03-16T00:00:00.000Z' ] ] ;
         yield 'a cancellation'               => [ 'cancellation' , [ 'cancelledReason' => 'La durée est fausse' ] ] ;
         yield 'an answer'                    => [ 'agreement' , self::ANSWERED ] ;
+        yield 'a reminder'                   => [ 'reminding' , [ 'recipients' => [ '4242' ] ] ] ;
+        yield 'a reminder of the most'       => [ 'reminding' , [ 'recipients' => array_map( strval( ... ) , range( 1 , 50 ) ) ] ] ;
     }
 
     // =========================================================================
@@ -153,6 +155,13 @@ final class LegalInputTest extends TestCase
         yield 'an answer in German'       => [ 'agreement' , [ ...self::ANSWERED , 'inLanguage' => 'de' ]                 , 'inLanguage' , 'one of' ] ;
         yield 'an answer for another'     => [ 'agreement' , [ ...self::ANSWERED , 'agent' => '77' ]                      , 'agent' , 'not expected' ] ;
         yield 'an answer and its date'    => [ 'agreement' , [ ...self::ANSWERED , 'startTime' => '2030-01-01T00:00:00Z' ] , 'startTime' , 'not expected' ] ;
+        yield 'a reminder of nobody'      => [ 'reminding' , []                                                          , 'recipients' , 'required' ] ;
+        yield 'a reminder of an empty list' => [ 'reminding' , [ 'recipients' => [] ]                                    , 'recipients' , 'required' ] ;
+        yield 'a reminder without a list' => [ 'reminding' , [ 'recipients' => '4242' ]                                  , 'recipients' , 'array' ] ;
+        yield 'a reminder of too many'    => [ 'reminding' , [ 'recipients' => array_map( strval( ... ) , range( 1 , 51 ) ) ] , 'recipients' , '50' ] ;
+        yield 'a reminder of a number'    => [ 'reminding' , [ 'recipients' => [ '4242' , 43 ] ]                         , 'recipients.1' , 'string' ] ;
+        yield 'a reminder of an empty key' => [ 'reminding' , [ 'recipients' => [ '' ] ]                                 , 'recipients.0' , 'required' ] ;
+        yield 'a reminder with a message' => [ 'reminding' , [ 'recipients' => [ '4242' ] , 'message' => 'x' ]           , 'message' , 'not expected' ] ;
         yield 'a reason too long'         => [ 'cancellation' , [ 'cancelledReason' => str_repeat( 'é' , 2_001 ) ]       , 'cancelledReason' , '2000' ] ;
     }
 

@@ -72,6 +72,11 @@ class LegalInput
     public const int MAX_NAME = 64 ;
 
     /**
+     * How many persons are reminded at once, at most.
+     */
+    public const int MAX_RECIPIENTS = 50 ;
+
+    /**
      * The most characters a summary of the changes holds, when nothing says otherwise.
      */
     public const int MAX_SUMMARY = 2_000 ;
@@ -85,6 +90,11 @@ class LegalInput
      * What a short name is made of : words in lowercase, joined by hyphens.
      */
     public const string NAME_PATTERN = '/^[a-z0-9]+(-[a-z0-9]+)*\z/' ;
+
+    /**
+     * The field that names the persons to remind.
+     */
+    public const string RECIPIENTS = 'recipients' ;
 
     /**
      * The end of a date that tells its time zone.
@@ -228,6 +238,24 @@ class LegalInput
             [ Schema::MODIFIED => [ 'required' , 'string' ] ] ,
             dates : [ LegalDocumentVersion::VALID_FROM , LegalDocumentVersion::VALID_THROUGH ]
         ) ;
+    }
+
+    /**
+     * Checks whom somebody asks to remind.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, mixed> The fields taken : `recipients`, the keys of the accounts.
+     *
+     * @throws LegalInvalidException When nobody is named, when too many are, or when a field is refused.
+     */
+    public function reminding( array $body ) :array
+    {
+        return $this->check( $body ,
+        [
+            self::RECIPIENTS        => [ 'required' , 'array' , 'max:' . self::MAX_RECIPIENTS ] ,
+            self::RECIPIENTS . '.*' => [ 'required' , 'string' ] ,
+        ]) ;
     }
 
     /**

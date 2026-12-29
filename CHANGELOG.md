@@ -150,6 +150,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The routes that follow a text** (2026-12-29) — what lists the persons a text waits for, and what reminds them, could not be
+  called by an application.
+  - `LegalRecipientsController`, new, gives the persons a text is for (`GET /legal/{id}/recipients`), how many there are
+    (`GET /legal/{id}/recipients/summary`), and reminds those the request names (`POST /legal/{id}/reminders`). `?pending=`,
+    `?activated=` and `?search=` keep some of them ; a filter that is neither true nor false is refused with `400`, where
+    everybody would have been given.
+  - A reminder names one to fifty persons (`LegalInput::reminding()`). The answer tells who a mail is about to leave for, and
+    who is left out, with the reason. A machine receives `403`.
+  - `UsersLegalController`, new, gives the texts of one person and what they answered (`GET /users/{id}/legal`,
+    `GET /users/{id}/legal/agreements`), as that person reads them. Nobody answers for somebody else.
+  - `LegalAgreementsController`, new, holds what these two routes share with `MeLegalController`, whose answers do not change.
+  - The application declares the routes and who may call them.
 - **Reminding the persons a text waits for** (2026-12-29) — who follows a text knew who had not answered, and had to write to
   them one by one.
   - `LegalReminders::remind()`, new, sends a mail to the persons somebody chose. The mail names every text that waits for the
