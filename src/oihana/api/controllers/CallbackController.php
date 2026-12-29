@@ -11,6 +11,7 @@ use GuzzleHttp\Client;
 use oihana\controllers\Controller;
 
 use oihana\api\controllers\auth\traits\AccountPhotosTrait;
+use oihana\api\controllers\auth\traits\DeviceMemoryTrait;
 use oihana\api\controllers\traits\RedirectPathTrait;
 use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
@@ -73,6 +74,8 @@ use function oihana\http\helpers\cookies\buildSetCookieHeader;
  *                                 readable Zitadel application label.
  * - `self::ACCOUNT_PHOTOS`        Optional photo of the accounts, read
  *                                 again at each login.
+ * - `self::DEVICE_MEMORY`         Optional memory of the devices of the
+ *                                 users, which tells `Session.newDevice`.
  *
  * Dependencies on the sessions / users / invitations Arango models
  * are wired through `SessionsModelTrait`, `UsersModelTrait` and
@@ -113,12 +116,14 @@ class CallbackController extends Controller
         $this->oauthClientResolver = resolveDependency( $init[ self::OAUTH_CLIENT_RESOLVER ] ?? null , $container ) ;
 
         $this->initializeAccountPhotos    ( $init , $container )
+             ->initializeDeviceMemory     ( $init , $container )
              ->initializeInvitationsModel ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeUsersModel       ( $init , $container ) ;
     }
 
     use AccountPhotosTrait    ,
+        DeviceMemoryTrait     ,
         InvitationsModelTrait ,
         RedirectPathTrait     ,
         SessionCreatorTrait   ,

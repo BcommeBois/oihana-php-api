@@ -136,6 +136,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A session tells whether it comes from a device its user had never used** (2026-12-29) — a list of sessions showed the browser
+  of each one, and nothing told the one that person had never used.
+  - `KnownDevices` keeps the devices of each user in a collection, and implements the `DeviceMemory` of `oihana/php-zitadel`. A
+    device is a browser, a system and a type of device, without any version : an update of the browser does not make a new one.
+  - The first device of a user is not a new one. The requests an application sends together at the sign-in all receive the same
+    answer : a device stays new for one minute.
+  - Neither the IP address nor the whole `User-Agent` is kept. A device is forgotten a number of days after its last use, 365 by
+    default, and with its user : `register()` listens to the users removed.
+  - `CallbackController` and `CheckJwtAuthentication` receive it through `DEVICE_MEMORY` (`DeviceMemoryTrait`). Without it, the
+    sessions tell nothing, as before.
+
+  ⚠️ The collection needs a TTL index on `expiresAt`, with `expireAfter` at `0` : nothing else forgets a device no longer used. It
+  is a hint, not a protection : an intruder with the same browser on the same system is not noticed.
 - **An email tells that someone tries passwords on an account, or that an account was locked** (2026-12-29) — nobody learnt it
   without opening the console of Zitadel. `LoginAlerter`, new, sends the email and writes a line in the audit logs :
   - from the 5th wrong password in 15 minutes on an account, then nothing for an hour on that account : one line each time

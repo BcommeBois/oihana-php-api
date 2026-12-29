@@ -37,6 +37,7 @@ use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\api\auth\CurrentCaller;
 use oihana\api\auth\m2m\ServiceCall;
 use oihana\api\controllers\auth\traits\AccountPhotosTrait;
+use oihana\api\controllers\auth\traits\DeviceMemoryTrait;
 use oihana\api\enums\ApiHeader;
 use oihana\api\enums\ApiReason;
 use oihana\api\exceptions\AuthenticationUnavailableException;
@@ -112,6 +113,7 @@ use function oihana\http\helpers\cookies\buildSetCookieHeader;
  * - `fetcher`  : JwksKeyFetcher service ID or instance
  * - `accountPhotos` : Optional photo of the accounts, read again when a session is created
  * - `currentCaller` : Optional record of who is connected ({@see CurrentCaller})
+ * - `deviceMemory`  : Optional memory of the devices of the users, which tells `Session.newDevice`
  *
  * @package oihana\api\middlewares
  * @author  Marc Alcaraz
@@ -161,6 +163,7 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
         $this->caller = $caller instanceof CurrentCaller ? $caller : null ;
 
         $this->initializeAccountPhotos    ( $init , $container )
+             ->initializeDeviceMemory     ( $init , $container )
              ->initializeInvitationsModel ( $init , $container )
              ->initializeSessionsModel    ( $init , $container )
              ->initializeServicesModel    ( $init , $container )
@@ -171,6 +174,7 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
 
     use AccountPhotosTrait     ,
         AuthPassthroughTrait   ,
+        DeviceMemoryTrait      ,
         InvitationsModelTrait  ,
         ServicesModelTrait     ,
         SessionCreatorTrait    ,
