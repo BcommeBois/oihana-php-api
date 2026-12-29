@@ -45,7 +45,7 @@ use Throwable;
  *  Step 4  — Stale timestamp (10 min in the past)     → 401
  *  Step 5  — Malformed JSON body                      → 400
  *  Step 6  — Missing aggregate_id in payload          → 400
- *  Step 7  — Idempotency replay (same event id twice) → 200, 200
+ *  Step 7  — Idempotency replay (same event twice)     → 200, 200
  *  Step 8  — (optional, --user-identifier) real user  → 200 + sessions
  *           revoked side effect AND the in-house "password changed"
  *           notification mail is dispatched to that user (verify with a
@@ -80,6 +80,10 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
     /**
      * Creates a new AuthTestWebhookPasswordChangedCommand instance.
+     *
+     * @param string|null          $name      The name of the command.
+     * @param Container|null       $container The container.
+     * @param array<string, mixed> $init      The options : {@see self::BASE_URL} and {@see self::WEBHOOK_SECRET}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -129,14 +133,39 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
     public const string WEBHOOK_SECRET = 'webhookSecret' ;
 
     /**
-     * The fields of the Zitadel event the command forges : its id, the user it is about, the type of
-     * that user, the type of the event and when it happened.
+     * The account the event is about.
      */
-    private const string EVENT_AGGREGATE_ID   = 'aggregateID'   ;
+    private const string EVENT_AGGREGATE_ID = 'aggregateID' ;
+
+    /**
+     * The type of what the event is about.
+     */
     private const string EVENT_AGGREGATE_TYPE = 'aggregateType' ;
-    private const string EVENT_CREATION_DATE  = 'creationDate'  ;
-    private const string EVENT_ID             = 'id'            ;
-    private const string EVENT_TYPE_FIELD     = 'eventType'     ;
+
+    /**
+     * When the event happened.
+     */
+    private const string EVENT_CREATED_AT = 'created_at' ;
+
+    /**
+     * The instance of Zitadel that sends the event.
+     */
+    private const string EVENT_INSTANCE_ID = 'instanceID' ;
+
+    /**
+     * The rank of the event in the history of the account.
+     */
+    private const string EVENT_SEQUENCE = 'sequence' ;
+
+    /**
+     * The type of the event.
+     */
+    private const string EVENT_TYPE_FIELD = 'event_type' ;
+
+    /**
+     * The instance the forged events come from : none of Zitadel has this name.
+     */
+    private const string INSTANCE_ID = 'auth-test' ;
 
     /**
      * The API base URL injected from the DI container.
@@ -148,12 +177,25 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
      */
     protected string $webhookSecret = '' ;
 
+    /**
+     * Declares the options of the command.
+     *
+     * @return void
+     */
     protected function configure() :void
     {
         $this->addOption( self::OPTION_URL             , 'u' , InputOption::VALUE_OPTIONAL , 'API base URL (overrides the configured baseUrl)' ) ;
         $this->addOption( self::OPTION_USER_IDENTIFIER , 'i' , InputOption::VALUE_OPTIONAL , 'Zitadel user identifier (sub) for the happy-path step. Sessions of that user WILL be revoked.' ) ;
     }
 
+    /**
+     * Sends the requests, and checks each answer.
+     *
+     * @param InputInterface  $input  The options of the run.
+     * @param OutputInterface $output Where the report is written.
+     *
+     * @return int {@see ExitCode::SUCCESS}, or {@see ExitCode::FAILURE} when a check failed.
+     */
     protected function execute( InputInterface $input , OutputInterface $output ) :int
     {
         [ $io , $timestamp ] = $this->startCommand( $input , $output ) ;
@@ -209,7 +251,7 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
             $io->section( 'Step 1 — Valid signature + unknown user' ) ;
 
-            $body   = $this->payload( 'evt_step1_' . bin2hex( random_bytes( 4 ) ) , 'unknown-zitadel-sub-' . bin2hex( random_bytes( 4 ) ) ) ;
+            $body   = $this->payload( 'unknown-zitadel-sub-' . bin2hex( random_bytes( 4 ) ) ) ;
             $status = $this->postSigned( $client , $body , $secret ) ;
 
             [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::OK , "Unknown user → expected 200, got $status" , $passed , $errors ) ;
@@ -265,7 +307,7 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
             $io->section( 'Step 6 — Missing aggregate_id' ) ;
 
-            $body   = json_encode([ self::EVENT_ID => 'evt_step6' , self::EVENT_TYPE_FIELD => self::EVENT_TYPE ]) ;
+            $body   = json_encode([ self::EVENT_SEQUENCE => 6 , self::EVENT_TYPE_FIELD => self::EVENT_TYPE ]) ;
             $status = $this->postSigned( $client , $body , $secret ) ;
 
             [ $passed , $errors ] = $this->check( $io , $status === HttpStatusCode::BAD_REQUEST , "Missing aggregate_id → expected 400, got $status" , $passed , $errors ) ;
@@ -276,8 +318,7 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
             $io->section( 'Step 7 — Idempotency replay' ) ;
 
-            $eventId = 'evt_replay_' . bin2hex( random_bytes( 4 ) ) ;
-            $body    = $this->payload( $eventId , 'unknown-replay-' . bin2hex( random_bytes( 4 ) ) ) ;
+            $body = $this->payload( 'unknown-replay-' . bin2hex( random_bytes( 4 ) ) ) ;
 
             $first  = $this->postSigned( $client , $body , $secret ) ;
             $second = $this->postSigned( $client , $body , $secret ) ;
@@ -293,7 +334,7 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
             {
                 $io->section( "Step 8 — Real user revocation ($userIdentifier)" ) ;
 
-                $body   = $this->payload( 'evt_real_' . bin2hex( random_bytes( 4 ) ) , (string) $userIdentifier ) ;
+                $body   = $this->payload( (string) $userIdentifier ) ;
                 $status = $this->postSigned( $client , $body , $secret ) ;
 
                 [ $passed , $errors ] = $this->check
@@ -323,24 +364,33 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
     // =========================================================================
 
     /**
-     * Builds a Zitadel-shaped JSON payload.
+     * Builds the body Zitadel sends. It gives no number to an event : the account and the rank tell it from any other.
+     *
+     * @param string $aggregateId The account the event is about.
+     *
+     * @return string The body, in JSON.
      */
-    private function payload( string $eventId = 'evt_default' , string $aggregateId = '12345' ) :string
+    private function payload( string $aggregateId = '12345' ) :string
     {
-        return json_encode
+        return (string) json_encode
         ([
-            self::EVENT_ID             => $eventId ,
             self::EVENT_AGGREGATE_ID   => $aggregateId ,
             self::EVENT_AGGREGATE_TYPE => 'user' ,
+            self::EVENT_INSTANCE_ID    => self::INSTANCE_ID ,
+            self::EVENT_SEQUENCE       => random_int( 1 , PHP_INT_MAX ) ,
             self::EVENT_TYPE_FIELD     => self::EVENT_TYPE ,
-            self::EVENT_CREATION_DATE  => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
+            self::EVENT_CREATED_AT     => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
         ]) ;
     }
 
     /**
      * POSTs the raw body with the given headers and returns the status code.
      *
-     * @param array<string,string> $headers
+     * @param Client               $client  The HTTP client.
+     * @param string               $body    The raw body.
+     * @param array<string,string> $headers The headers.
+     *
+     * @return int The status of the answer.
      *
      * @throws GuzzleException
      */
@@ -363,6 +413,13 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
     /**
      * POSTs the raw body with a freshly-built signature header.
      *
+     * @param Client   $client    The HTTP client.
+     * @param string   $body      The raw body.
+     * @param string   $secret    The secret of the webhook.
+     * @param int|null $timestamp When it is signed ; now by default.
+     *
+     * @return int The status of the answer.
+     *
      * @throws GuzzleException
      */
     private function postSigned( Client $client , string $body , string $secret , ?int $timestamp = null ) :int
@@ -372,6 +429,15 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
         return $this->postRaw( $client , $body , [ ZitadelSignatureVerifier::DEFAULT_HEADER_NAME => $header ] ) ;
     }
 
+    /**
+     * Writes how many checks passed.
+     *
+     * @param SymfonyStyle $io     Where it is written.
+     * @param int          $passed The checks that passed.
+     * @param int          $errors The checks that failed.
+     *
+     * @return void
+     */
     private function printSummary( SymfonyStyle $io , int $passed , int $errors ) :void
     {
         $io->newLine() ;
@@ -388,6 +454,12 @@ class AuthTestWebhookPasswordChangedCommand extends Kernel
 
     /**
      * Computes the Zitadel-style signature header for the given body and secret.
+     *
+     * @param string   $body      The raw body.
+     * @param string   $secret    The secret of the webhook.
+     * @param int|null $timestamp When it is signed ; now by default.
+     *
+     * @return string The header.
      */
     private function signedHeader( string $body , string $secret , ?int $timestamp = null ) :string
     {

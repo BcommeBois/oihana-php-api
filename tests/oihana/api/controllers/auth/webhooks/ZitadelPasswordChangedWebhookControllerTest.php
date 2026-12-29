@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\controllers\auth\webhooks;
 
+use oihana\api\controllers\auth\enums\PasswordLogField;
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\webhooks\ZitadelPasswordChangedWebhookController;
 use oihana\api\enums\Config;
@@ -39,6 +40,7 @@ use Somnambulist\Components\Validation\Factory as Validator;
 
 use stdClass;
 
+use tests\oihana\api\auth\casbin\mocks\InMemoryMemcached;
 use tests\oihana\api\controllers\ControllerContainer;
 use tests\oihana\api\middlewares\RecordingLogger;
 
@@ -607,6 +609,66 @@ class ZitadelPasswordChangedWebhookControllerTest extends TestCase
     /**
      * A failure while handling the event answers 500, so Zitadel retries, and is logged.
      */
+    /**
+     * Zitadel gives no number to its events : the same body, received twice, revokes the sessions once.
+     */
+    public function testTheBodyOfZitadelReceivedTwiceIsHandledOnce() :void
+    {
+        $logger     = new RecordingLogger() ;
+        $controller = $this->wiredController
+        (
+            [ ZitadelPasswordChangedWebhookController::IDEMPOTENCY => new WebhookIdempotency( new InMemoryMemcached() ) ] ,
+            $logger
+        ) ;
+
+        foreach( [ 1 , 1 , 2 ] as $sequence )
+        {
+            $body = (string) json_encode
+            ([
+                'aggregateID'   => '12345' ,
+                'aggregateType' => 'user' ,
+                'instanceID'    => 'instance-1' ,
+                'sequence'      => $sequence ,
+                'event_type'    => 'user.human.password.changed' ,
+                'created_at'    => '2026-12-29T13:05:02.123456789Z' ,
+            ]) ;
+
+            $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+            $this->assertSame( HttpStatusCode::OK , $result->getStatusCode() ) ;
+        }
+
+        $this->assertSame( [ 'user_not_found' , 'duplicate' , 'user_not_found' ] , array_column( array_column( $logger->lines , 'context' ) , PasswordLogField::OUTCOME ) ) ;
+        $this->assertSame( 'user.human.password.changed' , $logger->lines[ 0 ][ 'context' ][ PasswordLogField::EVENT_TYPE ] ) ;
+    }
+
+    /**
+     * An event that failed is given back : its next delivery is handled, not taken for a duplicate.
+     */
+    public function testAnEventThatFailedIsHandledAgain() :void
+    {
+        $users = $this->createStub( Documents::class ) ;
+        $users->method( 'get' )->willThrowException( new RuntimeException( 'read refused' ) ) ;
+
+        $controller = $this->wiredController
+        (
+            [
+                ZitadelPasswordChangedWebhookController::IDEMPOTENCY => new WebhookIdempotency( new InMemoryMemcached() ) ,
+                ZitadelPasswordChangedWebhookController::USERS_MODEL => $users ,
+            ] ,
+            new RecordingLogger()
+        ) ;
+
+        $body = $this->payload() ;
+
+        foreach( [ 'first' , 'second' ] as $delivery )
+        {
+            $result = $controller->post( $this->request( $body , $this->signatureFor( $body ) ) , new Response() ) ;
+
+            $this->assertSame( HttpStatusCode::INTERNAL_SERVER_ERROR , $result->getStatusCode() , $delivery ) ;
+        }
+    }
+
     public function testAFailureAnswers500SoThatZitadelRetries() :void
     {
         $users = $this->createStub( Documents::class ) ;

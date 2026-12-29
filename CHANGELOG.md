@@ -2366,6 +2366,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An event of Zitadel received twice is handled once** (2026-12-29) — `ZitadelPasswordChangedWebhookController` looked for the
+  number of the event, and Zitadel gives none : every delivery was handled, and the person could receive the email « password
+  changed » twice. `ZitadelEvent`, new, makes one of the instance, the account and the rank of the event.
+  - An event whose handling failed is given back (`WebhookIdempotency::release()`), so that its next delivery is handled.
+  - `WebhookIdempotency::reserve()` answers `false` only when the event was already received. When Memcached did not answer, it
+    took a new event for a duplicate : the sessions would have stayed open after a change of password.
+  - `auth:test:webhook:password-changed` sends the body Zitadel sends. It added a number of its own, which hid the defect.
 - **`SessionsController` shows the photo of each person** (2026-12-29) — it took a person given as an object alone, while a model
   gives an array : no photo was shown. Both now receive theirs.
 - **`auth:test:sessions:anonymize` reads the hash it checks** (2026-12-29) — it read the sessions as their model serves them. A

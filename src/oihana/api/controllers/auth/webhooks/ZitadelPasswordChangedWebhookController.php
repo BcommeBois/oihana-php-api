@@ -13,11 +13,13 @@ use oihana\api\controllers\auth\enums\PasswordLogOutcome;
 use oihana\api\controllers\auth\MePasswordController;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
+use oihana\api\controllers\auth\webhooks\traits\ZitadelWebhookTrait;
 use oihana\api\enums\Config;
 use oihana\api\mail\enums\MailVariable;
 use oihana\api\mail\traits\MailerTrait;
 use oihana\api\middlewares\ClientIp;
 use oihana\api\webhooks\WebhookIdempotency;
+use oihana\api\webhooks\ZitadelEvent;
 use oihana\api\webhooks\ZitadelSignatureVerifier;
 use oihana\api\webhooks\enums\SignatureVerificationResult;
 use oihana\arango\enums\Arango;
@@ -34,7 +36,6 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 
-use function oihana\core\container\resolveDependency;
 use function oihana\masking\maskEmailsIn;
 
 /**
@@ -59,12 +60,12 @@ use function oihana\masking\maskEmailsIn;
  *    {@see SignatureVerificationResult::VALID} produces an opaque
  *    `401 Unauthorized` (the actual reason is logged internally so
  *    ops can debug, never echoed to the caller).
- * 3. Decodes the JSON payload and extracts the event id and the
+ * 3. Reads the event ({@see ZitadelEvent}) : what tells it from any other, and the
  *    aggregate id (= Zitadel `userId` = `users.identifier` in Arango).
  *    A missing or malformed payload is `400 Bad Request`.
  * 4. Reserves the event id in Memcached via {@see WebhookIdempotency}.
  *    A duplicate delivery (Zitadel retry) returns `200 OK` immediately
- *    so retries stop without doing the work twice.
+ *    so retries stop without doing the work twice. A failure gives it back.
  * 5. Resolves the user document by identifier. A missing user is `200`
  *    too — the event is for someone we don't manage, retrying won't
  *    help. The reason is audit-logged.
@@ -75,8 +76,7 @@ use function oihana\masking\maskEmailsIn;
  *    Zitadel/Mailer dependencies we don't need here.
  * 7. Audit-logs the run (event id, identifier, sessions revoked,
  *    duration). Always answers `200` on processed events (success,
- *    dedup, user-not-found). Throws are caught and converted to `500`
- *    so Zitadel retries.
+ *    dedup, user-not-found). Throws are caught and converted to `500`.
  *
  * The endpoint never returns a body — Zitadel only checks the status
  * code in REST Webhook mode.
@@ -89,17 +89,8 @@ class ZitadelPasswordChangedWebhookController extends Controller
     use CurrentUserTrait     ,
         MailerTrait          , // brings $mailer + initializeMailer
         MemcachedInitTrait   ,
-        SessionsRevokerTrait ; // brings SessionsModelTrait + revokeActiveSessions
-
-    /**
-     * Init key for the {@see ZitadelSignatureVerifier} service.
-     */
-    public const string SIGNATURE_VERIFIER = 'signatureVerifier' ;
-
-    /**
-     * Init key for the {@see WebhookIdempotency} service.
-     */
-    public const string IDEMPOTENCY = 'idempotency' ;
+        SessionsRevokerTrait , // brings SessionsModelTrait + revokeActiveSessions
+        ZitadelWebhookTrait  ; // brings the signature, the raw body and the reservation of an event
 
     /**
      * Init key for the email branding/config block:
@@ -124,36 +115,32 @@ class ZitadelPasswordChangedWebhookController extends Controller
     public const string AUDIT_EVENT = 'webhook.zitadel.password_changed' ;
 
     /**
-     * Possible event-id keys observed in Zitadel webhook payloads.
-     * The actual key may vary by Zitadel version / Action template.
+     * The name of the company, shown in the email.
      */
-    private const array EVENT_ID_KEYS = [ 'id' , 'eventID' , 'event_id' , 'eventId' ] ;
+    protected string $companyName = '' ;
 
     /**
-     * Possible aggregate-id keys (= Zitadel userId for `user.*` events).
+     * The address of the logo, shown in the email.
      */
-    private const array AGGREGATE_ID_KEYS = [ 'aggregateID' , 'aggregate_id' , 'aggregateId' , 'userID' , 'user_id' , 'userId' ] ;
+    protected string $logoUrl = '' ;
 
     /**
-     * Possible event-type keys.
+     * The address of the page to sign in, given in the email.
      */
-    private const array EVENT_TYPE_KEYS = [ 'eventType' , 'event_type' , 'type' ] ;
+    protected string $loginUrl = '' ;
 
     /**
-     * Possible event-timestamp keys (ISO-8601). Used only to date the
-     * notification mail — a missing value falls back to "now".
+     * The address to write to for help, given in the email.
      */
-    private const array EVENT_TIME_KEYS = [ 'creationDate' , 'creation_date' , 'createdAt' , 'created_at' ] ;
-
-    protected ?ZitadelSignatureVerifier $signatureVerifier = null ;
-    protected ?WebhookIdempotency       $idempotency       = null ;
-
-    protected string $companyName  = '' ;
-    protected string $logoUrl      = '' ;
-    protected string $loginUrl     = '' ;
     protected string $supportEmail = '' ;
 
     /**
+     * Creates the receiver.
+     *
+     * @param Container            $container The container the dependencies are read from.
+     * @param array<string, mixed> $init      The options : the models, the mailer, {@see self::EMAIL_CONFIG},
+     *                                        {@see self::IDEMPOTENCY} and {@see self::SIGNATURE_VERIFIER}.
+     *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
      * @throws NotFoundException
@@ -170,9 +157,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
 
         $this->initializeMailer( $init , $container ) ;
         $this->initializeZitadelClient( $init , $container ) ;
-
-        $this->signatureVerifier = resolveDependency( $init[ self::SIGNATURE_VERIFIER ] ?? null , $container ) ;
-        $this->idempotency       = resolveDependency( $init[ self::IDEMPOTENCY        ] ?? null , $container ) ;
+        $this->initializeZitadelWebhook( $init , $container ) ;
 
         $emailConfig = $init[ self::EMAIL_CONFIG ] ?? [] ;
 
@@ -184,6 +169,11 @@ class ZitadelPasswordChangedWebhookController extends Controller
 
     /**
      * Handles POST /webhooks/zitadel/password-changed.
+     *
+     * @param Request|null  $request  The request.
+     * @param Response|null $response The response.
+     *
+     * @return mixed The response, without a body.
      */
     public function post
     (
@@ -203,11 +193,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
         $rawBody = $this->readRawBody( $request ) ;
 
         // ----- 2. Verify the signature.
-        $verification = $this->signatureVerifier?->verify
-        (
-            $rawBody ,
-            $this->signatureHeaderValue( $request )
-        ) ?? SignatureVerificationResult::MISSING_HEADER ;
+        $verification = $this->verifySignature( $request , $rawBody ) ;
 
         if( $verification !== SignatureVerificationResult::VALID )
         {
@@ -215,29 +201,30 @@ class ZitadelPasswordChangedWebhookController extends Controller
             return $response->withStatus( HttpStatusCode::UNAUTHORIZED ) ;
         }
 
-        // ----- 3. Decode payload.
-        $payload      = $this->decodePayload( $rawBody ) ;
-        $eventId      = $payload === null ? null : $this->extractFirst( $payload , self::EVENT_ID_KEYS ) ;
-        $aggregateId  = $payload === null ? null : $this->extractFirst( $payload , self::AGGREGATE_ID_KEYS ) ;
-        $eventType    = $payload === null ? null : $this->extractFirst( $payload , self::EVENT_TYPE_KEYS ) ;
+        // ----- 3. Read the event.
+        $event = ZitadelEvent::fromBody( $rawBody ) ;
 
-        if( $payload === null || !$aggregateId )
+        if( $event === null )
         {
-            $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::MALFORMED_PAYLOAD , $start ) ;
+            $this->auditOutcome( $request , null , null , 0 , PasswordLogOutcome::MALFORMED_PAYLOAD , $start ) ;
             return $response->withStatus( HttpStatusCode::BAD_REQUEST ) ;
         }
 
+        $aggregateId = $event->aggregateId ;
+        $eventId     = $event->id ;
+        $eventType   = $event->type ;
+
         try
         {
-            // ----- 4. Idempotency reservation (skip if no eventId — log it).
-            if( $eventId !== null && $this->idempotency && !$this->idempotency->reserve( (string) $eventId ) )
+            // ----- 4. Idempotency reservation.
+            if( !$this->reserveEvent( $event ) )
             {
                 $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::DUPLICATE , $start , $eventType ) ;
                 return $response->withStatus( HttpStatusCode::OK ) ;
             }
 
             // ----- 5. Resolve the user.
-            $user    = $this->resolveUser( (string) $aggregateId ) ;
+            $user    = $this->resolveUser( $aggregateId ) ;
             $userKey = $user->_key ?? null ;
 
             if( !is_string( $userKey ) || $userKey === '' )
@@ -251,7 +238,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
             //         user stays logged in on their current device. Each
             //         revocation also reaches Zitadel, best-effort and
             //         bounded by the propagation timeout.
-            $keepSessionKey = $this->consumeKeepSessionReservation( (string) $aggregateId ) ;
+            $keepSessionKey = $this->consumeKeepSessionReservation( $aggregateId ) ;
             $revoked        = $this->revokeActiveSessions( $userKey , $keepSessionKey ) ;
 
             // ----- 7. Notify the user with our own branded mail. Best-effort:
@@ -259,8 +246,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
             //         Zitadel would retry and re-run the revocation. The
             //         ClientIp here is Zitadel's server, NOT the end user, so
             //         it is deliberately left out of the message.
-            $eventTime = $this->extractFirst( $payload , self::EVENT_TIME_KEYS ) ;
-            $mailSent  = $this->dispatchPasswordChangedMail( $user , $eventTime ) ;
+            $mailSent = $this->dispatchPasswordChangedMail( $user , $event->createdAt ) ;
 
             // ----- 8. Audit & answer.
             $this->auditOutcome( $request , $eventId , $aggregateId , $revoked , PasswordLogOutcome::OK , $start , $eventType , $mailSent ) ;
@@ -272,7 +258,9 @@ class ZitadelPasswordChangedWebhookController extends Controller
             $this->logger?->error( 'Zitadel password-changed webhook failed: ' . $e->getMessage() ) ;
             $this->auditOutcome( $request , $eventId , $aggregateId , 0 , PasswordLogOutcome::ERROR , $start , $eventType ) ;
 
-            // Surface as 500 so Zitadel retries — idempotency will dedupe.
+            // Surface as 500, and give the event back : a new delivery must be handled.
+            $this->releaseEvent( $event ) ;
+
             return $response->withStatus( HttpStatusCode::INTERNAL_SERVER_ERROR ) ;
         }
     }
@@ -293,6 +281,8 @@ class ZitadelPasswordChangedWebhookController extends Controller
      * Best-effort: any Memcached failure is logged and treated as
      * "no reservation" so the safe default (revoke everything) takes
      * effect.
+     *
+     * @param string $identifier The identifier of the user in Zitadel.
      *
      * @return string|null ArangoDB `_key` of the session to preserve, or
      *                     null when no reservation was found.
@@ -393,6 +383,8 @@ class ZitadelPasswordChangedWebhookController extends Controller
     /**
      * Resolves the full user document from the Zitadel identifier.
      *
+     * @param string $identifier The identifier of the user in Zitadel.
+     *
      * @return object|null The hydrated user document, or null when absent.
      */
     private function resolveUser( string $identifier ) :?object
@@ -416,6 +408,10 @@ class ZitadelPasswordChangedWebhookController extends Controller
      * string (`03/06/2026 à 14:30`) using the timezone set from
      * `[app].timezone` at boot. Falls back to "now" when the input is
      * missing or unparsable.
+     *
+     * @param string|null $iso The timestamp, as Zitadel writes it.
+     *
+     * @return string The date and the time.
      */
     private function formatEventTime( ?string $iso ) :string
     {
@@ -430,80 +426,19 @@ class ZitadelPasswordChangedWebhookController extends Controller
     }
 
     /**
-     * Reads the raw request body, rewinding the stream when possible so
-     * downstream middlewares can re-read it. Same trick used by the
-     * rate-limit middleware.
-     */
-    private function readRawBody( Request $request ) :string
-    {
-        $body = $request->getBody() ;
-
-        if( !$body->isReadable() )
-        {
-            return '' ;
-        }
-
-        $raw = (string) $body ;
-
-        if( $body->isSeekable() )
-        {
-            $body->rewind() ;
-        }
-
-        return $raw ;
-    }
-
-    /**
-     * Returns the signature header value, or null when it's absent.
-     */
-    private function signatureHeaderValue( Request $request ) :?string
-    {
-        $name  = $this->signatureVerifier?->getHeaderName() ?? ZitadelSignatureVerifier::DEFAULT_HEADER_NAME ;
-        $value = $request->getHeaderLine( $name ) ;
-
-        return $value === '' ? null : $value ;
-    }
-
-    /**
-     * Decodes the JSON request body into an associative array. Returns
-     * null when decoding fails — caller treats that as malformed payload.
-     *
-     * @return array<string,mixed>|null
-     */
-    private function decodePayload( string $rawBody ) :?array
-    {
-        if( $rawBody === '' )
-        {
-            return null ;
-        }
-
-        $decoded = json_decode( $rawBody , true ) ;
-
-        return is_array( $decoded ) ? $decoded : null ;
-    }
-
-    /**
-     * Returns the first non-empty value found among the candidate keys.
-     *
-     * @param array<string,mixed> $payload
-     * @param array<int,string>   $keys
-     */
-    private function extractFirst( array $payload , array $keys ) :?string
-    {
-        foreach( $keys as $k )
-        {
-            if( isset( $payload[ $k ] ) && $payload[ $k ] !== '' )
-            {
-                return (string) $payload[ $k ] ;
-            }
-        }
-
-        return null ;
-    }
-
-    /**
      * Writes a structured audit log entry. Mirrors the shape used by the
      * public password-reset audit log.
+     *
+     * @param Request     $request         The request.
+     * @param string|null $eventId         What tells the event from any other, if it was read.
+     * @param string|null $aggregateId     The identifier of the user in Zitadel, if it was read.
+     * @param int         $sessionsRevoked The number of sessions revoked.
+     * @param string      $outcome         How it ended.
+     * @param float       $start           When the request began.
+     * @param string|null $eventType       The type of the event, if it was read.
+     * @param bool|null   $mailSent        Whether the email left ; `null` when none was to send.
+     *
+     * @return void
      */
     private function auditOutcome
     (

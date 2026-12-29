@@ -20,9 +20,11 @@ use Memcached;
  * `true` (= proceed with handling) ; every subsequent caller within the
  * TTL gets `false` (= dedupe — skip).
  *
+ * Only a key that exists makes a duplicate : when Memcached does not answer, the event is handled — twice is better than
+ * never. A handler that fails calls `release()`, so that the next delivery is handled.
+ *
  * The TTL must outlive the longest expected retry tail of the provider.
- * Zitadel retries for up to a few hours by default ; 24 hours leaves
- * comfortable margin without bloating Memcached.
+ * 24 hours leave a comfortable margin without bloating Memcached.
  *
  * @package oihana\api\webhooks
  * @author  Marc Alcaraz
@@ -59,14 +61,33 @@ class WebhookIdempotency
     {}
 
     /**
+     * What Memcached answers when the key exists : the first code with its text protocol, the second with the binary one.
+     */
+    private const array CLAIMED = [ Memcached::RES_NOTSTORED , Memcached::RES_DATA_EXISTS ] ;
+
+    /**
+     * Gives an event id back : its handler failed, and the next delivery must be handled.
+     *
+     * @param string $eventId The event id.
+     *
+     * @return void
+     */
+    public function release( string $eventId ) :void
+    {
+        $this->memcached->delete( $this->keyPrefix . $eventId ) ;
+    }
+
+    /**
      * Atomically reserves an event id.
      *
-     * @return bool `true` when the caller is the first to claim the id
-     *              (= it must proceed with the handler), `false` when
-     *              the id is already claimed (= it must dedupe).
+     * @param string $eventId The event id.
+     *
+     * @return bool `true` when the caller must handle the event : it is the first to claim the id, or Memcached does not
+     *              answer. `false` when the id is already claimed (= it must dedupe).
      */
     public function reserve( string $eventId ) :bool
     {
-        return $this->memcached->add( $this->keyPrefix . $eventId , 1 , $this->ttl ) ;
+        return $this->memcached->add( $this->keyPrefix . $eventId , 1 , $this->ttl )
+            || !in_array( $this->memcached->getResultCode() , self::CLAIMED , true ) ;
     }
 }
