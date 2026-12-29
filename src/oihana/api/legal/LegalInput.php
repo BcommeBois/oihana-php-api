@@ -43,20 +43,24 @@ class LegalInput
     /**
      * Creates the checks.
      *
-     * @param list<string> $languages  The languages of the application. A text needs its title in the first one.
-     * @param int          $maxTitle   The most characters a title holds, in each language.
-     * @param int          $maxText    The most characters a content holds, in each language.
-     * @param int          $maxSummary The most characters a summary of the changes, a description or a reason holds, in each
-     *                                 language.
+     * @param list<string>                  $languages  The languages of the application. A text needs its title in the first one.
+     * @param int                           $maxTitle   The most characters a title holds, in each language.
+     * @param int                           $maxText    The most characters a content holds, in each language.
+     * @param int                           $maxSummary The most characters a summary of the changes, a description or a reason
+     *                                                  holds, in each language.
+     * @param callable():(string|null)|null $baseRole   Returns the key of the role every role inherits from, asked only when a text
+     *                                                  names some roles : a text is refused for it. `null` to refuse none.
      */
     public function __construct
     (
         private readonly array $languages ,
         private readonly int   $maxTitle   = self::MAX_TITLE ,
         int                    $maxText    = MarkdownRule::MAX_LENGTH ,
-        private readonly int   $maxSummary = self::MAX_SUMMARY
+        private readonly int   $maxSummary = self::MAX_SUMMARY ,
+        ?callable              $baseRole   = null
     )
     {
+        $this->baseRole  = $baseRole ;
         $this->validator = new Factory() ;
 
         $this->validator->addRule( MarkdownRule::NAME , new MarkdownRule( $maxText ) ) ;
@@ -86,6 +90,13 @@ class LegalInput
      * The end of a date that tells its time zone.
      */
     private const string TIME_ZONE_PATTERN = '/(Z|[+-]\d{2}:?\d{2})\z/' ;
+
+    /**
+     * Returns the key of the base role, if any.
+     *
+     * @var callable():(string|null)|null
+     */
+    private $baseRole ;
 
     /**
      * What checks the values.
@@ -147,7 +158,7 @@ class LegalInput
             $needed += $this->title() ;
         }
 
-        return $this->check( $body , [ ...$this->told() , ...$needed ] ) ;
+        return $this->check( $body , [ ...$this->told() , ...$needed ] , errors : $this->rolesErrors( $body ) ) ;
     }
 
     /**
@@ -161,13 +172,17 @@ class LegalInput
      */
     public function creation( array $body ) :array
     {
-        return $this->check( $body ,
-        [
-            ...$this->told() ,
-            ...$this->needed() ,
-            ...$this->title() ,
-            Schema::NAME => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::NAME_PATTERN ] ,
-        ]) ;
+        return $this->check
+        (
+            $body ,
+            [
+                ...$this->told() ,
+                ...$this->needed() ,
+                ...$this->title() ,
+                Schema::NAME => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::NAME_PATTERN ] ,
+            ] ,
+            errors : $this->rolesErrors( $body )
+        ) ;
     }
 
     /**
@@ -235,19 +250,20 @@ class LegalInput
     /**
      * Checks the fields of a request. One it does not know is refused : a date whose name is misspelt would be lost.
      *
-     * @param array<array-key, mixed>     $body  What the request tells.
-     * @param array<string, list<string>> $rules The rules of each field.
-     * @param list<string>                $dates The fields that hold a date, or nothing.
-     * @param list<string>                $flags The fields that hold true or false, or nothing.
+     * @param array<array-key, mixed>     $body   What the request tells.
+     * @param array<string, list<string>> $rules  The rules of each field.
+     * @param list<string>                $dates  The fields that hold a date, or nothing.
+     * @param list<string>                $flags  The fields that hold true or false, or nothing.
+     * @param array<string, string>       $errors What was already refused, by field.
      *
      * @return array<string, mixed>
      *
      * @throws LegalInvalidException When a field is missing or refused.
      */
-    private function check( array $body , array $rules , array $dates = [] , array $flags = [] ) :array
+    private function check( array $body , array $rules , array $dates = [] , array $flags = [] , array $errors = [] ) :array
     {
         $validation = $this->validator->validate( $body , $rules ) ;
-        $errors     = $validation->errors()->firstOfAll( dotNotation : true ) ;
+        $errors     = [ ...$errors , ...$validation->errors()->firstOfAll( dotNotation : true ) ] ;
 
         foreach( $dates as $field )
         {
@@ -316,6 +332,32 @@ class LegalInput
     private function oneOf( array $values , bool $required = false ) :array
     {
         return [ $required ? 'required' : 'nullable' , 'string' , 'in:' . implode( Char::COMMA , $values ) ] ;
+    }
+
+    /**
+     * Refuses the base role among the roles of a text.
+     *
+     * Every role inherits what the base role allows, but a text looks at the roles given to the account itself : a text for the
+     * base role would reach only the accounts that hold it, where its author means everybody.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, string> The error, by field ; empty when the roles suit.
+     */
+    private function rolesErrors( array $body ) :array
+    {
+        $roles = $body[ LegalDocument::ROLES ] ?? null ;
+
+        if( $this->baseRole === null || !is_array( $roles ) || $roles === [] )
+        {
+            return [] ;
+        }
+
+        $base = ( $this->baseRole )() ;
+
+        return $base !== null && in_array( $base , $roles , true )
+             ? [ LegalDocument::ROLES => LegalDocument::ROLES . ' must not hold the base role : leave it empty for everybody' ]
+             : [] ;
     }
 
     /**

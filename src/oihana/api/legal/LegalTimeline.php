@@ -209,29 +209,9 @@ class LegalTimeline
      */
     public function isPending( array $answered ) :bool
     {
-        $current = $this->current() ;
+        $sufficient = $this->sufficient() ;
 
-        if( $current === null || $this->strategyOf( $current ) === LegalStrategy::AVAILABLE )
-        {
-            return false ;
-        }
-
-        $last = $this->lastAnswered( $answered ) ;
-
-        if( $last === null )
-        {
-            return true ;
-        }
-
-        foreach( $this->started as $number => $version )
-        {
-            if( $number > $last && getKeyValue( $version , LegalDocumentVersion::REVIEW_REQUIRED ) !== false )
-            {
-                return true ;
-            }
-        }
-
-        return false ;
+        return $sufficient !== [] && array_intersect( $answered , $sufficient ) === [] ;
     }
 
     /**
@@ -268,6 +248,45 @@ class LegalTimeline
             $this->numberOf( $version ) < ( array_key_last( $this->started ) ?? 0 ) => LegalDocumentStatus::REPLACED ,
             default                                                                 => LegalDocumentStatus::PUBLISHED ,
         } ;
+    }
+
+    /**
+     * Returns the versions of which one has to be answered to : who answered to any of them is up to date.
+     *
+     * They are the last one that asks to be read again, and those that came after it, which only correct a mistake. It is what
+     * {@see self::isPending()} looks at for one person, and what the base is asked for all of them at once.
+     *
+     * ```php
+     * // Version 1, version 2 to read again, version 3 that corrects a mistake.
+     * $timeline->sufficient() ; // [ 2 , 3 ]
+     * ```
+     *
+     * @return list<int> Their numbers, the first one first ; empty when the text waits for nobody.
+     *
+     * @throws DateMalformedStringException When a date of a version cannot be read.
+     */
+    public function sufficient() :array
+    {
+        $current = $this->current() ;
+
+        if( $current === null || $this->strategyOf( $current ) === LegalStrategy::AVAILABLE )
+        {
+            return [] ;
+        }
+
+        $sufficient = [] ;
+
+        foreach( array_reverse( $this->started , true ) as $number => $version )
+        {
+            array_unshift( $sufficient , $number ) ;
+
+            if( getKeyValue( $version , LegalDocumentVersion::REVIEW_REQUIRED ) !== false )
+            {
+                break ;
+            }
+        }
+
+        return $sufficient ;
     }
 
     /**

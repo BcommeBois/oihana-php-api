@@ -285,6 +285,29 @@ final class LegalReaderTest extends TestCase
         $this->assertSame( 'Contenu 3' , $this->reader->draft( 'personal-data' , 'en' )->text ) ;
     }
 
+    /**
+     * Who follows a text learns who it is for, and which versions suffice, even once it is retired or before it is published.
+     */
+    public function testWhoATextIsFor() :void
+    {
+        $audience = $this->reader->audience( 'personal-data' ) ;
+
+        $this->assertSame( 'personal-data' , $audience->name ) ;
+        $this->assertSame( [] , $audience->roles ) ;
+        $this->assertFalse( $audience->retired ) ;
+        $this->assertSame( [ 1 ] , $audience->sufficient() ) ; // the second one is to come
+
+        $this->text( 'terms' , [ 'roles' => [ '12' ] , 'retiredAt' => '2030-02-01T09:00:00Z' ] ) ;
+
+        $terms = $this->reader->audience( 'terms' ) ;
+
+        $this->assertSame( [ '12' ] , $terms->roles ) ;
+        $this->assertTrue( $terms->retired ) ;
+        $this->assertSame( [] , $terms->sufficient() ) ;
+
+        $this->assertNotFound( fn() => $this->reader->audience( 'cookies' ) ) ;
+    }
+
     public function testTheClockOfTheSystemIsReadByDefault() :void
     {
         foreach( [ 'personal-data-1' => '2001-01-05T00:00:00Z' , 'personal-data-2' => '2002-01-05T00:00:00Z' ] as $key => $date )

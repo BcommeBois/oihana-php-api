@@ -296,6 +296,51 @@ final class LegalTimelineTest extends TestCase
     }
 
     /**
+     * The versions of which one has to be answered to : what is asked for everybody at once.
+     *
+     * @param list<array{0:bool|null,1?:bool}> $versions
+     * @param list<int>                        $sufficient
+     */
+    #[DataProvider( 'sufficient' )]
+    public function testWhichVersionsSuffice( array $versions , array $sufficient ) :void
+    {
+        $timeline = new LegalTimeline( self::asked( $versions ) , new DateTimeImmutable( '2030-06-01T00:00:00Z' ) ) ;
+
+        $this->assertSame( $sufficient , $timeline->sufficient() ) ;
+
+        foreach( array_keys( $versions ) as $index )
+        {
+            $this->assertSame( !in_array( $index + 1 , $sufficient , true ) && $sufficient !== [] , $timeline->isPending( [ $index + 1 ] ) ) ;
+        }
+    }
+
+    /**
+     * @return array<string, array{0:list<array{0:bool|null,1?:bool}>,1:list<int>}>
+     */
+    public static function sufficient() :array
+    {
+        return
+        [
+            'the only one'                          => [ [ [ true ] ]                                       , [ 1 ]     ] ,
+            'the only one, that corrects a mistake' => [ [ [ false ] ]                                      , [ 1 ]     ] ,
+            'a mistake was corrected twice'         => [ [ [ true ] , [ false ] , [ false ] ]               , [ 1 , 2 , 3 ] ] ,
+            'the last one is to read again'         => [ [ [ true ] , [ false ] , [ true ] ]                , [ 3 ]     ] ,
+            'then a mistake was corrected'          => [ [ [ true ] , [ false ] , [ true ] , [ false ] ]    , [ 3 , 4 ] ] ,
+            'nothing tells whether to read again'   => [ [ [ true ] , [ null ] ]                            , [ 2 ]     ] ,
+            'the one to read again was cancelled'   => [ [ [ true ] , [ true , true ] , [ false ] ]         , [ 1 , 3 ] ] ,
+            'every one was cancelled'               => [ [ [ true , true ] ]                                , []        ] ,
+            'no version'                            => [ []                                                 , []        ] ,
+        ] ;
+    }
+
+    public function testNoVersionSufficesWhenTheTextIsOnlyAvailable() :void
+    {
+        $version = self::version( 1 , '2030-01-01T00:00:00Z' , '2030-01-01T00:00:00Z' , [ LegalDocumentVersion::STRATEGY => LegalStrategy::AVAILABLE ] ) ;
+
+        $this->assertSame( [] , self::at( '2030-06-01T00:00:00Z' , [ $version ] )->sufficient() ) ;
+    }
+
+    /**
      * A version to come asks nothing yet, and one that has ended asks nothing any more.
      */
     public function testOnlyAVersionInForceWaits() :void

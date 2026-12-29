@@ -199,6 +199,52 @@ final class LegalInputTest extends TestCase
     }
 
     /**
+     * A text for the base role would reach only who holds it, where everybody is meant.
+     */
+    public function testTheBaseRoleIsRefusedWithTheRest() :void
+    {
+        $input = new LegalInput( [ 'fr' ] , baseRole : static fn() :string => '4' ) ;
+
+        foreach( [ 'change' => [] , 'creation' => self::CREATED ] as $method => $body )
+        {
+            $this->assertSame( [ '12' ] , $input->{ $method }( [ ...$body , 'roles' => [ '12' ] ] )[ 'roles' ] ) ;
+
+            try
+            {
+                $input->{ $method }( [ ...$body , 'roles' => [ '12' , '4' ] , 'other' => 1 ] ) ;
+
+                $this->fail( 'It was taken.' ) ;
+            }
+            catch( LegalInvalidException $exception )
+            {
+                $this->assertEqualsCanonicalizing( [ 'roles' , 'other' ] , array_keys( $exception->errors ) ) ;
+                $this->assertStringContainsString( 'base role' , $exception->errors[ 'roles' ] ) ;
+            }
+        }
+    }
+
+    /**
+     * It is read in the base : not for a text that names no role.
+     */
+    public function testTheBaseRoleIsNotAskedForNothing() :void
+    {
+        $input = new LegalInput( [ 'fr' ] , baseRole : fn() => $this->fail( 'It was asked.' ) ) ;
+
+        foreach( [ [] , [ 'roles' => null ] , [ 'roles' => [] ] ] as $body )
+        {
+            $this->assertSame( $body , $input->change( $body ) ) ;
+        }
+    }
+
+    public function testNoRoleIsRefusedWhenTheBaseRoleIsNotKnown() :void
+    {
+        $body = [ 'roles' => [ '4' ] ] ;
+
+        $this->assertSame( $body , new LegalInput( [ 'fr' ] , baseRole : static fn() :?string => null )->change( $body ) ) ;
+        $this->assertSame( $body , $this->input()->change( $body ) ) ;
+    }
+
+    /**
      * Returns the checks, in French first.
      */
     private function input() :LegalInput

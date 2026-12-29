@@ -150,6 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Who a text waits for** (2026-12-29) — each person knew which texts wait for them, and nothing told those who publish a
+  text who had not read it yet : they had no one to remind.
+  - `LegalRecipients`, new, lists the active accounts a text is for, by their names. Each one tells whether the text waits for
+    them, whether they ever came, and their last answer that still counts. `list()` and `count()` keep those the text waits
+    for or not, those who came or never did, and those a search finds.
+  - `summary()` counts them in three groups that never share anybody : those who never came, those it waits for, and those who
+    are up to date.
+  - `LegalTimeline::sufficient()`, new, gives the versions of which one has to be answered to. `isPending()` reads it too,
+    with the same answers as before. The base finds who did not answer to any of them, page by page : nothing is stored for
+    it. An index on the `agent` of the answers is needed once there are many accounts.
+  - `LegalReader::audience()` and `LegalAudience`, new, tell who a text is for and which versions suffice. A retired text
+    waits for nobody.
+  - `LegalInput` refuses the base role among the roles of a text, once the application gives its key (`baseRole`). Every role
+    inherits from it, but a text looks at the roles given to the account itself : it would have reached almost nobody, where
+    its author means everybody. A text without a role is for everybody.
 - **What people answered to the texts they read or accept** (2026-12-29) — a text could be published and read, and nothing told who had
   read it : an application could neither show it to those who had not, nor stop showing it.
   - `LegalAgreements::agree()` keeps the answer of a person to the version in force, with its date, its language, the application and

@@ -251,6 +251,32 @@ class LegalReader
     }
 
     /**
+     * Reads who a text is for, and its versions as they stand today. It is for those who follow the text.
+     *
+     * @param string $name The short name of the text.
+     *
+     * @return LegalAudience
+     *
+     * @throws Error404  When there is no such text.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function audience( string $name ) :LegalAudience
+    {
+        $document = $this->documents->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => self::HIDDEN_DOCUMENT_FIELDS ] )
+                 ?? throw self::notFound() ;
+
+        $versions = $this->versionsOf( $name , static fn() :array => [] ) ;
+
+        return new LegalAudience
+        (
+            name     : $name ,
+            roles    : array_values( $document->{ LegalDocument::ROLES } ?? [] ) ,
+            retired  : ( $document->{ LegalDocument::RETIRED_AT } ?? null ) !== null ,
+            timeline : $this->timeline( $versions ) ,
+        ) ;
+    }
+
+    /**
      * Reads a text, with what its version in force says.
      *
      * @param string                       $name     The short name of the text.
