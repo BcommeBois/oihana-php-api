@@ -63,6 +63,7 @@ use oihana\zitadel\OAuthClientResolver;
 use oihana\zitadel\traits\SessionCreatorTrait;
 
 use xyz\oihana\schema\constants\auth\TokenResponseField;
+use xyz\oihana\schema\constants\ServiceOwnerStatus;
 use xyz\oihana\schema\constants\UserStatus;
 use xyz\oihana\schema\auth\Service;
 use xyz\oihana\schema\auth\Session;
@@ -71,6 +72,7 @@ use xyz\oihana\schema\auth\User;
 use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
+use function oihana\api\helpers\auth\serviceOwnerStatus;
 use function oihana\auth\jwt\helpers\extractSidFromClaims;
 use function oihana\core\container\resolveDependency;
 use function oihana\http\helpers\auth\getBearerToken;
@@ -1454,7 +1456,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * Mirror of {@see isAccountDisabled} for the M2M flow : a service
      * carries its owner as a string `_key`, not the Zitadel `sub`, so the
      * lookup is keyed differently. Treats the same states as disabled
-     * (status !== `active` or vertex missing).
+     * (status !== `active` or vertex missing), by the rule the lists of
+     * services tell : {@see serviceOwnerStatus()}.
      *
      * 🚨 Fails closed : an owner that cannot be read — the users model
      * missing, or its lookup throwing — raises
@@ -1490,12 +1493,7 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
             throw new AuthenticationUnavailableException( $e ) ;
         }
 
-        if( !$user )
-        {
-            return true ;
-        }
-
-        return ( $user->status ?? null ) !== UserStatus::ACTIVE ;
+        return serviceOwnerStatus( is_object( $user ) ? $user : null ) !== ServiceOwnerStatus::ACTIVE ;
     }
 
     /**

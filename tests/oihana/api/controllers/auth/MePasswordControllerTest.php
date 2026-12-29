@@ -39,6 +39,7 @@ use tests\oihana\api\controllers\ControllerContainer;
 use tests\oihana\api\middlewares\RecordingLogger;
 
 use xyz\oihana\schema\auth\Session;
+use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
  * Tests for {@see MePasswordController}.
@@ -771,6 +772,7 @@ class MePasswordControllerTest extends TestCase
         {
             $this->assertFalse( $doc[ Schema::ACTIVE ] ) ;
             $this->assertNotEmpty( $doc[ Session::REVOKED_AT ] ) ;
+            $this->assertSame( SessionRevocationReason::PASSWORD_CHANGED , $doc[ Session::REVOCATION_REASON ] ) ;
         }
     }
 

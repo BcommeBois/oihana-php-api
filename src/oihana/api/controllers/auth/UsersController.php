@@ -12,10 +12,10 @@ use ReflectionException;
 use Throwable;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\controllers\auth\traits\DisabledAccountRetentionTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
-use oihana\api\controllers\auth\traits\SuperadminGuardTrait;
 use oihana\api\controllers\auth\traits\UsersInvitationTrait;
 use oihana\api\controllers\auth\traits\UsersProfileCreationTrait;
 use oihana\api\controllers\auth\traits\UsersRoleAssignmentTrait;
@@ -28,6 +28,7 @@ use oihana\medias\controllers\traits\MediaPortraitTrait;
 use oihana\medias\enums\MediaRelation;
 
 use oihana\arango\controllers\DocumentsController;
+use oihana\arango\controllers\enums\ModelOperation;
 use oihana\arango\db\enums\AQL;
 use oihana\arango\enums\Arango;
 
@@ -40,7 +41,10 @@ use oihana\exceptions\BindException;
 
 use oihana\zitadel\traits\ZitadelClientTrait;
 
+use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\constants\Oihana;
 use xyz\oihana\schema\constants\SessionRevocationReason;
+use xyz\oihana\schema\constants\UserStatus;
 
 use org\schema\constants\Schema;
 
@@ -87,6 +91,8 @@ class UsersController extends DocumentsController
      *                             - {@see self::USERS_MODEL}: Documents service ID or instance (for level resolution)
      *                             - {@see self::SESSIONS_MODEL}: Sessions Documents model (used by the DELETE cascade to revoke + anonymise the user's sessions).
      *                             - {@see self::DEFAULT_ROLE}: Default role name (default: 'guest')
+     *                             - {@see self::PURGE_DISABLED_AFTER}: The days a disabled account is kept (optional).
+     *                               With it, a user read alone says from when the account may be removed.
      *                             - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records held (optional)
      *                             - {@see MediaRelation::PORTRAITS}: the photo of the users (optional)
      *
@@ -107,26 +113,27 @@ class UsersController extends DocumentsController
              ->initializeUsersModel       ( $init , $container )
              ->initializeZitadelClient    ( $init , $container ) ;
 
-        $this->initializeRoleAssignment       ( $init )
+        $this->initializePurgeDisabledAfter   ( $init )
+             ->initializeRoleAssignment       ( $init )
              ->initializeUsersInvite          ( $init , $container )
              ->initializeUsersProfileCreation ( $init , $container )
              ->initializeMediaHeld            ( $container , $init )
              ->initializeMediaPortraits       ( $container , $init ) ;
     }
 
-    use CurrentUserTrait          ,
-        InvitationsModelTrait     ,
-        JsonCreationTrait         ,
-        LevelHierarchyGuardTrait  ,
-        MediaHeldTrait            ,
-        MediaPortraitTrait        ,
-        SessionsRevokerTrait      ,
-        SuperadminGuardTrait      ,
-        UsersInvitationTrait      ,
-        UsersProfileCreationTrait ,
-        UsersRoleAssignmentTrait  ,
-        UsersZitadelSyncTrait     ,
-        ZitadelClientTrait        ;
+    use CurrentUserTrait              ,
+        DisabledAccountRetentionTrait ,
+        InvitationsModelTrait         ,
+        JsonCreationTrait             ,
+        LevelHierarchyGuardTrait      ,
+        MediaHeldTrait                ,
+        MediaPortraitTrait            ,
+        SessionsRevokerTrait          ,
+        UsersInvitationTrait          ,
+        UsersProfileCreationTrait     ,
+        UsersRoleAssignmentTrait      ,
+        UsersZitadelSyncTrait         ,
+        ZitadelClientTrait            ;
 
     /**
      * Creates a new user with Zitadel synchronization and role assignment.
@@ -758,7 +765,8 @@ class UsersController extends DocumentsController
     // =========================================================================
 
     /**
-     * Completes the users the model gave, before they are shown : the media of the records they hold, and their photo.
+     * Completes the users the model gave, before they are shown : the media of the records they hold, and their photo. A user read
+     * alone also says from when the account may be removed.
      *
      * @param Request|null            $request The current request.
      * @param array<array-key, mixed> $init    The init array given to the model (by reference).
@@ -772,6 +780,11 @@ class UsersController extends DocumentsController
 
         $this->showMediaHeld( $request , $result ) ;
         $this->showMediaPortraits( $result ) ;
+
+        if( ( $init[ Arango::OPERATION ] ?? null ) === ModelOperation::GET )
+        {
+            $this->showPurgeAt( $result ) ;
+        }
     }
 
     // =========================================================================
@@ -884,5 +897,41 @@ class UsersController extends DocumentsController
         ]) ;
 
         return $matches[ 0 ] ?? null ;
+    }
+
+    /**
+     * Writes {@see User::$purgeAt} on a user : the date from which the account may be removed, null when no removal is planned.
+     *
+     * The user is left as it is when nothing can be said : the days are not configured, the answer did not read what tells it, or
+     * the roles cannot be read. The answer is never refused for it.
+     *
+     * @param mixed $user The user. Anything but an object is left as it is.
+     *
+     * @return void
+     */
+    private function showPurgeAt( mixed $user ) :void
+    {
+        if( $this->purgeDisabledAfter === null || !is_object( $user ) )
+        {
+            return ;
+        }
+
+        $read     = get_object_vars( $user ) ;
+        $disabled = ( $read[ User::STATUS ] ?? null ) === UserStatus::DISABLED ;
+        $needed   = $disabled ? [ User::DISABLED_AT , Oihana::PROTECTED ] : [ User::STATUS ] ;
+
+        if( array_any( $needed , static fn( string $field ) :bool => !array_key_exists( $field , $read ) ) )
+        {
+            return ;
+        }
+
+        try
+        {
+            $user->{ User::PURGE_AT } = $this->disabledAccountPurgeAt( $user ) ;
+        }
+        catch( Throwable $exception )
+        {
+            $this->logger?->warning( 'From when a disabled account may be removed cannot be told : ' . $exception->getMessage() ) ;
+        }
     }
 }

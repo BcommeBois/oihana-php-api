@@ -40,6 +40,7 @@ use ReflectionException;
 use Throwable;
 
 use xyz\oihana\schema\auth\PasswordReset;
+use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
  * Public endpoint that lets the NextJS UI submit a new password using the
@@ -158,9 +159,20 @@ class PasswordResetConfirmController extends Controller
      */
     protected const string RESOURCE_NAME = 'password-reset' ;
 
-    private const string BODY_USER_ID           = 'userId' ;
+    /**
+     * The body field carrying the new password.
+     */
+    private const string BODY_PASSWORD = 'password' ;
+
+    /**
+     * The body field carrying the identifier of the user in Zitadel.
+     */
+    private const string BODY_USER_ID = 'userId' ;
+
+    /**
+     * The body field carrying the code Zitadel gave for the reset.
+     */
     private const string BODY_VERIFICATION_CODE = 'verificationCode' ;
-    private const string BODY_PASSWORD          = 'password' ;
 
     // -------------------------------------------------------------------------
     // Public
@@ -168,6 +180,9 @@ class PasswordResetConfirmController extends Controller
 
     /**
      * Handles POST /password-reset/confirm.
+     *
+     * @param Request|null  $request  The current request.
+     * @param Response|null $response The response to fill.
      *
      * @return mixed Response with one of the status codes documented in the
      *               class-level mapping table.
@@ -228,7 +243,7 @@ class PasswordResetConfirmController extends Controller
 
                 if( $userKey !== null )
                 {
-                    $this->revokeActiveSessions( $userKey ) ;
+                    $this->revokeActiveSessions( $userKey , reason : SessionRevocationReason::PASSWORD_CHANGED ) ;
                 }
                 else
                 {

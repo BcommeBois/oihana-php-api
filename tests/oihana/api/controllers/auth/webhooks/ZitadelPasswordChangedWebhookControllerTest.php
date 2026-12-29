@@ -44,6 +44,9 @@ use tests\oihana\api\auth\casbin\mocks\InMemoryMemcached;
 use tests\oihana\api\controllers\ControllerContainer;
 use tests\oihana\api\middlewares\RecordingLogger;
 
+use xyz\oihana\schema\auth\Session;
+use xyz\oihana\schema\constants\SessionRevocationReason;
+
 /**
  * Tests for {@see ZitadelPasswordChangedWebhookController}.
  *
@@ -755,6 +758,9 @@ class ZitadelPasswordChangedWebhookControllerTest extends TestCase
             function( array $init ) use ( &$revoked ) :object
             {
                 $revoked[] = $init[ Arango::VALUE ] ;
+
+                $this->assertSame( SessionRevocationReason::PASSWORD_CHANGED , $init[ Arango::DOC ][ Session::REVOCATION_REASON ] ?? null ) ;
+
                 return new stdClass() ;
             }
         ) ;

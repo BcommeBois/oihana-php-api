@@ -150,6 +150,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What becomes of a disabled account, and of the services it owns** (2026-12-29) — an application showed a disabled account
+  without a word on its removal, a service whose calls are refused as an active one, and the sessions closed by a new password
+  without a reason.
+  - `GET /users/{id}` gives `purgeAt`, the date from which the account may be removed, once the definition of `UsersController`
+    gives `PURGE_DISABLED_AFTER`, the days `auth:users:purge` counts. The command removes the account when it next runs after
+    that date.
+  - `DisabledAccountRetentionTrait`, new, holds the rule, and the command reads it there too : both agree on who is kept. An
+    account that is active, protected, or a superadmin has no date. Neither has one disabled without a date, nor any when the
+    superadmin role cannot be found.
+  - `GET /services` and `GET /services/{id}` give `ownerStatus`, the state of the account that owns the service : `active`,
+    `disabled` or `deleted`. The accounts of a page are read in one go, and nothing but their state is. `ServicesController`
+    needs its `USERS_MODEL`.
+  - `serviceOwnerStatus()`, new, holds the rule, and `CheckJwtAuthentication` refuses the calls of a service by it : a service
+    shown with an active owner is not refused for its owner.
+  - A session closed by a new password says `password_changed` in `revocationReason`, whether the password was changed in the
+    application, after a reset, or in Zitadel. The sessions closed before keep no reason.
+
+  A controller leaves the null fields out of its answers : without a date, or without an owner, the field is missing.
 - **The routes of the texts people read or accept** (2026-12-29) — the register wrote them, and nothing let an application read or
   write them.
   - `LegalDocumentsController` and `LegalVersionsController`, new, answer the routes an application declares : the texts, their

@@ -34,7 +34,9 @@ use stdClass;
 use tests\oihana\api\controllers\ControllerContainer;
 use tests\oihana\api\middlewares\RecordingLogger;
 
+use xyz\oihana\schema\auth\Session;
 use xyz\oihana\schema\constants\Oihana;
+use xyz\oihana\schema\constants\SessionRevocationReason;
 
 /**
  * Tests for {@see PasswordResetConfirmController}.
@@ -217,6 +219,32 @@ class PasswordResetConfirmControllerTest extends TestCase
         $response   = $controller->post( $this->createRequest() , new Response() ) ;
 
         $this->assertSame( 204 , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Each session closed says that the password changed.
+     */
+    public function testTheClosedSessionsSayThatThePasswordChanged() :void
+    {
+        $written  = [] ;
+        $sessions = $this->createStub( Documents::class ) ;
+
+        $sessions->method( 'list'   )->willReturn([ $this->sessionDoc( 's1' ) , $this->sessionDoc( 's2' ) ]) ;
+        $sessions->method( 'update' )->willReturnCallback( function( array $init ) use ( &$written ) :stdClass
+        {
+            $written[ $init[ Arango::VALUE ] ] = $init[ Arango::DOC ][ Session::REVOCATION_REASON ] ?? null ;
+            return new stdClass() ;
+        }) ;
+
+        $controller = $this->createController
+        (
+            $this->createZitadelClient( ZitadelOutput::success( 200 ) ) ,
+            $this->createPasswordResetsMock( listResult : [ $this->resetDoc() ] ) ,
+            $sessions
+        ) ;
+
+        $this->assertSame( 204 , $controller->post( $this->createRequest() , new Response() )->getStatusCode() ) ;
+        $this->assertSame( [ 's1' => SessionRevocationReason::PASSWORD_CHANGED , 's2' => SessionRevocationReason::PASSWORD_CHANGED ] , $written ) ;
     }
 
     /**

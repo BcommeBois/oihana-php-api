@@ -36,6 +36,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 use ReflectionException;
 
+use xyz\oihana\schema\constants\SessionRevocationReason;
+
 use function oihana\masking\maskEmailsIn;
 
 /**
@@ -239,7 +241,7 @@ class ZitadelPasswordChangedWebhookController extends Controller
             //         revocation also reaches Zitadel, best-effort and
             //         bounded by the propagation timeout.
             $keepSessionKey = $this->consumeKeepSessionReservation( $aggregateId ) ;
-            $revoked        = $this->revokeActiveSessions( $userKey , $keepSessionKey ) ;
+            $revoked        = $this->revokeActiveSessions( $userKey , $keepSessionKey , SessionRevocationReason::PASSWORD_CHANGED ) ;
 
             // ----- 7. Notify the user with our own branded mail. Best-effort:
             //         a mail failure must never bubble up to a 500, otherwise

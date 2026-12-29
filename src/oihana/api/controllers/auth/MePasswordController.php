@@ -35,6 +35,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use ReflectionException;
 use Throwable;
 
+use xyz\oihana\schema\constants\SessionRevocationReason;
+
 /**
  * Authenticated self-service password-change endpoint.
  *
@@ -512,7 +514,7 @@ class MePasswordController extends Controller
                 return ;
             }
 
-            $this->revokeActiveSessions( $userKey , $sessionKey ) ;
+            $this->revokeActiveSessions( $userKey , $sessionKey , SessionRevocationReason::PASSWORD_CHANGED ) ;
         }
         catch( Throwable $e )
         {

@@ -7,10 +7,10 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\commands\traits\EagerServicesTrait ;
+use oihana\api\controllers\auth\traits\DisabledAccountRetentionTrait ;
 use oihana\api\controllers\auth\traits\EmailChangeTrait ;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait ;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait ;
-use oihana\api\controllers\auth\traits\SuperadminGuardTrait ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\enums\EmailChangeResult ;
 use oihana\api\middlewares\traits\AuditRetentionTrait ;
@@ -116,29 +116,26 @@ class AuthUsersPurgeCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $this->initializeAuditLogsModel   ( $init , $container )
-             ->initializeEagers           ( $init )
-             ->initializeInvitationsModel ( $init , $container )
-             ->initializePurgeAfter       ( $init )
-             ->initializeRolesModel       ( $init , $container )
-             ->initializeSessionsModel    ( $init , $container )
-             ->initializeUserHasRoles     ( $init , $container )
-             ->initializeUsersModel       ( $init , $container )
-             ->initializeZitadelClient    ( $init , $container ) ;
-
-        $days = $init[ self::PURGE_DISABLED_AFTER ] ?? 0 ;
-
-        $this->purgeDisabledAfter = is_int( $days ) ? max( 0 , $days ) : 0 ;
+        $this->initializeAuditLogsModel     ( $init , $container )
+             ->initializeEagers             ( $init )
+             ->initializeInvitationsModel   ( $init , $container )
+             ->initializePurgeAfter         ( $init )
+             ->initializePurgeDisabledAfter ( $init )
+             ->initializeRolesModel         ( $init , $container )
+             ->initializeSessionsModel      ( $init , $container )
+             ->initializeUserHasRoles       ( $init , $container )
+             ->initializeUsersModel         ( $init , $container )
+             ->initializeZitadelClient      ( $init , $container ) ;
     }
 
-    use AuditLogsModelTrait      ,
-        AuditRetentionTrait      ,
-        EagerServicesTrait       ,
-        EmailChangeTrait         ,
-        InvitationLifecycleTrait ,
-        SessionsRevokerTrait     ,
-        SuperadminGuardTrait     ,
-        UsersModelTrait          ;
+    use AuditLogsModelTrait           ,
+        AuditRetentionTrait           ,
+        DisabledAccountRetentionTrait ,
+        EagerServicesTrait            ,
+        EmailChangeTrait              ,
+        InvitationLifecycleTrait      ,
+        SessionsRevokerTrait          ,
+        UsersModelTrait               ;
 
     /**
      * The event of the trace of an account removed.
@@ -149,11 +146,6 @@ class AuthUsersPurgeCommand extends Kernel
      * The `--dry-run` option : tells what would be done, and writes nothing.
      */
     public const string OPTION_DRY_RUN = 'dry-run' ;
-
-    /**
-     * `$init` key carrying the days a disabled account is kept ; 0, the default, keeps it for ever.
-     */
-    public const string PURGE_DISABLED_AFTER = 'purgeDisabledAfter' ;
 
     /**
      * The field of the trace that names the event.
@@ -171,11 +163,6 @@ class AuthUsersPurgeCommand extends Kernel
     private const string AUDIT_METHOD = 'CLI' ;
 
     /**
-     * The seconds of a day.
-     */
-    private const int SECONDS_PER_DAY = 86400 ;
-
-    /**
      * The outcome of a removal that stopped halfway.
      */
     private const string OUTCOME_FAILURE = 'failure' ;
@@ -184,11 +171,6 @@ class AuthUsersPurgeCommand extends Kernel
      * The outcome of an account removed.
      */
     private const string OUTCOME_SUCCESS = 'success' ;
-
-    /**
-     * The days a disabled account is kept ; 0 keeps it for ever.
-     */
-    public int $purgeDisabledAfter = 0 ;
 
     /**
      * Whether the run only tells what it would do.
@@ -470,21 +452,21 @@ class AuthUsersPurgeCommand extends Kernel
      */
     private function purgeDisabledUsers( SymfonyStyle $io ) :void
     {
-        if( $this->purgeDisabledAfter === 0 )
+        if( !$this->purgesDisabledAccounts() )
         {
             $io->writeln( '  Kept for ever : no delay is set.' ) ;
             return ;
         }
 
-        $role = $this->findSuperadminRole() ;
+        $role = $this->findRemovalRole() ;
 
-        if( $role === null || $this->superadminRoleId( $role ) === null )
+        if( $role === null )
         {
             throw new RuntimeException( 'the superadmin role cannot be found, nobody is removed' ) ;
         }
 
         $binds    = [] ;
-        $limit    = gmdate( Iso8601Format::DATE_TIME_ZULU , time() - $this->purgeDisabledAfter * self::SECONDS_PER_DAY ) ;
+        $limit    = gmdate( Iso8601Format::DATE_TIME_ZULU , time() - (int) $this->purgeDisabledAfter * self::SECONDS_PER_DAY ) ;
         $accounts = $this->accounts
         (
             [
@@ -500,12 +482,7 @@ class AuthUsersPurgeCommand extends Kernel
 
         foreach( $accounts as $account )
         {
-            $kept = match( true )
-            {
-                (bool) ( $account->{ Oihana::PROTECTED } ?? false ) => 'protected'  ,
-                $this->userIsSuperadmin( $account->_key , $role )   => 'superadmin' ,
-                default                                             => null         ,
-            } ;
+            $kept = $this->disabledAccountKeptBy( $account , $role ) ;
 
             if( $kept === null )
             {

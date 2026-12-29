@@ -14,13 +14,15 @@ use oihana\api\controllers\auth\traits\ExpirationResolverTrait;
 use oihana\api\controllers\auth\traits\JsonCreationTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
+use oihana\api\controllers\auth\traits\ServiceOwnerStatusTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
 use oihana\arango\controllers\DocumentsController;
+use oihana\arango\controllers\enums\ModelOperation;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
-use oihana\medias\controllers\traits\MediaHeldDocumentsTrait;
+use oihana\medias\controllers\traits\MediaHeldTrait;
 use oihana\medias\enums\MediaRelation;
 
 use org\iso\Iso8601Format;
@@ -55,6 +57,8 @@ use xyz\oihana\schema\auth\Service;
  * - rotateKey() mints a fresh User Key and revokes the previous one
  *   (best-effort)
  * - If body contains `policies`, they are attached after creation
+ * - A service read says the state of the account that owns it
+ *   — see {@see ServiceOwnerStatusTrait}
  *
  * @package oihana\api\controllers\auth
  * @author  Marc Alcaraz
@@ -66,8 +70,9 @@ class ServicesController extends DocumentsController
     use ExpirationResolverTrait ;
     use JsonCreationTrait ;
     use LevelHierarchyGuardTrait ;
-    use MediaHeldDocumentsTrait ;
+    use MediaHeldTrait ;
     use PolicyAttachmentValidationTrait ;
+    use ServiceOwnerStatusTrait ;
     use ServiceProtectionTrait ;
     use ZitadelServiceTrait ;
 
@@ -98,6 +103,7 @@ class ServicesController extends DocumentsController
      * @param array     $init      Supports the parent `DocumentsController` keys plus:
      *                             - {@see ApiResolverTrait::APIS_MODEL}: service ID or instance of the `apis` Documents model
      *                             - {@see ApiResolverTrait::DEFAULT_IDENTIFIER}: identifier of the active API (from `[auth.api]`)
+     *                             - {@see self::USERS_MODEL}: the `users` Documents model, for the level and the state of the owner
      *                             - {@see MediaRelation::HELD}, {@see MediaRelation::HELD_READER}: the media of the records held (optional)
      *
      * @throws ContainerExceptionInterface
@@ -548,6 +554,28 @@ class ServicesController extends DocumentsController
                 code     : HttpStatusCode::INTERNAL_SERVER_ERROR ,
                 details  : $e->getMessage()
             ) ;
+        }
+    }
+
+    /**
+     * Completes the services the model gave, before they are shown : the media of the policies they hold, and the state of the
+     * account that owns them.
+     *
+     * @param Request|null            $request The current request.
+     * @param array<array-key, mixed> $init    The init array given to the model (by reference).
+     * @param mixed                   $result  What the model gave (by reference).
+     *
+     * @return void
+     */
+    protected function afterModelCall( ?Request $request , array &$init , mixed &$result ) :void
+    {
+        parent::afterModelCall( $request , $init , $result ) ;
+
+        $this->showMediaHeld( $request , $result ) ;
+
+        if( in_array( $init[ Arango::OPERATION ] ?? null , [ ModelOperation::GET , ModelOperation::LIST ] , true ) )
+        {
+            $this->showOwnerStatus( $result ) ;
         }
     }
 
