@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\controllers\auth;
 
+use oihana\api\auth\OwnedServicesAlerter;
 use oihana\api\controllers\auth\UserStatusController;
 use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
@@ -242,6 +243,38 @@ class UserStatusControllerTest extends TestCase
     }
 
     /**
+     * The team is told once, when the account stops working : not when it is enabled, nor when it was disabled already.
+     */
+    public function testOnlyTheDisablingOfAnActiveUserIsToldToTheAlerterOfTheServices() :void
+    {
+        foreach
+        (
+            [
+                [ UserStatus::ACTIVE   , UserStatus::DISABLED , [ 'bob-key' ] ] ,
+                [ UserStatus::DISABLED , UserStatus::DISABLED , [] ] ,
+                [ UserStatus::DISABLED , UserStatus::ACTIVE   , [] ] ,
+            ]
+            as [ $current , $asked , $expected ]
+        )
+        {
+            $told    = [] ;
+            $alerter = static::getStubBuilder( OwnedServicesAlerter::class )->disableOriginalConstructor()->onlyMethods([ 'onAccountDisabled' ])->getStub() ;
+
+            $alerter->method( 'onAccountDisabled' )->willReturnCallback( static function( string $userKey ) use ( &$told ) :void { $told[] = $userKey ; } ) ;
+
+            $bob = $this->bob() ;
+
+            $bob->{ User::STATUS } = $current ;
+
+            $result = $this->controller( $this->usersModel( $bob , served: $asked , written: $asked ) , servicesAlerter: $alerter )
+                           ->patch( $this->request( $asked ) , new Response() , [ Arango::ID => 'bob-key' ] ) ;
+
+            $this->assertResult( $result , $asked ) ;
+            $this->assertSame( $expected , $told , "$current -> $asked" ) ;
+        }
+    }
+
+    /**
      * An unexpected failure is answered, never thrown out of the controller.
      */
     public function testAFailingWriteAnswers500() :void
@@ -325,10 +358,11 @@ class UserStatusControllerTest extends TestCase
      */
     private function controller
     (
-        Documents  $model ,
-        ?Documents $rolesModel    = null ,
-        ?Edges     $userHasRoles  = null ,
-        ?Documents $sessionsModel = null ,
+        Documents             $model ,
+        ?Documents            $rolesModel      = null ,
+        ?Edges                $userHasRoles    = null ,
+        ?Documents            $sessionsModel   = null ,
+        ?OwnedServicesAlerter $servicesAlerter = null ,
     )
     :UserStatusController
     {
@@ -338,9 +372,10 @@ class UserStatusControllerTest extends TestCase
         foreach
         (
             [
-                UserStatusController::ROLES_MODEL    => $rolesModel ,
-                UserStatusController::USER_HAS_ROLES => $userHasRoles ,
-                UserStatusController::SESSIONS_MODEL => $sessionsModel ,
+                UserStatusController::ROLES_MODEL      => $rolesModel ,
+                UserStatusController::SERVICES_ALERTER => $servicesAlerter ,
+                UserStatusController::SESSIONS_MODEL   => $sessionsModel ,
+                UserStatusController::USER_HAS_ROLES   => $userHasRoles ,
             ]
             as $key => $dependency
         )

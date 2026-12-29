@@ -5,7 +5,7 @@ namespace oihana\api\auth ;
 use DateTimeImmutable ;
 
 use oihana\api\auth\m2m\ServiceCall ;
-use oihana\api\auth\traits\AccountAlertTrait ;
+use oihana\api\auth\traits\CallerNameTrait ;
 use oihana\api\enums\RoleName ;
 use oihana\api\init\AfterResponse ;
 use oihana\api\mail\SecurityAlertMailer ;
@@ -20,7 +20,6 @@ use org\schema\constants\Schema ;
 use Psr\Log\LoggerInterface ;
 
 use function oihana\arango\helpers\edgeEndKey ;
-use function oihana\core\env\processUserName ;
 
 /**
  * Tells the team, by email, that an account received a role that gives a lot of power — `superadmin` by default.
@@ -52,7 +51,7 @@ use function oihana\core\env\processUserName ;
  */
 class RoleGrantAlerter
 {
-    use AccountAlertTrait ;
+    use CallerNameTrait ;
 
     /**
      * Creates the alerter ; {@see register()} makes it listen.
@@ -192,7 +191,7 @@ class RoleGrantAlerter
                 sprintf( 'Le rôle « %s » a été donné %s.' , $role , $whom ) ,
                 '' ,
                 '  Compte : ' . ( $name === '' ? $userKey : $name ) . ( $email === '' ? '' : ' (' . $email . ')' ) ,
-                '  Par    : ' . $this->giver() ,
+                '  Par    : ' . $this->callerName() ,
                 '  Le     : ' . $date->format( self::DATE_FORMAT ) ,
                 ...( $this->accountUrl === '' ? [] : [ '  Fiche  : ' . $this->accountPage( $userKey ) ] ) ,
                 '' ,
@@ -203,33 +202,5 @@ class RoleGrantAlerter
                     : '  - retirer le rôle depuis la fiche du compte.' ,
             ]
         ) ;
-    }
-
-    /**
-     * Says who gave the role : a person, a service account, or a command of the server.
-     *
-     * @return string A name, or what is known of the author.
-     */
-    private function giver() :string
-    {
-        $identifier = $this->caller?->identifier ;
-
-        if( $identifier !== null )
-        {
-            $service = $this->serviceCall?->verifiedKey() === null ? '' : $this->line( $this->serviceCall->name ?? $this->serviceCall->key ) ;
-
-            if( $service !== '' )
-            {
-                return 'le compte de service ' . $service ;
-            }
-
-            $name = $this->name( $this->read( $this->users , Schema::IDENTIFIER , $identifier , [ Schema::GIVEN_NAME , Schema::FAMILY_NAME ] ) ) ;
-
-            return $name !== '' ? $name : 'un compte sans nom (identifiant ' . $this->line( $identifier ) . ')' ;
-        }
-
-        return $this->console
-            ? 'une commande du serveur, lancée par ' . ( processUserName() ?? 'un compte inconnu' )
-            : 'personne de connecté' ;
     }
 }

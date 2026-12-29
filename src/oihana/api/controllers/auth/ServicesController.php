@@ -77,6 +77,11 @@ class ServicesController extends DocumentsController
     public const string DISABLED_REASON_ADMIN_REVOKED = 'admin_revoked' ;
 
     /**
+     * The reason written on a service whose owner was removed : it never works again.
+     */
+    public const string DISABLED_REASON_OWNER_DELETED = 'owner_deleted' ;
+
+    /**
      * Name of the body field that carries the parent API reference.
      */
     protected const string FIELD_IS_PART_OF = 'isPartOf' ;

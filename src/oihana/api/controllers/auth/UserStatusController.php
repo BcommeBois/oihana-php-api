@@ -14,6 +14,7 @@ use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use oihana\api\auth\OwnedServicesAlerter;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\controllers\auth\traits\SessionsRevokerTrait;
@@ -33,6 +34,8 @@ use xyz\oihana\schema\constants\SessionRevocationReason;
 use xyz\oihana\schema\constants\UserStatus;
 
 use org\schema\constants\Schema;
+
+use function oihana\core\container\resolveDependency;
 
 /**
  * Dedicated controller for `GET` and `PATCH /users/{id}/status`.
@@ -86,6 +89,10 @@ use org\schema\constants\Schema;
  *    invalidate every refresh-token chain attached to the user
  *    while keeping the account usable for a future re-login.
  *
+ * The M2M services the user owns are refused from then on, and work
+ * again on a later re-enable : with {@see self::SERVICES_ALERTER},
+ * the team is told of it by email.
+ *
  * The disable is fully reversible : the Zitadel account is never
  * deleted, only its sessions and refresh tokens are cut. On a
  * later `disabled → active` flip, the user re-logs through the
@@ -113,6 +120,7 @@ class UserStatusController extends AddressedPropertyController
      *                             …) plus :
      *                             - {@see self::EXPECTED_LOCKS} (announces the lock of the lock/unlock dance on disable)
      *                             - {@see self::ROLES_MODEL}
+     *                             - {@see self::SERVICES_ALERTER} (tells the team that the services of the user stop)
      *                             - {@see self::SESSIONS_MODEL}
      *                             - {@see self::USER_HAS_ROLES}
      *                             - {@see self::USERS_MODEL} (used by the cutoff stamp on disable)
@@ -134,12 +142,24 @@ class UserStatusController extends AddressedPropertyController
              ->initializeUserHasRoles     ( $init , $container )
              ->initializeUsersModel       ( $init , $container )
              ->initializeZitadelClient    ( $init , $container ) ;
+
+        $this->servicesAlerter = resolveDependency( $init[ self::SERVICES_ALERTER ] ?? null , $container ) ;
     }
+
+    /**
+     * Init key for the {@see OwnedServicesAlerter} service.
+     */
+    public const string SERVICES_ALERTER = 'servicesAlerter' ;
 
     /**
      * Body key carrying the new status value.
      */
     public const string STATUS_KEY = 'status' ;
+
+    /**
+     * What tells the team that the services of the user stop ; `null` : nobody is told.
+     */
+    protected ?OwnedServicesAlerter $servicesAlerter = null ;
 
     /**
      * Handles `PATCH /users/{id}/status`.
@@ -279,6 +299,8 @@ class UserStatusController extends AddressedPropertyController
                 ) ;
 
                 $this->revokeAllUserTokens( $id ) ;
+
+                $this->servicesAlerter?->onAccountDisabled( $id ) ;
             }
 
             $document = $this->model->get

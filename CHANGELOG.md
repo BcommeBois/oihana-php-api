@@ -177,6 +177,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     lock would alert. `MeSessionsController`, `UsersSessionsController` and `UserStatusController` announce it first, given
     `UserTokensRevokerTrait::EXPECTED_LOCKS`.
   - No account is locked by the API : it tells, a person decides. Nothing changes until an application declares the routes.
+- **An email tells the team that the services of an account stopped with it** (2026-12-29) — a service is refused as soon as its
+  owner is disabled or removed : the program of a partner stopped at once, and nobody learnt it. `OwnedServicesAlerter`, new,
+  names the services that were working, says who stopped the account and when, and what can still be done.
+  - The account is disabled : its services are left as they are, and work again once it is enabled.
+    `UserStatusController::SERVICES_ALERTER` names the alerter.
+  - The account is removed, on its page or by a command of the server : its services are written inactive at once, the protected
+    ones too, with the reason `owner_deleted`. A list went on showing them as active. `register()` listens to the accounts removed.
+  - No email leaves when no service was working. The email leaves after the response, by `SecurityAlertMailer`, and a failure is
+    logged : the account is disabled or removed in any case.
+  - `CallerNameTrait`, new, says who did it. It comes from `RoleGrantAlerter`, which uses it.
+  - Nothing changes until an application defines the alerter.
 - **An email tells the team that an account received the role `superadmin`** (2026-12-29) — a stolen or a careless account
   could make another superadmin, and nobody learnt it without reading the audit logs. `RoleGrantAlerter`, new, listens to the
   edges user → role, which every way of giving a role goes through : the page of an account, its creation, a command of the
