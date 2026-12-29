@@ -11,9 +11,12 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\exceptions\LegalInvalidException ;
+use oihana\api\legal\LegalInput ;
 use oihana\arango\enums\Arango ;
+use oihana\controllers\traits\prepare\PrepareSearch ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
+use oihana\exceptions\http\Error400 ;
 use oihana\medias\controllers\traits\MediaPropertyWriteTrait ;
 use oihana\medias\enums\MediaFieldType ;
 use oihana\medias\enums\MediaRelation ;
@@ -40,6 +43,8 @@ use xyz\oihana\schema\legal\LegalDocument ;
  * | `DELETE /legal/{id}`       | {@see self::delete()}  |
  * | `POST /legal/{id}/retire`  | {@see self::retire()}  |
  * | `POST /legal/{id}/restore` | {@see self::restore()} |
+ *
+ * The list is searched with `?search=`, also in what the texts say : {@see \oihana\api\legal\LegalReader::documents()}.
  *
  * What a write answers is the text as those who write see it. {@see LegalController} tells the refusals.
  *
@@ -84,7 +89,8 @@ class LegalDocumentsController extends LegalController
         }
     }
 
-    use MediaPropertyWriteTrait ;
+    use MediaPropertyWriteTrait ,
+        PrepareSearch ;
 
     /**
      * Removes a text that was never published : `DELETE /legal/{id}`.
@@ -134,14 +140,14 @@ class LegalDocumentsController extends LegalController
     }
 
     /**
-     * Reads the texts, without what they say : `GET /legal`.
+     * Reads the texts, without what they say : `GET /legal`, or `GET /legal?search=retention`.
      *
      * @param Request|null         $request  The request.
      * @param Response|null        $response The response.
      * @param array<string, mixed> $args     Unused, kept for the signature of a route.
      * @param array<string, mixed> $init     The values the route gives to `lang` and `manage` when the request does not.
      *
-     * @return mixed The texts.
+     * @return mixed The texts, or `400` when the search holds more than {@see LegalInput::MAX_SEARCH} characters.
      *
      * @throws Throwable When the base cannot be read or written.
      */
@@ -149,11 +155,28 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $documents = $this->reader->documents( $this->readerOf( $request , $init ) , $this->prepareLang( $request , $init ) ) ;
+            $params = [] ;
+            $search = $this->prepareSearch( $request , $init , $params ) ;
+
+            if( mb_strlen( $search ?? '' ) > LegalInput::MAX_SEARCH )
+            {
+                throw new Error400( sprintf( 'The search holds at most %d characters.' , LegalInput::MAX_SEARCH ) ) ;
+            }
+
+            $documents = $this->reader->documents
+            (
+                roles    : $this->readerOf( $request , $init ) ,
+                language : $this->prepareLang( $request , $init ) ,
+                search   : $search ,
+            ) ;
 
             $this->showMediaHeld( $request , $documents ) ;
 
-            return $this->success( $request , $response , $documents , [ Output::TOTAL => count( $documents ) ] ) ;
+            return $this->success( $request , $response , $documents ,
+            [
+                Output::PARAMS => $params ,
+                Output::TOTAL  => count( $documents ) ,
+            ]) ;
         }) ;
     }
 

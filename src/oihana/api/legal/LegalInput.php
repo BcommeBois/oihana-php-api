@@ -82,6 +82,11 @@ class LegalInput
     public const int MAX_RECIPIENTS = 50 ;
 
     /**
+     * The most characters a search in the texts holds. Each word is searched in contents that may be very long.
+     */
+    public const int MAX_SEARCH = 100 ;
+
+    /**
      * The most characters a summary of the changes holds, when nothing says otherwise.
      */
     public const int MAX_SUMMARY = 2_000 ;

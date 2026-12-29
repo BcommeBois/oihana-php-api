@@ -201,6 +201,117 @@ final class LegalReaderTest extends TestCase
     }
 
     // =========================================================================
+    // The search
+    // =========================================================================
+
+    public function testASearchFindsATextByItselfOrByWhatItsVersionSays() :void
+    {
+        $this->searchable() ;
+        $this->text( 'cookies' , [ 'alternateName' => [ 'fr' => 'Les cookies' ] , 'description' => [ 'fr' => 'Une page' ] ] ) ;
+        $this->version( 'cookies' , 1 , [ 'text' => [ 'fr' => 'Treize mois' , 'en' => 'Thirteen months' ] , 'validFrom' => '2030-01-01T00:00:00Z' ] ) ;
+
+        $this->assertFound( [ 'cookies' ]                   , 'cookies' ) ;     // the short name
+        $this->assertFound( [ 'cookies' ]                   , 'Une page' ) ;    // the description
+        $this->assertFound( [ 'personal-data' ]             , 'Vos données' ) ; // the title
+        $this->assertFound( [ 'cookies' ]                   , 'Treize' ) ;      // what it says
+        $this->assertFound( [ 'cookies' ]                   , 'Thirteen' ) ;    // in every language
+        $this->assertFound( [ 'personal-data' ]             , 'Titre 1' ) ;     // the title of the version
+        $this->assertFound( [ 'cookies' , 'personal-data' ] , 'o' ) ;
+        $this->assertFound( []                              , 'nowhere' ) ;
+    }
+
+    public function testASearchTellsNothingOfWhatAReaderDoesNotSee() :void
+    {
+        $this->searchable() ;
+
+        $this->assertFound( [ 'personal-data' ] , 'Contenu 1' ) ;
+
+        foreach( [ 'Contenu 2' , 'Une durée' , 'Contenu 3' ] as $hidden )
+        {
+            $this->assertFound( [] , $hidden ) ; // to come, or being written
+            $this->assertSame( [ 'personal-data' ] , $this->names( null , $hidden ) ) ;
+        }
+
+        $this->assertNotContains( 'personal-data-2' , array_column( array_filter( $this->versions->searches , fn( array $search ) :bool => $search[ 1 ] === 'Contenu 1' ) , 0 ) ) ;
+
+        $this->now = '2030-03-18T09:00:00Z' ;
+
+        $this->assertFound( [ 'personal-data' ] , 'Contenu 2' ) ;
+        $this->assertFound( []                  , 'Contenu 1' ) ; // replaced : the text no longer says it
+        $this->assertSame( [] , $this->names( null , 'Contenu 1' ) ) ;
+
+        $this->versions->rows[ 'personal-data-2' ][ 'cancelledAt' ] = '2030-03-17T09:00:00Z' ;
+
+        $this->assertFound( [] , 'Contenu 2' ) ;
+        $this->assertSame( [] , $this->names( null , 'Contenu 2' ) ) ; // cancelled : no longer shown with the text
+    }
+
+    public function testASearchTellsNothingOfATextForSomebodyElse() :void
+    {
+        $this->searchable() ;
+
+        $this->documents->rows[ 'personal-data' ][ 'roles' ] = [ '12' ] ;
+
+        foreach( [ 'Vos données' , 'Contenu 1' ] as $search )
+        {
+            $this->assertFound( [] , $search , '14' ) ;
+            $this->assertFound( [ 'personal-data' ] , $search , '12' ) ;
+        }
+
+        $this->documents->rows[ 'personal-data' ][ 'retiredAt' ] = '2030-02-01T09:00:00Z' ;
+
+        $this->assertFound( [] , 'Vos données' , '12' ) ;
+        $this->assertSame( [ 'personal-data' ] , $this->names( null , 'Vos données' ) ) ;
+    }
+
+    public function testASearchWithoutWordsGivesEveryText() :void
+    {
+        $this->searchable() ;
+
+        foreach( [ null , '' , '  ' , ' , ' ] as $search )
+        {
+            $this->assertFound( [ 'personal-data' ] , $search ) ;
+        }
+
+        $this->assertSame( [] , [ ...$this->documents->searches , ...$this->versions->searches ] ) ;
+    }
+
+    /**
+     * A model that tells no field to search in gives everything to who searches it : it is left aside.
+     */
+    public function testAModelWithoutAFieldToSearchInFindsNothing() :void
+    {
+        $this->documents->searchable = [ 'name' ] ;
+
+        $this->assertFound( [ 'personal-data' ] , 'personal' ) ;
+        $this->assertFound( []                  , 'Contenu 1' ) ;
+
+        $this->documents->searchable = [] ;
+        $this->versions->searchable  = [ 'text.fr' ] ;
+
+        $this->assertFound( []                  , 'personal' ) ;
+        $this->assertFound( [ 'personal-data' ] , 'Contenu 1' ) ;
+
+        $this->versions->searchable = [] ;
+
+        $this->assertFound( [ 'personal-data' ] , 'nowhere' ) ; // nothing is searched
+    }
+
+    public function testASearchAmongNoTextFindsNothing() :void
+    {
+        $this->searchable() ;
+
+        $this->documents->rows = [] ;
+
+        $this->assertFound( [] , 'personal' ) ;
+        $this->assertSame( [] , $this->names( null , 'personal' ) ) ;
+
+        $this->text( 'terms' ) ; // it has no version yet
+
+        $this->assertSame( [ 'terms' ] , $this->names( null , 'terms' ) ) ;
+    }
+
+    // =========================================================================
     // The languages
     // =========================================================================
 
@@ -325,6 +436,16 @@ final class LegalReaderTest extends TestCase
     // =========================================================================
 
     /**
+     * Asserts which texts a reader finds, by a search.
+     *
+     * @param list<string> $names
+     */
+    private function assertFound( array $names , ?string $search , string ...$roles ) :void
+    {
+        $this->assertSame( $names , $this->names( $this->roles( ...$roles ) , $search ) , sprintf( 'Searching "%s".' , $search ) ) ;
+    }
+
+    /**
      * Asserts that a reader finds nothing of the text.
      */
     private function assertHidden( string ...$roles ) :void
@@ -355,11 +476,30 @@ final class LegalReaderTest extends TestCase
     }
 
     /**
+     * Returns the names of the texts a search finds.
+     *
+     * @return list<string>
+     */
+    private function names( ?Closure $roles , ?string $search ) :array
+    {
+        return array_column( $this->reader->documents( $roles , search : $search ) , 'name' ) ;
+    }
+
+    /**
      * Returns what gives the roles of a reader.
      */
     private function roles( string ...$keys ) :Closure
     {
         return static fn() :array => $keys ;
+    }
+
+    /**
+     * Tells the fields a search is made in.
+     */
+    private function searchable() :void
+    {
+        $this->documents->searchable = [ 'name' , 'alternateName.fr' , 'description.fr' ] ;
+        $this->versions->searchable  = [ 'headline.fr' , 'changeSummary.fr' , 'text.fr' , 'text.en' ] ;
     }
 
     /**
@@ -370,5 +510,15 @@ final class LegalReaderTest extends TestCase
     private function text( string $name , array $fields = [] ) :void
     {
         $this->documents->rows[ $name ] = [ '_key' => $name , 'name' => $name , 'agreementType' => 'read' , ...$fields ] ;
+    }
+
+    /**
+     * Adds a version, published.
+     *
+     * @param array<string, mixed> $fields
+     */
+    private function version( string $name , int $number , array $fields ) :void
+    {
+        $this->versions->rows[ "$name-$number" ] = [ '_key' => "$name-$number" , 'isPartOf' => $name , 'version' => $number , 'datePublished' => '2030-01-01T00:00:00Z' , ...$fields ] ;
     }
 }

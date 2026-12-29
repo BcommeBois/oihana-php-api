@@ -272,6 +272,44 @@ final class LegalControllersTest extends TestCase
         $this->assertSame( 'Contenu' , $this->versions( 'getDraft' , self::MARIE , self::NAME , query : 'lang=en' )[ 1 ][ 'result' ][ 'text' ] ) ;
     }
 
+    public function testTheTextsAreSearchedAsTheCallerSeesThem() :void
+    {
+        $this->documents->searchable = [ 'name' ] ;
+        $this->versions->searchable  = [ 'text.fr' ] ;
+
+        $this->create() ;
+        $this->write() ;
+
+        $total = fn( string $who , string $query ) :int => $this->texts( 'list' , $who , query : $query )[ 1 ][ 'total' ] ;
+
+        $this->assertSame( 0 , $total( self::PAUL  , 'search=Contenu' ) ) ; // a draft
+        $this->assertSame( 0 , $total( self::MARIE , 'search=Contenu' ) ) ; // she did not ask for it
+        $this->assertSame( 1 , $total( self::MARIE , 'search=Contenu&manage=true' ) ) ;
+
+        $this->publish() ;
+
+        $this->assertSame( 1 , $total( self::PAUL , 'search=Contenu' ) ) ;
+        $this->assertSame( 1 , $total( self::PAUL , 'search=personal' ) ) ;
+        $this->assertSame( 0 , $total( self::PAUL , 'search=nowhere' ) ) ;
+        $this->assertSame( 1 , $total( self::PAUL , 'search=' ) ) ;
+
+        $answer = $this->texts( 'list' , self::PAUL , query : 'search=Contenu' )[ 1 ] ;
+
+        $this->assertStringContainsString( 'search=Contenu' , $answer[ 'url' ] ) ;
+        $this->assertArrayNotHasKey( 'text' , $answer[ 'result' ][ 0 ][ 'currentVersion' ] ) ;
+    }
+
+    public function testALongSearchIsRefused() :void
+    {
+        $this->documents->searchable = [ 'name' ] ;
+
+        $longest = str_repeat( 'é' , LegalInput::MAX_SEARCH ) ;
+
+        $this->assertSame( 200 , $this->texts( 'list' , self::PAUL , query : 'search=' . rawurlencode( $longest ) )[ 0 ] ) ;
+        $this->assertSame( 400 , $this->texts( 'list' , self::PAUL , query : 'search=' . rawurlencode( $longest . 'a' ) )[ 0 ] ) ;
+        $this->assertSame( 400 , $this->texts( 'list' , self::PAUL , query : 'search[]=a' )[ 0 ] ) ;
+    }
+
     // =========================================================================
     // The refusals
     // =========================================================================

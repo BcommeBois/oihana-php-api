@@ -150,6 +150,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Searching in the texts people read or accept** (2026-12-29) — `GET /legal` gave every text, and only its title could be looked
+  for. `?search=retention` now finds a text by its short name, its title or its description, or by the title, the summary of the
+  changes or the content of its version.
+  - The versions searched are the ones the text is shown with : the one in force for a reader, and with `?manage=true` the draft and
+    the one to come. A reader learns nothing of a draft, nor of a text for other roles. A version that was replaced is not searched.
+  - Each model tells the fields searched and the rule of the words, with `AQL::SEARCHABLE` and the options of `Search`. A model that
+    tells none finds nothing. When neither does, `search` is ignored and the list is whole, as before.
+  - A search holds at most 100 characters (`LegalInput::MAX_SEARCH`), or the answer is `400` : each word is looked for in contents
+    of up to 100 000 characters by language.
+
+  `LegalReader::documents()` takes a fourth argument, `search`.
 - **The color and the icon of a text** (2026-12-29) — the texts people read or accept all looked the same in a list.
   - `POST /legal` and `PATCH /legal/{id}` take a `color`, written `#RRGGBB`, and `null` takes it out. Every answer that shows a
     text gives it.

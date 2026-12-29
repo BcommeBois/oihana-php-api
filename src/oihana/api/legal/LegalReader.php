@@ -20,6 +20,7 @@ use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\in ;
 use function oihana\controllers\helpers\translate ;
 use function oihana\core\strings\key ;
 
@@ -38,12 +39,14 @@ use function oihana\core\strings\key ;
  * **Who answered** to a version finds it again, even once it was cancelled or its text retired : {@see self::answers()}. They are
  * told that it was, neither why nor by whom.
  *
- * What a version says is long : it is read with one version, never in a list.
+ * What a version says is long : it is read with one version, never in a list. A list is searched in it all the same :
+ * {@see self::documents()}.
  *
  * ```php
  * $reader = new LegalReader( $documents , $versions , 'fr' ) ;
  *
  * $reader->documents( fn() => [ '12' ] , 'en' ) ;                    // the texts in force for the role 12
+ * $reader->documents( null , search : 'retention' ) ;                // those that speak of it, for who writes them
  * $reader->document ( 'personal-data' , fn() => [ '12' ] , 'en' ) ;  // one of them, with what it says
  * $reader->document ( 'personal-data' , null ) ;                     // the same, for who writes it
  * ```
@@ -150,6 +153,11 @@ class LegalReader
         Schema::IS_PART_OF                    => Filter::DEFAULT ,
         Schema::VERSION                       => Filter::DEFAULT ,
     ] ;
+
+    /**
+     * The bind variable of the keys a search is made in.
+     */
+    private const string BIND_KEYS = 'legalKeys' ;
 
     /**
      * The bind variable of the name of a text.
@@ -311,16 +319,28 @@ class LegalReader
     /**
      * Reads the texts, by their names, with their versions but not what they say.
      *
+     * A search keeps the texts that hold it, or that have a version that does. It reads the versions the text is shown with, and
+     * no other : a reader is told nothing of a draft, nor of a version to come. Each model tells the fields it is made in, by
+     * `AQL::SEARCHABLE`, and how. A model that tells none finds nothing ; when none of the two does, the search is ignored.
+     *
      * @param callable():list<string>|null                 $roles    Returns the keys of the roles of the reader ; `null` for who
      *                                                               writes.
      * @param string|null                                  $language The language asked ; `null` for all of them.
      * @param callable( object , LegalTimeline ):void|null $complete Completes each text that is shown, from its versions.
+     * @param string|null                                  $search   The words searched ; `null` or blank for every text.
      *
      * @return list<object>
      *
      * @throws Throwable When the base cannot be read.
      */
-    public function documents( ?callable $roles , ?string $language = null , ?callable $complete = null ) :array
+    public function documents
+    (
+        ?callable $roles ,
+        ?string   $language = null ,
+        ?callable $complete = null ,
+        ?string   $search   = null
+    )
+    :array
     {
         $documents = [] ;
         $versions  = $this->versionsByText( $roles ) ;
@@ -344,7 +364,7 @@ class LegalReader
 
         ksort( $documents ) ;
 
-        return array_values( array_filter( $documents ) ) ;
+        return $this->searched( array_values( array_filter( $documents ) ) , $search ) ;
     }
 
     /**
@@ -556,6 +576,31 @@ class LegalReader
     }
 
     /**
+     * Returns the keys, among some, of what holds a search.
+     *
+     * @param Documents    $model  The model of the texts, or the one of the versions.
+     * @param list<string> $keys   The keys the search is made in.
+     * @param string       $search The words searched.
+     *
+     * @return list<string>
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private static function holding( Documents $model , array $keys , string $search ) :array
+    {
+        $binds = [] ;
+        $among = in( key( Schema::_KEY , AQL::DOC ) , aqlBind( $keys , $binds , self::BIND_KEYS ) ) ;
+
+        return array_column( $model->list
+        ([
+            Arango::BINDS        => $binds ,
+            Arango::CONDITIONS   => [ $among ] ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+            Arango::SEARCH       => $search ,
+        ]) , Schema::_KEY ) ;
+    }
+
+    /**
      * Whether a text is for a reader : it is used, and for everybody or for one of their roles.
      *
      * @param object                       $document The text.
@@ -589,6 +634,62 @@ class LegalReader
     private static function notFound() :Error404
     {
         return new Error404( 'Not found' ) ;
+    }
+
+    /**
+     * Keeps the texts that hold a search, or that are shown with a version that does.
+     *
+     * @param list<object> $documents The texts, as they are shown.
+     * @param string|null  $search    The words searched.
+     *
+     * @return list<object>
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function searched( array $documents , ?string $search ) :array
+    {
+        $inDocuments = self::searches( $this->documents , $search ) ;
+        $inVersions  = self::searches( $this->versions  , $search ) ;
+
+        if( !$inDocuments && !$inVersions )
+        {
+            return $documents ;
+        }
+
+        $versionsOf = static fn( object $document ) :array => array_column( array_filter
+        ([
+            $document->{ LegalDocument::CURRENT_VERSION } ,
+            $document->{ LegalDocument::DRAFT }            ?? null ,
+            $document->{ LegalDocument::UPCOMING_VERSION } ?? null ,
+        ]) , Schema::_KEY ) ;
+
+        $shown    = array_merge( ...array_map( $versionsOf , $documents ) ) ;
+        $names    = $inDocuments ? self::holding( $this->documents , array_column( $documents , Schema::_KEY ) , $search ) : [] ;
+        $versions = $inVersions  ? self::holding( $this->versions  , $shown                                    , $search ) : [] ;
+
+        return array_values( array_filter
+        (
+            $documents ,
+            static fn( object $document ) :bool => in_array( $document->{ Schema::_KEY } , $names , true )
+                                                || array_intersect( $versionsOf( $document ) , $versions ) !== []
+        )) ;
+    }
+
+    /**
+     * Whether a model searches something : without words, or without a field to search in, it would give everything.
+     *
+     * @param Documents   $model  The model.
+     * @param string|null $search The words searched.
+     *
+     * @return bool
+     *
+     * @throws Throwable When the words cannot be bound.
+     */
+    private static function searches( Documents $model , ?string $search ) :bool
+    {
+        $binds = [] ;
+
+        return $model->prepareSearch( $search , $binds ) !== null ;
     }
 
     /**

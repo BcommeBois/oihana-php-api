@@ -26,6 +26,7 @@ final class LegalModel extends Documents
      */
     public function __construct()
     {
+        $this->queryId = 'texts' ;
     }
 
     /**
@@ -54,6 +55,13 @@ final class LegalModel extends Documents
      * @var array<string, array<string, mixed>>
      */
     public array $rows = [] ;
+
+    /**
+     * What was searched : the key of each document read, with the words.
+     *
+     * @var list<array{ 0 : string , 1 : string }>
+     */
+    public array $searches = [] ;
 
     /**
      * How many writes were made : it gives the dates.
@@ -169,7 +177,9 @@ final class LegalModel extends Documents
     }
 
     /**
-     * Whether a document holds what the conditions ask : each one is `doc.field == @value`, or `doc.field IN @values`.
+     * Whether a document holds what the conditions ask : each one is `doc.field == @value`, or `doc.field IN @values`. A search is
+     * a text found in one of {@see Documents::$searchable} : `text.fr` is the French of `text`. Without one, everything holds it, as
+     * with the library.
      *
      * @param array<string, mixed>    $row
      * @param array<array-key, mixed> $init
@@ -192,7 +202,23 @@ final class LegalModel extends Documents
             }
         }
 
-        return true ;
+        $search = $init[ Arango::SEARCH ] ?? null ;
+
+        if( $search === null || $this->searchable === [] )
+        {
+            return true ;
+        }
+
+        $this->searches[] = [ $row[ Schema::_KEY ] , $search ] ;
+
+        return array_any( $this->searchable , static function( string $path ) use ( $row , $search ) :bool
+        {
+            [ $field , $language ] = [ ...explode( '.' , $path ) , null ] ;
+
+            $text = $language === null ? $row[ $field ] ?? '' : $row[ $field ][ $language ] ?? '' ;
+
+            return str_contains( $text , $search ) ;
+        }) ;
     }
 
     /**
