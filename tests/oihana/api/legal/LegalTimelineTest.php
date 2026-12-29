@@ -13,6 +13,7 @@ use org\schema\constants\Schema ;
 
 use oihana\api\legal\LegalTimeline ;
 
+use xyz\oihana\schema\constants\LegalStrategy ;
 use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
 use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
@@ -252,5 +253,130 @@ final class LegalTimelineTest extends TestCase
         $this->expectException( DateMalformedStringException::class ) ;
 
         self::at( '2030-03-10' , [ self::version( 1 , '2030-01-05' , 'not a date' ) ] ) ;
+    }
+
+    /**
+     * Whether the text waits for somebody, from the versions they answered to.
+     *
+     * @param list<array{0:bool|null,1?:bool}> $versions Whether each version asks to be read again, and whether it was cancelled.
+     * @param list<int>                        $answered
+     */
+    #[DataProvider( 'answers' )]
+    public function testWhetherTheTextWaitsForSomebody( array $versions , array $answered , bool $pending , ?int $last ) :void
+    {
+        $timeline = new LegalTimeline( self::asked( $versions ) , new DateTimeImmutable( '2030-06-01T00:00:00Z' ) ) ;
+
+        $this->assertSame( $pending , $timeline->isPending( $answered ) ) ;
+        $this->assertSame( $last , $timeline->lastAnswered( $answered ) ) ;
+        $this->assertFalse( $timeline->isBlocking( $answered ) ) ; // a reminder never blocks
+    }
+
+    /**
+     * @return array<string, array{0:list<array{0:bool|null,1?:bool}>,1:list<int>,2:bool,3:int|null}>
+     */
+    public static function answers() :array
+    {
+        return
+        [
+            'nothing was answered'                     => [ [ [ true ] ]                               , []        , true  , null ] ,
+            'nothing answered, a mistake is corrected' => [ [ [ true ] , [ false ] ]                   , []        , true  , null ] ,
+            'the version in force'                     => [ [ [ true ] ]                               , [ 1 ]     , false , 1    ] ,
+            'a mistake was corrected since'            => [ [ [ true ] , [ false ] ]                   , [ 1 ]     , false , 1    ] ,
+            'a version to read again came since'       => [ [ [ true ] , [ true ] ]                    , [ 1 ]     , true  , 1    ] ,
+            'nothing tells whether to read it again'   => [ [ [ true ] , [ null ] ]                    , [ 1 ]     , true  , 1    ] ,
+            'it was missed, a mistake is corrected'    => [ [ [ true ] , [ true ] , [ false ] ]        , [ 1 ]     , true  , 1    ] ,
+            'the one to read again was read'           => [ [ [ true ] , [ true ] , [ false ] ]        , [ 2 , 1 ] , false , 2    ] ,
+            'the version read was cancelled'           => [ [ [ true ] , [ true , true ] ]             , [ 2 ]     , true  , null ] ,
+            'the one before the version cancelled'     => [ [ [ true ] , [ true , true ] ]             , [ 1 , 2 ] , false , 1    ] ,
+            'a cancelled version is not asked'         => [ [ [ true ] , [ true , true ] , [ false ] ] , [ 1 ]     , false , 1    ] ,
+            'a version that does not exist'            => [ [ [ true ] ]                               , [ 9 ]     , true  , null ] ,
+            'no version'                               => [ []                                         , []        , false , null ] ,
+            'every version was cancelled'              => [ [ [ true , true ] ]                        , []        , false , null ] ,
+        ] ;
+    }
+
+    /**
+     * A version to come asks nothing yet, and one that has ended asks nothing any more.
+     */
+    public function testOnlyAVersionInForceWaits() :void
+    {
+        $versions =
+        [
+            ...self::asked( [ [ true ] ] ) ,
+            self::version( 2 , '2030-01-02T00:00:00Z' , '2030-03-16T00:00:00Z' , [ LegalDocumentVersion::VALID_THROUGH => '2030-05-01T00:00:00Z' ] ) ,
+        ] ;
+
+        $pending  = static fn( string $date ) :bool => new LegalTimeline( $versions , new DateTimeImmutable( $date ) )->isPending( [ 1 ] ) ;
+
+        $this->assertFalse( $pending( '2030-03-15T23:59:59Z' ) ) ;
+        $this->assertTrue ( $pending( '2030-03-16T00:00:00Z' ) ) ;
+        $this->assertFalse( $pending( '2030-05-01T00:00:00Z' ) ) ;
+    }
+
+    /**
+     * Whether the application is closed until somebody answers.
+     */
+    #[DataProvider( 'strategies' )]
+    public function testWhetherTheTextBlocks( ?string $strategy , ?string $deadline , bool $pending , bool $blocking ) :void
+    {
+        $versions =
+        [
+            self::version( 1 , '2030-01-01T00:00:00Z' , '2030-01-01T00:00:00Z' ,
+            [
+                LegalDocumentVersion::DEADLINE => $deadline ,
+                LegalDocumentVersion::STRATEGY => $strategy ,
+            ] ) ,
+        ] ;
+
+        $timeline = new LegalTimeline( $versions , new DateTimeImmutable( '2030-06-01T00:00:00Z' ) ) ;
+
+        $this->assertSame( $pending  , $timeline->isPending ( [] ) ) ;
+        $this->assertSame( $blocking , $timeline->isBlocking( [] ) ) ;
+
+        $this->assertFalse( $timeline->isPending ( [ 1 ] ) ) ;
+        $this->assertFalse( $timeline->isBlocking( [ 1 ] ) ) ;
+    }
+
+    /**
+     * @return array<string, array{0:string|null,1:string|null,2:bool,3:bool}>
+     */
+    public static function strategies() :array
+    {
+        return
+        [
+            'available'                   => [ LegalStrategy::AVAILABLE , null                   , false , false ] ,
+            'reminder'                    => [ LegalStrategy::REMINDER  , null                   , true  , false ] ,
+            'immediate'                   => [ LegalStrategy::IMMEDIATE , null                   , true  , true  ] ,
+            'deadline, one second before' => [ LegalStrategy::DEADLINE  , '2030-06-01T00:00:01Z' , true  , false ] ,
+            'deadline, at its date'       => [ LegalStrategy::DEADLINE  , '2030-06-01T00:00:00Z' , true  , true  ] ,
+            'deadline, without a date'    => [ LegalStrategy::DEADLINE  , null                   , true  , false ] ,
+            'nothing tells it'            => [ null                     , null                   , true  , false ] ,
+        ] ;
+    }
+
+    /**
+     * Returns the versions of a text, one each month.
+     *
+     * @param list<array{0:bool|null,1?:bool}> $versions Whether each one asks to be read again, and whether it was cancelled.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function asked( array $versions ) :array
+    {
+        $asked = [] ;
+
+        foreach( $versions as $index => $version )
+        {
+            $date = sprintf( '2030-%02d-01T00:00:00Z' , $index + 1 ) ;
+
+            $asked[] = self::version( $index + 1 , $date , $date ,
+            [
+                LegalDocumentVersion::CANCELLED_AT    => ( $version[ 1 ] ?? false ) ? '2030-05-15T00:00:00Z' : null ,
+                LegalDocumentVersion::REVIEW_REQUIRED => $version[ 0 ] ,
+                LegalDocumentVersion::STRATEGY        => LegalStrategy::REMINDER ,
+            ] ) ;
+        }
+
+        return $asked ;
     }
 }

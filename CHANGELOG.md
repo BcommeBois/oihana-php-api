@@ -150,6 +150,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **What people answered to the texts they read or accept** (2026-12-29) — a text could be published and read, and nothing told who had
+  read it : an application could neither show it to those who had not, nor stop showing it.
+  - `LegalAgreements::agree()` keeps the answer of a person to the version in force, with its date, its language, the application and
+    the fingerprint of the version. Another version is refused (`legal_version_not_current`). A request sent twice receives the first
+    answer. Neither the IP address nor the browser is kept.
+  - `documents()` and `pending()` tell which texts wait for a person (`pending`), and whether the application must not be used before
+    they answer (`blocking`). A text waits again when a version to read again came since the last answer, even if a mistake was
+    corrected after it. An answer to a version cancelled since no longer counts. `LegalTimeline` computes it at each reading.
+  - `answers()` and `answer()` give them back what they read, even once it was cancelled or retired, without why nor by whom.
+  - `register()` removes the answers with their account.
+
+  Nothing calls it yet : the routes come next.
 - **What becomes of a disabled account, and of the services it owns** (2026-12-29) — an application showed a disabled account
   without a word on its removal, a service whose calls are refused as an active one, and the sessions closed by a new password
   without a reason.

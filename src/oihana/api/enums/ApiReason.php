@@ -204,6 +204,13 @@ class ApiReason
     public const string LEGAL_VERSION_NOT_CANCELLABLE = 'legal_version_not_cancellable' ;
 
     /**
+     * `409`. The version somebody answers to is no longer the one in
+     * force : another one replaced it, or it was cancelled. The UI shows
+     * the text again.
+     */
+    public const string LEGAL_VERSION_NOT_CURRENT = 'legal_version_not_current' ;
+
+    /**
      * `409`. A version already waits for the date it comes into force. It
      * is cancelled before another one is published.
      */

@@ -13,7 +13,7 @@ use oihana\arango\models\Documents ;
 use org\schema\constants\Schema ;
 
 /**
- * Texts, or versions, kept in memory : a key is taken once, and a write asks the condition of
+ * Texts, versions, or answers, kept in memory : a key is taken once, and a write asks the condition of
  * {@see \oihana\api\legal\LegalRegister} as the base does.
  *
  * @package tests\oihana\api\legal
@@ -68,6 +68,13 @@ final class LegalModel extends Documents
         if( $this->conflict )
         {
             throw new ConflictException() ;
+        }
+
+        if( isset( $init[ Arango::KEY ] ) )
+        {
+            $this->rows = array_filter( $this->rows , static fn( array $row ) :bool => ( $row[ $init[ Arango::KEY ] ] ?? null ) !== $init[ Arango::VALUE ] ) ;
+
+            return null ;
         }
 
         $row = $this->find( $init ) ;

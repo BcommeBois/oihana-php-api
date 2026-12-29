@@ -14,6 +14,7 @@ use oihana\exceptions\http\Error404 ;
 use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+use xyz\oihana\schema\legal\LegalAgreement ;
 use xyz\oihana\schema\legal\LegalDocument ;
 use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
@@ -33,6 +34,9 @@ use function oihana\core\strings\key ;
  *
  * A text is read in the language asked, or in the first one of the application when it is not translated : `inLanguage` tells
  * which languages a version has. Without a language, each text is given in all of them.
+ *
+ * **Who answered** to a version finds it again, even once it was cancelled or its text retired : {@see self::answers()}. They are
+ * told that it was, neither why nor by whom.
  *
  * What a version says is long : it is read with one version, never in a list.
  *
@@ -169,6 +173,84 @@ class LegalReader
     private $clock ;
 
     /**
+     * Completes an answer with the text and the version it is about, with what the version says, in the language it was shown in.
+     *
+     * @param object $agreement The answer, as it is stored : a {@see LegalAgreement}. It is left as it was.
+     *
+     * @return object
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function answer( object $agreement ) :object
+    {
+        $language = $agreement->{ LegalAgreement::IN_LANGUAGE } ?? null ;
+        $answer   = $this->answers( [ $agreement ] , $language )[ 0 ] ;
+
+        if( is_object( $answer->{ LegalAgreement::OBJECT } ) )
+        {
+            $this->tell( $answer->{ LegalAgreement::OBJECT } , $language ) ;
+        }
+
+        return $answer ;
+    }
+
+    /**
+     * Completes some answers with the text and the version each one is about, without what the versions say.
+     *
+     * @param list<object> $agreements The answers, as they are stored : {@see LegalAgreement}. They are left as they were.
+     * @param string|null  $language   The language asked ; `null` for all of them.
+     *
+     * @return list<object> The answers, in the same order. A text or a version that is not found stays a key.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function answers( array $agreements , ?string $language = null ) :array
+    {
+        if( $agreements === [] )
+        {
+            return [] ;
+        }
+
+        $answers   = [] ;
+        $documents = [] ;
+        $reader    = static fn() :array => [] ; // a reader, whatever their roles
+        $versions  = $this->versionsByText( $reader ) ;
+
+        foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $reader ) ] ) as $document )
+        {
+            $documents[ $document->{ Schema::_KEY } ] = $document ;
+        }
+
+        foreach( $agreements as $agreement )
+        {
+            $answer   = clone $agreement ;
+            $name     = $agreement->{ LegalAgreement::DOCUMENT } ;
+            $document = $documents[ $name ] ?? null ;
+            $version  = array_find
+            (
+                $versions[ $name ] ?? [] ,
+                static fn( object $version ) :bool => $version->{ Schema::_KEY } === $agreement->{ LegalAgreement::OBJECT }
+            ) ;
+
+            if( $document !== null )
+            {
+                $answer->{ LegalAgreement::DOCUMENT } = $this->answered( $document , $language ) ;
+            }
+
+            if( $version !== null )
+            {
+                $timeline = $this->timeline( $versions[ $name ] ) ;
+
+                $answer->{ LegalAgreement::OBJECT } = $this->shown( $version , $timeline , $reader , $language ) ;
+            }
+
+            $answers[] = $answer ;
+        }
+
+        return $answers ;
+    }
+
+    /**
      * Reads a text, with what its version in force says.
      *
      * @param string                       $name     The short name of the text.
@@ -183,7 +265,8 @@ class LegalReader
     public function document( string $name , ?callable $roles , ?string $language = null ) :object
     {
         $found    = $this->find( $name , $roles ) ;
-        $document = $this->described( $found , $this->versionsOf( $name , $roles ) , $roles , $language ) ;
+        $versions = $this->versionsOf( $name , $roles ) ;
+        $document = $this->described( $found , $versions , $this->timeline( $versions ) , $roles , $language ) ;
 
         if( $document === null )
         {
@@ -201,30 +284,34 @@ class LegalReader
     /**
      * Reads the texts, by their names, with their versions but not what they say.
      *
-     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked ; `null` for all of them.
+     * @param callable():list<string>|null                 $roles    Returns the keys of the roles of the reader ; `null` for who
+     *                                                               writes.
+     * @param string|null                                  $language The language asked ; `null` for all of them.
+     * @param callable( object , LegalTimeline ):void|null $complete Completes each text that is shown, from its versions.
      *
      * @return list<object>
      *
      * @throws Throwable When the base cannot be read.
      */
-    public function documents( ?callable $roles , ?string $language = null ) :array
+    public function documents( ?callable $roles , ?string $language = null , ?callable $complete = null ) :array
     {
         $documents = [] ;
-        $versions  = [] ;
-
-        foreach( $this->versions->list( [ Arango::QUERY_FIELDS => self::versionFields( $roles ) ] ) as $version )
-        {
-            $versions[ $version->{ Schema::IS_PART_OF } ][] = $version ;
-        }
+        $versions  = $this->versionsByText( $roles ) ;
 
         foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $roles ) ] ) as $document )
         {
             if( self::isFor( $document , $roles ) )
             {
-                $name = $document->{ Schema::_KEY } ;
+                $name     = $document->{ Schema::_KEY } ;
+                $timeline = $this->timeline( $versions[ $name ] ?? [] ) ;
+                $shown    = $this->described( $document , $versions[ $name ] ?? [] , $timeline , $roles , $language ) ;
 
-                $documents[ $name ] = $this->described( $document , $versions[ $name ] ?? [] , $roles , $language ) ;
+                if( $shown !== null && $complete !== null )
+                {
+                    $complete( $shown , $timeline ) ;
+                }
+
+                $documents[ $name ] = $shown ;
             }
         }
 
@@ -324,10 +411,31 @@ class LegalReader
     }
 
     /**
+     * Returns a text as it is shown to who answered to one of its versions : it may be retired since.
+     *
+     * @param object      $document The text, as it is stored. It is left as it was.
+     * @param string|null $language The language asked.
+     *
+     * @return object
+     */
+    private function answered( object $document , ?string $language ) :object
+    {
+        $shown = clone $document ;
+
+        if( $document->{ LegalDocument::RETIRED_AT } !== null )
+        {
+            $shown->{ Schema::CREATIVE_WORK_STATUS } = LegalDocumentStatus::RETIRED ;
+        }
+
+        return self::without( $this->translated( $shown , self::DOCUMENT_TEXTS , $language ) , self::HIDDEN_DOCUMENT_FIELDS ) ;
+    }
+
+    /**
      * Completes a text with its versions.
      *
      * @param object                       $document The text, as it is stored.
      * @param list<object>                 $versions Its versions, as they are stored.
+     * @param LegalTimeline                $timeline The same, today.
      * @param callable():list<string>|null $roles    The roles of the reader ; `null` for who writes.
      * @param string|null                  $language The language asked.
      *
@@ -335,10 +443,17 @@ class LegalReader
      *
      * @throws Throwable When a date of a version cannot be read.
      */
-    private function described( object $document , array $versions , ?callable $roles , ?string $language ) :?object
+    private function described
+    (
+        object        $document ,
+        array         $versions ,
+        LegalTimeline $timeline ,
+        ?callable     $roles ,
+        ?string       $language
+    )
+    :?object
     {
-        $timeline = $this->timeline( $versions ) ;
-        $current  = $timeline->current() ;
+        $current = $timeline->current() ;
 
         if( $roles !== null && $current === null )
         {
@@ -546,6 +661,27 @@ class LegalReader
         $besides = $roles === null ? self::MANAGED_VERSION_FIELDS : self::HIDDEN_VERSION_FIELDS ;
 
         return [ ...self::VERSION_FIELDS , ...$besides ] ;
+    }
+
+    /**
+     * Reads the versions of every text.
+     *
+     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     *
+     * @return array<string, list<object>> The versions, by the short name of their text.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function versionsByText( ?callable $roles ) :array
+    {
+        $versions = [] ;
+
+        foreach( $this->versions->list( [ Arango::QUERY_FIELDS => self::versionFields( $roles ) ] ) as $version )
+        {
+            $versions[ $version->{ Schema::IS_PART_OF } ][] = $version ;
+        }
+
+        return $versions ;
     }
 
     /**

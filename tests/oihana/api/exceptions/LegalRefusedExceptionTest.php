@@ -38,7 +38,7 @@ final class LegalRefusedExceptionTest extends TestCase
             $sentences[] = $exception->getMessage() ;
         }
 
-        $this->assertCount( 7 , $sentences ) ;
+        $this->assertCount( 8 , $sentences ) ;
         $this->assertSame( $sentences , array_unique( $sentences ) ) ;
     }
 

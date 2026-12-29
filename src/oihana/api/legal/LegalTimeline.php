@@ -8,6 +8,7 @@ use DateTimeInterface ;
 
 use org\schema\constants\Schema ;
 
+use xyz\oihana\schema\constants\LegalStrategy ;
 use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
 use xyz\oihana\schema\legal\LegalDocumentVersion ;
 
@@ -22,6 +23,8 @@ use function oihana\core\accessors\getKeyValue ;
  *
  * The version in force is the last one published, not cancelled, whose `validFrom` has come. When its `validThrough` has passed,
  * nothing is in force : the version before does not come back. It does when a version is cancelled.
+ *
+ * It tells also whether the text waits for somebody, from the versions they answered to : {@see self::isPending()}.
  *
  * What was not done yet at the date does not count : a version published later is still a draft, a version cancelled later is
  * still in force. The class tells so what the text said on any past day.
@@ -157,6 +160,95 @@ class LegalTimeline
     }
 
     /**
+     * Tells whether the application must not be used before a person answers.
+     *
+     * It is so when the text waits for them, and its version in force is `immediate`, or `deadline` once its date has passed.
+     *
+     * @param list<int> $answered The numbers of the versions the person answered to, in any order.
+     *
+     * @return bool
+     *
+     * @throws DateMalformedStringException When a date of the version cannot be read.
+     */
+    public function isBlocking( array $answered ) :bool
+    {
+        if( !$this->isPending( $answered ) )
+        {
+            return false ;
+        }
+
+        return match( $this->strategyOf( $this->current() ) )
+        {
+            LegalStrategy::DEADLINE  => $this->hasCome( $this->current() ?? [] , LegalDocumentVersion::DEADLINE ) ,
+            LegalStrategy::IMMEDIATE => true ,
+            default                  => false ,
+        } ;
+    }
+
+    /**
+     * Tells whether the text waits for the answer of a person.
+     *
+     * It does until they answer to one of its versions. It does again as soon as a version that came into force since asks to be
+     * read again : its `reviewRequired` is not `false`. The one they missed may not be the last one : a correction of a mistake
+     * that comes after it does not hide it.
+     *
+     * An answer to a version cancelled since no longer counts. A text whose version in force is only `available` waits for nobody.
+     *
+     * ```php
+     * // Version 1, version 2 to read again, version 3 that corrects a mistake.
+     * $timeline->isPending( []    ) ; // true
+     * $timeline->isPending( [ 1 ] ) ; // true : version 2 was missed
+     * $timeline->isPending( [ 2 ] ) ; // false
+     * ```
+     *
+     * @param list<int> $answered The numbers of the versions the person answered to, in any order.
+     *
+     * @return bool
+     *
+     * @throws DateMalformedStringException When a date of a version cannot be read.
+     */
+    public function isPending( array $answered ) :bool
+    {
+        $current = $this->current() ;
+
+        if( $current === null || $this->strategyOf( $current ) === LegalStrategy::AVAILABLE )
+        {
+            return false ;
+        }
+
+        $last = $this->lastAnswered( $answered ) ;
+
+        if( $last === null )
+        {
+            return true ;
+        }
+
+        foreach( $this->started as $number => $version )
+        {
+            if( $number > $last && getKeyValue( $version , LegalDocumentVersion::REVIEW_REQUIRED ) !== false )
+            {
+                return true ;
+            }
+        }
+
+        return false ;
+    }
+
+    /**
+     * Returns the last version a person answered to, among those that count : it came into force, and was not cancelled since.
+     *
+     * @param list<int> $answered The numbers of the versions the person answered to, in any order.
+     *
+     * @return int|null Its number ; null when no answer counts.
+     */
+    public function lastAnswered( array $answered ) :?int
+    {
+        $counted = array_intersect( $answered , array_keys( $this->started ) ) ;
+
+        return $counted === [] ? null : max( $counted ) ;
+    }
+
+    /**
      * Tells the state of a version.
      *
      * A version whose `validThrough` has passed stays published : nothing replaced it.
@@ -264,5 +356,17 @@ class LegalTimeline
     private function numberOf( array|object $version ) :int
     {
         return (int) getKeyValue( $version , Schema::VERSION , 0 ) ;
+    }
+
+    /**
+     * Returns how a version is put before its readers.
+     *
+     * @param array<string, mixed>|object|null $version The version, if any.
+     *
+     * @return mixed One of {@see LegalStrategy} ; null when nothing tells it.
+     */
+    private function strategyOf( array|object|null $version ) :mixed
+    {
+        return $version === null ? null : getKeyValue( $version , LegalDocumentVersion::STRATEGY ) ;
     }
 }
