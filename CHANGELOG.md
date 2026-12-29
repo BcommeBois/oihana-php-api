@@ -177,6 +177,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     lock would alert. `MeSessionsController`, `UsersSessionsController` and `UserStatusController` announce it first, given
     `UserTokensRevokerTrait::EXPECTED_LOCKS`.
   - No account is locked by the API : it tells, a person decides. Nothing changes until an application declares the routes.
+- **`AuthUsersPurgeCommand` removes what the accounts no longer need** (2026-12-29) — a disabled account was kept for ever, like a
+  new email address nobody confirmed. Meant to run every day ; `--dry-run` tells what would be done. The report names the accounts
+  by their key alone.
+  - The accounts disabled for `PURGE_DISABLED_AFTER` days are removed as `DELETE /users/{id}` removes them. `0`, the default, keeps
+    them. A superadmin and a protected account are never removed, and nobody is when the superadmin role cannot be found.
+  - Each removal is traced in the audit before anything else, `user.purged`, without a name nor an email. No trace, no removal.
+  - An account disabled before `disabledAt` was written receives the date of the day : the time it is kept starts then.
+  - A new address whose code has expired is given up, in Zitadel too, as when the person cancels it.
+  - An account that waits for an invitation the base has removed becomes `expired`.
+  - A step that fails does not stop the others, and the command ends on a failure.
 - **`PATCH /users/{id}/status` keeps the date an account was disabled** (2026-12-29) — `disabledAt`, emptied when the account is
   enabled. Disabling again an account already disabled does not move it.
 - **An email tells the team that the services of an account stopped with it** (2026-12-29) — a service is refused as soon as its
