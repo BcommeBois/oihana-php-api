@@ -51,6 +51,9 @@ final class LegalInputTest extends TestCase
         yield 'a creation for everybody'     => [ 'creation' , [ ...self::CREATED , 'roles' => [] ] ] ;
         yield 'a creation, what is optional' => [ 'creation' , [ ...self::CREATED , 'additionalType' => null , 'description' => null , 'roles' => null ] ] ;
         yield 'a name with a number'         => [ 'creation' , [ ...self::CREATED , 'name' => 'terms-2030' ] ] ;
+        yield 'a creation with its color'    => [ 'creation' , [ ...self::CREATED , 'color' => '#22C55E' ] ] ;
+        yield 'a change of the color'        => [ 'change'   , [ 'color' => '#22c55e' ] ] ;
+        yield 'a color taken out'            => [ 'change'   , [ 'color' => null ] ] ;
         yield 'a change of nothing'          => [ 'change'   , [] ] ;
         yield 'a change of one thing'        => [ 'change'   , [ 'roles' => [ '12' , '13' ] ] ] ;
         yield 'a change of the title'        => [ 'change'   , [ 'alternateName' => [ 'fr' => 'Vos données' , 'en' => 'Your data' ] ] ] ;
@@ -119,6 +122,15 @@ final class LegalInputTest extends TestCase
         yield 'a role without its key'    => [ 'creation' , [ ...self::CREATED , 'roles' => [ '12' , 13 ] ]          , 'roles.1' , 'string' ] ;
         yield 'an unknown field'          => [ 'creation' , [ ...self::CREATED , 'retiredAt' => 'x' ]                , 'retiredAt' , 'not expected' ] ;
 
+        yield 'a color by its name'       => [ 'change' , [ 'color' => 'green' ]       , 'color' , '#RRGGBB' ] ;
+        yield 'a short color'             => [ 'change' , [ 'color' => '#2C5' ]        , 'color' , '#RRGGBB' ] ;
+        yield 'a color without its sign'  => [ 'change' , [ 'color' => '22C55E' ]      , 'color' , '#RRGGBB' ] ;
+        yield 'a color with a line'       => [ 'change' , [ 'color' => "#22C55E\n" ]   , 'color' , '#RRGGBB' ] ;
+        yield 'a color with its opacity'  => [ 'change' , [ 'color' => '#22C55EFF' ]   , 'color' , '#RRGGBB' ] ;
+        yield 'a color that is a number'  => [ 'change' , [ 'color' => 225500 ]        , 'color' , '#RRGGBB' ] ;
+        yield 'a color that is a list'    => [ 'change' , [ 'color' => [ '#22C55E' ] ] , 'color' , '#RRGGBB' ] ;
+        yield 'an empty color'            => [ 'change' , [ 'color' => '' ]            , 'color' , '#RRGGBB' ] ;
+        yield 'an icon nobody writes'     => [ 'change' , [ 'icon' => '1048576' ]    , 'icon'  , 'not expected' ] ;
         yield 'a name that changes'       => [ 'change' , [ 'name' => 'terms' ]                     , 'name' , 'not expected' ] ;
         yield 'an act emptied'            => [ 'change' , [ 'agreementType' => null ]               , 'agreementType' , 'required' ] ;
         yield 'a default title left out'  => [ 'change' , [ 'alternateName' => [ 'en' => 'Terms' ] ] , 'alternateName.fr' , 'required' ] ;

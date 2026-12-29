@@ -67,6 +67,11 @@ class LegalInput
     }
 
     /**
+     * What a color is made of : `#RRGGBB`.
+     */
+    public const string COLOR_PATTERN = '/^#[0-9a-fA-F]{6}\z/' ;
+
+    /**
      * The most characters a short name holds.
      */
     public const int MAX_NAME = 64 ;
@@ -168,7 +173,7 @@ class LegalInput
             $needed += $this->title() ;
         }
 
-        return $this->check( $body , [ ...$this->told() , ...$needed ] , errors : $this->rolesErrors( $body ) ) ;
+        return $this->check( $body , [ ...$this->told() , ...$needed ] , errors : $this->toldErrors( $body ) ) ;
     }
 
     /**
@@ -191,7 +196,7 @@ class LegalInput
                 ...$this->title() ,
                 Schema::NAME => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::NAME_PATTERN ] ,
             ] ,
-            errors : $this->rolesErrors( $body )
+            errors : $this->toldErrors( $body )
         ) ;
     }
 
@@ -322,6 +327,22 @@ class LegalInput
     }
 
     /**
+     * Refuses a color that is not written `#RRGGBB`. An empty one is refused too, where the rules would take it for none.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, string> The error, by field ; empty when the color suits, or when there is none.
+     */
+    private static function colorErrors( array $body ) :array
+    {
+        $color = $body[ LegalDocument::COLOR ] ?? null ;
+
+        return $color === null || ( is_string( $color ) && preg_match( self::COLOR_PATTERN , $color ) === 1 )
+             ? []
+             : [ LegalDocument::COLOR => LegalDocument::COLOR . ' must be written #RRGGBB' ] ;
+    }
+
+    /**
      * Whether a value is a date that tells its time and its time zone.
      *
      * @param mixed $value The value.
@@ -423,9 +444,22 @@ class LegalInput
             ...$this->byLanguage( Schema::ALTERNATE_NAME , $this->text( $this->maxTitle   ) ) ,
             ...$this->byLanguage( Schema::DESCRIPTION    , $this->text( $this->maxSummary ) ) ,
             LegalDocument::AGREEMENT_TYPE => $this->oneOf( LegalAgreementType::getAll() ) ,
+            LegalDocument::COLOR          => [ 'nullable' ] , // colorErrors() checks it
             LegalDocument::ROLES          => [ 'nullable' , 'array' ] ,
             LegalDocument::ROLES . '.*'   => [ 'required' , 'string' ] ,
             Schema::ADDITIONAL_TYPE       => $this->oneOf( LegalDocumentType::getAll() ) ,
         ] ;
+    }
+
+    /**
+     * Refuses what the rules cannot tell of a text : its color and its roles.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, string> The errors, by field.
+     */
+    private function toldErrors( array $body ) :array
+    {
+        return [ ...self::colorErrors( $body ) , ...$this->rolesErrors( $body ) ] ;
     }
 }

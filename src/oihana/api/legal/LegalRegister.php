@@ -96,6 +96,7 @@ class LegalRegister
     public const array DOCUMENT_FIELDS =
     [
         LegalDocument::AGREEMENT_TYPE ,
+        LegalDocument::COLOR          ,
         LegalDocument::ROLES          ,
         Schema::ADDITIONAL_TYPE       ,
         Schema::ALTERNATE_NAME        ,

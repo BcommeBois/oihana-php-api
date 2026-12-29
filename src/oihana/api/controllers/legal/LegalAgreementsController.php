@@ -21,6 +21,8 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use xyz\oihana\schema\legal\LegalAgreement ;
+
 use function oihana\core\container\resolveDependency ;
 
 /**
@@ -89,6 +91,9 @@ abstract class LegalAgreementsController extends LegalController
     protected function agreementsFor( ?Request $request , ?Response $response , array $init , string $userKey ) :mixed
     {
         $agreements = $this->agreements->answers( $userKey , $this->prepareLang( $request , $init ) ) ;
+        $documents  = array_column( $agreements , LegalAgreement::DOCUMENT ) ;
+
+        $this->showMediaHeld( $request , $documents ) ;
 
         return $this->success( $request , $response , $agreements , [ Output::TOTAL => count( $agreements ) ] ) ;
     }
@@ -118,6 +123,8 @@ abstract class LegalAgreementsController extends LegalController
         $documents = $this->prepareBoolean( $request , $init , name : self::PENDING ) === true
                    ? $this->agreements->pending  ( $userKey , $keys , $lang , $exempt )
                    : $this->agreements->documents( $userKey , $keys , $lang , $exempt ) ;
+
+        $this->showMediaHeld( $request , $documents ) ;
 
         return $this->success( $request , $response , $documents , [ Output::TOTAL => count( $documents ) ] ) ;
     }

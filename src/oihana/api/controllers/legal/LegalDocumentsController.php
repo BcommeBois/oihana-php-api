@@ -2,15 +2,31 @@
 
 namespace oihana\api\controllers\legal ;
 
+use InvalidArgumentException ;
+use ReflectionException ;
 use Throwable ;
 
+use DI\Container ;
+use DI\DependencyException ;
+use DI\NotFoundException ;
+
+use oihana\api\exceptions\LegalInvalidException ;
+use oihana\arango\enums\Arango ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
+use oihana\medias\controllers\traits\MediaPropertyWriteTrait ;
+use oihana\medias\enums\MediaFieldType ;
+use oihana\medias\enums\MediaRelation ;
+use oihana\medias\exceptions\MediaRejectedException ;
 
 use org\schema\constants\Schema ;
 
+use Psr\Container\ContainerExceptionInterface ;
+use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
+
+use xyz\oihana\schema\legal\LegalDocument ;
 
 /**
  * The routes of the texts people read or accept.
@@ -27,11 +43,49 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  *
  * What a write answers is the text as those who write see it. {@see LegalController} tells the refusals.
  *
+ * A text has an icon once the application gives the options of {@see MediaPropertyWriteTrait}. Its key is written with the other
+ * fields, and `null` takes it out :
+ *
+ * ```http
+ * PATCH /legal/personal-data
+ *
+ * { "color" : "#22C55E" , "icon" : "1048576" }
+ * ```
+ *
+ * The media is checked first : when it is refused, nothing is written, not even the color. The answer tells the `reason`, and the
+ * field under `property`. Without these options, `icon` is refused as any unknown field.
+ *
  * @package oihana\api\controllers\legal
  * @author  Marc Alcaraz
  */
 class LegalDocumentsController extends LegalController
 {
+    /**
+     * Creates the controller.
+     *
+     * @param Container            $container The DI container.
+     * @param array<string, mixed> $init      The options of {@see LegalController} ; with {@see MediaRelation::RESOURCE}, those of
+     *                                        {@see MediaPropertyWriteTrait}, for the icon.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws InvalidArgumentException When an option of {@see LegalController} is missing, or what writes the icon.
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        if( isset( $init[ MediaRelation::RESOURCE ] ) )
+        {
+            $this->initializeMediaWrites( $container , $init ) ;
+        }
+    }
+
+    use MediaPropertyWriteTrait ;
+
     /**
      * Removes a text that was never published : `DELETE /legal/{id}`.
      *
@@ -70,10 +124,12 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $roles = $this->readerOf( $request , $init ) ;
-            $lang  = $this->prepareLang( $request , $init ) ;
+            $roles    = $this->readerOf( $request , $init ) ;
+            $document = $this->reader->document( $this->nameOf( $args ) , $roles , $this->prepareLang( $request , $init ) ) ;
 
-            return $this->success( $request , $response , $this->reader->document( $this->nameOf( $args ) , $roles , $lang ) ) ;
+            $this->showMediaHeld( $request , $document ) ;
+
+            return $this->success( $request , $response , $document ) ;
         }) ;
     }
 
@@ -95,6 +151,8 @@ class LegalDocumentsController extends LegalController
         {
             $documents = $this->reader->documents( $this->readerOf( $request , $init ) , $this->prepareLang( $request , $init ) ) ;
 
+            $this->showMediaHeld( $request , $documents ) ;
+
             return $this->success( $request , $response , $documents , [ Output::TOTAL => count( $documents ) ] ) ;
         }) ;
     }
@@ -115,9 +173,16 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $name = $this->nameOf( $args ) ;
+            $name   = $this->nameOf( $args ) ;
+            $body   = $this->bodyOf( $request ) ;
+            $icon   = $this->takeIcon( $body ) ;
+            $fields = $this->input->change( $body ) ;
 
-            $this->register->change( $name , $this->input->change( $this->bodyOf( $request ) ) ) ;
+            $this->checkIcon( $request , $name , $icon ) ;
+
+            $this->register->change( $name , $fields ) ;
+
+            $this->linkIcon( $request , $name , $icon ) ;
 
             return $this->written( $request , $response , $name ) ;
         }) ;
@@ -139,10 +204,16 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $fields = $this->input->creation( $this->bodyOf( $request ) ) ;
+            $body   = $this->bodyOf( $request ) ;
+            $icon   = $this->takeIcon( $body ) ;
+            $fields = $this->input->creation( $body ) ;
             $name   = $fields[ Schema::NAME ] ;
 
+            $this->checkIcon( $request , null , $icon ) ;
+
             $this->register->create( $name , $fields ) ;
+
+            $this->linkIcon( $request , $name , $icon ) ;
 
             return $this->written( $request , $response , $name , HttpStatusCode::CREATED ) ;
         }) ;
@@ -197,6 +268,108 @@ class LegalDocumentsController extends LegalController
     }
 
     /**
+     * Does what a route asks, and answers the refusals, that of an icon among them.
+     *
+     * @param Request|null     $request  The request.
+     * @param Response|null    $response The response.
+     * @param callable():mixed $work     What the route does.
+     *
+     * @return mixed
+     *
+     * @throws Throwable When the base cannot be read or written.
+     */
+    protected function answer( ?Request $request , ?Response $response , callable $work ) :mixed
+    {
+        try
+        {
+            return parent::answer( $request , $response , $work ) ;
+        }
+        catch( MediaRejectedException $rejection )
+        {
+            return $this->rejectMedia( $request , $response , LegalDocument::ICON , $rejection ) ;
+        }
+    }
+
+    /**
+     * Checks the icon a request names, before anything is written.
+     *
+     * @param Request|null         $request The request.
+     * @param string|null          $name    The short name of the text ; `null` for one about to be created.
+     * @param array<string, mixed> $icon    What {@see self::takeIcon()} gave.
+     *
+     * @return void
+     *
+     * @throws MediaRejectedException When the media would be refused.
+     * @throws Throwable              When the base cannot be read.
+     */
+    private function checkIcon( ?Request $request , ?string $name , array $icon ) :void
+    {
+        [ $attacher , $resource ] = $icon === [] ? [ null , null ] : $this->mediaLinks() ;
+
+        $attacher?->assertReplaceable
+        (
+            $resource ,
+            $name ,
+            LegalDocument::ICON ,
+            $icon[ LegalDocument::ICON ][ Arango::VALUE ] ,
+            catalogues : $this->mediaRelationCatalogues( $request )
+        ) ;
+    }
+
+    /**
+     * Links the icon a request names to its text, just written, or takes it out.
+     *
+     * @param Request|null         $request The request.
+     * @param string               $name    The short name of the text.
+     * @param array<string, mixed> $icon    What {@see self::takeIcon()} gave.
+     *
+     * @return void
+     *
+     * @throws MediaRejectedException When the media left since it was checked. The rest of the text is written.
+     * @throws Throwable              When the base cannot be read or written.
+     */
+    private function linkIcon( ?Request $request , string $name , array $icon ) :void
+    {
+        $this->linkMedias( $request , [ Arango::RELATIONS => $icon ] , (object) [ Schema::_KEY => $name ] ) ;
+    }
+
+    /**
+     * Takes the icon out of the body of a request : it is a link to a media, not a field of the text. Without the options of the
+     * icon, the body is left as it is, and the field is refused with the unknown ones.
+     *
+     * @param array<array-key, mixed> $body What the request tells (by reference).
+     *
+     * @return array<string, mixed> The icon, as {@see MediaPropertyWriteTrait} writes it ; empty when the request names none.
+     *
+     * @throws LegalInvalidException When it is neither a key nor null.
+     */
+    private function takeIcon( array &$body ) :array
+    {
+        if( $this->mediaResource === null || !array_key_exists( LegalDocument::ICON , $body ) )
+        {
+            return [] ;
+        }
+
+        $media = $body[ LegalDocument::ICON ] ;
+
+        unset( $body[ LegalDocument::ICON ] ) ;
+
+        if( $media !== null && !is_int( $media ) && ( !is_string( $media ) || $media === '' ) )
+        {
+            throw new LegalInvalidException([ LegalDocument::ICON => sprintf( self::MEDIA_RULE , LegalDocument::ICON ) ]) ;
+        }
+
+        return
+        [
+            LegalDocument::ICON =>
+            [
+                Arango::TYPE  => MediaFieldType::MEDIA ,
+                Arango::VALUE => $media === null ? null : (string) $media ,
+            ] ,
+        ] ;
+    }
+
+    /**
      * Answers the text that was just written.
      *
      * @param Request|null  $request  The request.
@@ -210,6 +383,10 @@ class LegalDocumentsController extends LegalController
      */
     private function written( ?Request $request , ?Response $response , string $name , int $status = HttpStatusCode::OK ) :mixed
     {
-        return $this->success( $request , $response , $this->reader->document( $name , null ) , [ Output::STATUS => $status ] ) ;
+        $document = $this->reader->document( $name , null ) ;
+
+        $this->showMediaHeld( $request , $document ) ;
+
+        return $this->success( $request , $response , $document , [ Output::STATUS => $status ] ) ;
     }
 }

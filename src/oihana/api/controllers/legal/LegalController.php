@@ -28,6 +28,8 @@ use oihana\enums\Output ;
 use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error403 ;
 use oihana\exceptions\http\Error404 ;
+use oihana\medias\controllers\traits\MediaHeldTrait ;
+use oihana\medias\enums\MediaRelation ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -45,6 +47,10 @@ use function oihana\core\container\resolveDependency ;
  *
  * `?lang=en` gives each text in one language, the first one of the application when it is not translated. Without it, each text is
  * given in all of them.
+ *
+ * A text shows its icon, an image of a media library, once the application gives the options of {@see MediaHeldTrait} : the model
+ * that reads the icon of the texts, under {@see MediaRelation::ITSELF}. The icon is read apart, once the texts are : one that
+ * cannot be read keeps no text from being shown.
  *
  * | Answer | When |
  * |---|---|
@@ -65,11 +71,12 @@ abstract class LegalController extends Controller
      * @param Container            $container The DI container.
      * @param array<string, mixed> $init      The options of a controller, with {@see self::INPUT}, {@see self::PERMISSION},
      *                                        {@see self::READER}, {@see self::REGISTER}, `languages` and
-     *                                        {@see CurrentUserTrait::USERS_MODEL}.
+     *                                        {@see CurrentUserTrait::USERS_MODEL} ; those of {@see MediaHeldTrait}, for the
+     *                                        icon.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws InvalidArgumentException When the checks, the reader or the register are missing.
+     * @throws InvalidArgumentException When the checks, the reader or the register are missing, or when the icon is half set.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -91,6 +98,8 @@ abstract class LegalController extends Controller
             throw new InvalidArgumentException( static::class . ' needs the checks, the reader and the register of the texts.' ) ;
         }
 
+        $this->initializeMediaHeld( $container , $init ) ;
+
         $this->input      = $input ;
         $this->permission = $init[ self::PERMISSION ] ?? null ;
         $this->reader     = $reader ;
@@ -100,6 +109,7 @@ abstract class LegalController extends Controller
     use AuthorizationContextTrait ,
         CapabilityContextTrait    ,
         CurrentUserTrait          ,
+        MediaHeldTrait            ,
         PermissionAuthorizerTrait ,
         PrepareBoolean            ,
         PrepareLang               ;

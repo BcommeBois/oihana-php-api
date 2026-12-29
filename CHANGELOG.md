@@ -150,6 +150,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The color and the icon of a text** (2026-12-29) — the texts people read or accept all looked the same in a list.
+  - `POST /legal` and `PATCH /legal/{id}` take a `color`, written `#RRGGBB`, and `null` takes it out. Every answer that shows a
+    text gives it.
+  - They take an `icon` too, the key of a media, once the application gives `LegalDocumentsController` the options of
+    `MediaPropertyWriteTrait`. The media is checked before anything is written : a refused one leaves the text as it was. Without
+    these options, `icon` is refused as before.
+  - The icon is shown by the routes of the texts, of the caller and of a person, what they answered included, once the application
+    gives the options of `MediaHeldTrait`. An icon that cannot be read hides no text.
+  - They belong to the text, not to its versions : changing them publishes nothing, and nobody has to read the text again.
 - **The routes that follow a text** (2026-12-29) — what lists the persons a text waits for, and what reminds them, could not be
   called by an application.
   - `LegalRecipientsController`, new, gives the persons a text is for (`GET /legal/{id}/recipients`), how many there are

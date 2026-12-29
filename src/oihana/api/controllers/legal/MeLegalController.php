@@ -57,9 +57,13 @@ class MeLegalController extends LegalAgreementsController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $key = (string) ( $args[ Arango::ID ] ?? '' ) ;
+            $key       = (string) ( $args[ Arango::ID ] ?? '' ) ;
+            $agreement = $this->agreements->answer( $this->personOf( $request ) , $key ) ;
+            $documents = [ $agreement->{ LegalAgreement::DOCUMENT } ?? null ] ;
 
-            return $this->success( $request , $response , $this->agreements->answer( $this->personOf( $request ) , $key ) ) ;
+            $this->showMediaHeld( $request , $documents ) ;
+
+            return $this->success( $request , $response , $agreement ) ;
         }) ;
     }
 

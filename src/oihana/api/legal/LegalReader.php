@@ -80,6 +80,7 @@ class LegalReader
     public const array DOCUMENT_FIELDS =
     [
         LegalDocument::AGREEMENT_TYPE => Filter::DEFAULT ,
+        LegalDocument::COLOR          => Filter::DEFAULT ,
         Schema::_KEY                  => Filter::DEFAULT ,
         Schema::ADDITIONAL_TYPE       => Filter::DEFAULT ,
         Schema::ALTERNATE_NAME        => Filter::DEFAULT ,
