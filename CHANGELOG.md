@@ -150,6 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The routes that answer a person who asks for their data** (2026-12-29) — the classes of `oihana\api\privacy` could find a person
+  and what is kept about them, but no route used them. `PrivacyController` gives three, that an application declares.
+  - `POST /privacy/search` takes an `email` or a `name`, and proposes records. Somebody then chooses those that are really the
+    person, 50 of each kind at most.
+  - `POST /privacy/report` takes the keys that were chosen, by kind, with an `email` when it is known. It counts and dates what each
+    place holds. `POST /privacy/export` takes the same, and gives the rows too.
+  - Both tell when they read, and what is never read here (`PrivacyRegistry::$excluded`).
+  - `PrivacyInput` checks what is sent. `422` tells what is wrong by field, and never repeats the address nor the name.
+  - Every answer is `no-store`, a refusal too.
+
+  ⚠️ The controller does not look at who asks. The application gives the permissions, takes `email` and `name` out of the audit logs
+  (`AuditLog::PATH_SENSITIVE_FIELDS`), and names the routes in `Idempotency::EXCLUDED_PATHS`.
+- **Some answers are never kept for a replay** (2026-12-29) — a write sent with an `Idempotency-Key` has its answer kept for seven
+  days, whatever it holds. `Idempotency::EXCLUDED_PATHS` names the paths of which nothing is kept, neither the answer nor a
+  fingerprint of the request : the header is ignored there. Without it, nothing changes.
 - **A text to read in full before answering** (2026-12-29) — somebody could answer to a long text as soon as it opened.
   - `PATCH /legal/{id}/draft` takes `fullReadRequired`, `true`, `false` or `null`, which is `false`. Anything else is refused with
     `422`. It never keeps a draft from being published.
@@ -158,7 +173,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The application reads it, and chooses how to check that the text was gone through. The API cannot know it, and takes the answers
     as before. The fingerprint of a version does not depend on it.
 - **Finding what is kept about a person** (2026-12-29) — somebody may ask for the data kept about them. The classes of
-  `oihana\api\privacy` find them, count them and give them. No route uses them yet.
+  `oihana\api\privacy` find them, count them and give them.
   - `PrivacyRegistry` tells where they are. A `PrivacyKind` is a kind of record a person is looked for in : an account, a contact. A
     `PrivacyPlace` holds something about them : the paths that lead to the person, the fields shown, how long the rows are kept.
   - `PrivacyReader` searches by email address or by name, then somebody chooses the records that are really the person. `report()`

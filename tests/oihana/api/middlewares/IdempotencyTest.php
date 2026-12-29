@@ -46,6 +46,7 @@ class IdempotencyTest extends TestCase
             ControllerContainer::create() ,
             [
                 Idempotency::ENABLED        => true ,
+                Idempotency::EXCLUDED_PATHS => [ '/exports' , 1 ] ,
                 Idempotency::LEASE          => 30 ,
                 Idempotency::REQUIRED_PATHS => [ '/orders' , 1 ] ,
                 Idempotency::STORE          => $store ,
@@ -55,6 +56,7 @@ class IdempotencyTest extends TestCase
         $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
 
         $this->assertTrue( $read( 'enabled' ) ) ;
+        $this->assertSame( [ '/exports' ] , $read( 'excludedPaths' ) ) ;
         $this->assertSame( 30 , $read( 'lease' ) ) ;
         $this->assertSame( [ '/orders' ] , $read( 'requiredPaths' ) ) ;
         $this->assertSame( $store , $read( 'store' ) ) ;
@@ -68,6 +70,7 @@ class IdempotencyTest extends TestCase
             ControllerContainer::create() ,
             [
                 Idempotency::ENABLED        => 'true' ,
+                Idempotency::EXCLUDED_PATHS => '/exports' ,
                 Idempotency::LEASE          => 0 ,
                 Idempotency::REQUIRED_PATHS => '/orders' ,
                 Idempotency::STORE          => 'store' ,
@@ -77,6 +80,7 @@ class IdempotencyTest extends TestCase
         $read = fn( string $property ) :mixed => new ReflectionClass( $middleware )->getProperty( $property )->getValue( $middleware ) ;
 
         $this->assertFalse( $read( 'enabled' ) , 'only the boolean true turns it on' ) ;
+        $this->assertSame( [] , $read( 'excludedPaths' ) ) ;
         $this->assertSame( Idempotency::DEFAULT_LEASE , $read( 'lease' ) ) ;
         $this->assertSame( [] , $read( 'requiredPaths' ) ) ;
         $this->assertNull( $read( 'store' ) ) ;
@@ -149,6 +153,7 @@ class IdempotencyTest extends TestCase
         ?IdempotencyStore $store         = null ,
         bool              $enabled       = true ,
         array             $requiredPaths = [] ,
+        array             $excludedPaths = [] ,
     )
     :Idempotency
     {
@@ -156,6 +161,7 @@ class IdempotencyTest extends TestCase
         $middleware = $ref->newInstanceWithoutConstructor() ;
 
         $ref->getProperty( 'enabled'       )->setValue( $middleware , $enabled ) ;
+        $ref->getProperty( 'excludedPaths' )->setValue( $middleware , $excludedPaths ) ;
         $ref->getProperty( 'requiredPaths' )->setValue( $middleware , $requiredPaths ) ;
         $ref->getProperty( 'store'         )->setValue( $middleware , $store ?? new InMemoryIdempotencyStore() ) ;
 
@@ -284,6 +290,45 @@ class IdempotencyTest extends TestCase
         $this->assertSame( HttpStatusCode::BAD_REQUEST , $refused->getStatusCode() ) ;
         $this->assertSame( 'idempotency_key_missing' , $this->reasonOf( $refused ) ) ;
         $this->assertSame( HttpStatusCode::CREATED , $passed->getStatusCode() ) ;
+        $this->assertSame( 1 , $this->calls ) ;
+    }
+
+    /**
+     * An excluded path keeps nothing, not even that the key was used : the same key runs the action each time, with any body.
+     */
+    public function testNothingIsKeptOfAnExcludedPath() :void
+    {
+        $store = $this->createMock( IdempotencyStore::class ) ;
+
+        foreach( [ 'begin' , 'complete' , 'release' ] as $method )
+        {
+            $store->expects( $this->never() )->method( $method ) ;
+        }
+
+        $middleware = $this->createMiddleware( $store , requiredPaths : [ '/privacy/export' ] , excludedPaths : [ '/privacy/*' ] ) ;
+        $handler    = $this->createHandler() ;
+
+        foreach( [ '/privacy/export' , '/privacy/export/' , '/%70rivacy/export' ] as $index => $path ) // the router takes the three
+        {
+            $response = $middleware->process( $this->createRequest( path : $path , body : [ 'name' => $path ] ) , $handler ) ;
+
+            $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+            $this->assertSame( $index + 1 , $this->calls ) ;
+        }
+
+        $middleware->process( $this->createRequest( path : '/privacy/export' , key : null ) , $handler ) ; // excluded wins over required
+
+        $this->assertSame( 4 , $this->calls ) ;
+    }
+
+    public function testAnotherPathIsKeptAsBefore() :void
+    {
+        $middleware = $this->createMiddleware( excludedPaths : [ '/privacy/*' ] ) ;
+        $handler    = $this->createHandler() ;
+
+        $middleware->process( $this->createRequest() , $handler ) ;
+        $middleware->process( $this->createRequest() , $handler ) ;
+
         $this->assertSame( 1 , $this->calls ) ;
     }
 

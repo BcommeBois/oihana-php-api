@@ -15,6 +15,11 @@ class PrivacyField
     use ConstantsTrait ;
 
     /**
+     * What is never read here, in words, by language : the backups, another software.
+     */
+    public const string EXCLUDED = 'excluded' ;
+
+    /**
      * The first date of what a place holds about the person.
      */
     public const string FROM = 'from' ;
@@ -33,6 +38,11 @@ class PrivacyField
      * The short name of a place.
      */
     public const string NAME = 'name' ;
+
+    /**
+     * The places that may hold something about the person.
+     */
+    public const string PLACES = 'places' ;
 
     /**
      * How long a place keeps its rows, in words, by language.

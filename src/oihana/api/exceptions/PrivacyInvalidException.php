@@ -5,7 +5,9 @@ namespace oihana\api\exceptions ;
 use oihana\exceptions\ValidationException ;
 
 /**
- * Somebody chosen, to read their data, who is not there. An empty answer would tell that nothing is kept about them.
+ * What a request tells of the person whose data are asked for, refused : nobody was chosen, or a field suits nothing.
+ *
+ * Somebody chosen who is not there is refused too : an empty answer would tell that nothing is kept about them.
  *
  * ```php
  * $exception->errors ; // [ 'users.42' => 'users.42 is unknown' ]
@@ -19,7 +21,8 @@ class PrivacyInvalidException extends ValidationException
     /**
      * Creates the refusal.
      *
-     * @param array<string, string> $errors What is wrong, by kind and key : `users.42`, or by kind alone : `users`.
+     * @param array<string, string> $errors What is wrong, by field : `email`, `users`, or `users.42` for one record. It never
+     *                                      repeats the address or the name that was sent : the messages go to the log.
      */
     public function __construct( public readonly array $errors )
     {

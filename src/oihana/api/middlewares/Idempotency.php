@@ -53,6 +53,8 @@ use function oihana\middleware\helpers\idempotency\respondIdempotentReplay ;
  *   client queue.
  * - A write without the header passes untouched too, unless its path is listed in
  *   {@see self::REQUIRED_PATHS} (`400 idempotency_key_missing`).
+ * - A path listed in {@see self::EXCLUDED_PATHS} passes untouched, with or without the header : nothing of the request nor of
+ *   its response is kept. It is for the routes whose answer must not lie in the base, as the data of a person.
  * - Refusals : `400 idempotency_key_invalid`, `422 idempotency_key_reused`, `429
  *   idempotency_key_in_use` with `Retry-After`.
  * - When the action throws, the key is released : the replay runs it again.
@@ -77,6 +79,7 @@ class Idempotency extends Controller implements MiddlewareInterface
      * @param Container            $container The DI container reference.
      * @param array<string, mixed> $init      Supports :
      *                                        - {@see self::ENABLED}: bool
+     *                                        - {@see self::EXCLUDED_PATHS}: list of path patterns
      *                                        - {@see self::LEASE}: int (seconds, positive)
      *                                        - {@see self::REQUIRED_PATHS}: list of path patterns
      *                                        - {@see self::STORE}: the {@see IdempotencyStore}
@@ -93,12 +96,14 @@ class Idempotency extends Controller implements MiddlewareInterface
         parent::__construct( $container , $init ) ;
 
         $enabled       = $init[ self::ENABLED        ] ?? false ;
+        $excludedPaths = $init[ self::EXCLUDED_PATHS ] ?? [] ;
         $lease         = $init[ self::LEASE          ] ?? self::DEFAULT_LEASE ;
         $requiredPaths = $init[ self::REQUIRED_PATHS ] ?? [] ;
         $store         = $init[ self::STORE          ] ?? null ;
         $ttl           = $init[ self::TTL            ] ?? self::DEFAULT_TTL ;
 
         $this->enabled       = $enabled === true ;
+        $this->excludedPaths = is_array( $excludedPaths ) ? array_values( array_filter( $excludedPaths , 'is_string' ) ) : [] ;
         $this->lease         = is_int( $lease ) && $lease > 0 ? $lease : self::DEFAULT_LEASE ;
         $this->requiredPaths = is_array( $requiredPaths ) ? array_values( array_filter( $requiredPaths , 'is_string' ) ) : [] ;
         $this->store         = $store instanceof IdempotencyStore ? $store : null ;
@@ -120,6 +125,12 @@ class Idempotency extends Controller implements MiddlewareInterface
      * Initialization key for the enabled flag.
      */
     public const string ENABLED = 'enabled' ;
+
+    /**
+     * Initialization key for the path patterns whose requests and responses are never kept. It wins over
+     * {@see self::REQUIRED_PATHS}.
+     */
+    public const string EXCLUDED_PATHS = 'excludedPaths' ;
 
     /**
      * Initialization key for the lease of a running request.
@@ -145,6 +156,13 @@ class Idempotency extends Controller implements MiddlewareInterface
      * Whether the middleware is active. When `false`, every request passes untouched.
      */
     protected bool $enabled = false ;
+
+    /**
+     * Path patterns whose requests and responses are never kept, matched by {@see matchPathPattern()}.
+     *
+     * @var list<string>
+     */
+    protected array $excludedPaths = [] ;
 
     /**
      * Seconds a running request holds its key.
@@ -187,10 +205,17 @@ class Idempotency extends Controller implements MiddlewareInterface
             return $handler->handle( $request ) ;
         }
 
+        $path = $request->getUri()->getPath() ;
+
+        if( $this->isExcluded( $path ) )
+        {
+            return $handler->handle( $request ) ;
+        }
+
         $options =
         [
             IdempotencyOption::SCOPE    => $userId ,
-            IdempotencyOption::REQUIRED => $this->isRequired( $request->getUri()->getPath() ) ,
+            IdempotencyOption::REQUIRED => $this->isRequired( $path ) ,
             IdempotencyOption::LEASE    => $this->lease ,
             IdempotencyOption::TTL      => $this->ttl ,
         ] ;
@@ -208,6 +233,23 @@ class Idempotency extends Controller implements MiddlewareInterface
             IdempotencyOutcome::INVALID     => $this->refuse( $request , HttpStatusCode::BAD_REQUEST          , ApiReason::IDEMPOTENCY_KEY_INVALID , 'The Idempotency-Key header is empty or too long.' ) ,
             default                         => $handler->handle( $request ) ,
         } ;
+    }
+
+    /**
+     * Indicates whether nothing may be kept of the path.
+     *
+     * The router decodes a path before it finds its route : `/%70rivacy/export` runs the action of `/privacy/export`, and has to
+     * be excluded with it.
+     *
+     * @param string $path The request path, as it was sent.
+     *
+     * @return bool `true` when one of the {@see self::EXCLUDED_PATHS} patterns matches.
+     */
+    protected function isExcluded( string $path ) :bool
+    {
+        $decoded = rawurldecode( $path ) ;
+
+        return array_any( $this->excludedPaths , fn( string $pattern ) :bool => matchPathPattern( $pattern , $decoded ) ) ;
     }
 
     /**

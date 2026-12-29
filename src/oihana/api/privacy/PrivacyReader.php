@@ -67,9 +67,9 @@ class PrivacyReader
      */
     public function __construct
     (
-        protected readonly PrivacyRegistry $registry ,
-        protected readonly int             $maxRows    = self::MAX_ROWS ,
-        protected readonly int             $maxMatches = self::MAX_MATCHES
+        public readonly PrivacyRegistry $registry ,
+        protected readonly int          $maxRows    = self::MAX_ROWS ,
+        protected readonly int          $maxMatches = self::MAX_MATCHES
     )
     {
     }
