@@ -16,6 +16,7 @@ use GuzzleHttp\Handler\MockHandler ;
 use GuzzleHttp\HandlerStack ;
 use GuzzleHttp\Psr7\Response as GuzzleResponse ;
 
+use oihana\api\auth\CurrentCaller ;
 use oihana\api\auth\m2m\ServiceCall ;
 use oihana\api\enums\ApiHeader ;
 use oihana\api\enums\ApiReason ;
@@ -146,15 +147,17 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
     {
         $fetcher = $this->fetcher() ;
         $call    = new ServiceCall() ;
+        $caller  = new CurrentCaller() ;
 
         $middleware = new CheckJwtAuthentication
         (
-            ControllerContainer::create( [ 'jwks' => $fetcher , 'service.call' => $call ] ) ,
+            ControllerContainer::create( [ 'caller' => $caller , 'jwks' => $fetcher , 'service.call' => $call ] ) ,
             [
                 CheckJwtAuthentication::ISSUER           => self::ISSUER ,
                 CheckJwtAuthentication::AUDIENCE         => 'project-1' ,
                 CheckJwtAuthentication::CLIENT_ID        => 'client-1' ,
                 CheckJwtAuthentication::COOKIE_OPTIONS   => [ 'secure' => true ] ,
+                CheckJwtAuthentication::CURRENT_CALLER   => 'caller' ,
                 CheckJwtAuthentication::SESSION_DURATION => '3600' ,
                 CheckJwtAuthentication::FETCHER          => 'jwks' ,
                 CheckJwtAuthentication::SERVICE_CALL     => 'service.call' ,
@@ -166,6 +169,7 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $this->assertSame( 'client-1'          , $this->read( $middleware , 'clientId'         ) ) ;
         $this->assertSame( [ 'secure' => true ] , $this->read( $middleware , 'cookieOptions'    ) ) ;
         $this->assertSame( 3600                , $this->read( $middleware , 'sessionDuration'  ) ) ;
+        $this->assertSame( $caller             , $this->read( $middleware , 'caller'           ) ) ;
         $this->assertSame( $fetcher            , $this->read( $middleware , 'fetcher'          ) ) ;
         $this->assertSame( $call               , $this->read( $middleware , 'serviceCall'      ) ) ;
         $this->assertNull( $this->read( $middleware , 'idTokenValidator'    ) ) ;
@@ -174,10 +178,11 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
 
     public function testWithoutSettingsTheConstructorKeepsItsDefaults() :void
     {
-        $middleware = new CheckJwtAuthentication( ControllerContainer::create() , [ CheckJwtAuthentication::SERVICE_CALL => 'missing' ] ) ;
+        $middleware = new CheckJwtAuthentication( ControllerContainer::create() , [ CheckJwtAuthentication::CURRENT_CALLER => 'missing' , CheckJwtAuthentication::SERVICE_CALL => 'missing' ] ) ;
 
         $this->assertSame( ''      , $this->read( $middleware , 'expectedIssuer'  ) ) ;
         $this->assertSame( 2592000 , $this->read( $middleware , 'sessionDuration' ) ) ;
+        $this->assertNull( $this->read( $middleware , 'caller'      ) ) ;
         $this->assertNull( $this->read( $middleware , 'fetcher'     ) ) ;
         $this->assertNull( $this->read( $middleware , 'serviceCall' ) ) ;
     }
@@ -241,6 +246,40 @@ final class CheckJwtAuthenticationProcessTest extends TestCase
         $this->assertSame( self::SUB , $this->reached?->getAttribute( RequestAttribute::USER_ID ) ) ;
         $this->assertSame( CheckJwtAuthentication::AUTH_TYPE_PKCE , $this->reached?->getAttribute( CheckJwtAuthentication::ATTR_AUTH_TYPE ) ) ;
         $this->assertNull( $this->reached?->getAttribute( CheckJwtAuthentication::ATTR_SESSION_KEY ) ) ;
+    }
+
+    // ------------------------------------------------------------------
+    // The record of who is connected
+    // ------------------------------------------------------------------
+
+    public function testAnAcceptedTokenTellsWhoIsConnected() :void
+    {
+        $caller = new CurrentCaller() ;
+
+        $this->middleware( [ 'caller' => $caller ] )->process( $this->request( $this->token() ) , $this->handler() ) ;
+
+        $this->assertSame( self::SUB , $caller->identifier ) ;
+        $this->assertSame( self::SUB , $this->reached?->getAttribute( RequestAttribute::USER_ID ) ) ;
+    }
+
+    public function testAServiceIsConnectedUnderItsOwnName() :void
+    {
+        $caller   = new CurrentCaller() ;
+        $services = $this->model( [ 'get' => $this->service() , 'update' => null ] ) ;
+
+        $this->middleware( [ 'caller' => $caller , 'servicesModel' => $services ] )->process( $this->request( $this->token() ) , $this->handler() ) ;
+
+        $this->assertSame( 'service:1001' , $caller->identifier ) ;
+    }
+
+    public function testATokenTurnedDownConnectsNobody() :void
+    {
+        $caller = new CurrentCaller() ;
+
+        $this->middleware( [ 'caller' => $caller ] )->process( $this->request( $this->token( [ 'iss' => 'https://other.example.test' ] ) ) , $this->handler() ) ;
+
+        $this->assertNull( $this->reached ) ;
+        $this->assertNull( $caller->identifier ) ;
     }
 
     // ------------------------------------------------------------------

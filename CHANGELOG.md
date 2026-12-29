@@ -125,6 +125,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An email tells the team that an account received the role `superadmin`** (2026-12-29) — a stolen or a careless account
+  could make another superadmin, and nobody learnt it without reading the audit logs. `RoleGrantAlerter`, new, listens to the
+  edges user → role, which every way of giving a role goes through : the page of an account, its creation, a command of the
+  server. The email says to whom, by whom, when, and what to do if it was not expected. The roles to watch are a setting.
+  - The role is given in any case : the email leaves after the response, and a failure is logged. Each watched role given is
+    logged too, even with the alerts turned off.
+  - `SecurityAlertMailer`, new, sends it, and any security alert to come : the recipients of the security, else those of the
+    alerts of the scheduled jobs.
+  - `CurrentCaller`, new, tells who is connected to a code that does not receive the request.
+    `CheckJwtAuthentication::CURRENT_CALLER` names it ; without it, the email cannot say who gave the role.
+  - Nothing changes until an application defines the alerter and calls its `register()`.
 - **`SessionsController` lists the sessions of every account** (2026-12-29) — `GET /users/{id}/sessions` shows those of one
   account : to see who is connected, every account had to be opened. The list tells the session of the caller (`current`), and
   gives the photo of the person each session belongs to when its model joins them (`user`) and `MediaRelation::PORTRAITS` is

@@ -34,6 +34,7 @@ use oihana\arango\auth\traits\models\InvitationsModelTrait;
 use oihana\arango\auth\traits\models\ServicesModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
+use oihana\api\auth\CurrentCaller;
 use oihana\api\auth\m2m\ServiceCall;
 use oihana\api\controllers\auth\traits\AccountPhotosTrait;
 use oihana\api\enums\ApiHeader;
@@ -110,6 +111,7 @@ use function oihana\http\helpers\cookies\buildSetCookieHeader;
  * - `clientId` : OIDC client ID for token refresh
  * - `fetcher`  : JwksKeyFetcher service ID or instance
  * - `accountPhotos` : Optional photo of the accounts, read again when a session is created
+ * - `currentCaller` : Optional record of who is connected ({@see CurrentCaller})
  *
  * @package oihana\api\middlewares
  * @author  Marc Alcaraz
@@ -153,6 +155,10 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
         $serviceCallKey    = $init[ self::SERVICE_CALL ] ?? null ;
         $serviceCall       = resolveDependency( is_string( $serviceCallKey ) ? $serviceCallKey : null , $container ) ;
         $this->serviceCall = $serviceCall instanceof ServiceCall ? $serviceCall : null ;
+
+        $callerKey    = $init[ self::CURRENT_CALLER ] ?? null ;
+        $caller       = resolveDependency( is_string( $callerKey ) ? $callerKey : null , $container ) ;
+        $this->caller = $caller instanceof CurrentCaller ? $caller : null ;
 
         $this->initializeAccountPhotos    ( $init , $container )
              ->initializeInvitationsModel ( $init , $container )
@@ -232,6 +238,12 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
      * {@see \oihana\api\helpers\cookies\buildAuthCookieOptions()}.
      */
     public const string COOKIE_OPTIONS = 'cookieOptions' ;
+
+    /**
+     * Initialization key for the {@see CurrentCaller} of the request, which tells
+     * who is connected to a code that does not receive the request.
+     */
+    public const string CURRENT_CALLER = 'currentCaller' ;
 
     /**
      * How many seconds a client is told to wait when the definition says nothing.
@@ -328,6 +340,11 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
         Schema::_KEY => Filter::DEFAULT ,
         User::STATUS => Filter::DEFAULT ,
     ] ;
+
+    /**
+     * The record of who is connected, for a code that does not receive the request.
+     */
+    protected ?CurrentCaller $caller = null ;
 
     /**
      * The expected JWT issuer URL.
@@ -738,6 +755,8 @@ class CheckJwtAuthentication extends Controller implements MiddlewareInterface
             // errors are logged but never block the request.
             $this->backfillSessionIdFromIdToken( $sessionKey , $validation , $request ) ;
         }
+
+        $this->caller?->identify( is_string( $sub ) ? $sub : null ) ;
 
         // Store claims in request attributes
         $request = $request
