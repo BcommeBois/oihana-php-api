@@ -177,6 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     lock would alert. `MeSessionsController`, `UsersSessionsController` and `UserStatusController` announce it first, given
     `UserTokensRevokerTrait::EXPECTED_LOCKS`.
   - No account is locked by the API : it tells, a person decides. Nothing changes until an application declares the routes.
+- **`PATCH /users/{id}/status` keeps the date an account was disabled** (2026-12-29) — `disabledAt`, emptied when the account is
+  enabled. Disabling again an account already disabled does not move it.
 - **An email tells the team that the services of an account stopped with it** (2026-12-29) — a service is refused as soon as its
   owner is disabled or removed : the program of a partner stopped at once, and nobody learnt it. `OwnedServicesAlerter`, new,
   names the services that were working, says who stopped the account and when, and what can still be done.

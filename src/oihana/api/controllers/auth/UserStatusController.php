@@ -33,6 +33,7 @@ use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\SessionRevocationReason;
 use xyz\oihana\schema\constants\UserStatus;
 
+use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
 use function oihana\core\container\resolveDependency;
@@ -88,6 +89,10 @@ use function oihana\core\container\resolveDependency;
  *    Zitadel. The lock-and-release is the canonical way to
  *    invalidate every refresh-token chain attached to the user
  *    while keeping the account usable for a future re-login.
+ *
+ * `user.disabledAt` keeps the date of the disable, and is emptied by
+ * a re-enable. Disabling again a user already disabled does not move
+ * it : the time an account is kept is counted from that date.
  *
  * The M2M services the user owns are refused from then on, and work
  * again on a later re-enable : with {@see self::SERVICES_ALERTER},
@@ -274,7 +279,7 @@ class UserStatusController extends AddressedPropertyController
             ([
                 Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $id ,
-                Arango::DOC   => [ User::STATUS => $status ] ,
+                Arango::DOC   => $this->statusPatch( $status , $current->{ User::STATUS } ?? null ) ,
             ]) ;
 
             if( $shouldRevoke )
@@ -327,5 +332,29 @@ class UserStatusController extends AddressedPropertyController
                 details  : $e->getMessage()
             ) ;
         }
+    }
+
+    /**
+     * What a change of status writes on the user : the status, and the date of the disable.
+     *
+     * @param string      $status  The new status.
+     * @param string|null $current The status the user has.
+     *
+     * @return array<string, string|null> The fields to write. The date is left out when the user was disabled already.
+     */
+    private function statusPatch( string $status , ?string $current ) :array
+    {
+        $patch = [ User::STATUS => $status ] ;
+
+        if( $status === UserStatus::ACTIVE )
+        {
+            $patch[ User::DISABLED_AT ] = null ;
+        }
+        else if( $current !== UserStatus::DISABLED )
+        {
+            $patch[ User::DISABLED_AT ] = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
+        }
+
+        return $patch ;
     }
 }

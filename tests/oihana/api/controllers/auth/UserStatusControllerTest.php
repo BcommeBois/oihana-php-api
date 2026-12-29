@@ -15,6 +15,7 @@ use oihana\enums\Output;
 use oihana\models\enums\ModelParam;
 use oihana\zitadel\ZitadelClient;
 
+use org\iso\Iso8601Format;
 use org\schema\constants\Schema;
 
 use xyz\oihana\schema\auth\User;
@@ -77,6 +78,13 @@ class UserStatusUserHasRolesStub extends Edges
 #[CoversClass( UserStatusController::class )]
 class UserStatusControllerTest extends TestCase
 {
+    /**
+     * What the last request wrote on the user.
+     *
+     * @var array<string, mixed>
+     */
+    private array $written = [] ;
+
     // =========================================================================
     // Constructor
     // =========================================================================
@@ -240,6 +248,36 @@ class UserStatusControllerTest extends TestCase
         $result = $this->controller( $model , sessionsModel: $sessions )->patch( $this->request( UserStatus::ACTIVE ) , new Response() , [ Arango::ID => 'bob-key' ] ) ;
 
         $this->assertResult( $result , UserStatus::ACTIVE ) ;
+    }
+
+    /**
+     * The date of the disable is written once : disabled again, a user keeps the first one. Enabled, it has none.
+     */
+    public function testTheDateOfTheDisableIsKeptUntilTheUserIsEnabled() :void
+    {
+        $write = function( ?string $current , string $asked ) :array
+        {
+            $bob = $this->bob() ;
+
+            $bob->{ User::STATUS } = $current ;
+
+            $this->controller( $this->usersModel( $bob , served: $asked , written: $asked ) )
+                 ->patch( $this->request( $asked ) , new Response() , [ Arango::ID => 'bob-key' ] ) ;
+
+            return $this->written ;
+        } ;
+
+        foreach( [ UserStatus::ACTIVE , null ] as $current )
+        {
+            $before = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
+            $date   = $write( $current , UserStatus::DISABLED )[ User::DISABLED_AT ] ;
+
+            $this->assertGreaterThanOrEqual ( $before                                 , $date ) ;
+            $this->assertLessThanOrEqual    ( gmdate( Iso8601Format::DATE_TIME_ZULU ) , $date ) ;
+        }
+
+        $this->assertSame( [ User::STATUS => UserStatus::DISABLED ] , $write( UserStatus::DISABLED , UserStatus::DISABLED ) ) ;
+        $this->assertSame( [ User::STATUS => UserStatus::ACTIVE , User::DISABLED_AT => null ] , $write( UserStatus::DISABLED , UserStatus::ACTIVE ) ) ;
     }
 
     /**
@@ -480,7 +518,16 @@ class UserStatusControllerTest extends TestCase
         {
             $model->expects( $this->once() )
                   ->method( 'update' )
-                  ->with([ Arango::KEY => Schema::_KEY , Arango::VALUE => $target->{ Schema::_KEY } , Arango::DOC => [ User::STATUS => $written ] ]) ;
+                  ->willReturnCallback( function( array $init ) use ( $target , $written ) :null
+                  {
+                      $this->written = $init[ Arango::DOC ] ;
+
+                      $this->assertSame( Schema::_KEY              , $init[ Arango::KEY   ]        ) ;
+                      $this->assertSame( $target->{ Schema::_KEY } , $init[ Arango::VALUE ]        ) ;
+                      $this->assertSame( $written                  , $this->written[ User::STATUS ] ) ;
+
+                      return null ;
+                  }) ;
         }
         else
         {
