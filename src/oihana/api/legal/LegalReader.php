@@ -1,0 +1,591 @@
+<?php
+
+namespace oihana\api\legal ;
+
+use DateTimeImmutable ;
+use Throwable ;
+
+use oihana\arango\db\enums\AQL ;
+use oihana\arango\enums\Arango ;
+use oihana\arango\enums\Filter ;
+use oihana\arango\models\Documents ;
+use oihana\exceptions\http\Error404 ;
+
+use org\schema\constants\Schema ;
+
+use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+use xyz\oihana\schema\legal\LegalDocument ;
+use xyz\oihana\schema\legal\LegalDocumentVersion ;
+
+use function oihana\arango\db\binds\aqlBind ;
+use function oihana\arango\db\operators\equal ;
+use function oihana\controllers\helpers\translate ;
+use function oihana\core\strings\key ;
+
+/**
+ * Reads the texts people read or accept, for their readers and for those who write them.
+ *
+ * **A reader** sees the texts that are for their roles, or for everybody, with the version in force, and those it replaced. A text
+ * that is not for them is not found, no more than one that is retired or that has no version in force. Nothing tells that a
+ * version is being written, waits for its date or was cancelled, nor who wrote one.
+ *
+ * **Who writes** sees everything : the roles are then `null`.
+ *
+ * A text is read in the language asked, or in the first one of the application when it is not translated : `inLanguage` tells
+ * which languages a version has. Without a language, each text is given in all of them.
+ *
+ * What a version says is long : it is read with one version, never in a list.
+ *
+ * ```php
+ * $reader = new LegalReader( $documents , $versions , 'fr' ) ;
+ *
+ * $reader->documents( fn() => [ '12' ] , 'en' ) ;                    // the texts in force for the role 12
+ * $reader->document ( 'personal-data' , fn() => [ '12' ] , 'en' ) ;  // one of them, with what it says
+ * $reader->document ( 'personal-data' , null ) ;                     // the same, for who writes it
+ * ```
+ *
+ * The models give the names of the accounts when they spread {@see \oihana\api\helpers\legal\legalAccountJoins()}.
+ *
+ * @package oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+class LegalReader
+{
+    /**
+     * Creates the reader.
+     *
+     * @param Documents                         $documents       The model of the texts : {@see LegalDocument}.
+     * @param Documents                         $versions        The model of their versions : {@see LegalDocumentVersion}.
+     * @param string                            $defaultLanguage The language read when the one asked is missing.
+     * @param callable():DateTimeImmutable|null $clock           Returns the current date ; `null` to read the one of the system.
+     */
+    public function __construct
+    (
+        protected readonly Documents $documents ,
+        protected readonly Documents $versions ,
+        protected readonly string    $defaultLanguage ,
+        ?callable                    $clock = null
+    )
+    {
+        $this->clock = $clock ;
+    }
+
+    /**
+     * What everybody reads of a text.
+     */
+    public const array DOCUMENT_FIELDS =
+    [
+        LegalDocument::AGREEMENT_TYPE => Filter::DEFAULT ,
+        Schema::_KEY                  => Filter::DEFAULT ,
+        Schema::ADDITIONAL_TYPE       => Filter::DEFAULT ,
+        Schema::ALTERNATE_NAME        => Filter::DEFAULT ,
+        Schema::DESCRIPTION           => Filter::DEFAULT ,
+        Schema::NAME                  => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * What is read of a text to know whether it is for a reader, who does not see it.
+     */
+    public const array HIDDEN_DOCUMENT_FIELDS =
+    [
+        LegalDocument::RETIRED_AT => Filter::DEFAULT ,
+        LegalDocument::ROLES      => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * What is read of a version to know whether a reader sees it, who is not told.
+     */
+    public const array HIDDEN_VERSION_FIELDS =
+    [
+        LegalDocumentVersion::CANCELLED_AT => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * What those who write read of a text besides.
+     */
+    public const array MANAGED_DOCUMENT_FIELDS =
+    [
+        LegalDocument::RETIRED_AT => Filter::DEFAULT ,
+        LegalDocument::RETIRED_BY => Filter::JOIN    ,
+        LegalDocument::ROLES      => Filter::DEFAULT ,
+        Schema::CREATED           => Filter::DEFAULT ,
+        Schema::MODIFIED          => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * What those who write read of a version besides. The date of a draft is given as it is stored : it is sent back to publish it.
+     */
+    public const array MANAGED_VERSION_FIELDS =
+    [
+        LegalDocumentVersion::CANCELLED_AT     => Filter::DEFAULT ,
+        LegalDocumentVersion::CANCELLED_BY     => Filter::JOIN    ,
+        LegalDocumentVersion::CANCELLED_REASON => Filter::DEFAULT ,
+        LegalDocumentVersion::PUBLISHED_BY     => Filter::JOIN    ,
+        Schema::AUTHOR                         => Filter::JOIN    ,
+        Schema::CREATED                        => Filter::DEFAULT ,
+        Schema::MODIFIED                       => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * What everybody reads of a version, what it says aside.
+     */
+    public const array VERSION_FIELDS =
+    [
+        LegalDocumentVersion::CHANGE_SUMMARY  => Filter::DEFAULT ,
+        LegalDocumentVersion::DEADLINE        => Filter::DEFAULT ,
+        LegalDocumentVersion::REVIEW_REQUIRED => Filter::DEFAULT ,
+        LegalDocumentVersion::SHA256          => Filter::DEFAULT ,
+        LegalDocumentVersion::STRATEGY        => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_FROM      => Filter::DEFAULT ,
+        LegalDocumentVersion::VALID_THROUGH   => Filter::DEFAULT ,
+        Schema::_KEY                          => Filter::DEFAULT ,
+        Schema::DATE_PUBLISHED                => Filter::DEFAULT ,
+        Schema::HEADLINE                      => Filter::DEFAULT ,
+        Schema::IN_LANGUAGE                   => Filter::DEFAULT ,
+        Schema::IS_PART_OF                    => Filter::DEFAULT ,
+        Schema::VERSION                       => Filter::DEFAULT ,
+    ] ;
+
+    /**
+     * The bind variable of the name of a text.
+     */
+    private const string BIND_NAME = 'legalName' ;
+
+    /**
+     * The fields of a text that hold a text by language.
+     */
+    private const array DOCUMENT_TEXTS = [ Schema::ALTERNATE_NAME , Schema::DESCRIPTION ] ;
+
+    /**
+     * The fields of a version that hold a text by language, what it says aside.
+     */
+    private const array VERSION_TEXTS = [ LegalDocumentVersion::CHANGE_SUMMARY , Schema::HEADLINE ] ;
+
+    /**
+     * The injected clock, if any.
+     *
+     * @var callable():DateTimeImmutable|null
+     */
+    private $clock ;
+
+    /**
+     * Reads a text, with what its version in force says.
+     *
+     * @param string                       $name     The short name of the text.
+     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked ; `null` for all of them.
+     *
+     * @return object
+     *
+     * @throws Error404  When there is no such text for this reader.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function document( string $name , ?callable $roles , ?string $language = null ) :object
+    {
+        $found    = $this->find( $name , $roles ) ;
+        $document = $this->described( $found , $this->versionsOf( $name , $roles ) , $roles , $language ) ;
+
+        if( $document === null )
+        {
+            throw self::notFound() ;
+        }
+
+        if( $document->{ LegalDocument::CURRENT_VERSION } !== null )
+        {
+            $this->tell( $document->{ LegalDocument::CURRENT_VERSION } , $language ) ;
+        }
+
+        return $document ;
+    }
+
+    /**
+     * Reads the texts, by their names, with their versions but not what they say.
+     *
+     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked ; `null` for all of them.
+     *
+     * @return list<object>
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function documents( ?callable $roles , ?string $language = null ) :array
+    {
+        $documents = [] ;
+        $versions  = [] ;
+
+        foreach( $this->versions->list( [ Arango::QUERY_FIELDS => self::versionFields( $roles ) ] ) as $version )
+        {
+            $versions[ $version->{ Schema::IS_PART_OF } ][] = $version ;
+        }
+
+        foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $roles ) ] ) as $document )
+        {
+            if( self::isFor( $document , $roles ) )
+            {
+                $name = $document->{ Schema::_KEY } ;
+
+                $documents[ $name ] = $this->described( $document , $versions[ $name ] ?? [] , $roles , $language ) ;
+            }
+        }
+
+        ksort( $documents ) ;
+
+        return array_values( array_filter( $documents ) ) ;
+    }
+
+    /**
+     * Reads the draft of a text, with what it says. It is for those who write only.
+     *
+     * @param string      $name     The short name of the text.
+     * @param string|null $language The language asked ; `null` for all of them.
+     *
+     * @return object
+     *
+     * @throws Error404  When there is no such text, or when it has no draft.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function draft( string $name , ?string $language = null ) :object
+    {
+        $versions = $this->versionsOf( $name , null ) ;
+        $draft    = self::draftOf( $versions ) ?? throw self::notFound() ;
+
+        return $this->tell( $this->shown( $draft , $this->timeline( $versions ) , null , $language ) , $language ) ;
+    }
+
+    /**
+     * Reads a version of a text, with what it says.
+     *
+     * @param string                       $name     The short name of the text.
+     * @param int                          $number   The number of the version.
+     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked ; `null` for all of them.
+     *
+     * @return object
+     *
+     * @throws Error404  When there is no such version for this reader.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function version( string $name , int $number , ?callable $roles , ?string $language = null ) :object
+    {
+        foreach( $this->versions( $name , $roles , $language ) as $version )
+        {
+            if( $version->{ Schema::VERSION } === $number )
+            {
+                return $this->tell( $version , $language ) ;
+            }
+        }
+
+        throw self::notFound() ;
+    }
+
+    /**
+     * Reads the versions of a text, the last one first, without what they say.
+     *
+     * A reader sees the one in force and those it replaced ; who writes sees also the one to come and those cancelled. The draft is
+     * not a version yet : {@see self::draft()}.
+     *
+     * @param string                       $name     The short name of the text.
+     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked ; `null` for all of them.
+     *
+     * @return list<object>
+     *
+     * @throws Error404  When there is no such text for this reader.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function versions( string $name , ?callable $roles , ?string $language = null ) :array
+    {
+        $this->find( $name , $roles ) ;
+
+        $versions = $this->versionsOf( $name , $roles ) ;
+        $timeline = $this->timeline( $versions ) ;
+
+        if( $roles !== null && $timeline->current() === null )
+        {
+            throw self::notFound() ;
+        }
+
+        $shown = [] ;
+
+        foreach( $versions as $version )
+        {
+            $status = $timeline->statusOf( $version ) ;
+            $hidden = $status === LegalDocumentStatus::CANCELLED || $version === $timeline->upcoming() ;
+
+            if( $status !== LegalDocumentStatus::DRAFT && ( $roles === null || !$hidden ) )
+            {
+                $shown[ $version->{ Schema::VERSION } ] = $this->shown( $version , $timeline , $roles , $language ) ;
+            }
+        }
+
+        krsort( $shown ) ;
+
+        return array_values( $shown ) ;
+    }
+
+    /**
+     * Completes a text with its versions.
+     *
+     * @param object                       $document The text, as it is stored.
+     * @param list<object>                 $versions Its versions, as they are stored.
+     * @param callable():list<string>|null $roles    The roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked.
+     *
+     * @return object|null The text, or `null` when a reader has nothing to read in it.
+     *
+     * @throws Throwable When a date of a version cannot be read.
+     */
+    private function described( object $document , array $versions , ?callable $roles , ?string $language ) :?object
+    {
+        $timeline = $this->timeline( $versions ) ;
+        $current  = $timeline->current() ;
+
+        if( $roles !== null && $current === null )
+        {
+            return null ;
+        }
+
+        $show = fn( ?object $version ) :?object => $version === null
+              ? null
+              : $this->shown( $version , $timeline , $roles , $language ) ;
+
+        $document->{ LegalDocument::CURRENT_VERSION } = $show( $current ) ;
+
+        $this->translated( $document , self::DOCUMENT_TEXTS , $language ) ;
+
+        if( $roles !== null )
+        {
+            return self::without( $document , self::HIDDEN_DOCUMENT_FIELDS ) ;
+        }
+
+        $document->{ LegalDocument::DRAFT }            = $show( self::draftOf( $versions ) ) ;
+        $document->{ LegalDocument::UPCOMING_VERSION } = $show( $timeline->upcoming() ) ;
+
+        if( $document->{ LegalDocument::RETIRED_AT } !== null )
+        {
+            $document->{ Schema::CREATIVE_WORK_STATUS } = LegalDocumentStatus::RETIRED ;
+        }
+
+        return $document ;
+    }
+
+    /**
+     * Returns what is read of a text in the base.
+     *
+     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     *
+     * @return array<string, string>
+     */
+    private static function documentFields( ?callable $roles ) :array
+    {
+        $besides = $roles === null ? self::MANAGED_DOCUMENT_FIELDS : self::HIDDEN_DOCUMENT_FIELDS ;
+
+        return [ ...self::DOCUMENT_FIELDS , ...$besides ] ;
+    }
+
+    /**
+     * Returns the draft among the versions of a text.
+     *
+     * @param list<object> $versions The versions.
+     *
+     * @return object|null
+     */
+    private static function draftOf( array $versions ) :?object
+    {
+        return array_find( $versions , static fn( object $version ) :bool => $version->{ Schema::VERSION } === null ) ;
+    }
+
+    /**
+     * Reads a text that is for a reader.
+     *
+     * @param string                       $name  The short name of the text.
+     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     *
+     * @return object
+     *
+     * @throws Error404  When there is no such text for this reader.
+     * @throws Throwable When the base cannot be read.
+     */
+    private function find( string $name , ?callable $roles ) :object
+    {
+        $document = $this->documents->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => self::documentFields( $roles ) ] ) ;
+
+        return $document !== null && self::isFor( $document , $roles ) ? $document : throw self::notFound() ;
+    }
+
+    /**
+     * Whether a text is for a reader : it is used, and for everybody or for one of their roles.
+     *
+     * @param object                       $document The text.
+     * @param callable():list<string>|null $roles    The roles of the reader, asked only when the text is not for everybody ; `null`
+     *                                               for who writes, who reads every text.
+     *
+     * @return bool
+     */
+    private static function isFor( object $document , ?callable $roles ) :bool
+    {
+        if( $roles === null )
+        {
+            return true ;
+        }
+
+        if( $document->{ LegalDocument::RETIRED_AT } !== null )
+        {
+            return false ;
+        }
+
+        $asked = $document->{ LegalDocument::ROLES } ?? [] ;
+
+        return $asked === [] || array_intersect( $asked , $roles() ) !== [] ;
+    }
+
+    /**
+     * Says that a reader finds nothing. It never tells why.
+     *
+     * @return Error404
+     */
+    private static function notFound() :Error404
+    {
+        return new Error404( 'Not found' ) ;
+    }
+
+    /**
+     * Returns a version as it is shown.
+     *
+     * @param object                       $version  The version, as it is stored. It is left as it was.
+     * @param LegalTimeline                $timeline The versions of its text.
+     * @param callable():list<string>|null $roles    The roles of the reader ; `null` for who writes.
+     * @param string|null                  $language The language asked.
+     *
+     * @return object
+     *
+     * @throws Throwable When a date of a version cannot be read.
+     */
+    private function shown( object $version , LegalTimeline $timeline , ?callable $roles , ?string $language ) :object
+    {
+        $shown = clone $version ;
+
+        $shown->{ LegalDocumentVersion::VALID_THROUGH } = $timeline->endOf( $version ) ;
+        $shown->{ Schema::CREATIVE_WORK_STATUS }        = $timeline->statusOf( $version ) ;
+
+        $this->translated( $shown , self::VERSION_TEXTS , $language ) ;
+
+        return $roles === null ? $shown : self::without( $shown , self::HIDDEN_VERSION_FIELDS ) ;
+    }
+
+    /**
+     * Adds what a version says.
+     *
+     * @param object      $version  The version, as it is shown.
+     * @param string|null $language The language asked.
+     *
+     * @return object
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function tell( object $version , ?string $language ) :object
+    {
+        $stored = $this->versions->get
+        ([
+            Arango::VALUE        => $version->{ Schema::_KEY } ,
+            Arango::QUERY_FIELDS => [ Schema::TEXT => Filter::DEFAULT ] ,
+        ]) ;
+
+        $version->{ Schema::TEXT } = $stored->{ Schema::TEXT } ?? null ;
+
+        return $this->translated( $version , [ Schema::TEXT ] , $language ) ;
+    }
+
+    /**
+     * Returns the timeline of the versions of a text, today.
+     *
+     * @param list<object> $versions The versions.
+     *
+     * @return LegalTimeline
+     *
+     * @throws Throwable When a date of a version cannot be read.
+     */
+    private function timeline( array $versions ) :LegalTimeline
+    {
+        return new LegalTimeline( $versions , $this->clock === null ? new DateTimeImmutable() : ( $this->clock )() ) ;
+    }
+
+    /**
+     * Gives some fields in the language asked, or in the first one of the application.
+     *
+     * @param object       $thing    The text, or the version.
+     * @param list<string> $fields   The fields that hold a text by language.
+     * @param string|null  $language The language asked ; `null` leaves them in all of them.
+     *
+     * @return object The same.
+     */
+    private function translated( object $thing , array $fields , ?string $language ) :object
+    {
+        foreach( $language === null ? [] : $fields as $field )
+        {
+            $texts = $thing->{ $field } ?? null ;
+
+            if( is_array( $texts ) || is_object( $texts ) )
+            {
+                $thing->{ $field } = translate( array_filter( (array) $texts ) , $language , $this->defaultLanguage ) ;
+            }
+        }
+
+        return $thing ;
+    }
+
+    /**
+     * Returns what is read of a version in the base.
+     *
+     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     *
+     * @return array<string, string>
+     */
+    private static function versionFields( ?callable $roles ) :array
+    {
+        $besides = $roles === null ? self::MANAGED_VERSION_FIELDS : self::HIDDEN_VERSION_FIELDS ;
+
+        return [ ...self::VERSION_FIELDS , ...$besides ] ;
+    }
+
+    /**
+     * Reads the versions of a text.
+     *
+     * @param string                       $name  The short name of the text.
+     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     *
+     * @return list<object>
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function versionsOf( string $name , ?callable $roles ) :array
+    {
+        $binds    = [] ;
+        $isPartOf = equal( key( Schema::IS_PART_OF , AQL::DOC ) , aqlBind( $name , $binds , self::BIND_NAME ) ) ;
+
+        return $this->versions->list
+        ([
+            Arango::CONDITIONS   => [ $isPartOf ] ,
+            Arango::BINDS        => $binds ,
+            Arango::QUERY_FIELDS => self::versionFields( $roles ) ,
+        ]) ;
+    }
+
+    /**
+     * Takes away what a reader does not see.
+     *
+     * @param object                $thing  The text, or the version.
+     * @param array<string, string> $fields The fields, by name.
+     *
+     * @return object The same.
+     */
+    private static function without( object $thing , array $fields ) :object
+    {
+        foreach( array_keys( $fields ) as $field )
+        {
+            unset( $thing->{ $field } ) ;
+        }
+
+        return $thing ;
+    }
+}

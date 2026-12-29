@@ -1,0 +1,351 @@
+<?php
+
+namespace tests\oihana\api\legal ;
+
+use Closure ;
+use DateTimeImmutable ;
+
+use oihana\api\legal\LegalReader ;
+use oihana\exceptions\http\Error404 ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\TestCase ;
+
+use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
+
+/**
+ * What a reader sees of the texts people read or accept, and what only those who write see.
+ *
+ * The first version of the text is in force since January, the second one comes into force on March 16th.
+ *
+ * @package tests\oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( LegalReader::class )]
+final class LegalReaderTest extends TestCase
+{
+    protected function setUp() :void
+    {
+        $this->documents = new LegalModel() ;
+        $this->versions  = new LegalModel() ;
+        $this->reader    = new LegalReader( $this->documents , $this->versions , 'fr' , fn() => new DateTimeImmutable( $this->now ) ) ;
+
+        $this->text( 'personal-data' , [ 'alternateName' => [ 'fr' => 'Vos données' , 'en' => 'Your data' ] ] ) ;
+
+        $this->versions->rows =
+        [
+            'personal-data-1' =>
+            [
+                '_key' => 'personal-data-1' , 'isPartOf' => 'personal-data' , 'version' => 1 , 'author' => '42' , 'publishedBy' => '7' ,
+                'headline' => [ 'fr' => 'Titre 1' ] , 'text' => [ 'fr' => 'Contenu 1' ] , 'inLanguage' => [ 'fr' ] ,
+                'validFrom' => '2030-01-05T00:00:00Z' , 'datePublished' => '2030-01-04T00:00:00Z' , 'created' => 'c' , 'modified' => 'm' ,
+            ] ,
+            'personal-data-2' =>
+            [
+                '_key' => 'personal-data-2' , 'isPartOf' => 'personal-data' , 'version' => 2 , 'author' => '42' , 'publishedBy' => '7' ,
+                'headline' => [ 'fr' => 'Titre 2' , 'en' => 'Title 2' ] , 'text' => [ 'fr' => 'Contenu 2' , 'en' => 'Content 2' ] ,
+                'changeSummary' => [ 'fr' => 'Une durée' , 'en' => 'A period' ] , 'inLanguage' => [ 'fr' , 'en' ] ,
+                'validFrom' => '2030-03-16T00:00:00Z' , 'datePublished' => '2030-01-04T00:00:00Z' , 'created' => 'c' , 'modified' => 'm' ,
+            ] ,
+            'personal-data-draft' =>
+            [
+                '_key' => 'personal-data-draft' , 'isPartOf' => 'personal-data' , 'author' => '42' , 'modified' => '2030-02-01T09:00:00.123Z' ,
+                'headline' => [ 'fr' => 'Titre 3' ] , 'text' => [ 'fr' => 'Contenu 3' ] ,
+            ] ,
+        ] ;
+    }
+
+    /**
+     * The texts, in memory.
+     */
+    private LegalModel $documents ;
+
+    /**
+     * The current date.
+     */
+    private string $now = '2030-03-01T09:00:00Z' ;
+
+    /**
+     * What reads the texts.
+     */
+    private LegalReader $reader ;
+
+    /**
+     * Their versions, in memory.
+     */
+    private LegalModel $versions ;
+
+    // =========================================================================
+    // A reader
+    // =========================================================================
+
+    public function testAReaderSeesTheVersionInForceWithWhatItSays() :void
+    {
+        $text = $this->reader->document( 'personal-data' , $this->roles() ) ;
+
+        $this->assertSame( [ 'fr' => 'Vos données' , 'en' => 'Your data' ] , $text->alternateName ) ;
+        $this->assertSame( 1 , $text->currentVersion->version ) ;
+        $this->assertSame( [ 'fr' => 'Contenu 1' ] , $text->currentVersion->text ) ;
+        $this->assertSame( LegalDocumentStatus::PUBLISHED , $text->currentVersion->creativeWorkStatus ) ;
+    }
+
+    public function testNothingTellsAReaderWhatIsNotTheirs() :void
+    {
+        $text = $this->reader->document( 'personal-data' , $this->roles() ) ;
+
+        foreach( [ 'draft' , 'upcomingVersion' , 'roles' , 'retiredAt' , 'retiredBy' , 'created' , 'modified' , 'creativeWorkStatus' ] as $field )
+        {
+            $this->assertObjectNotHasProperty( $field , $text ) ;
+        }
+
+        $version = $this->reader->version( 'personal-data' , 1 , $this->roles() ) ;
+
+        foreach( [ $text->currentVersion , $version , $this->reader->versions( 'personal-data' , $this->roles() )[ 0 ] ] as $shown )
+        {
+            foreach( [ 'author' , 'publishedBy' , 'cancelledAt' , 'cancelledBy' , 'cancelledReason' , 'created' , 'modified' ] as $field )
+            {
+                $this->assertObjectNotHasProperty( $field , $shown ) ;
+            }
+
+            $this->assertNull( $shown->validThrough ) ; // the end would tell that another one comes
+        }
+    }
+
+    public function testTheListGivesTheTextsByNameWithoutWhatTheySay() :void
+    {
+        $this->text( 'cookies' ) ;
+        $this->text( 'terms' ) ;
+
+        $this->versions->rows[ 'cookies-1' ] = [ '_key' => 'cookies-1' , 'isPartOf' => 'cookies' , 'version' => 1 , 'datePublished' => '2030-01-01T00:00:00Z' , 'headline' => [ 'fr' => 'Cookies' ] , 'validFrom' => '2030-01-01T00:00:00Z' ] ;
+
+        $texts = $this->reader->documents( $this->roles() ) ;
+
+        $this->assertSame( [ 'cookies' , 'personal-data' ] , array_column( $texts , 'name' ) ) ; // the terms have no version
+        $this->assertSame( [ 'fr' => 'Cookies' ] , $texts[ 0 ]->currentVersion->headline ) ;
+        $this->assertSame( [ 'fr' => 'Titre 1' ] , $texts[ 1 ]->currentVersion->headline ) ;
+        $this->assertObjectNotHasProperty( 'text' , $texts[ 1 ]->currentVersion ) ;
+        $this->assertObjectNotHasProperty( 'roles' , $texts[ 1 ] ) ;
+    }
+
+    public function testAVersionToComeOrCancelledIsNotFound() :void
+    {
+        $numbers = fn() :array => array_column( $this->reader->versions( 'personal-data' , $this->roles() ) , 'version' ) ;
+
+        $this->assertSame( [ 1 ] , $numbers() ) ;
+        $this->assertNotFound( fn() => $this->reader->version( 'personal-data' , 2 , $this->roles() ) ) ;
+
+        $this->now = '2030-03-18T09:00:00Z' ;
+
+        $versions = $this->reader->versions( 'personal-data' , $this->roles() ) ;
+
+        $this->assertSame( [ 2 , 1 ] , $numbers() ) ;
+        $this->assertSame( [ LegalDocumentStatus::PUBLISHED , LegalDocumentStatus::REPLACED ] , array_column( $versions , 'creativeWorkStatus' ) ) ;
+        $this->assertSame( '2030-03-16T00:00:00Z' , $versions[ 1 ]->validThrough ) ;
+        $this->assertObjectNotHasProperty( 'text' , $versions[ 0 ] ) ;
+        $this->assertSame( [ 'fr' => 'Contenu 1' ] , $this->reader->version( 'personal-data' , 1 , $this->roles() )->text ) ;
+
+        $this->versions->rows[ 'personal-data-2' ][ 'cancelledAt' ] = '2030-03-17T09:00:00Z' ;
+
+        $this->assertSame( [ 1 ] , $numbers() ) ;
+        $this->assertNotFound( fn() => $this->reader->version( 'personal-data' , 2 , $this->roles() ) ) ;
+        $this->assertSame( 1 , $this->reader->document( 'personal-data' , $this->roles() )->currentVersion->version ) ;
+    }
+
+    public function testATextWithoutAVersionInForceIsNotFound() :void
+    {
+        $this->versions->rows[ 'personal-data-1' ][ 'cancelledAt' ] = '2030-02-01T09:00:00Z' ;
+
+        $this->assertHidden() ;
+
+        unset( $this->versions->rows[ 'personal-data-1' ][ 'cancelledAt' ] ) ;
+
+        $this->versions->rows[ 'personal-data-1' ][ 'validThrough' ] = '2030-02-01T09:00:00Z' ;
+
+        $this->assertHidden() ;
+    }
+
+    public function testARetiredTextIsNotFound() :void
+    {
+        $this->documents->rows[ 'personal-data' ][ 'retiredAt' ] = '2030-02-01T09:00:00Z' ;
+
+        $this->assertHidden() ;
+    }
+
+    public function testATextForSomeRolesIsForThemAlone() :void
+    {
+        $this->documents->rows[ 'personal-data' ][ 'roles' ] = [ '12' , '13' ] ;
+
+        $this->assertHidden() ;
+        $this->assertHidden( '14' ) ;
+
+        $this->assertCount( 1 , $this->reader->documents( $this->roles( '13' , '14' ) ) ) ;
+        $this->assertSame( 'personal-data' , $this->reader->document( 'personal-data' , $this->roles( '13' , '14' ) )->name ) ;
+    }
+
+    public function testTheRolesAreNotAskedForATextForEverybody() :void
+    {
+        $this->documents->rows[ 'personal-data' ][ 'roles' ] = [] ;
+
+        $this->assertCount( 1 , $this->reader->documents( fn() => $this->fail( 'The roles were asked.' ) ) ) ;
+    }
+
+    public function testAnUnknownTextIsNotFound() :void
+    {
+        foreach( [ $this->roles() , null ] as $roles )
+        {
+            $this->assertNotFound( fn() => $this->reader->document( 'terms' , $roles ) ) ;
+            $this->assertNotFound( fn() => $this->reader->versions( 'terms' , $roles ) ) ;
+        }
+
+        $this->assertNotFound( fn() => $this->reader->draft( 'terms' ) ) ;
+    }
+
+    // =========================================================================
+    // The languages
+    // =========================================================================
+
+    public function testATextIsReadInTheLanguageAskedOrInTheFirstOne() :void
+    {
+        $text = $this->reader->document( 'personal-data' , $this->roles() , 'en' ) ;
+
+        $this->assertSame( 'Your data' , $text->alternateName ) ;
+        $this->assertSame( 'Titre 1'   , $text->currentVersion->headline ) ; // not translated
+        $this->assertSame( 'Contenu 1' , $text->currentVersion->text ) ;
+        $this->assertSame( [ 'fr' ]    , $text->currentVersion->inLanguage ) ;
+
+        $this->now = '2030-03-18T09:00:00Z' ;
+
+        $version = $this->reader->version( 'personal-data' , 2 , $this->roles() , 'en' ) ;
+
+        $this->assertSame( [ 'Title 2' , 'Content 2' , 'A period' ] , [ $version->headline , $version->text , $version->changeSummary ] ) ;
+        $this->assertSame( [ 'Title 2' , 'Titre 1' ] , array_column( $this->reader->versions( 'personal-data' , $this->roles() , 'en' ) , 'headline' ) ) ;
+        $this->assertSame( 'Your data' , $this->reader->documents( $this->roles() , 'en' )[ 0 ]->alternateName ) ;
+    }
+
+    public function testAnEmptyTranslationIsNoTranslation() :void
+    {
+        $this->documents->rows[ 'personal-data' ][ 'alternateName' ] = [ 'fr' => 'Vos données' , 'en' => '' ] ;
+        $this->documents->rows[ 'personal-data' ][ 'description' ]   = [ 'fr' => 'Une page'    , 'en' => null ] ;
+
+        $text = $this->reader->document( 'personal-data' , $this->roles() , 'en' ) ;
+
+        $this->assertSame( [ 'Vos données' , 'Une page' ] , [ $text->alternateName , $text->description ] ) ;
+    }
+
+    // =========================================================================
+    // Who writes
+    // =========================================================================
+
+    public function testWhoWritesSeesEverything() :void
+    {
+        $text = $this->reader->document( 'personal-data' , null , 'en' ) ;
+
+        $this->assertSame( [ 1 , 2 , null ] , [ $text->currentVersion->version , $text->upcomingVersion->version , $text->draft->version ] ) ;
+        $this->assertSame( 'Contenu 1' , $text->currentVersion->text ) ;
+        $this->assertSame( LegalDocumentStatus::DRAFT , $text->draft->creativeWorkStatus ) ;
+        $this->assertObjectNotHasProperty( 'text' , $text->draft ) ;
+        $this->assertSame( [ '42' , '7' ] , [ $text->currentVersion->author , $text->currentVersion->publishedBy ] ) ;
+        $this->assertObjectNotHasProperty( 'creativeWorkStatus' , $text ) ;
+
+        $this->assertSame( [ 2 , 1 ] , array_column( $this->reader->versions( 'personal-data' , null ) , 'version' ) ) ; // a draft has no number
+        $this->assertSame( 'Content 2' , $this->reader->version( 'personal-data' , 2 , null , 'en' )->text ) ;
+    }
+
+    public function testWhoWritesSeesATextNobodyReads() :void
+    {
+        $this->text( 'terms' , [ 'roles' => [ '12' ] ] ) ;
+
+        $this->documents->rows[ 'personal-data' ][ 'retiredAt' ] = '2030-02-01T09:00:00Z' ;
+
+        [ $retired , $new ] = $this->reader->documents( null ) ;
+
+        $this->assertSame( LegalDocumentStatus::RETIRED , $retired->creativeWorkStatus ) ;
+        $this->assertSame( [ 'terms' , [ '12' ] ] , [ $new->name , $new->roles ] ) ;
+        $this->assertNull( $new->currentVersion ) ;
+        $this->assertNull( $this->reader->document( 'terms' , null )->currentVersion ) ;
+        $this->assertSame( [] , $this->reader->versions( 'terms' , null ) ) ;
+        $this->assertNotFound( fn() => $this->reader->draft( 'terms' ) ) ;
+    }
+
+    public function testWhoWritesSeesAVersionCancelled() :void
+    {
+        $this->versions->rows[ 'personal-data-2' ] = [ ...$this->versions->rows[ 'personal-data-2' ] , 'cancelledAt' => '2030-02-20T09:00:00Z' , 'cancelledBy' => '7' , 'cancelledReason' => 'La durée est fausse' ] ;
+
+        $version = $this->reader->version( 'personal-data' , 2 , null ) ;
+
+        $this->assertSame( [ LegalDocumentStatus::CANCELLED , '7' , 'La durée est fausse' ] , [ $version->creativeWorkStatus , $version->cancelledBy , $version->cancelledReason ] ) ;
+        $this->assertNull( $this->reader->document( 'personal-data' , null )->upcomingVersion ) ;
+    }
+
+    public function testADraftIsReadWithItsDateAsItIsStored() :void
+    {
+        $draft = $this->reader->draft( 'personal-data' ) ;
+
+        $this->assertSame( [ '2030-02-01T09:00:00.123Z' , [ 'fr' => 'Contenu 3' ] ] , [ $draft->modified , $draft->text ] ) ;
+        $this->assertSame( 'Contenu 3' , $this->reader->draft( 'personal-data' , 'en' )->text ) ;
+    }
+
+    public function testTheClockOfTheSystemIsReadByDefault() :void
+    {
+        foreach( [ 'personal-data-1' => '2001-01-05T00:00:00Z' , 'personal-data-2' => '2002-01-05T00:00:00Z' ] as $key => $date )
+        {
+            $this->versions->rows[ $key ] = [ ...$this->versions->rows[ $key ] , 'datePublished' => $date , 'validFrom' => $date ] ;
+        }
+
+        $reader = new LegalReader( $this->documents , $this->versions , 'fr' ) ;
+
+        $this->assertSame( 2 , $reader->document( 'personal-data' , $this->roles() )->currentVersion->version ) ;
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    /**
+     * Asserts that a reader finds nothing of the text.
+     */
+    private function assertHidden( string ...$roles ) :void
+    {
+        $this->assertSame( [] , $this->reader->documents( $this->roles( ...$roles ) ) ) ;
+        $this->assertNotFound( fn() => $this->reader->document( 'personal-data' , $this->roles( ...$roles ) ) ) ;
+        $this->assertNotFound( fn() => $this->reader->versions( 'personal-data' , $this->roles( ...$roles ) ) ) ;
+        $this->assertNotFound( fn() => $this->reader->version( 'personal-data' , 1 , $this->roles( ...$roles ) ) ) ;
+    }
+
+    /**
+     * Asserts that a read finds nothing.
+     */
+    private function assertNotFound( Closure $read ) :void
+    {
+        try
+        {
+            $read() ;
+        }
+        catch( Error404 )
+        {
+            $this->addToAssertionCount( 1 ) ;
+
+            return ;
+        }
+
+        $this->fail( 'It was found.' ) ;
+    }
+
+    /**
+     * Returns what gives the roles of a reader.
+     */
+    private function roles( string ...$keys ) :Closure
+    {
+        return static fn() :array => $keys ;
+    }
+
+    /**
+     * Adds a text.
+     *
+     * @param array<string, mixed> $fields
+     */
+    private function text( string $name , array $fields = [] ) :void
+    {
+        $this->documents->rows[ $name ] = [ '_key' => $name , 'name' => $name , 'agreementType' => 'read' , ...$fields ] ;
+    }
+}

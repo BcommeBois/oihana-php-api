@@ -80,18 +80,50 @@ trait CurrentUserTrait
      */
     protected function getCurrentUserMaxLevel( ?Request $request , ?GetModel $model = null ) :int
     {
-        $model = $model ?? $this->usersModel ?? null ;
+        $roles = $this->getCurrentUserRoles( $request , $model ) ;
 
-        if( !$request || !$model )
+        if( $roles === [] )
         {
             return 0 ;
         }
 
+        // 🚨 A level that cannot be read grants nothing : this figure decides which
+        // roles the caller may touch, so an unreadable one counts as zero.
+        $level = fn( mixed $role ) :int => is_object( $role ) && isset( $role->level ) && is_numeric( $role->level ) ? (int) $role->level : 0 ;
+
+        return max( array_map( $level , $roles ) ) ;
+    }
+
+    /**
+     * Returns the keys of the roles of the currently authenticated user.
+     *
+     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     *
+     * @return list<string> Empty when no user asks, or when they have no role.
+     */
+    protected function getCurrentUserRoleKeys( ?Request $request ) :array
+    {
+        $key = static fn( mixed $role ) :?string => is_object( $role ) && is_string( $role->_key ?? null ) ? $role->_key : null ;
+
+        return array_values( array_filter( array_map( $key , $this->getCurrentUserRoles( $request ) ) ) ) ;
+    }
+
+    /**
+     * Returns the roles of the currently authenticated user, as the skin `default` of the users model gives them.
+     *
+     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     * @param ?GetModel    $model   Optional users model override. Falls back to `$this->usersModel` when null.
+     *
+     * @return array<array-key, mixed> Empty when no user asks, or when they have no role.
+     */
+    protected function getCurrentUserRoles( ?Request $request , ?GetModel $model = null ) :array
+    {
+        $model  = $model ?? $this->usersModel ?? null ;
         $userId = $this->getCurrentUserId( $request ) ;
 
-        if( !$userId )
+        if( !$model || !$userId )
         {
-            return 0 ;
+            return [] ;
         }
 
         $user = $model->get
@@ -103,16 +135,7 @@ trait CurrentUserTrait
 
         $roles = is_object( $user ) ? ( $user->roles ?? null ) : null ;
 
-        if( !is_array( $roles ) || $roles === [] )
-        {
-            return 0 ;
-        }
-
-        // 🚨 A level that cannot be read grants nothing : this figure decides which
-        // roles the caller may touch, so an unreadable one counts as zero.
-        $level = fn( mixed $role ) :int => is_object( $role ) && isset( $role->level ) && is_numeric( $role->level ) ? (int) $role->level : 0 ;
-
-        return max( array_map( $level , $roles ) ) ;
+        return is_array( $roles ) ? $roles : [] ;
     }
 
     /**

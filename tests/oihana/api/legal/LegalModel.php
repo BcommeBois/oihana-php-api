@@ -85,7 +85,9 @@ final class LegalModel extends Documents
      */
     public function get( array $init = [] ) :?object
     {
-        return $this->find( $init ) ;
+        $found = $this->find( $init ) ;
+
+        return $found === null ? null : self::read( (array) $found , $init ) ;
     }
 
     /**
@@ -116,7 +118,7 @@ final class LegalModel extends Documents
      */
     public function list( array $init = [] ) :array
     {
-        return array_values( array_map( static fn( array $row ) :object => (object) $row , array_filter( $this->rows , fn( array $row ) :bool => $this->holds( $row , $init ) ) ) ) ;
+        return array_values( array_map( static fn( array $row ) :object => self::read( $row , $init ) , array_filter( $this->rows , fn( array $row ) :bool => $this->holds( $row , $init ) ) ) ) ;
     }
 
     /**
@@ -189,5 +191,18 @@ final class LegalModel extends Documents
         {
             $before() ;
         }
+    }
+
+    /**
+     * Returns the fields that are asked, and them alone : null when the document does not hold one.
+     *
+     * @param array<string, mixed>    $row
+     * @param array<array-key, mixed> $init
+     */
+    private static function read( array $row , array $init ) :object
+    {
+        $fields = $init[ Arango::QUERY_FIELDS ] ?? null ;
+
+        return (object) ( $fields === null ? $row : [ ...array_fill_keys( array_keys( $fields ) , null ) , ...array_intersect_key( $row , $fields ) ] ) ;
     }
 }

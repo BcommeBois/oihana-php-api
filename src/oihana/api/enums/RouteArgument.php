@@ -31,4 +31,9 @@ class RouteArgument
      * `{sessionId}` — the key of a session.
      */
     public const string SESSION_ID = 'sessionId' ;
+
+    /**
+     * `{version}` — the number of a version of a text people read or accept.
+     */
+    public const string VERSION = 'version' ;
 }

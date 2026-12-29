@@ -1,0 +1,194 @@
+<?php
+
+namespace tests\oihana\api\legal ;
+
+use oihana\api\exceptions\LegalInvalidException ;
+use oihana\api\legal\LegalInput ;
+
+use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
+use PHPUnit\Framework\TestCase ;
+
+/**
+ * What a request may tell of a text people read or accept.
+ *
+ * @package tests\oihana\api\legal
+ * @author  Marc Alcaraz
+ */
+#[CoversClass( LegalInput::class )]
+final class LegalInputTest extends TestCase
+{
+    /**
+     * A text as it is created.
+     */
+    private const array CREATED = [ 'name' => 'personal-data' , 'agreementType' => 'read' , 'alternateName' => [ 'fr' => 'Vos données' ] ] ;
+
+    // =========================================================================
+    // What is taken
+    // =========================================================================
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    #[DataProvider( 'taken' )]
+    public function testWhatIsRightIsTakenAsItIs( string $method , array $body ) :void
+    {
+        $this->assertSame( $body , $this->input()->{ $method }( $body ) ) ;
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>}>
+     */
+    public static function taken() :iterable
+    {
+        yield 'a creation, the least'        => [ 'creation' , self::CREATED ] ;
+        yield 'a creation, all of it'        => [ 'creation' , [ ...self::CREATED , 'additionalType' => 'privacy' , 'description' => [ 'fr' => 'Une page' , 'en' => null ] , 'roles' => [ '12' ] ] ] ;
+        yield 'a creation for everybody'     => [ 'creation' , [ ...self::CREATED , 'roles' => [] ] ] ;
+        yield 'a creation, what is optional' => [ 'creation' , [ ...self::CREATED , 'additionalType' => null , 'description' => null , 'roles' => null ] ] ;
+        yield 'a name with a number'         => [ 'creation' , [ ...self::CREATED , 'name' => 'terms-2030' ] ] ;
+        yield 'a change of nothing'          => [ 'change'   , [] ] ;
+        yield 'a change of one thing'        => [ 'change'   , [ 'roles' => [ '12' , '13' ] ] ] ;
+        yield 'a change of the title'        => [ 'change'   , [ 'alternateName' => [ 'fr' => 'Vos données' , 'en' => 'Your data' ] ] ] ;
+        yield 'an empty draft'               => [ 'draft'    , [] ] ;
+        yield 'a draft that lacks a lot'     => [ 'draft'    , [ 'headline' => [ 'en' => 'Your data' ] , 'text' => null , 'strategy' => null , 'deadline' => null , 'reviewRequired' => null ] ] ;
+        yield 'a draft, all of it'           => [ 'draft'    , [ 'headline' => [ 'fr' => 'Titre' ] , 'text' => [ 'fr' => "# Titre\n\n**Vos données**" ] , 'changeSummary' => [ 'fr' => 'Une durée change' ] , 'strategy' => 'deadline' , 'deadline' => '2030-04-16T00:00:00+02:00' , 'reviewRequired' => false ] ] ;
+        yield 'the longest title'            => [ 'draft'    , [ 'headline' => [ 'fr' => str_repeat( 'é' , 200 ) ] ] ] ;
+        yield 'the longest summary'          => [ 'draft'    , [ 'changeSummary' => [ 'fr' => str_repeat( 'é' , 2_000 ) ] ] ] ;
+        yield 'the longest content'          => [ 'draft'    , [ 'text' => [ 'fr' => str_repeat( 'é' , 100_000 ) ] ] ] ;
+        yield 'a publication now'            => [ 'publication' , [ 'modified' => '2030-01-05T09:00:00.000Z' ] ] ;
+        yield 'a publication later'          => [ 'publication' , [ 'modified' => 'x' , 'validFrom' => '2030-03-16T00:00:00+01:00' , 'validThrough' => '2031-03-16T00:00:00.000Z' ] ] ;
+        yield 'a cancellation'               => [ 'cancellation' , [ 'cancelledReason' => 'La durée est fausse' ] ] ;
+    }
+
+    // =========================================================================
+    // What is refused
+    // =========================================================================
+
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    #[DataProvider( 'refused' )]
+    public function testWhatIsWrongIsToldByField( string $method , array $body , string $field , string $says ) :void
+    {
+        try
+        {
+            $this->input()->{ $method }( $body ) ;
+        }
+        catch( LegalInvalidException $exception )
+        {
+            $this->assertSame( [ $field ] , array_keys( $exception->errors ) ) ;
+            $this->assertStringContainsString( $says , $exception->errors[ $field ] ) ;
+
+            return ;
+        }
+
+        $this->fail( 'It was taken.' ) ;
+    }
+
+    /**
+     * @return iterable<string, array{string, array<array-key, mixed>, string, string}>
+     */
+    public static function refused() :iterable
+    {
+        $without = static fn( string $field ) :array => array_diff_key( self::CREATED , [ $field => true ] ) ;
+
+        yield 'no name'                   => [ 'creation' , $without( 'name' )          , 'name'          , 'required' ] ;
+        yield 'no act'                    => [ 'creation' , $without( 'agreementType' ) , 'agreementType' , 'required' ] ;
+        yield 'a name in capitals'        => [ 'creation' , [ ...self::CREATED , 'name' => 'Terms' ]                 , 'name' , 'format' ] ;
+        yield 'a name with a space'       => [ 'creation' , [ ...self::CREATED , 'name' => 'the terms' ]             , 'name' , 'format' ] ;
+        yield 'a name with a line'        => [ 'creation' , [ ...self::CREATED , 'name' => "terms\n" ]               , 'name' , 'format' ] ;
+        yield 'a name with a slash'       => [ 'creation' , [ ...self::CREATED , 'name' => 'terms/2' ]               , 'name' , 'format' ] ;
+        yield 'a name too long'           => [ 'creation' , [ ...self::CREATED , 'name' => str_repeat( 'a' , 65 ) ]  , 'name' , '64' ] ;
+        yield 'an unknown act'            => [ 'creation' , [ ...self::CREATED , 'agreementType' => 'sign' ]         , 'agreementType' , 'one of' ] ;
+        yield 'an unknown type'           => [ 'creation' , [ ...self::CREATED , 'additionalType' => 'other' ]       , 'additionalType' , 'one of' ] ;
+        yield 'no title by default'       => [ 'creation' , [ ...self::CREATED , 'alternateName' => [ 'en' => 'x' ] ] , 'alternateName.fr' , 'required' ] ;
+        yield 'an empty title'            => [ 'creation' , [ ...self::CREATED , 'alternateName' => [ 'fr' => ' ' ] ] , 'alternateName.fr' , 'required' ] ;
+        yield 'a title too long'          => [ 'creation' , [ ...self::CREATED , 'alternateName' => [ 'fr' => 'x' , 'en' => str_repeat( 'é' , 201 ) ] ] , 'alternateName.en' , '200' ] ;
+        yield 'a default title too long'  => [ 'creation' , [ ...self::CREATED , 'alternateName' => [ 'fr' => str_repeat( 'é' , 201 ) ] ] , 'alternateName.fr' , '200' ] ;
+        yield 'an unknown language'       => [ 'creation' , [ ...self::CREATED , 'alternateName' => [ 'fr' => 'x' , 'es' => 'y' ] ] , 'alternateName' , 'fr' ] ;
+        yield 'a description too long'    => [ 'creation' , [ ...self::CREATED , 'description' => [ 'fr' => str_repeat( 'é' , 2_001 ) ] ] , 'description.fr' , '2000' ] ;
+        yield 'roles that are not a list' => [ 'creation' , [ ...self::CREATED , 'roles' => '12' ]                   , 'roles' , 'array' ] ;
+        yield 'a role without its key'    => [ 'creation' , [ ...self::CREATED , 'roles' => [ '12' , 13 ] ]          , 'roles.1' , 'string' ] ;
+        yield 'an unknown field'          => [ 'creation' , [ ...self::CREATED , 'retiredAt' => 'x' ]                , 'retiredAt' , 'not expected' ] ;
+
+        yield 'a name that changes'       => [ 'change' , [ 'name' => 'terms' ]                     , 'name' , 'not expected' ] ;
+        yield 'an act emptied'            => [ 'change' , [ 'agreementType' => null ]               , 'agreementType' , 'required' ] ;
+        yield 'a default title left out'  => [ 'change' , [ 'alternateName' => [ 'en' => 'Terms' ] ] , 'alternateName.fr' , 'required' ] ;
+
+        yield 'a headline without language' => [ 'draft' , [ 'headline' => 'Titre' ]                                  , 'headline' , 'array' ] ;
+        yield 'a headline too long'       => [ 'draft' , [ 'headline' => [ 'en' => str_repeat( 'é' , 201 ) ] ]        , 'headline.en' , '200' ] ;
+        yield 'a content too long'        => [ 'draft' , [ 'text' => [ 'fr' => str_repeat( 'é' , 100_001 ) ] ]        , 'text.fr' , '100000' ] ;
+        yield 'a content with HTML'       => [ 'draft' , [ 'text' => [ 'fr' => '<script>alert( 1 )</script>' ] ]      , 'text.fr' , 'HTML' ] ;
+        yield 'a content with a script'   => [ 'draft' , [ 'text' => [ 'en' => '[ici](javascript:alert)' ] ]          , 'text.en' , 'link' ] ;
+        yield 'a summary too long'        => [ 'draft' , [ 'changeSummary' => [ 'fr' => str_repeat( 'é' , 2_001 ) ] ] , 'changeSummary.fr' , '2000' ] ;
+        yield 'an unknown strategy'       => [ 'draft' , [ 'strategy' => 'now' ]                                      , 'strategy' , 'one of' ] ;
+        yield 'a word for a yes'          => [ 'draft' , [ 'reviewRequired' => 'true' ]                               , 'reviewRequired' , 'true or false' ] ;
+        yield 'a number for a yes'        => [ 'draft' , [ 'reviewRequired' => 0 ]                                    , 'reviewRequired' , 'true or false' ] ;
+        yield 'a draft and its author'    => [ 'draft' , [ 'author' => '42' ]                                         , 'author' , 'not expected' ] ;
+        yield 'a deadline without a zone' => [ 'draft' , [ 'deadline' => '2030-04-16T00:00:00' ]                      , 'deadline' , 'time zone' ] ;
+
+        yield 'no date of the draft'      => [ 'publication' , []                                                        , 'modified' , 'required' ] ;
+        yield 'a date of the draft, true' => [ 'publication' , [ 'modified' => true ]                                    , 'modified' , 'string' ] ;
+
+        foreach( [ '2030-03-16' , '2030-02-31T00:00:00Z' , "2030-03-16T00:00:00Z\n" , '2030-03-16 00:00:00Z' , 'tomorrow' , '' , 5 , [] ] as $index => $date )
+        {
+            yield 'not a date, ' . $index => [ 'publication' , [ 'modified' => 'x' , 'validFrom' => $date ] , 'validFrom' , 'time zone' ] ;
+        }
+
+        yield 'a wrong end'               => [ 'publication' , [ 'modified' => 'x' , 'validThrough' => '2031-03-16' ]    , 'validThrough' , 'time zone' ] ;
+        yield 'a misspelt end'            => [ 'publication' , [ 'modified' => 'x' , 'validTrough' => '2031-03-16T00:00:00Z' ] , 'validTrough' , 'not expected' ] ;
+
+        yield 'no reason'                 => [ 'cancellation' , []                                                       , 'cancelledReason' , 'required' ] ;
+        yield 'a reason too long'         => [ 'cancellation' , [ 'cancelledReason' => str_repeat( 'é' , 2_001 ) ]       , 'cancelledReason' , '2000' ] ;
+    }
+
+    public function testEverythingWrongIsToldAtOnce() :void
+    {
+        try
+        {
+            $this->input()->draft( [ 'headline' => [ 'fr' => 7 ] , 'text' => [ 'fr' => '<b>x</b>' ] , 'deadline' => 'x' , 'other' => 1 ] ) ;
+        }
+        catch( LegalInvalidException $exception )
+        {
+            $this->assertEqualsCanonicalizing( [ 'headline.fr' , 'text.fr' , 'deadline' , 'other' ] , array_keys( $exception->errors ) ) ;
+
+            return ;
+        }
+
+        $this->fail( 'It was taken.' ) ;
+    }
+
+    // =========================================================================
+    // What the application sets
+    // =========================================================================
+
+    public function testTheLengthsAndTheLanguagesAreThoseOfTheApplication() :void
+    {
+        $input = new LegalInput( [ 'es' , 'pt' ] , maxTitle : 3 , maxText : 4 , maxSummary : 5 ) ;
+        $body  = [ 'headline' => [ 'es' => 'abc' ] , 'text' => [ 'pt' => 'abcd' ] , 'changeSummary' => [ 'es' => 'abcde' ] ] ;
+
+        $this->assertSame( $body , $input->draft( $body ) ) ;
+
+        try
+        {
+            $input->draft( [ 'headline' => [ 'es' => 'abcd' ] , 'text' => [ 'pt' => 'abcde' ] , 'changeSummary' => [ 'es' => 'abcdef' ] ] ) ;
+        }
+        catch( LegalInvalidException $exception )
+        {
+            $this->assertEqualsCanonicalizing( [ 'headline.es' , 'text.pt' , 'changeSummary.es' ] , array_keys( $exception->errors ) ) ;
+        }
+
+        $this->expectException( LegalInvalidException::class ) ;
+        $this->expectExceptionMessage( 'alternateName.es is required' ) ;
+
+        $input->creation( [ ...self::CREATED , 'alternateName' => [ 'pt' => 'x' ] ] ) ;
+    }
+
+    /**
+     * Returns the checks, in French first.
+     */
+    private function input() :LegalInput
+    {
+        return new LegalInput( [ 'fr' , 'en' ] ) ;
+    }
+}

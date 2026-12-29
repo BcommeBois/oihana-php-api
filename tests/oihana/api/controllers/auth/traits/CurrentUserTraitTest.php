@@ -30,6 +30,7 @@ class CurrentUserFixture
     {
         getCurrentUserId       as public ;
         getCurrentUserMaxLevel as public ;
+        getCurrentUserRoleKeys as public ;
         resolveUserKey         as public ;
     }
 
@@ -142,6 +143,25 @@ final class CurrentUserTraitTest extends TestCase
 
         $this->assertSame( 70 , $fixture->getCurrentUserMaxLevel( $this->callerRequest() , $model ) ) ;
         $this->assertSame( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID , Arango::SKIN => Skin::DEFAULT ] , $read ) ;
+    }
+
+    // =========================================================================
+    // getCurrentUserRoleKeys
+    // =========================================================================
+
+    public function testTheKeysOfTheRolesAreThoseThatCanBeRead() :void
+    {
+        $roles   = [ (object) [ Schema::_KEY => '30' ] , (object) [] , (object) [ Schema::_KEY => 31 ] , (object) [ Schema::_KEY => '32' ] , 'admin' ] ;
+        $fixture = new CurrentUserFixture()->withUsersModel( $this->usersModel( (object) [ User::ROLES => $roles ] ) ) ;
+
+        $this->assertSame( [ '30' , '32' ] , $fixture->getCurrentUserRoleKeys( $this->callerRequest() ) ) ;
+    }
+
+    public function testACallerWhoIsNotAUserHasNoRole() :void
+    {
+        $this->assertSame( [] , new CurrentUserFixture()->withUsersModel( $this->usersModel( null ) )->getCurrentUserRoleKeys( $this->callerRequest() ) ) ;
+        $this->assertSame( [] , new CurrentUserFixture()->withUsersModel( $this->usersModel( $this->caller( 50 ) ) )->getCurrentUserRoleKeys( $this->anonymousRequest() ) ) ;
+        $this->assertSame( [] , new CurrentUserFixture()->getCurrentUserRoleKeys( $this->callerRequest() ) ) ;
     }
 
     // =========================================================================

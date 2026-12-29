@@ -56,6 +56,7 @@
             "src/oihana/api/helpers/http/statusLogLevel.php" ,
             "src/oihana/api/helpers/i18n/i18nFilter.php" ,
             "src/oihana/api/helpers/i18n/i18nLeaves.php" ,
+            "src/oihana/api/helpers/legal/legalAccountJoins.php" ,
             "src/oihana/api/helpers/legal/legalFingerprint.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownThreats.php" ,
             "src/oihana/api/helpers/payload/referenceKey.php" ,

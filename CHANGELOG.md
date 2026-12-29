@@ -150,6 +150,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The routes of the texts people read or accept** (2026-12-29) — the register wrote them, and nothing let an application read or
+  write them.
+  - `LegalDocumentsController` and `LegalVersionsController`, new, answer the routes an application declares : the texts, their
+    versions, the draft, and the gestures that publish, cancel, retire and put back. `LegalController`, abstract, holds what they
+    share.
+  - `LegalReader`, new, gives each person the texts for their roles, or for everybody, with the version in force and those it
+    replaced. A text that is not theirs is not found. Nothing tells that a version is being written, waits for its date or was
+    cancelled, nor who wrote it.
+  - `?manage=true` shows everything to those who write. It needs the permission the application names, `PERMISSION`, and answers
+    `403` when nothing can tell whether the caller holds it.
+  - `?lang=en` gives one language, the first one of the application when a text is not translated : `inLanguage` tells which ones a
+    version has.
+  - `LegalInput`, new, checks what a request tells : the short name, the languages, the Markdown, the dates and the lengths. A
+    title holds 200 characters, a content 100 000, a summary 2 000, unless the application says otherwise. A field it does not
+    know is refused : an end date whose name is misspelt would be lost, and a version published no longer changes.
+  - `legalAccountJoins()`, new, gives the joins of both models, which name the accounts by their key and their name alone.
+  - `CurrentUserTrait::getCurrentUserRoleKeys()`, new, gives the keys of the roles of the caller.
+
+  ⚠️ A date has to tell its time and its time zone, `2030-03-16T00:00:00+01:00` : else the answer is `422`.
 - **The register of the texts people read or accept** (2026-12-29) — reading the versions of a text is one half ; the other is to
   write them without ever changing what somebody read.
   - `LegalRegister`, new, creates a text, writes its draft, publishes it, cancels a version, retires a text and puts it back in
