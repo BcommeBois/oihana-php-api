@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   ⚠️ The first run with a number of days removes what ended before it. A link opened after its removal is told `not_found`, no
   longer `expired` : both answer `410`.
+- **The log no longer tells whole email addresses, nor an old audit log what Zitadel said** (2026-12-29) — the creation of a user
+  wrote the address in three messages of the log : it is now `a•••@example.com`. `auth:audit:anonymize` clears `zitadelMessage`,
+  a free text that may name the person, with the rest.
 - **Changing a password closes the other sessions at once** (2026-12-29) — `POST /me/password` left it to the webhook Zitadel
   calls after the change. When the webhook did not arrive, whoever used the account elsewhere stayed connected, and nothing told
   it. `MePasswordController` now closes them itself once Zitadel accepted the new password, as `POST /password-reset/confirm`

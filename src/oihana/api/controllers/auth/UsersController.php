@@ -53,6 +53,7 @@ use function oihana\api\helpers\zitadel\zitadelStateIsActive;
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
 use function oihana\core\strings\key;
+use function oihana\masking\maskEmailPartially;
 
 /**
  * Controller for managing users with Zitadel synchronization and role assignment.
@@ -336,7 +337,7 @@ class UsersController extends DocumentsController
             if( $sendInvitation && zitadelStateIsActive( $zitadelState ) )
             {
                 $sendInvitation = false ;
-                $this->logger?->info( "POST /users: \"$candidateEmail\" is already ACTIVE in Zitadel — auto-invitation skipped." ) ;
+                $this->logger?->info( 'POST /users: "' . maskEmailPartially( $candidateEmail ) . '" is already ACTIVE in Zitadel — auto-invitation skipped.' ) ;
             }
 
             // ---- Step 3: Delegate to parent POST (validation + insert)
@@ -793,6 +794,12 @@ class UsersController extends DocumentsController
      * (typically `0` — the PHP `Exception` default) fall back to 500
      * so unexpected runtime failures still surface as Internal Server
      * Error.
+     *
+     * @param Request|null  $request  The request that failed.
+     * @param Response|null $response The response to write.
+     * @param Throwable     $e        What was thrown.
+     *
+     * @return Response|null The failure, with the status of the exception.
      */
     private function failFromException( ?Request $request , ?Response $response , Throwable $e ) :?Response
     {
@@ -818,6 +825,8 @@ class UsersController extends DocumentsController
      *
      * Failures fall back to null ; the caller then keeps the original
      * parent::post body, which is still a valid (if leaner) user document.
+     *
+     * @param string $userKey The `_key` of the user just created.
      *
      * @return object|null The hydrated user, or null on failure.
      */

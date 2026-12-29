@@ -9,6 +9,7 @@ use DI\NotFoundException;
 use oihana\api\commands\auth\AuthAuditAnonymizeCommand;
 use oihana\api\commands\auth\AuthSuperadminDeleteCommand;
 use oihana\api\commands\tests\traits\FarPastFixturesTrait;
+use oihana\api\controllers\auth\PasswordResetConfirmController;
 use oihana\api\enums\AuditResource;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\enums\Arango;
@@ -57,8 +58,8 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  *   - Malformed IP → pass-through (no-op contract of `anonymizeIp()`).
  *   - `agent` cleared on every anonymized row.
  *   - `identifier` cleared on every anonymized row.
- *   - `actor`, `errorMessage`, `object`, `reason`, `result` and `target`
- *     cleared on every anonymized row.
+ *   - `actor`, `errorMessage`, `object`, `reason`, `result`, `target` and
+ *     `zitadelMessage` cleared on every anonymized row.
  *   - `anonymized` carries the date on every anonymized row.
  *   - `outcome` kept.
  *   - The key of an account gone from `path` and from `resourceId` ; the
@@ -150,6 +151,7 @@ class AuthTestAuditAnonymizeCommand extends Kernel
     [
         Schema::ACTOR  ,
         AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE ,
+        PasswordResetConfirmController::AUDIT_FIELD_ZITADEL_MESSAGE ,
         Schema::OBJECT ,
         Oihana::REASON ,
         Schema::RESULT ,
@@ -242,7 +244,8 @@ class AuthTestAuditAnonymizeCommand extends Kernel
                 Schema::ACTOR  => (object) [ Schema::EMAIL => 'actor@example.com'  ] ,
                 Schema::TARGET => (object) [ Schema::EMAIL => 'target@example.com' ] ,
                 Oihana::REASON => 'A reason written by hand' ,
-                AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => 'target@example.com was not found' ,
+                AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE      => 'target@example.com was not found' ,
+                PasswordResetConfirmController::AUDIT_FIELD_ZITADEL_MESSAGE => 'target@example.com : password too short' ,
             ]) ;
 
             // Between the two thresholds.

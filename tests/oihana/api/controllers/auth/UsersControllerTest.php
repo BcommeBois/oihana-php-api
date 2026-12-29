@@ -830,6 +830,9 @@ class UsersControllerTest extends TestCase
             usersInviteController: $inviteSpy ,
         ) ;
 
+        $logger = new RecordingLogger() ;
+        $controller->setLogger( $logger ) ;
+
         $request = $this->createAuthRequest( 'POST' , '/users' ,
         [
             'givenName'      => 'Erin' ,
@@ -839,6 +842,11 @@ class UsersControllerTest extends TestCase
         ]) ;
 
         $controller->post( $request , new Response() ) ;
+
+        $lines = implode( "\n" , array_column( $logger->lines , 'message' ) ) ;
+
+        $this->assertStringContainsString( '"e•••@example.com" is already ACTIVE' , $lines ) ;
+        $this->assertStringNotContainsString( 'erin@example.com' , $lines , 'the log never tells the whole address' ) ;
     }
 
     /**

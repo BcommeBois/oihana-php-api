@@ -15,6 +15,8 @@ use org\schema\constants\Schema;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use function oihana\masking\maskEmailPartially;
+
 /**
  * Zitadel synchronisation steps for {@see \oihana\api\controllers\auth\UsersController}.
  *
@@ -95,7 +97,7 @@ trait UsersZitadelSyncTrait
 
             if( !$resolvedIdentifier )
             {
-                $this->logger?->warning( "Zitadel findUserByEmail($email) returned a payload without an id — the user is not created." ) ;
+                $this->logger?->warning( 'Zitadel findUserByEmail(' . maskEmailPartially( $email ) . ') returned a payload without an id — the user is not created.' ) ;
                 return [ $request , null , true ] ;
             }
 
@@ -131,7 +133,7 @@ trait UsersZitadelSyncTrait
                 // not log in, nor be invited, nor be created again under the
                 // same email. The detailed root cause is in the request()
                 // error log (HTTP status + response body).
-                $this->logger?->warning( "Zitadel createUser($email) returned null — the user is not created. Check the preceding `ZitadelClient: POST … → HTTP …` log for the rejection reason." ) ;
+                $this->logger?->warning( 'Zitadel createUser(' . maskEmailPartially( $email ) . ') returned null — the user is not created. Check the preceding `ZitadelClient: POST … → HTTP …` log for the rejection reason.' ) ;
                 return [ $request , null , true ] ;
             }
 

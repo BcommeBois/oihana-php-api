@@ -205,18 +205,19 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
     {
         $this->logs[ 'a' ] =
         [
-            Schema::ACTOR   => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
-            Schema::RESULT  => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
-            Schema::TARGET  => (object) [ Schema::EMAIL => 'lea@example.com'   ] ,
-            Oihana::EVENT   => 'superadmin.deleted_via_cli' ,
-            Oihana::OUTCOME => 'failure' ,
-            Oihana::REASON  => 'Lea left' ,
-            'errorMessage'  => 'lea@example.com was not found' ,
+            Schema::ACTOR    => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
+            Schema::RESULT   => (object) [ Schema::EMAIL => 'marie@example.com' ] ,
+            Schema::TARGET   => (object) [ Schema::EMAIL => 'lea@example.com'   ] ,
+            Oihana::EVENT    => 'superadmin.deleted_via_cli' ,
+            Oihana::OUTCOME  => 'failure' ,
+            Oihana::REASON   => 'Lea left' ,
+            'errorMessage'   => 'lea@example.com was not found' ,
+            'zitadelMessage' => 'lea@example.com : password too short' ,
         ] ;
 
         $this->launch() ;
 
-        foreach( [ Schema::ACTOR , Schema::RESULT , Schema::TARGET , Oihana::REASON , 'errorMessage' ] as $field )
+        foreach( [ Schema::ACTOR , Schema::RESULT , Schema::TARGET , Oihana::REASON , 'errorMessage' , 'zitadelMessage' ] as $field )
         {
             $this->assertArrayHasKey( $field , $this->logs[ 'a' ] ) ;
             $this->assertNull( $this->logs[ 'a' ][ $field ] , $field ) ;
@@ -235,7 +236,7 @@ final class AuthAuditAnonymizeCommandTest extends TestCase
 
         $this->launch() ;
 
-        foreach( [ Schema::ACTOR , Schema::OBJECT , Schema::RESULT , Schema::TARGET , Oihana::PATH , Oihana::REASON , Oihana::RESOURCE_ID , 'errorMessage' ] as $field )
+        foreach( [ Schema::ACTOR , Schema::OBJECT , Schema::RESULT , Schema::TARGET , Oihana::PATH , Oihana::REASON , Oihana::RESOURCE_ID , 'errorMessage' , 'zitadelMessage' ] as $field )
         {
             $this->assertArrayNotHasKey( $field , $this->logs[ 'a' ] , $field ) ;
         }

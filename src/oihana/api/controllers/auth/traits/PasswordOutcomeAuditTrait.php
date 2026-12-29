@@ -63,8 +63,10 @@ trait PasswordOutcomeAuditTrait
      * Field name used to persist Zitadel's diagnostic message verbatim
      * (e.g. `"Password is too short (COMMA-HuJf6)"`). Useful when the
      * outcome alone does not say enough to triage a failure.
+     *
+     * A free text : it may name the person, and `auth:audit:anonymize` clears it with the rest.
      */
-    private const string AUDIT_FIELD_ZITADEL_MESSAGE = 'zitadelMessage' ;
+    public const string AUDIT_FIELD_ZITADEL_MESSAGE = 'zitadelMessage' ;
 
     /**
      * Writes the audit entry.
@@ -88,6 +90,8 @@ trait PasswordOutcomeAuditTrait
      *                                  to omit the field entirely.
      * @param ?string  $zitadelMessage Optional Zitadel diagnostic message;
      *                                  `null` / `''` to omit the field.
+     *
+     * @return void
      */
     protected function writeAudit
     (

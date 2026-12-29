@@ -143,7 +143,7 @@ class UsersZitadelSyncTraitTest extends TestCase
 
         $this->assertSame( [ $request , null , true ] , new UsersZitadelSyncFixture( $client , $logger )->enrichWithZitadel( $request ) ) ;
         $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
-        $this->assertStringContainsString( 'findUserByEmail(bob@example.com) returned a payload without an id' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
+        $this->assertStringContainsString( 'findUserByEmail(b•••@example.com) returned a payload without an id' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
     }
 
     public function testAFreshAccountIsCreatedWithAVerifiedEmail() :void
@@ -195,7 +195,7 @@ class UsersZitadelSyncTraitTest extends TestCase
 
         $this->assertSame( [ $request , null , true ] , new UsersZitadelSyncFixture( $client , $logger )->enrichWithZitadel( $request ) ) ;
         $this->assertSame( LogLevel::WARNING , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
-        $this->assertStringContainsString( 'createUser(alice@example.com) returned null' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
+        $this->assertStringContainsString( 'createUser(a•••@example.com) returned null' , $logger->lines[ 0 ][ 'message' ] ?? '' ) ;
     }
 
     // =========================================================================

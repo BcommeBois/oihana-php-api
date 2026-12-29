@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\commands\auth\traits\AnonymizeArangoDocumentsTrait;
+use oihana\api\controllers\auth\PasswordResetConfirmController;
 use oihana\api\enums\AuditResource;
 use oihana\arango\auth\traits\models\AuditLogsModelTrait;
 use oihana\arango\db\enums\AQL;
@@ -153,7 +154,7 @@ class AuthAuditAnonymizeCommand extends Kernel
      * What a trace may hold about a person, besides its agent, its identifier and its IP. Cleared when the trace has it.
      *
      * - `actor`, `target` : who ran a command and on whom, with their emails.
-     * - `errorMessage`, `reason` : a free text.
+     * - `errorMessage`, `reason`, `zitadelMessage` : a free text.
      * - `object`, `result` : what was sent, and what came of it.
      *
      * @var list<string>
@@ -162,6 +163,7 @@ class AuthAuditAnonymizeCommand extends Kernel
     [
         Schema::ACTOR  ,
         AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE ,
+        PasswordResetConfirmController::AUDIT_FIELD_ZITADEL_MESSAGE ,
         Schema::OBJECT ,
         Oihana::REASON ,
         Schema::RESULT ,
