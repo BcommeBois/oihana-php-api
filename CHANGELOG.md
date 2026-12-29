@@ -2357,6 +2357,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`SessionsController` shows the photo of each person** (2026-12-29) — it took a person given as an object alone, while a model
   gives an array : no photo was shown. Both now receive theirs.
+- **`auth:test:sessions:anonymize` reads the hash it checks** (2026-12-29) — it read the sessions as their model serves them. A
+  model that keeps `tokenHash` for itself made the check pass without looking : a field that is not read looks like one that
+  was cleared. The command now names the fields it reads.
 - **A revoked session tells the account as it is now** (2026-12-29) — `CheckJwtAuthentication` trusted the reason written on
   the session when it was revoked, and looked at the account only without one. An account disabled then activated again was
   still told `account_disabled` with its former token, and an account disabled after its session was closed was told

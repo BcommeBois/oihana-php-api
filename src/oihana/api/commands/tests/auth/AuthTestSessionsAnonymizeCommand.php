@@ -9,6 +9,7 @@ use DI\NotFoundException;
 use oihana\api\commands\tests\traits\FarPastFixturesTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
 use oihana\arango\enums\Arango;
+use oihana\arango\enums\Filter;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\enums\HashAlgorithm;
@@ -106,6 +107,21 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
      * Commands enum).
      */
     public const string ANONYMIZE_COMMAND = 'anonymizeCommand' ;
+
+    /**
+     * The fields this E2E checks, read whether the model serves them or not.
+     *
+     * @var array<string, string>
+     */
+    private const array READ_FIELDS =
+    [
+        Schema::_KEY        => Filter::DEFAULT ,
+        Schema::IDENTIFIER  => Filter::DEFAULT ,
+        Session::IP         => Filter::DEFAULT ,
+        Session::TOKEN_HASH => Filter::DEFAULT ,
+        Session::USER_AGENT => Filter::DEFAULT ,
+        Session::USER_ID    => Filter::DEFAULT ,
+    ] ;
 
     /**
      * Resolved canonical name of the anonymize command.
@@ -464,6 +480,9 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
     /**
      * Re-reads a session row by `_key` through the Documents model.
      *
+     * It names the fields it checks : a model may not serve all of them ( `tokenHash` ), and a field that is not read looks
+     * like one that was cleared.
+     *
      * @param string $key The key of the row.
      *
      * @return object|null The row, or `null` when it is not there or cannot be read.
@@ -477,7 +496,12 @@ class AuthTestSessionsAnonymizeCommand extends Kernel
 
         try
         {
-            return $this->sessionsModel->get([ Arango::KEY => Schema::_KEY , Arango::VALUE => $key ]) ;
+            return $this->sessionsModel->get
+            ([
+                Arango::KEY          => Schema::_KEY ,
+                Arango::QUERY_FIELDS => self::READ_FIELDS ,
+                Arango::VALUE        => $key ,
+            ]) ;
         }
         catch( Throwable )
         {
