@@ -57,6 +57,7 @@ final class CommandsLoadingTest extends TestCase
     private const array PERIMETERS =
     [
         'oihana/api/commands/auth' ,
+        'oihana/api/commands/help' ,
         'oihana/api/commands/tests' ,
         'oihana/api/commands/tests/api' ,
         'oihana/api/commands/tests/auth' ,
@@ -70,7 +71,7 @@ final class CommandsLoadingTest extends TestCase
      * prevent. The figure is therefore pinned : adding a command is a
      * deliberate bump of this constant.
      */
-    private const int EXPECTED_COMMANDS = 55 ;
+    private const int EXPECTED_COMMANDS = 56 ;
 
     /**
      * @return array<string, array{0: string}>

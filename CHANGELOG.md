@@ -150,6 +150,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The help guides written in a folder** (2026-12-30) — a guide written in an installation could only be written again in another one,
+  image after image. `HelpExportCommand` writes the guides in a folder : one directory for each, with `guide.toml`, a Markdown file by
+  language and its images, that any viewer opens and that can be written by hand.
+  - `command:help:export <folder> [--guide <name>]…` : nothing may be there already. The application gives it a `HelpExporter`.
+  - What changes from an installation to another is told otherwise : the subject by its name, the images by their files,
+    `![The basket](images/basket.png)`. A file takes the name of its media, or the description of the image.
+  - A guide online is written as it is online, and the ones whose draft stays behind are named. A guide that is not is written with its
+    draft.
+  - A guide whose subject or whose image is gone is left out and named, the others are written, and the command ends in error.
+  - The folder is read by the account that writes it, and by no other. The author, the dates, the former contents and the icon are not
+    written : the icon travels with the export of the media library.
+  - `HelpFolder` reads the folder again, and refuses what is not made as it should : a setting misspelled, an image that is not there, a
+    media told by its number, a link out of the folder. Nothing imports it yet.
+  - `replaceMarkdownImages()` gives other addresses to the images of a text.
 - **The search of the help guides** (2026-12-30) — `GET /help` gave every guide, whatever somebody was looking for. With `HelpSearch`,
   it takes `search`, `filter`, `facetCounts`, `sort`, `limit` and `offset`.
   - `?search=` forgives the capitals, the accents, one typo from five letters, and takes a part of a word from three. Every word is
