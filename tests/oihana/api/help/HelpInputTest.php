@@ -34,6 +34,8 @@ final class HelpInputTest extends TestCase
         $this->assertSame( $guide , $input->creation( $guide ) ) ;
         $this->assertSame( [] , $input->change( [] ) ) ;
         $this->assertSame( [ 'places' => null , 'color' => null ] , $input->change( [ 'places' => null , 'color' => null ] ) ) ;
+        $this->assertSame( [ 'outdated' => [ 'en' ] ] , $input->change( [ 'outdated' => [ 'en' ] ] ) ) ;
+        $this->assertSame( [ 'outdated' => [] ] , $input->change( [ 'outdated' => [] ] ) ) ;
         $this->assertSame( [ ...$says , 'modified' => 'x' ] , $input->draft( [ ...$says , 'modified' => 'x' ] ) ) ;
         $this->assertSame( [ 'keywords' => [ 'fr' => null ] ] , $input->draft( [ 'keywords' => [ 'fr' => null ] ] ) ) ;
         $this->assertSame( [] , $input->publication( [] ) ) ;
@@ -104,6 +106,11 @@ final class HelpInputTest extends TestCase
         yield 'a page that is an address'  => [ 'change'   , [ 'places' => [ 'basket' , '/quotes' ] ]           , 'places.1'        ] ;
         yield 'a page that is empty'       => [ 'change'   , [ 'places' => [ '' ] ]                             , 'places.0'        ] ;
         yield 'too many pages'             => [ 'change'   , [ 'places' => array_map( strval( ... ) , range( 1 , 51 ) ) ] , 'places' ] ;
+        yield 'a new guide that is behind' => [ 'creation' , [ ...self::GUIDE , 'outdated' => [ 'en' ] ]        , 'outdated'        ] ;
+        yield 'a draft that is behind'     => [ 'draft'    , [ 'outdated' => [ 'en' ] ]                         , 'outdated'        ] ;
+        yield 'languages that are a text'  => [ 'change'   , [ 'outdated' => 'en' ]                             , 'outdated'        ] ;
+        yield 'languages that are no list' => [ 'change'   , [ 'outdated' => [ 'a' => 'en' ] ]                  , 'outdated'        ] ;
+        yield 'a language that is a number' => [ 'change'  , [ 'outdated' => [ 12 ] ]                           , 'outdated.0'      ] ;
         yield 'a language not taken'       => [ 'draft'    , [ 'text' => [ 'xx' => 'x' ] ]                      , 'text'            ] ;
         yield 'an image'                   => [ 'draft'    , [ 'text' => [ 'fr' => '![x](/medias/1)' ] ]        , 'text.fr'         ] ;
         yield 'a word that is empty'       => [ 'draft'    , [ 'keywords' => [ 'fr' => [ 'offre' , '' ] ] ]     , 'keywords.fr.1'   ] ;

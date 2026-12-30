@@ -38,7 +38,8 @@ use function oihana\core\strings\key ;
  * **A reader** sees the guides that are online. One that is not is not found, and nothing tells that a guide is being corrected, nor
  * who wrote it.
  *
- * **Who writes** sees everything : the guides that are not online, the state of each one, and the draft that waits.
+ * **Who writes** sees everything : the guides that are not online, the state of each one, the translations to read again, and the
+ * draft that waits.
  *
  * A guide is read in the language asked, or in the first one of the application when it is not translated : `inLanguage` tells
  * which languages it has. Without a language, each text is given in all of them.
@@ -119,6 +120,7 @@ class HelpReader
     public const array MANAGED_FIELDS =
     [
         HelpGuide::MODIFIED_BY  => Filter::JOIN    ,
+        HelpGuide::OUTDATED     => Filter::DEFAULT ,
         HelpGuide::PUBLISHED_BY => Filter::JOIN    ,
         HelpGuide::STATUS       => Filter::DEFAULT ,
         Schema::CREATED         => Filter::DEFAULT ,
@@ -154,7 +156,7 @@ class HelpReader
     /**
      * What those who write sort the guides by besides.
      */
-    public const array MANAGED_SORTS = [ Schema::MODIFIED ] ;
+    public const array MANAGED_SORTS = [ Schema::DATE_PUBLISHED , Schema::MODIFIED ] ;
 
     /**
      * The start of the bind variables of the conditions.

@@ -116,7 +116,12 @@ class HelpInput extends BodyInput
             $rules[ HelpGuide::ABOUT ] = $this->text( self::MAX_NAME , required : true ) ; // it is changed, not emptied
         }
 
-        return self::tidied( $this->check( $body , $rules , errors : self::settingsErrors( $body ) ) ) ;
+        $rules[ HelpGuide::OUTDATED        ] = [ 'nullable' , 'array' ] ; // the register checks the languages
+        $rules[ HelpGuide::OUTDATED . '.*' ] = $this->text( self::MAX_NAME , required : true ) ;
+
+        $errors = [ ...self::settingsErrors( $body ) , ...self::listErrors( HelpGuide::OUTDATED , $body[ HelpGuide::OUTDATED ] ?? null ) ] ;
+
+        return self::tidied( $this->check( $body , $rules , errors : $errors ) ) ;
     }
 
     /**

@@ -259,6 +259,15 @@ final class HelpReaderTest extends TestCase
 
         $this->assertSame( [ 'videos' , 'lost' , 'quotes' , 'new' , 'basket' ] , $sorted( '-modified' , true ) ) ; // that of `basket` is unknown
         $this->assertSame( 'new' , $sorted( 'alternateName' , true )[ 0 ] ) ; // by the title of its draft
+
+        foreach( array_keys( $this->guides->rows ) as $index => $name )
+        {
+            $this->guides->rows[ $name ][ 'datePublished' ] = $name === 'new' ? null : (string) ( 9 - $index ) ;
+        }
+
+        $published = array_values( array_diff( array_reverse( array_keys( $this->guides->rows ) ) , [ 'new' ] ) ) ;
+
+        $this->assertSame( [ ...$published , 'new' ] , $sorted( 'datePublished' , true ) ) ; // never published : the last one
     }
 
     public function testAPageOfASearchHasALimit() :void
@@ -288,6 +297,7 @@ final class HelpReaderTest extends TestCase
         [
             'an unknown sort'                  => fn() => $this->reader->page( [ 'sort' => 'name' ] ) ,
             'the sort of who writes'           => fn() => $this->reader->page( [ 'sort' => 'modified' ] ) ,
+            'the other sort of who writes'     => fn() => $this->reader->page( [ 'sort' => 'datePublished' ] ) ,
             'two hyphens'                      => fn() => $this->reader->page( [ 'sort' => '--position' ] ) ,
             'a long search'                    => fn() => $this->reader->page( [ 'search' => str_repeat( 'x' , 101 ) ] ) ,
             'a search that is not set'         => fn() => $alone->page( [ 'search' => 'devis' ] , manage : true ) ,

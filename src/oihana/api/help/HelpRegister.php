@@ -43,8 +43,10 @@ use function oihana\core\strings\key ;
  * - a guide holds what is online and, beside it, one draft at most. **Publishing replaces the first by the second in one write** :
  *   nobody reads a guide half changed ;
  * - a draft starts as a copy of what is online, and goes once it is published ;
- * - two people do not overwrite one another : {@see self::write()} and {@see self::publish()} receive the `modified` of the draft
- *   that was shown, and write nothing when it changed ;
+ * - two people do not overwrite one another : {@see self::write()}, {@see self::publish()} and {@see self::discard()} receive the
+ *   `modified` of the draft that was shown, and write nothing when it changed ;
+ * - a translation that did not follow is told : when the first language is corrected and another one is not, publishing names the
+ *   latter in `outdated`. It leaves it once it is corrected too, or when somebody tells that it is right ({@see self::change()}) ;
  * - the last contents published are kept ({@see self::MAX_REVISIONS}), the one online among them ;
  * - what belongs to the guide, not to what it says — its subject, its place, its pages, its color — changes at once.
  *
@@ -138,10 +140,12 @@ class HelpRegister
     [
         HelpGuide::ABOUT       => Filter::DEFAULT ,
         HelpGuide::DRAFT       => Filter::DEFAULT ,
+        HelpGuide::OUTDATED    => Filter::DEFAULT ,
         HelpGuide::STATUS      => Filter::DEFAULT ,
         Schema::_KEY           => Filter::DEFAULT ,
         Schema::ALTERNATE_NAME => Filter::DEFAULT ,
         Schema::DESCRIPTION    => Filter::DEFAULT ,
+        Schema::IN_LANGUAGE    => Filter::DEFAULT ,
         Schema::KEYWORDS       => Filter::DEFAULT ,
         Schema::TEXT           => Filter::DEFAULT ,
     ] ;
@@ -158,8 +162,10 @@ class HelpRegister
      *
      * A guide that changes subject comes last in the new one, unless its place is told.
      *
+     * `outdated` names the translations to read again, among those that are published : an empty list tells that all of them are right.
+     *
      * @param string               $name    The short name of the guide.
-     * @param array<string, mixed> $fields  What changes, among {@see self::SETTING_FIELDS} ; the rest is left out.
+     * @param array<string, mixed> $fields  What changes, among {@see self::SETTING_FIELDS} and `outdated` ; the rest is left out.
      * @param string|null          $by      The key of the user who changes it.
      * @param bool                 $touched Whether something else of the guide changes, its icon for instance : who changed it, and
      *                                      when, is then kept even without a field.
@@ -167,13 +173,18 @@ class HelpRegister
      * @return void
      *
      * @throws Error404               When there is no such guide.
-     * @throws InvalidFieldsException When the subject is not known.
+     * @throws InvalidFieldsException When the subject is not known, or when `outdated` names something else than a translation.
      * @throws Throwable              When the base cannot be read or written.
      */
     public function change( string $name , array $fields , ?string $by , bool $touched = false ) :void
     {
         $guide = $this->read( $name ) ;
         $patch = self::settings( $fields ) ;
+
+        if( array_key_exists( HelpGuide::OUTDATED , $fields ) )
+        {
+            $patch[ HelpGuide::OUTDATED ] = $this->translationsOf( $guide , $fields[ HelpGuide::OUTDATED ] ?? [] ) ;
+        }
 
         if( $patch === [] && !$touched )
         {
@@ -250,22 +261,25 @@ class HelpRegister
     /**
      * Gives the draft of a guide up. What is online stays.
      *
-     * @param string      $name The short name of the guide.
-     * @param string|null $by   The key of the user who gives it up.
+     * @param string      $name     The short name of the guide.
+     * @param string|null $modified The `modified` of the draft, as it was shown to the person who gives it up.
+     * @param string|null $by       The key of the user who gives it up.
      *
      * @return void
      *
-     * @throws Error404  When there is no such guide, or when it has no draft.
-     * @throws Throwable When the base cannot be read or written.
+     * @throws Error404             When there is no such guide, or when it has no draft.
+     * @throws HelpRefusedException When the draft is not the one that was shown.
+     * @throws Throwable            When the base cannot be read or written.
      */
-    public function discard( string $name , ?string $by ) :void
+    public function discard( string $name , ?string $modified , ?string $by ) :void
     {
-        if( self::draftOf( $this->read( $name ) ) === null )
-        {
-            throw self::notFound() ;
-        }
+        $draft = self::draftOf( $this->read( $name ) ) ?? throw self::notFound() ;
+        $patch = [ HelpGuide::DRAFT => null , HelpGuide::MODIFIED_BY => $by , ...( $this->search?->drafted( null ) ?? [] ) ] ;
 
-        $this->patch( $name , [ HelpGuide::DRAFT => null , HelpGuide::MODIFIED_BY => $by , ...( $this->search?->drafted( null ) ?? [] ) ] ) ;
+        if( $draft->{ Schema::MODIFIED } !== $modified || !$this->patch( $name , $patch , self::draftDate() , $modified ) )
+        {
+            throw new HelpRefusedException( ApiReason::HELP_DRAFT_CHANGED ) ;
+        }
 
         $this->linkMedias( $name ) ;
     }
@@ -361,6 +375,7 @@ class HelpRegister
             ...$content ,
             HelpGuide::DRAFT       => null ,
             HelpGuide::MODIFIED_BY => $by ,
+            HelpGuide::OUTDATED    => $this->outdatedBy( $guide , $content ) ,
             HelpGuide::STATUS      => HelpGuideStatus::PUBLISHED ,
             ...( $this->search?->drafted( null )       ?? [] ) ,
             ...( $this->search?->published( $content ) ?? [] ) ,
@@ -739,6 +754,32 @@ class HelpRegister
     }
 
     /**
+     * Returns the translations a publication leaves behind the first language of the application.
+     *
+     * One is behind when the title, the sentence or the content is corrected in the first language, and not in it. It stays so until it
+     * changes. The other words do not count : no reader sees them.
+     *
+     * @param object               $guide   The guide, as it is stored before the publication.
+     * @param array<string, mixed> $content What is published.
+     *
+     * @return list<string>
+     */
+    private function outdatedBy( object $guide , array $content ) :array
+    {
+        $changed = static fn( string $language ) :bool => array_any
+        (
+            self::NEEDED_FIELDS ,
+            static fn( string $field ) :bool => ( ( (array) ( $guide->{ $field } ?? [] ) )[ $language ] ?? null ) !== ( $content[ $field ][ $language ] ?? null )
+        ) ;
+
+        $first  = $this->languages[ 0 ] ;
+        $others = array_diff( $content[ Schema::IN_LANGUAGE ] , [ $first ] ) ;
+        $behind = $changed( $first ) ? $others : array_intersect( $others , (array) ( $guide->{ HelpGuide::OUTDATED } ?? [] ) ) ;
+
+        return array_values( array_filter( $behind , static fn( string $language ) :bool => !$changed( $language ) ) ) ;
+    }
+
+    /**
      * Changes some fields of a guide, and the date it was modified.
      *
      * @param string               $name  The short name of the guide.
@@ -874,6 +915,28 @@ class HelpRegister
         }
 
         return $settings ;
+    }
+
+    /**
+     * Returns the translations of a guide that are named, each once, in the order of the guide.
+     *
+     * @param object       $guide     The guide, as it is stored.
+     * @param list<string> $languages The languages named.
+     *
+     * @return list<string>
+     *
+     * @throws InvalidFieldsException When one of them is not a translation that is published : the first language is none.
+     */
+    private function translationsOf( object $guide , array $languages ) :array
+    {
+        $translations = array_diff( (array) ( $guide->{ Schema::IN_LANGUAGE } ?? [] ) , [ $this->languages[ 0 ] ] ) ;
+
+        if( array_diff( $languages , $translations ) !== [] )
+        {
+            throw new InvalidFieldsException([ HelpGuide::OUTDATED => HelpGuide::OUTDATED . ' must only name translations that are published' ]) ;
+        }
+
+        return array_values( array_intersect( $translations , $languages ) ) ;
     }
 
     /**

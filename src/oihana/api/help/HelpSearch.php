@@ -255,6 +255,7 @@ class HelpSearch
                 Facet::OP         => FilterComparator::EQ ,
                 Facet::EXPRESSION => static fn( array &$binds , string $docRef ) :string => self::pending( $docRef ) ,
             ] ,
+            HelpGuide::OUTDATED => [ Facet::TYPE => Facet::IN    ] ,
             HelpGuide::STATUS   => [ Facet::TYPE => Facet::FIELD ] ,
             Schema::IN_LANGUAGE => [ Facet::TYPE => Facet::IN    ] ,
         ] ;
@@ -309,6 +310,7 @@ class HelpSearch
         [
             ...$filters ,
             HelpGuide::MODIFIED_BY => FilterType::STRING ,
+            HelpGuide::OUTDATED    => FilterType::ARRAY  ,
             HelpGuide::PENDING     => self::pendingFilter() ,
             HelpGuide::STATUS      => FilterType::STRING ,
             Schema::IN_LANGUAGE    => FilterType::ARRAY  ,

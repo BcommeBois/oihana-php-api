@@ -55,7 +55,7 @@ final class HelpMediasTest extends HelpMediasTestCase
         $this->write( self::says( '2' , '3' ) ) ;
         $this->assertSame( [ '0:medias/1' , '1:medias/2' , '2:medias/3' ] , $this->linked() ) ;
 
-        $this->register->discard( self::GUIDE , 'marie' ) ;
+        $this->register->discard( self::GUIDE , $this->guides->rows[ self::GUIDE ][ 'draft' ][ 'modified' ] , 'marie' ) ;
         $this->assertSame( [ '0:medias/1' , '1:medias/2' ] , $this->linked() ) ;
 
         $this->write( self::says( '3' ) ) ;

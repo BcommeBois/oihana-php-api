@@ -33,9 +33,9 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 class HelpRevisionsController extends HelpController
 {
     /**
-     * Gives the draft up : `DELETE /help/{id}/draft`. What is online stays.
+     * Gives the draft up : `DELETE /help/{id}/draft?modified=…`. What is online stays.
      *
-     * @param Request|null         $request  The request.
+     * @param Request|null         $request  The request : `modified`, in its address, is that of the draft that was shown.
      * @param Response|null        $response The response.
      * @param array<string, mixed> $args     The arguments of the route : `id`, the short name of the guide.
      * @param array<string, mixed> $init     Unused, kept for the signature of a route.
@@ -55,7 +55,9 @@ class HelpRevisionsController extends HelpController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $this->register->discard( $this->nameOf( $args ) , $this->callerOf( $request ) ) ;
+            $modified = $request?->getQueryParams()[ Schema::MODIFIED ] ?? null ;
+
+            $this->register->discard( $this->nameOf( $args ) , is_string( $modified ) ? $modified : null , $this->callerOf( $request ) ) ;
 
             return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ;
         }) ;

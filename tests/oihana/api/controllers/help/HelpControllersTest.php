@@ -194,8 +194,36 @@ final class HelpControllersTest extends TestCase
         $this->assertSame( 404 , $this->revisions( 'deleteDraft' , self::GUIDE )[ 0 ] ) ;
         $this->assertSame( 200 , $this->revisions( 'patchDraft' , self::GUIDE , [ 'text' => [ 'fr' => 'Corrigé' ] ] )[ 0 ] ) ;
         $this->assertTrue( $this->guides( 'get' , self::MARIE , self::GUIDE , query : 'manage=true' )[ 1 ][ 'pending' ] ) ;
-        $this->assertSame( [ 204 , null ] , $this->revisions( 'deleteDraft' , self::GUIDE ) ) ;
+
+        $date = $this->revisions( 'getDraft' , self::GUIDE )[ 1 ][ 'modified' ] ;
+
+        foreach( [ '' , 'modified=x' , 'modified[]=' . urlencode( $date ) ] as $query )
+        {
+            $refused = $this->answer( new HelpRevisionsController( $this->container() , $this->options ) , 'deleteDraft' , self::MARIE , self::GUIDE , null , $query ) ;
+
+            $this->assertSame( [ 409 , ApiReason::HELP_DRAFT_CHANGED ] , [ $refused[ 0 ] , $refused[ 1 ][ 'reason' ] ] , $query ) ;
+        }
+
+        $this->assertSame( [ 204 , null ] , $this->revisions( 'deleteDraft' , self::GUIDE , query : 'modified=' . urlencode( $date ) ) ) ;
         $this->assertSame( 404 , $this->revisions( 'getDraft' , self::GUIDE )[ 0 ] ) ;
+    }
+
+    public function testATranslationThatIsBehindIsToldToWhoWritesOnly() :void
+    {
+        $both = array_map( static fn( array $text ) :array => [ ...$text , 'en' => 'English' ] , self::SAYS ) ;
+
+        $this->published( $both ) ;
+
+        $draft = $this->revisions( 'patchDraft' , self::GUIDE , [ 'text' => [ 'fr' => 'Corrigé' , 'en' => 'English' ] ] ) ;
+
+        $this->assertSame( [ 'en' ] , $this->guides( 'publish' , self::MARIE , self::GUIDE , [ 'modified' => $draft[ 1 ][ 'modified' ] ] )[ 1 ][ 'outdated' ] ) ;
+        $this->assertSame( [ 'en' ] , $this->guides( 'list' , self::MARIE , query : 'manage=true' )[ 1 ][ 0 ][ 'outdated' ] ) ;
+        $this->assertArrayNotHasKey( 'outdated' , $this->guides( 'get' , self::PAUL , self::GUIDE )[ 1 ] ) ;
+
+        $right = $this->guides( 'patch' , self::MARIE , self::GUIDE , [ 'outdated' => [] ] ) ;
+
+        $this->assertSame( [ 200 , [] ] , [ $right[ 0 ] , $right[ 1 ][ 'outdated' ] ] ) ;
+        $this->assertSame( 422 , $this->guides( 'patch' , self::MARIE , self::GUIDE , [ 'outdated' => [ 'fr' ] ] )[ 0 ] ) ;
     }
 
     public function testTheGuidesOfASubjectAreSorted() :void
@@ -477,9 +505,9 @@ final class HelpControllersTest extends TestCase
      *
      * @return array{int, mixed} The status, and the result.
      */
-    private function revisions( string $method , array $args , ?array $body = null ) :array
+    private function revisions( string $method , array $args , ?array $body = null , string $query = '' ) :array
     {
-        $answer = $this->answer( new HelpRevisionsController( $this->container() , $this->options ) , $method , self::MARIE , $args , $body ) ;
+        $answer = $this->answer( new HelpRevisionsController( $this->container() , $this->options ) , $method , self::MARIE , $args , $body , $query ) ;
 
         return [ $answer[ 0 ] , $answer[ 1 ][ 'result' ] ?? null ] ;
     }

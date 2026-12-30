@@ -107,7 +107,7 @@ final class HelpRegisterTest extends TestCase
         $this->assertSame( [ $online , $said ] , array_slice( $this->searched() , 0 , 2 ) ) ;
         $this->assertSame( 'Secret' , $this->searched()[ 2 ][ 'fr' ][ 'text' ] ) ;
 
-        $register->discard( self::GUIDE , 'marie' ) ;
+        $register->discard( self::GUIDE , $this->draftDate() , 'marie' ) ;
         $this->assertSame( [ $online , $said , null ] , $this->searched() ) ;
 
         $register->unpublish( self::GUIDE , 'marie' ) ;
@@ -292,15 +292,32 @@ final class HelpRegisterTest extends TestCase
     {
         $this->publish() ;
 
-        $this->assertNotFound( fn() => $this->register->discard( self::GUIDE , 'paul' ) ) ;
+        $this->assertNotFound( fn() => $this->register->discard( self::GUIDE , null , 'paul' ) ) ;
 
         $this->register->write( self::GUIDE , [ 'text' => [ 'fr' => 'Corrigé' ] ] , null , 'paul' ) ;
-        $this->register->discard( self::GUIDE , 'paul' ) ;
+        $this->register->discard( self::GUIDE , $this->draftDate() , 'paul' ) ;
 
         $guide = $this->guides->rows[ self::GUIDE ] ;
 
         $this->assertNull( $guide[ 'draft' ] ) ;
         $this->assertSame( [ self::SAYS[ 'text' ] , HelpGuideStatus::PUBLISHED ] , [ $guide[ 'text' ] , $guide[ 'status' ] ] ) ;
+    }
+
+    public function testADraftThatChangedIsNotGivenUp() :void
+    {
+        $this->create() ;
+        $this->register->write( self::GUIDE , [ 'text' => [ 'fr' => 'Un' ] ] , null , 'marie' ) ;
+
+        $first = $this->draftDate() ;
+
+        $this->assertRefused( ApiReason::HELP_DRAFT_CHANGED , fn() => $this->register->discard( self::GUIDE , null , 'paul' ) ) ;
+
+        // Marie writes between the moment the draft is read and the moment it is erased.
+        $this->guides->before = fn() => $this->register->write( self::GUIDE , [ 'text' => [ 'fr' => 'Deux' ] ] , $first , 'marie' ) ;
+
+        $this->assertRefused( ApiReason::HELP_DRAFT_CHANGED , fn() => $this->register->discard( self::GUIDE , $first , 'paul' ) ) ;
+        $this->assertRefused( ApiReason::HELP_DRAFT_CHANGED , fn() => $this->register->discard( self::GUIDE , $first , 'paul' ) ) ;
+        $this->assertSame( [ 'fr' => 'Deux' ] , $this->guides->rows[ self::GUIDE ][ 'draft' ][ 'text' ] ) ;
     }
 
     // =========================================================================
@@ -346,6 +363,66 @@ final class HelpRegisterTest extends TestCase
         $this->publish( $both ) ;
 
         $this->assertSame( [ 'fr' , 'en' ] , $this->guides->rows[ self::GUIDE ][ 'inLanguage' ] ) ;
+    }
+
+    public function testATranslationThatDoesNotFollowIsToldUntilItDoes() :void
+    {
+        $title = static fn( string $french , string $english ) :array => [ 'alternateName' => [ 'fr' => $french , 'en' => $english ] ] ;
+        $both  = array_map( static fn( array $text ) :array => [ ...$text , 'en' => 'English' ] , self::SAYS ) ;
+
+        $this->publish() ;
+        $this->assertSame( [] , $this->outdated() ) ; // one language
+
+        $this->publish( $both ) ;
+        $this->assertSame( [] , $this->outdated() ) ; // a new language is not behind
+
+        $this->publish( [ ...$both , 'keywords' => [ 'fr' => [ 'offre' ] ] ] ) ;
+        $this->assertSame( [] , $this->outdated() ) ; // no reader sees the other words
+
+        $this->publish( [ ...$both , ...$title( 'Un' , 'One' ) ] ) ;
+        $this->assertSame( [] , $this->outdated() ) ; // both were corrected
+
+        $this->publish( [ ...$both , ...$title( 'Deux' , 'One' ) ] ) ;
+        $this->assertSame( [ 'en' ] , $this->outdated() ) ;
+
+        $this->publish( [ ...$both , ...$title( 'Deux' , 'One' ) ] ) ;
+        $this->assertSame( [ 'en' ] , $this->outdated() ) ; // nothing changed since then
+
+        $this->register->unpublish( self::GUIDE , 'marie' ) ;
+        $this->register->publish( self::GUIDE , null , 'marie' ) ;
+        $this->assertSame( [ 'en' ] , $this->outdated() ) ;
+
+        $this->publish( [ ...$both , ...$title( 'Deux' , 'Two' ) ] ) ;
+        $this->assertSame( [] , $this->outdated() ) ;
+
+        $this->publish( [ ...$both , ...$title( 'Trois' , 'Two' ) ] ) ;
+        $this->publish() ;
+        $this->assertSame( [] , $this->outdated() ) ; // the translation is gone
+    }
+
+    public function testATranslationIsToldToBeRight() :void
+    {
+        $both = array_map( static fn( array $text ) :array => [ ...$text , 'en' => 'English' ] , self::SAYS ) ;
+
+        $this->publish( $both ) ;
+        $this->register->change( self::GUIDE , [ 'outdated' => [ 'en' , 'en' ] ] , 'paul' ) ;
+        $this->assertSame( [ 'en' ] , $this->outdated() ) ;
+
+        foreach( [ [ 'fr' ] , [ 'de' ] , [ 'en' , 'de' ] ] as $languages )
+        {
+            $this->assertInvalid( [ 'outdated' ] , fn() => $this->register->change( self::GUIDE , [ 'outdated' => $languages ] , 'paul' ) ) ;
+        }
+
+        $this->register->change( self::GUIDE , [ 'color' => '#22C55E' ] , 'paul' ) ;
+        $this->assertSame( [ 'en' ] , $this->outdated() ) ;
+
+        $this->register->change( self::GUIDE , [ 'outdated' => [] ] , 'paul' ) ;
+        $this->assertSame( [] , $this->outdated() ) ;
+
+        $this->register->change( self::GUIDE , [ 'outdated' => [ 'en' ] ] , 'paul' ) ;
+        $this->register->change( self::GUIDE , [ 'outdated' => null ] , 'paul' ) ;
+        $this->assertSame( [] , $this->outdated() ) ;
+        $this->assertCount( 1 , $this->revisions->rows ) ;
     }
 
     public function testADraftThatChangedIsNotPublished() :void
@@ -463,7 +540,7 @@ final class HelpRegisterTest extends TestCase
     public function testAnUnknownGuideIsNotFound() :void
     {
         $this->assertNotFound( fn() => $this->register->change   ( 'unknown' , [] , null ) ) ;
-        $this->assertNotFound( fn() => $this->register->discard  ( 'unknown' , null ) ) ;
+        $this->assertNotFound( fn() => $this->register->discard  ( 'unknown' , null , null ) ) ;
         $this->assertNotFound( fn() => $this->register->publish  ( 'unknown' , null , null ) ) ;
         $this->assertNotFound( fn() => $this->register->remove   ( 'unknown' ) ) ;
         $this->assertNotFound( fn() => $this->register->unpublish( 'unknown' , null ) ) ;
@@ -553,6 +630,16 @@ final class HelpRegisterTest extends TestCase
     private function draftDate() :?string
     {
         return $this->guides->rows[ self::GUIDE ][ 'draft' ][ 'modified' ] ?? null ;
+    }
+
+    /**
+     * Returns the translations of the guide that are behind.
+     *
+     * @return list<string>
+     */
+    private function outdated() :array
+    {
+        return $this->guides->rows[ self::GUIDE ][ 'outdated' ] ;
     }
 
     /**

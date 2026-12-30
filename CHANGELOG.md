@@ -150,6 +150,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A translation of a help guide that did not follow is told** (2026-12-30) — a guide was corrected in the first language of the
+  application, and nothing told that the others still said what it said before. `outdated` names them.
+  - Publishing fills it : a language enters when the title, the sentence or the content is corrected in the first one, and not in it. It
+    leaves once it is corrected too. A language that is new is not behind, and the other words do not count. Nothing is ever refused
+    for it.
+  - `PATCH /help/{id}` with `{ "outdated" : [] }` tells that the translations are right as they are. It takes the translations that are
+    published, and refuses any other language with `422`.
+  - It is given with `?manage=true` alone, where `filter` and `facetCounts` take it. The readers never see it.
+  - A guide published before has none until it is published again.
+- **The help guides are sorted by the date they were published** (2026-12-30) — `GET /help?manage=true&sort=datePublished` gives the
+  oldest ones first, and those that never were last.
 - **The help guides of a folder brought in** (2026-12-30) — the folder `HelpExportCommand` writes, or one written by hand, enters another
   installation with `HelpImportCommand`.
   - `command:help:import <folder> [--yes] [--replace]` : without `--yes`, everything is checked and nothing is written. The application
@@ -2711,6 +2722,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Giving up the draft of a help guide no longer erases what somebody else has just written** (2026-12-30) — `DELETE /help/{id}/draft`
+  erased the draft whatever it had become : a page opened before a colleague wrote erased their text. It now asks for the date of the
+  draft that was shown, `?modified=…`, as writing and publishing do. Without it, or when the draft changed, the answer is `409`
+  `help_draft_changed`, and nothing is erased. `HelpRegister::discard()` receives this date.
 - **Closing the sessions of an account that is already locked is no longer told as a failure** (2026-12-30) — the API locks the
   account in Zitadel, then unlocks it at once. It expected a `409` when the account was locked already, or deactivated : Zitadel
   answers a `400`. `UserTokensRevokerTrait` now reads the identifier of the error (`ZitadelErrorId::USER_NOT_LOCKABLE`), and
