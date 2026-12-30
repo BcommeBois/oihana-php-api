@@ -20,6 +20,7 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 use xyz\oihana\schema\help\HelpGuide ;
 
+use function oihana\api\helpers\help\helpSubjectNames ;
 use function oihana\api\helpers\markdown\replaceMarkdownImages ;
 use function oihana\core\strings\slugify ;
 use function oihana\files\deleteDirectory ;
@@ -123,7 +124,7 @@ final readonly class HelpExporter
         }
 
         $guides   = $this->read( $names ) ;
-        $subjects = $this->subjectNames() ;
+        $subjects = helpSubjectNames( $this->subjects ) ;
         $folder   = new HelpFolder( $directory ) ;
         $written  = [] ;
         $drafts   = [] ;
@@ -351,28 +352,6 @@ final readonly class HelpExporter
     }
 
     /**
-     * Returns the names of the subjects.
-     *
-     * @return array<string, string> By key.
-     *
-     * @throws Throwable When the base cannot be read.
-     */
-    private function subjectNames() :array
-    {
-        $names = [] ;
-
-        /** @var list<object> $list */
-        $list = $this->subjects->list( [ Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT ] ] ) ;
-
-        foreach( $list as $subject )
-        {
-            $names[ self::text( $subject , Schema::_KEY ) ] = self::text( $subject , Schema::NAME ) ;
-        }
-
-        return $names ;
-    }
-
-    /**
      * Returns a field that is a text.
      *
      * @param object $document The document.
@@ -390,9 +369,9 @@ final readonly class HelpExporter
     /**
      * Returns what the folder tells of a guide.
      *
-     * @param object                $guide    The guide.
-     * @param object                $content  What it says : itself, or its draft.
-     * @param array<string, string> $subjects The names of the subjects, by key.
+     * @param object                   $guide    The guide.
+     * @param object                   $content  What it says : itself, or its draft.
+     * @param array<array-key, string> $subjects The names of the subjects, by key.
      *
      * @return array{array<string, mixed>, array<string, iterable<string>>} Its fields, then the contents of its images, by the names of
      *                                                                     their files.

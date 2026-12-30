@@ -19,6 +19,11 @@ class AuditResource
     use ConstantsTrait ;
 
     /**
+     * The help guides — `/help/…` ; those brought by the command, too.
+     */
+    public const string HELP = 'help' ;
+
+    /**
      * The roles — `/roles/…` ; their permissions, changed by the command, too.
      */
     public const string ROLES = 'roles' ;

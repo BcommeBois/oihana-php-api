@@ -234,6 +234,19 @@ final readonly class HelpMedias
     }
 
     /**
+     * Returns how many media a guide holds at most, online and in its draft.
+     *
+     * @return int
+     *
+     * @throws MediaRejectedException When the guides have no property `medias`.
+     * @throws Throwable              When the base cannot be read.
+     */
+    public function max() :int
+    {
+        return $this->attacher->property( $this->resource , HelpGuide::MEDIAS )->max ;
+    }
+
+    /**
      * Returns the media of a content as its reader sees them, with their addresses.
      *
      * One that is gone is left out. When none can be read, the logger tells why and none is given : a guide is read without its

@@ -150,6 +150,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The help guides of a folder brought in** (2026-12-30) — the folder `HelpExportCommand` writes, or one written by hand, enters another
+  installation with `HelpImportCommand`.
+  - `command:help:import <folder> [--yes] [--replace]` : without `--yes`, everything is checked and nothing is written. The application
+    gives it a `HelpImporter`, and the model of the audit.
+  - A guide enters as a draft, without an author, after the guides of its subject and in the order they had. Nothing is published.
+  - A guide already there stays as it is. `--replace` gives it a draft, unless somebody is correcting it ; what is online, its subject,
+    its color and its pages stay, and the command names those that are not as in the folder.
+  - The texts pass the checks of `POST /help`, the images those of their catalogue. All the images of a guide are checked before the
+    first one is recorded : a guide refused leaves none behind. It is named with its reason, the others enter, and the command ends in
+    error.
+  - An import that writes leaves one trace in the audit, `help.import`, opened before the first guide : who ran it, the folder, and the
+    guides by outcome. `AuditResource::HELP` names the resource.
+  - `HelpMedias::max()` tells how many images a guide shows at most.
 - **The help guides written in a folder** (2026-12-30) — a guide written in an installation could only be written again in another one,
   image after image. `HelpExportCommand` writes the guides in a folder : one directory for each, with `guide.toml`, a Markdown file by
   language and its images, that any viewer opens and that can be written by hand.
@@ -162,7 +175,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The folder is read by the account that writes it, and by no other. The author, the dates, the former contents and the icon are not
     written : the icon travels with the export of the media library.
   - `HelpFolder` reads the folder again, and refuses what is not made as it should : a setting misspelled, an image that is not there, a
-    media told by its number, a link out of the folder. Nothing imports it yet.
+    media told by its number, a link out of the folder.
   - `replaceMarkdownImages()` gives other addresses to the images of a text.
 - **The search of the help guides** (2026-12-30) — `GET /help` gave every guide, whatever somebody was looking for. With `HelpSearch`,
   it takes `search`, `filter`, `facetCounts`, `sort`, `limit` and `offset`.

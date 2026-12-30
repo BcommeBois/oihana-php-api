@@ -50,6 +50,7 @@
             "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,
             "src/oihana/api/helpers/emails/resolveSupportEmail.php" ,
             "src/oihana/api/helpers/arrays/sameStructure.php" ,
+            "src/oihana/api/helpers/help/helpSubjectNames.php" ,
             "src/oihana/api/helpers/http/normalizeUploadedFiles.php" ,
             "src/oihana/api/helpers/http/maskQueryString.php" ,
             "src/oihana/api/helpers/http/maxBodyBytesFor.php" ,
