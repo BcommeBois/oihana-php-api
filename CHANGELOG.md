@@ -150,6 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A place may be dated by a year** (2026-12-30) — `PrivacyReader` tells from when to when the rows of a place go, but only when
+  their date is text. Rows that hold a year as a number, such as yearly figures, had none : the year is now told, as text.
 - **The address of somebody chosen is compared whatever its case** (2026-12-29) — `PrivacyReader` ignored the case of the address
   that was typed, not of the one read on an account. An invitation sent to `Nadia@Example.com` was missed, in silence, when the
   account says `nadia@example.com`.

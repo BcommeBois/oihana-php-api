@@ -170,6 +170,14 @@ final class PrivacyReaderTest extends TestCase
         ) ;
     }
 
+    public function testAPlaceMayBeDatedByAYear() :void
+    {
+        $model = new PrivacyModel( 'figures' , static fn() :array => [ (object) [ 'total' => 24 , 'from' => 2024 , 'to' => 2026 ] ] ) ;
+        $entry = self::reader( [ new PrivacyPlace( 'figures' , $model , [ 'about' => 'users' ] , date : 'year' ) ] )->report( self::nadia() )[ 0 ] ;
+
+        $this->assertSame( [ '2024' , '2026' ] , [ $entry[ PrivacyField::FROM ] , $entry[ PrivacyField::TO ] ] ) ;
+    }
+
     public function testAPlaceNothingDatesHasNoDates() :void
     {
         $model = new PrivacyModel( 'accounts' , static fn() :array => [ (object) [ 'total' => 1 ] ] ) ;

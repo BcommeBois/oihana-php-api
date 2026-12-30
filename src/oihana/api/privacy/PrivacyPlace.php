@@ -53,7 +53,8 @@ final readonly class PrivacyPlace
      *                                                       never shown.
      * @param array<string, string|list<string>> $except     Where the person must not be, written as `$match`.
      * @param list<string>                       $conditions What else a row has to be, in AQL.
-     * @param string|null                        $date       The attribute that dates a row ; `null` when none does.
+     * @param string|null                        $date       The attribute that dates a row, a date or a year ; `null` when none
+     *                                                       does.
      * @param list<string>                       $review     The paths of the free texts. They are never shown : the rows that hold
      *                                                       one are told.
      * @param array<string, string>              $title      Its title, by language.

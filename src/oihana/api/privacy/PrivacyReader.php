@@ -220,6 +220,18 @@ class PrivacyReader
     }
 
     /**
+     * Tells a date as text.
+     *
+     * @param mixed $value What dates a row : a date, or a year, that a base may hold as a number.
+     *
+     * @return string|null The date or the year ; `null` when it is neither.
+     */
+    private static function dateOf( mixed $value ) :?string
+    {
+        return is_string( $value ) || is_int( $value ) ? (string) $value : null ;
+    }
+
+    /**
      * Writes the condition that one of several conditions holds.
      *
      * @param list<string> $conditions The conditions, one at least.
@@ -357,9 +369,6 @@ class PrivacyReader
             [ 0 ] ?? null ;
         }
 
-        $from = $row->{ PrivacyField::FROM } ?? null ;
-        $to   = $row->{ PrivacyField::TO   } ?? null ;
-
         return
         [
             PrivacyField::NAME      => $place->name ,
@@ -367,8 +376,8 @@ class PrivacyReader
             PrivacyField::RETENTION => $place->retention ,
             PrivacyField::LISTED    => $place->isListed() ,
             PrivacyField::TOTAL     => (int) ( $row->{ PrivacyField::TOTAL } ?? 0 ) ,
-            PrivacyField::FROM      => is_string( $from ) ? $from : null ,
-            PrivacyField::TO        => is_string( $to   ) ? $to   : null ,
+            PrivacyField::FROM      => self::dateOf( $row->{ PrivacyField::FROM } ?? null ) ,
+            PrivacyField::TO        => self::dateOf( $row->{ PrivacyField::TO   } ?? null ) ,
             PrivacyField::REVIEW    => (int) ( $row->{ PrivacyField::REVIEW } ?? 0 ) ,
         ] ;
     }
