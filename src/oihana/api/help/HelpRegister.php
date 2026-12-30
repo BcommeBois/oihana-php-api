@@ -51,6 +51,8 @@ use function oihana\core\strings\key ;
  * With {@see HelpMedias}, a content may name images of the media library. Each one it did not name yet is checked before anything is
  * written, and the guide is linked to those of what is online and of its draft once it is.
  *
+ * With {@see HelpSearch}, a guide keeps the text to search beside what it says. Both are written at once.
+ *
  * It does not look at the shape of what it receives : {@see HelpInput} does. It checks what a guide needs to be published, which a
  * draft may still lack.
  *
@@ -76,6 +78,7 @@ class HelpRegister
      * @param list<string>                      $languages The languages of the application. A guide needs the first one only.
      * @param callable():DateTimeImmutable|null $clock     Returns the current date ; `null` to read the one of the system.
      * @param HelpMedias|null                   $medias    The media the contents name ; `null` when they name none.
+     * @param HelpSearch|null                   $search    How the guides are searched ; `null` when they are not.
      */
     public function __construct
     (
@@ -84,7 +87,8 @@ class HelpRegister
         protected readonly Documents $subjects ,
         protected readonly array     $languages ,
         ?callable                    $clock = null ,
-        public readonly ?HelpMedias  $medias = null
+        public readonly ?HelpMedias  $medias = null ,
+        private readonly ?HelpSearch $search = null
     )
     {
         $this->clock = $clock ;
@@ -224,6 +228,7 @@ class HelpRegister
             HelpGuide::STATUS      => HelpGuideStatus::DRAFT ,
             Schema::_KEY           => $name ,
             Schema::NAME           => $name ,
+            ...( $this->search?->drafted( $said === [] ? null : $said ) ?? [] ) ,
         ] ;
 
         $guide += [ Schema::POSITION => $this->lastPosition( $about ) + 1 ] ;
@@ -260,7 +265,7 @@ class HelpRegister
             throw self::notFound() ;
         }
 
-        $this->patch( $name , [ HelpGuide::DRAFT => null , HelpGuide::MODIFIED_BY => $by ] ) ;
+        $this->patch( $name , [ HelpGuide::DRAFT => null , HelpGuide::MODIFIED_BY => $by , ...( $this->search?->drafted( null ) ?? [] ) ] ) ;
 
         $this->linkMedias( $name ) ;
     }
@@ -332,7 +337,7 @@ class HelpRegister
 
         if( $draft === null )
         {
-            $this->putBack( $name , $modified , $by ) ;
+            $this->putBack( $name , self::said( $guide ) , $modified , $by ) ;
             return ;
         }
 
@@ -357,6 +362,8 @@ class HelpRegister
             HelpGuide::DRAFT       => null ,
             HelpGuide::MODIFIED_BY => $by ,
             HelpGuide::STATUS      => HelpGuideStatus::PUBLISHED ,
+            ...( $this->search?->drafted( null )       ?? [] ) ,
+            ...( $this->search?->published( $content ) ?? [] ) ,
         ] ;
 
         if( !$this->patch( $name , $patch , self::draftDate() , $modified ) )
@@ -407,7 +414,12 @@ class HelpRegister
     {
         $this->read( $name ) ;
 
-        $patch = [ HelpGuide::MODIFIED_BY => $by , HelpGuide::STATUS => HelpGuideStatus::UNPUBLISHED ] ;
+        $patch =
+        [
+            HelpGuide::MODIFIED_BY => $by ,
+            HelpGuide::STATUS      => HelpGuideStatus::UNPUBLISHED ,
+            ...( $this->search?->withdrawn() ?? [] ) ,
+        ] ;
 
         if( !$this->patch( $name , $patch , HelpGuide::STATUS , HelpGuideStatus::PUBLISHED ) )
         {
@@ -463,7 +475,7 @@ class HelpRegister
         ) ;
 
         // The date is asked again when it is written : of two people who write at once, the second one is told.
-        $patch = [ HelpGuide::DRAFT => $written , HelpGuide::MODIFIED_BY => $by ] ;
+        $patch = [ HelpGuide::DRAFT => $written , HelpGuide::MODIFIED_BY => $by , ...( $this->search?->drafted( $written ) ?? [] ) ] ;
 
         if( !$this->patch( $name , $patch , self::draftDate() , $modified ) )
         {
@@ -759,18 +771,24 @@ class HelpRegister
     /**
      * Puts online again a guide that was taken offline, as it was.
      *
-     * @param string      $name     The short name of the guide.
-     * @param string|null $modified The `modified` of the draft that was shown ; the guide has none any more.
-     * @param string|null $by       The key of the user who publishes it.
+     * @param string               $name     The short name of the guide.
+     * @param array<string, mixed> $said     What it says.
+     * @param string|null          $modified The `modified` of the draft that was shown ; the guide has none any more.
+     * @param string|null          $by       The key of the user who publishes it.
      *
      * @return void
      *
      * @throws HelpRefusedException When it was not taken offline, or when it was asked to publish a draft.
      * @throws Throwable            When the base cannot be written.
      */
-    private function putBack( string $name , ?string $modified , ?string $by ) :void
+    private function putBack( string $name , array $said , ?string $modified , ?string $by ) :void
     {
-        $patch = [ HelpGuide::MODIFIED_BY => $by , HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ;
+        $patch =
+        [
+            HelpGuide::MODIFIED_BY => $by ,
+            HelpGuide::STATUS      => HelpGuideStatus::PUBLISHED ,
+            ...( $this->search?->published( $said ) ?? [] ) ,
+        ] ;
 
         if( $modified !== null || !$this->patch( $name , $patch , HelpGuide::STATUS , HelpGuideStatus::UNPUBLISHED ) )
         {

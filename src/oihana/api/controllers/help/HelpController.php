@@ -18,6 +18,7 @@ use oihana\api\help\HelpInput ;
 use oihana\api\help\HelpReader ;
 use oihana\api\help\HelpRegister ;
 use oihana\arango\enums\Arango ;
+use oihana\arango\exceptions\RequestValidationException ;
 use oihana\controllers\Controller ;
 use oihana\controllers\traits\prepare\PrepareLang ;
 use oihana\enums\http\HttpStatusCode ;
@@ -46,7 +47,7 @@ use function oihana\medias\helpers\mediaReadableCatalogues ;
  *
  * | Answer | When |
  * |---|---|
- * | `400` | a parameter of the address cannot be read |
+ * | `400` | a parameter of the address cannot be read, or is not one of this person : a filter on the state of a guide for its readers |
  * | `403` | `?manage=true` without the permission |
  * | `404` | nothing the caller may see has this name |
  * | `409` | the state of the guide does not allow it : `reason` tells why ({@see \oihana\api\enums\ApiReason}) |
@@ -148,6 +149,10 @@ abstract class HelpController extends Controller
         try
         {
             return $this->answerRefusal( $request , $response , $work ) ;
+        }
+        catch( RequestValidationException $exception )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , $exception->getMessage() ) ;
         }
         catch( HelpMediaRefusedException $exception )
         {

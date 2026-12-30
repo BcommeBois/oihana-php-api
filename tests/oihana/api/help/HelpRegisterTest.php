@@ -8,6 +8,7 @@ use oihana\api\enums\ApiReason ;
 use oihana\api\exceptions\HelpRefusedException ;
 use oihana\api\exceptions\InvalidFieldsException ;
 use oihana\api\help\HelpRegister ;
+use oihana\api\help\HelpSearch ;
 use oihana\arango\clients\exceptions\ArangoException ;
 use oihana\arango\clients\exceptions\enums\ErrorCode ;
 use oihana\exceptions\http\Error404 ;
@@ -74,6 +75,61 @@ final class HelpRegisterTest extends TestCase
      * The contents published, in memory.
      */
     private HelpModel $revisions ;
+
+    // =========================================================================
+    // The text to search
+    // =========================================================================
+
+    public function testTheTextToSearchFollowsWhatTheGuideSays() :void
+    {
+        $online   = [ 'fr' => [ 'alternateName' => 'Du panier au devis' , 'description' => 'Transformer un panier' , 'text' => 'Ouvrez le panier' ] ] ;
+        $online  += [ 'fallback' => [ 'en' => $online[ 'fr' ] ] ] ;
+        $said     = [ 'fr' => $online[ 'fr' ] ] ;
+        $register = new HelpRegister
+        (
+            $this->guides ,
+            $this->revisions ,
+            new HelpModel( [ 'selling' => [ '_key' => 'selling' ] ] ) ,
+            [ 'fr' , 'en' ] ,
+            search : new HelpSearch( HelpSearchTest::ANALYZERS , 'parts' )
+        ) ;
+
+        $register->create( 'empty' , [ 'about' => 'selling' ] , 'marie' ) ;
+        $this->assertArrayNotHasKey( HelpSearch::DRAFT , $this->guides->rows[ 'empty' ] ) ;
+
+        $register->create( self::GUIDE , [ 'about' => 'selling' , ...self::SAYS ] , 'marie' ) ;
+        $this->assertSame( [ null , null , $said ] , $this->searched() ) ;
+
+        $register->publish( self::GUIDE , $this->guides->rows[ self::GUIDE ][ 'draft' ][ 'modified' ] , 'marie' ) ;
+        $this->assertSame( [ $online , $said , null ] , $this->searched() ) ;
+
+        $register->write( self::GUIDE , [ 'text' => [ 'fr' => '**Secret**' ] ] , null , 'marie' ) ;
+        $this->assertSame( [ $online , $said ] , array_slice( $this->searched() , 0 , 2 ) ) ;
+        $this->assertSame( 'Secret' , $this->searched()[ 2 ][ 'fr' ][ 'text' ] ) ;
+
+        $register->discard( self::GUIDE , 'marie' ) ;
+        $this->assertSame( [ $online , $said , null ] , $this->searched() ) ;
+
+        $register->unpublish( self::GUIDE , 'marie' ) ;
+        $this->assertSame( [ null , $said , null ] , $this->searched() ) ;
+
+        $register->publish( self::GUIDE , null , 'marie' ) ;
+        $this->assertSame( [ $online , $said , null ] , $this->searched() ) ;
+
+        $this->assertArrayNotHasKey( HelpSearch::ONLINE , array_values( $this->revisions->rows )[ 0 ] ) ;
+    }
+
+    /**
+     * Returns the texts the guide keeps to be searched : what is online, what was published, the draft.
+     *
+     * @return list<mixed>
+     */
+    private function searched() :array
+    {
+        $guide = $this->guides->rows[ self::GUIDE ] ;
+
+        return array_map( static fn( string $field ) :mixed => $guide[ $field ] ?? null , [ HelpSearch::ONLINE , HelpSearch::PUBLISHED , HelpSearch::DRAFT ] ) ;
+    }
 
     // =========================================================================
     // Creating and changing

@@ -2,24 +2,31 @@
 
 namespace oihana\api\help ;
 
+use Collator ;
 use Throwable ;
 
+use oihana\api\search\SearchMatcher ;
+use oihana\api\search\SearchQuestion ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Field ;
 use oihana\arango\enums\Filter ;
 use oihana\arango\models\Documents ;
+use oihana\enums\Char ;
+use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error404 ;
 
 use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 use xyz\oihana\schema\help\HelpGuide ;
+use xyz\oihana\schema\help\HelpGuideMatch ;
 use xyz\oihana\schema\help\HelpGuideRevision ;
 
 use function oihana\api\helpers\accounts\accountJoins ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
+use function oihana\arango\db\operators\in ;
 use function oihana\controllers\helpers\translate ;
 use function oihana\core\accessors\getKeyValue ;
 use function oihana\core\accessors\setKeyValue ;
@@ -38,6 +45,9 @@ use function oihana\core\strings\key ;
  *
  * What a guide says is long : it is read with one guide, one draft or one former content, never in a list.
  *
+ * With {@see HelpSearch}, the guides are searched, filtered, counted and given by pages ({@see self::page()}). The readers then have a
+ * model of their own, which knows nothing of the drafts.
+ *
  * With {@see HelpMedias}, what says something comes with `medias`, the images it shows and their addresses. Without it, there is no such
  * field.
  *
@@ -48,6 +58,8 @@ use function oihana\core\strings\key ;
  * $reader->guides( manage : true ) ;                        // all of them, with their state
  * $reader->guide ( 'from-basket-to-quote' ) ;               // one of them, with what it says
  * $reader->draft ( 'from-basket-to-quote' ) ;               // what is being written, for who writes it
+ *
+ * $reader->page( [ Arango::SEARCH => 'how do I make a quote ?' ] , language : 'en' ) ; // those that say it, the best one first
  * ```
  *
  * The model of the guides joins the subject, `about`, with the fields it shows of it, its `position` among them : it sorts the
@@ -67,6 +79,9 @@ class HelpReader
      *                                         draft.
      * @param string          $defaultLanguage The language read when the one asked is missing.
      * @param HelpMedias|null $medias          The media the contents name ; `null` when they name none.
+     * @param HelpSearch|null $search          How the guides are searched ; `null` when they are not. Both models then spread
+     *                                         {@see HelpSearch::model()}.
+     * @param Documents|null  $online          The model the readers search : the same collection, with the View of what is online.
      */
     public function __construct
     (
@@ -74,7 +89,9 @@ class HelpReader
         protected readonly Documents $revisions ,
         protected readonly string    $users ,
         protected readonly string    $defaultLanguage ,
-        public readonly ?HelpMedias  $medias = null
+        public readonly ?HelpMedias  $medias = null ,
+        private readonly ?HelpSearch $search = null ,
+        private readonly ?Documents  $online = null
     )
     {
     }
@@ -110,6 +127,11 @@ class HelpReader
     ] ;
 
     /**
+     * How many guides a page holds at most, when they are searched.
+     */
+    public const int MAX_FOUND = 50 ;
+
+    /**
      * What is read of a content published, what it says aside.
      */
     public const array REVISION_FIELDS =
@@ -123,6 +145,16 @@ class HelpReader
         Schema::IS_PART_OF              => Filter::DEFAULT ,
         Schema::KEYWORDS                => Filter::DEFAULT ,
     ] ;
+
+    /**
+     * What the guides are sorted by ; `-` before it turns the order round.
+     */
+    public const array SORTS = [ Schema::ALTERNATE_NAME , Schema::POSITION ] ;
+
+    /**
+     * What those who write sort the guides by besides.
+     */
+    public const array MANAGED_SORTS = [ Schema::MODIFIED ] ;
 
     /**
      * The start of the bind variables of the conditions.
@@ -218,9 +250,92 @@ class HelpReader
 
         $guides = $this->guides->list( [ ...self::where( $asked ) , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
 
-        usort( $guides , static fn( object $a , object $b ) :int => self::placeOf( $a ) <=> self::placeOf( $b ) ) ;
+        $this->sort( $guides , Schema::POSITION , $language ) ;
 
         return array_map( fn( object $guide ) :object => $this->shown( $guide , $manage , $language ) , $guides ) ;
+    }
+
+    /**
+     * Reads some guides, without what they say : those that are searched, or that a filter keeps, a page of them.
+     *
+     * Without a search, they come by the place of their subject, then by their own, all of them unless a limit is asked. With one, the
+     * best comes first, {@see self::MAX_FOUND} at most, and each guide has `match` ({@see SearchMatcher}), where the words were found :
+     * `null` when they are in its title, its sentence or its other words only.
+     *
+     * A question made only of small words asks nothing yet ({@see SearchQuestion}) : it gives the same as none.
+     *
+     * | Asked | What it is |
+     * |---|---|
+     * | `search`           | what somebody typed |
+     * | `filter`           | the filters, as the other lists read them |
+     * | `sort`             | one of {@see self::SORTS}, or of {@see self::MANAGED_SORTS} ; it wins over the best first |
+     * | `limit`, `offset`  | the page ; 0 for no limit |
+     * | `facetCounts`      | the facets to count, among the guides that are kept, whatever the page |
+     * | `facetCountsLimit` | how many values each one counts |
+     *
+     * @param array<string, mixed> $asked    What is asked.
+     * @param bool                 $manage   Whether it is for who writes : they find every guide, whatever its state, and search the drafts.
+     * @param string|null          $language The language asked ; `null` for all of them. The readers then search in the first one of the
+     *                                       application.
+     *
+     * @return HelpPage
+     *
+     * @throws Error400                                                 When the search is too long, the sort is not known, or the guides
+     *                                                                  are not searched here.
+     * @throws \oihana\arango\exceptions\RequestValidationException When a filter cannot be read, or is not one of this person.
+     * @throws Throwable                                                When the base cannot be read.
+     */
+    public function page( array $asked = [] , bool $manage = false , ?string $language = null ) :HelpPage
+    {
+        $sort     = self::sortOf( $asked[ Arango::SORT ] ?? null , $manage ) ;
+        $question = $this->questionOf( $asked[ Arango::SEARCH ] ?? null , $manage , $language ) ;
+        $filter   = $asked[ Arango::FILTER ] ?? null ;
+        $counted  = $asked[ Arango::FACET_COUNTS ] ?? null ;
+        $model    = $manage ? $this->guides : $this->online ;
+
+        if( ( $this->search === null || $model === null ) && !( $question->isEmpty() && empty( $filter ) && empty( $counted ) ) )
+        {
+            throw new Error400( 'The guides are neither searched nor filtered here.' ) ;
+        }
+
+        $model ??= $this->guides ;
+
+        $kept =
+        [
+            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
+            Arango::FILTER => $filter ,
+            Arango::LANG   => $manage ? null : $this->search?->languageOf( $language ) , // who writes searches them all
+            Arango::SEARCH => $question->isEmpty() ? null : implode( Char::SPACE , $question->words ) ,
+        ] ;
+
+        $guides = $model->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
+
+        if( $question->isEmpty() || $sort !== null )
+        {
+            $this->sort( $guides , $sort ?? Schema::POSITION , $language ) ;
+        }
+
+        $limit = max( 0 , (int) ( $asked[ Arango::LIMIT ] ?? 0 ) ) ;
+        $limit = $question->isEmpty() ? $limit : min( $limit === 0 ? self::MAX_FOUND : $limit , self::MAX_FOUND ) ;
+        $page  = array_slice( $guides , max( 0 , (int) ( $asked[ Arango::OFFSET ] ?? 0 ) ) , $limit === 0 ? null : $limit ) ;
+        $page  = array_map( fn( object $guide ) :object => $this->shown( $guide , $manage , $language ) , $page ) ;
+
+        if( !$question->isEmpty() )
+        {
+            $this->mark( $page , $question , $model , $manage , $language ) ;
+        }
+
+        return new HelpPage
+        (
+            guides : $page ,
+            total  : count( $guides ) ,
+            facets : empty( $counted ) ? null : $model->facetCounts
+            ([
+                ...$kept ,
+                Arango::FACET_COUNTS       => $counted ,
+                Arango::FACET_COUNTS_LIMIT => $asked[ Arango::FACET_COUNTS_LIMIT ] ?? null ,
+            ])
+        ) ;
     }
 
     /**
@@ -371,6 +486,71 @@ class HelpReader
     }
 
     /**
+     * Gives each guide of a page the place where the words were found.
+     *
+     * @param list<object> $guides   The guides, as they are shown.
+     * @param SearchQuestion $question What is searched.
+     * @param Documents    $model    The model of this person.
+     * @param bool         $manage   Whether it is for who writes : the words may be in the draft, or in any language.
+     * @param string|null  $language The language asked.
+     *
+     * @return void
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function mark( array $guides , SearchQuestion $question , Documents $model , bool $manage , ?string $language ) :void
+    {
+        if( $guides === [] || $this->search === null )
+        {
+            return ;
+        }
+
+        $binds = [] ;
+        $keys  = aqlBind( array_column( $guides , Schema::_KEY ) , $binds , self::BIND . Schema::_KEY ) ;
+        $kept  = self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ;
+        $said  = $model->list
+        ([
+            Arango::BINDS        => [ ...$kept[ Arango::BINDS ] , ...$binds ] ,
+            Arango::CONDITIONS   => [ ...$kept[ Arango::CONDITIONS ] , in( key( Schema::_KEY , AQL::DOC ) , $keys ) ] ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , ...self::TEXT_FIELDS , ...( $manage ? [ HelpGuide::DRAFT => Filter::DEFAULT ] : [] ) ] ,
+        ]) ;
+
+        $first = $this->search->languageOf( $language ) ;
+        $texts = [] ;
+
+        foreach( $said as $guide )
+        {
+            $online = array_filter( (array) ( $guide->{ Schema::TEXT } ?? [] ) ) ;
+            $draft  = $manage ? array_filter( (array) getKeyValue( $guide->{ HelpGuide::DRAFT } ?? [] , Schema::TEXT , [] ) ) : [] ;
+
+            // A reader reads one text ; who writes finds all of them, in the language asked first.
+            $read = $manage ? [ $first , ...array_diff( $this->search->languages , [ $first ] ) ] : [ isset( $online[ $first ] ) ? $first : $this->search->languages[ 0 ] ] ;
+
+            foreach( $read as $in )
+            {
+                foreach( array_filter( [ $online[ $in ] ?? null , $draft[ $in ] ?? null ] ) as $text )
+                {
+                    $texts[ $guide->{ Schema::_KEY } ][] = [ $in , $text ] ;
+                }
+            }
+        }
+
+        $matches = new SearchMatcher( $model , $this->search->analyzers )->match( $question , $texts ) ;
+
+        foreach( $guides as $guide )
+        {
+            $match = $matches[ $guide->{ Schema::_KEY } ] ?? null ;
+
+            $guide->{ HelpGuide::MATCH } = $match === null ? null : new HelpGuideMatch
+            ([
+                HelpGuideMatch::HEADING => $match->heading ,
+                HelpGuideMatch::MARKS   => $match->marks ,
+                HelpGuideMatch::TEXT    => $match->text ,
+            ]) ;
+        }
+    }
+
+    /**
      * Says that there is nothing here. It never tells why.
      *
      * @return Error404
@@ -400,6 +580,24 @@ class HelpReader
             $guide->{ Schema::POSITION } ?? PHP_INT_MAX ,
             (string) $guide->{ Schema::_KEY } ,
         ] ;
+    }
+
+    /**
+     * Reads what somebody searches.
+     *
+     * @param string|null $search   What they typed.
+     * @param bool        $manage   Whether it is somebody who writes : without a language asked, they search in any.
+     * @param string|null $language The language asked.
+     *
+     * @return SearchQuestion
+     *
+     * @throws Error400 When it is too long.
+     */
+    private function questionOf( ?string $search , bool $manage , ?string $language ) :SearchQuestion
+    {
+        $languages = $manage && $language === null ? $this->search?->languages : null ;
+
+        return SearchQuestion::of( $search , $languages ?? [ $this->search?->languageOf( $language ) ?? $this->defaultLanguage ] ) ;
     }
 
     /**
@@ -433,6 +631,79 @@ class HelpReader
         }
 
         return $this->translated( $guide , HelpRegister::CONTENT_FIELDS , $language ) ;
+    }
+
+    /**
+     * Sorts some guides, as they were read. Their place settles a tie, and what lacks the value comes last.
+     *
+     * @param list<object> $guides   The guides, sorted in place.
+     * @param string       $sort     The field, with `-` before it to turn the order round.
+     * @param string|null  $language The language the titles are read in.
+     *
+     * @return void
+     */
+    private function sort( array &$guides , string $sort , ?string $language ) :void
+    {
+        $turned = str_starts_with( $sort , Char::HYPHEN ) ;
+        $field  = ltrim( $sort , Char::HYPHEN ) ;
+
+        if( $field === Schema::POSITION )
+        {
+            usort( $guides , static fn( object $a , object $b ) :int => ( self::placeOf( $a ) <=> self::placeOf( $b ) ) * ( $turned ? -1 : 1 ) ) ;
+            return ;
+        }
+
+        $language ??= $this->defaultLanguage ;
+        $byTitle    = $field === Schema::ALTERNATE_NAME ;
+        $collator   = new Collator( $language ) ;
+        $compare    = $byTitle ? static fn( string $a , string $b ) :int => (int) $collator->compare( $a , $b ) : strcmp( ... ) ;
+        $values     = [] ;
+
+        foreach( $guides as $guide )
+        {
+            $value = $guide->{ $field } ?? ( $byTitle ? getKeyValue( $guide->{ HelpGuide::DRAFT } ?? [] , $field ) : null ) ; // one never published
+            $value = is_string( $value ) ? $value : translate( array_filter( (array) $value ) , $language , $this->defaultLanguage ) ;
+
+            $values[ $guide->{ Schema::_KEY } ] = is_string( $value ) ? $value : null ;
+        }
+
+        usort( $guides , static function( object $a , object $b ) use ( $values , $compare , $turned ) :int
+        {
+            [ $first , $second ] = [ $values[ $a->{ Schema::_KEY } ] , $values[ $b->{ Schema::_KEY } ] ] ;
+
+            $order = $first === null || $second === null
+                   ? ( $first === null ) <=> ( $second === null )
+                   : $compare( $first , $second ) * ( $turned ? -1 : 1 ) ;
+
+            return $order !== 0 ? $order : self::placeOf( $a ) <=> self::placeOf( $b ) ;
+        }) ;
+    }
+
+    /**
+     * Checks what the guides are sorted by.
+     *
+     * @param string|null $sort   What is asked.
+     * @param bool        $manage Whether it is for who writes.
+     *
+     * @return string|null `null` when nothing is asked.
+     *
+     * @throws Error400 When it is not known.
+     */
+    private static function sortOf( ?string $sort , bool $manage ) :?string
+    {
+        if( $sort === null || $sort === Char::EMPTY )
+        {
+            return null ;
+        }
+
+        $known = [ ...self::SORTS , ...( $manage ? self::MANAGED_SORTS : [] ) ] ;
+
+        if( !in_array( str_starts_with( $sort , Char::HYPHEN ) ? substr( $sort , 1 ) : $sort , $known , true ) )
+        {
+            throw new Error400( sprintf( 'The guides are sorted by one of %s.' , implode( ', ' , $known ) ) ) ;
+        }
+
+        return $sort ;
     }
 
     /**

@@ -16,6 +16,8 @@ use oihana\api\enums\ApiReason ;
 use oihana\api\help\HelpInput ;
 use oihana\api\help\HelpReader ;
 use oihana\api\help\HelpRegister ;
+use oihana\api\help\HelpSearch ;
+use oihana\arango\exceptions\RequestValidationException ;
 use oihana\arango\models\Documents ;
 use oihana\auth\CapabilityEnforcerInterface ;
 use oihana\auth\PermissionSubjectResolverInterface ;
@@ -39,6 +41,7 @@ use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\help\HelpModel ;
+use tests\oihana\api\help\HelpSearchTest ;
 use tests\oihana\api\legal\LegalIconsModel ;
 use tests\oihana\api\medias\MediaLinksModel ;
 use tests\oihana\api\medias\MediaPropertiesModel ;
@@ -203,6 +206,47 @@ final class HelpControllersTest extends TestCase
         $sorted = $this->guides( 'order' , self::MARIE , body : [ 'about' => 'selling' , 'guides' => [ 'b' , 'a' ] ] ) ;
 
         $this->assertSame( [ 200 , [ 'b' => 1 , 'a' => 2 ] ] , [ $sorted[ 0 ] , array_column( $sorted[ 1 ] , 'position' , 'name' ) ] ) ;
+    }
+
+    // =========================================================================
+    // The search
+    // =========================================================================
+
+    public function testTheGuidesAreSearchedFilteredCountedAndGivenByPages() :void
+    {
+        $this->published() ;
+
+        $search   = new HelpSearch( HelpSearchTest::ANALYZERS , 'parts' ) ;
+        $readers  = new HelpModel( $this->guides->rows ) ;
+
+        $readers->found = [ self::GUIDE[ 'id' ] ] ;
+
+        $this->options[ HelpController::READER ] = new HelpReader( $this->guides , $this->revisions , 'users.model' , 'fr' , search : $search , online : $readers ) ;
+
+        $list  = fn( string $query ) :array => $this->answer( new HelpGuidesController( $this->container() , $this->options ) , 'list' , self::PAUL , [] , null , $query ) ;
+        $found = $list( 'lang=fr&search=' . urlencode( 'Où est le panier ?' ) . '&facetCounts=about&filter=' . urlencode( '{"key":"about","val":"selling"}' ) ) ;
+
+        $this->assertSame( [ 200 , 1 , 1 , [ 'about' => [] ] ] , [ $found[ 0 ] , $found[ 1 ][ 'count' ] , $found[ 1 ][ 'total' ] , $found[ 1 ][ 'facets' ] ] ) ;
+        $this->assertSame( [ 'Ouvrez le panier' , [ [ 10 , 16 ] ] ] , array_map( static fn( string $field ) :mixed => $found[ 1 ][ 'result' ][ 0 ][ 'match' ][ $field ] , [ 'text' , 'marks' ] ) ) ;
+        $this->assertArrayNotHasKey( 'heading' , $found[ 1 ][ 'result' ][ 0 ][ 'match' ] ) ; // before the first one
+        $this->assertSame( [ 'key' => 'about' , 'val' => 'selling' ] , $readers->asked[ 'filter' ] ) ;
+
+        $page = $list( 'limit=1&offset=1' ) ;
+
+        $this->assertSame( [ 200 , 0 , 1 ] , [ $page[ 0 ] , $page[ 1 ][ 'count' ] , $page[ 1 ][ 'total' ] ] ) ;
+        $this->assertArrayNotHasKey( 'facets' , $page[ 1 ] ) ;
+
+        foreach( [ 'search=' . str_repeat( 'x' , 101 ) , 'sort=modified' , 'filter=x' , 'search[]=a' , 'facetCounts=about&facetCountsLimit=0' ] as $query )
+        {
+            $this->assertSame( 400 , $list( $query )[ 0 ] , $query ) ;
+        }
+
+        $readers->before = static fn() => throw new RequestValidationException( 'The filter key "status" is not filterable.' ) ;
+
+        $refused = $list( 'filter=' . urlencode( '{"key":"status","val":"x"}' ) ) ;
+
+        $this->assertSame( 400 , $refused[ 0 ] ) ;
+        $this->assertStringContainsString( 'status' , json_encode( $refused[ 1 ] ) ) ;
     }
 
     // =========================================================================

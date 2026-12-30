@@ -13,6 +13,8 @@ use oihana\arango\models\Documents ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\core\strings\latinize ;
+
 /**
  * Guides, contents published, or subjects, kept in memory : a key is taken once, and a write asks the conditions of
  * {@see \oihana\api\help\HelpRegister} as the base does.
@@ -34,9 +36,16 @@ final class HelpModel extends Documents
     }
 
     /**
-     * What happens just before the next write : what somebody else does at the same moment.
+     * What happens just before the next write, or the next page that is read : what somebody else does at the same moment, or a refusal.
      */
     public ?Closure $before = null ;
+
+    /**
+     * What the last list, or the last count of the facets, was asked.
+     *
+     * @var array<array-key, mixed>
+     */
+    public array $asked = [] ;
 
     /**
      * Whether the next removal meets a write of somebody else.
@@ -47,6 +56,13 @@ final class HelpModel extends Documents
      * The error the next insertion meets, if any.
      */
     public ?int $error = null ;
+
+    /**
+     * The keys a search finds, the best one first.
+     *
+     * @var list<string>
+     */
+    public array $found = [] ;
 
     /**
      * The options of the last write.
@@ -88,6 +104,20 @@ final class HelpModel extends Documents
     }
 
     /**
+     * Counts nothing : it tells what it is asked.
+     *
+     * @param array<array-key, mixed> $init
+     *
+     * @return array<string, list<mixed>>
+     */
+    public function facetCounts( array $init = [] ) :array
+    {
+        $this->asked = $init ;
+
+        return array_fill_keys( $init[ Arango::FACET_COUNTS ] , [] ) ;
+    }
+
+    /**
      * @param array<array-key, mixed> $init
      */
     public function get( array $init = [] ) :?object
@@ -95,6 +125,39 @@ final class HelpModel extends Documents
         $row = $this->find( $init ) ;
 
         return $row === null ? null : $this->read( $row , $init ) ;
+    }
+
+    /**
+     * Tells which words answer a question, as {@see \oihana\api\search\SearchMatcher} asks it : without accents, by the start of the
+     * word, a part of it or a typo.
+     *
+     * @param array<string, mixed> $bindVars
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $context
+     *
+     * @return list<array{string, list<string>}>
+     */
+    public function getResult( string $query , array $bindVars = [] , array $options = [] , bool $raw = false , mixed $schema = null , array $context = [] ) :array
+    {
+        $this->asked = $bindVars ;
+
+        $answers = [] ;
+
+        foreach( $bindVars[ 'words' ] as $word )
+        {
+            $plain = static fn( string $text ) :string => rtrim( latinize( $text ) , 's' ) ;
+            $found = array_filter( $bindVars[ 'asked' ] , static fn( array $one ) :bool =>
+                $plain( $word ) === $plain( $one[ 'word' ] )
+                || ( $one[ 'part' ] && str_contains( $plain( $word ) , $plain( $one[ 'word' ] ) ) )
+                || ( $one[ 'typo' ] && levenshtein( $plain( $word ) , $plain( $one[ 'word' ] ) ) <= 1 ) ) ;
+
+            if( $found !== [] )
+            {
+                $answers[] = [ $word , array_column( $found , 'word' ) ] ;
+            }
+        }
+
+        return $answers ;
     }
 
     /**
@@ -133,6 +196,17 @@ final class HelpModel extends Documents
     public function list( array $init = [] ) :array
     {
         $rows = array_filter( $this->rows , static fn( array $row ) :bool => self::holds( $row , $init ) ) ;
+
+        if( isset( $init[ Arango::SEARCH ] ) )
+        {
+            $rows = array_intersect_key( array_replace( array_flip( $this->found ) , $rows ) , array_flip( $this->found ) , $rows ) ;
+        }
+
+        if( array_key_exists( Arango::SEARCH , $init ) )
+        {
+            $this->asked = $init ;
+            $this->meanwhile() ;
+        }
 
         return array_values( array_map( fn( array $row ) :object => $this->read( $row , $init ) , $rows ) ) ;
     }

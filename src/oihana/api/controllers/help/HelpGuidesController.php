@@ -12,6 +12,13 @@ use DI\NotFoundException ;
 
 use oihana\api\controllers\traits\IconWriteTrait ;
 use oihana\api\help\HelpInput ;
+use oihana\arango\controllers\traits\PrepareFacetCountsLimitTrait ;
+use oihana\arango\controllers\traits\PrepareFacetCountsTrait ;
+use oihana\arango\enums\Arango ;
+use oihana\controllers\traits\prepare\PrepareFilter ;
+use oihana\controllers\traits\prepare\PrepareLimit ;
+use oihana\controllers\traits\prepare\PrepareSearch ;
+use oihana\controllers\traits\prepare\PrepareSort ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\medias\controllers\traits\MediaHeldTrait ;
@@ -93,8 +100,14 @@ class HelpGuidesController extends HelpController
         }
     }
 
-    use IconWriteTrait ,
-        MediaHeldTrait ;
+    use IconWriteTrait               ,
+        MediaHeldTrait               ,
+        PrepareFacetCountsLimitTrait ,
+        PrepareFacetCountsTrait      ,
+        PrepareFilter                ,
+        PrepareLimit                 ,
+        PrepareSearch                ,
+        PrepareSort                  ;
 
     /**
      * Removes a guide, whatever its state, with its draft and what it said before : `DELETE /help/{id}`.
@@ -144,7 +157,18 @@ class HelpGuidesController extends HelpController
     }
 
     /**
-     * Reads the guides, sorted, without what they say : `GET /help`.
+     * Reads the guides, without what they say : `GET /help`.
+     *
+     * | Parameter | What it does |
+     * |---|---|
+     * | `search`           | gives the guides that say it, the best one first, each with `match` |
+     * | `filter`           | keeps some guides : by `about` and `places`, and for who writes by `status`, `pending`, `inLanguage`, `modified` and `modifiedBy` |
+     * | `facetCounts`      | counts the guides kept by `about` or `places`, and for who writes by `status`, `pending` or `inLanguage` : the answer gives them under `facets` |
+     * | `facetCountsLimit` | how many values each one counts |
+     * | `sort`             | `position`, the default, or `alternateName`, and `modified` for who writes ; `-` before it turns the order round |
+     * | `limit`, `offset`  | a page of them ; `total` counts them all |
+     *
+     * They are read by {@see \oihana\api\help\HelpReader::page()}.
      *
      * @param Request|null         $request  The request.
      * @param Response|null        $response The response.
@@ -160,9 +184,24 @@ class HelpGuidesController extends HelpController
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
             $manage = $this->manages( $request , $init ) ;
-            $guides = $this->reader->guides( $manage , $this->prepareLang( $request , $init ) ) ;
+            $page   = $this->reader->page
+            (
+                [
+                    Arango::FACET_COUNTS       => $this->prepareFacetCounts     ( $request , $init ) ,
+                    Arango::FACET_COUNTS_LIMIT => $this->prepareFacetCountsLimit( $request , $init ) ,
+                    Arango::FILTER             => $this->prepareFilter          ( $request , $init ) ,
+                    Arango::LIMIT              => $this->prepareLimit           ( $request , $init ) ,
+                    Arango::OFFSET             => $this->prepareOffset          ( $request , $init ) ,
+                    Arango::SEARCH             => $this->prepareSearch          ( $request , $init ) ,
+                    Arango::SORT               => $this->prepareSort            ( $request , $init ) ,
+                ] ,
+                $manage ,
+                $this->prepareLang( $request , $init )
+            ) ;
 
-            return $this->listed( $request , $response , $guides ) ;
+            $options = $page->facets === null ? [] : [ Arango::FACETS => $page->facets ] ;
+
+            return $this->listed( $request , $response , $page->guides , $page->total , $options ) ;
         }) ;
     }
 
@@ -313,19 +352,26 @@ class HelpGuidesController extends HelpController
     /**
      * Answers some guides, with their icons.
      *
-     * @param Request|null  $request  The request.
-     * @param Response|null $response The response.
-     * @param list<object>  $guides   The guides.
+     * @param Request|null         $request  The request.
+     * @param Response|null        $response The response.
+     * @param list<object>         $guides   The guides.
+     * @param int|null             $total    How many there are, whatever the page ; `null` when these are all of them.
+     * @param array<string, mixed> $options  What the answer gives beside them.
      *
      * @return mixed
      *
      * @throws Throwable When the icons cannot be asked.
      */
-    private function listed( ?Request $request , ?Response $response , array $guides ) :mixed
+    private function listed( ?Request $request , ?Response $response , array $guides , ?int $total = null , array $options = [] ) :mixed
     {
         $this->showMediaHeld( $request , $guides ) ;
 
-        return $this->success( $request , $response , $guides , [ Output::TOTAL => count( $guides ) ] ) ;
+        return $this->success( $request , $response , $guides ,
+        [
+            Output::COUNT   => count( $guides ) ,
+            Output::OPTIONS => $options ,
+            Output::TOTAL   => $total ?? count( $guides ) ,
+        ]) ;
     }
 
     /**

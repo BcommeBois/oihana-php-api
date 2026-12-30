@@ -150,6 +150,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The search of the help guides** (2026-12-30) — `GET /help` gave every guide, whatever somebody was looking for. With `HelpSearch`,
+  it takes `search`, `filter`, `facetCounts`, `sort`, `limit` and `offset`.
+  - `?search=` forgives the capitals, the accents, one typo from five letters, and takes a part of a word from three. Every word is
+    needed, in any order, in the title, the other words, the sentence, the headings or the text. The best guide comes first, 50 a page
+    at most. A search holds 100 characters at most, else `400`.
+  - The small words of a question are left out (`SmallWords`, French and English) : `how do I make a quote ?` searches `quote`.
+    Nothing but small words gives the whole list, and so does a last word that may still become one.
+  - What is searched is what is shown : `getMarkdownSteps()` and `getMarkdownText()` read the Markdown without its signs nor the
+    addresses of its links.
+  - Each guide found has `match` : the heading of the step, an extract without Markdown, and where the words are in it,
+    in UTF-16 units. It is `null` when the words are outside the content. `heading` is left out of the JSON before the first heading.
+  - A reader searches the language they read, or the first one of the application where a guide is not translated. With
+    `?manage=true`, every language and the drafts are searched.
+  - Everybody filters by `about` and `places`, and counts them. With `?manage=true`, `status`, `pending`, `inLanguage`, `modified` and
+    `modifiedBy` are added. A reader who filters by one of these gets `400`.
+  - **A draft never reaches a reader** : they search a model and a View of their own, which hold the text that is online and nothing
+    else. A guide taken offline leaves it at once.
+
+  What reads a question and finds its words is not tied to the guides : `SearchQuestion`, `SmallWords` and `SearchMatcher`, in
+  `oihana\api\search`, serve any text in Markdown.
+
+  Without `HelpSearch`, the list is as before, and a search or a filter is refused with `400`. The application gives it to `HelpReader`
+  and `HelpRegister`, and spreads `HelpSearch::model()` in both models. A guide written before is found once it is written, or
+  published, again. A search follows a write after about a second.
 - **The images of the help guides** (2026-12-30) — a guide could only be text. It can now show images of the media library, and its
   readers see them without any right on the catalogue that holds them.
   - `HelpInput` takes `![description](/medias/100042)` with `medias: true`, and nothing else : no address elsewhere, no image without a

@@ -2,7 +2,10 @@
 
 namespace tests\oihana\api\help ;
 
+use oihana\api\help\HelpPage ;
 use oihana\api\help\HelpReader ;
+use oihana\api\help\HelpSearch ;
+use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error404 ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -18,6 +21,7 @@ use xyz\oihana\schema\enumerations\HelpGuideStatus ;
  * @package tests\oihana\api\help
  * @author  Marc Alcaraz
  */
+#[CoversClass( HelpPage::class )]
 #[CoversClass( HelpReader::class )]
 final class HelpReaderTest extends TestCase
 {
@@ -27,19 +31,23 @@ final class HelpReaderTest extends TestCase
         $selling = [ '_key' => 'selling' , 'position' => 1 , 'alternateName' => [ 'fr' => 'Vendre' , 'en' => 'Selling' ] ] ;
         $draft   = [ 'alternateName' => [ 'fr' => 'Le panier corrigé' ] , 'text' => [ 'fr' => 'Corrigé' ] , 'author' => 'marie' , 'modified' => '2030-01-02T00:00:00.000Z' ] ;
 
+        $guides = static fn() :HelpModel => new HelpModel
+        (
+            [
+                'videos' => self::guide( 'videos' , 'media'   , 1 , HelpGuideStatus::UNPUBLISHED ) ,
+                'quotes' => self::guide( 'quotes' , 'selling' , 2 , HelpGuideStatus::PUBLISHED   ) ,
+                'basket' => self::guide( 'basket' , 'selling' , 1 , HelpGuideStatus::PUBLISHED , $draft ) ,
+                'lost'   => self::guide( 'lost'   , 'gone'    , 1 , HelpGuideStatus::PUBLISHED   ) ,
+                'new'    => [ '_key' => 'new' , 'name' => 'new' , 'about' => 'media' , 'status' => HelpGuideStatus::DRAFT , 'draft' => $draft ] ,
+            ] ,
+            [ 'media' => $media , 'selling' => $selling ]
+        ) ;
+
+        $this->online = $guides() ;
+        $this->guides = $guides() ;
         $this->reader = new HelpReader
         (
-            new HelpModel
-            (
-                [
-                    'videos' => self::guide( 'videos' , 'media'   , 1 , HelpGuideStatus::UNPUBLISHED ) ,
-                    'quotes' => self::guide( 'quotes' , 'selling' , 2 , HelpGuideStatus::PUBLISHED   ) ,
-                    'basket' => self::guide( 'basket' , 'selling' , 1 , HelpGuideStatus::PUBLISHED , $draft ) ,
-                    'lost'   => self::guide( 'lost'   , 'gone'    , 1 , HelpGuideStatus::PUBLISHED   ) ,
-                    'new'    => [ '_key' => 'new' , 'name' => 'new' , 'about' => 'media' , 'status' => HelpGuideStatus::DRAFT , 'draft' => $draft ] ,
-                ] ,
-                [ 'media' => $media , 'selling' => $selling ]
-            ) ,
+            $this->guides ,
             new HelpModel
             ([
                 '1' => [ '_key' => '1' , 'isPartOf' => 'basket' , 'datePublished' => '2030-01-01T00:00:00Z' , 'text' => [ 'fr' => 'Avant' ] ] ,
@@ -47,9 +55,21 @@ final class HelpReaderTest extends TestCase
                 '3' => [ '_key' => '3' , 'isPartOf' => 'quotes' , 'datePublished' => '2030-01-03T00:00:00Z' , 'text' => [ 'fr' => 'Devis' ] ] ,
             ]) ,
             'users.model' ,
-            'fr'
+            'fr' ,
+            search : new HelpSearch( HelpSearchTest::ANALYZERS , 'parts' ) ,
+            online : $this->online
         ) ;
     }
+
+    /**
+     * The guides, for who writes them.
+     */
+    private HelpModel $guides ;
+
+    /**
+     * The guides, for their readers.
+     */
+    private HelpModel $online ;
 
     /**
      * The reader.
@@ -127,6 +147,180 @@ final class HelpReaderTest extends TestCase
         $this->assertNotFound( fn() => $this->reader->revisions( 'unknown' ) ) ;
         $this->assertNotFound( fn() => $this->reader->revision( 'basket' , '3' ) ) ; // that of another guide
         $this->assertNotFound( fn() => $this->reader->revision( 'basket' , '9' ) ) ;
+    }
+
+    // =========================================================================
+    // The pages, the search
+    // =========================================================================
+
+    public function testWithoutASearchThePageHoldsEveryGuideByPlace() :void
+    {
+        $page = $this->reader->page() ;
+
+        $this->assertSame( [ [ 'basket' , 'quotes' , 'lost' ] , 3 , null ] , [ self::names( $page ) , $page->total , $page->facets ] ) ;
+        $this->assertObjectNotHasProperty( 'match' , $page->guides[ 0 ] ) ;
+        $this->assertObjectNotHasProperty( 'status' , $page->guides[ 0 ] ) ;
+        $this->assertSame( [ 'basket' , 'quotes' , 'lost' ] , self::names( $this->reader->page( [ 'search' => 'comment faire' ] ) ) ) ;
+        $this->assertNull( $this->online->asked[ 'search' ] ) ;
+
+        $page = $this->reader->page( [ 'limit' => 1 , 'offset' => 1 ] ) ;
+
+        $this->assertSame( [ [ 'quotes' ] , 3 ] , [ self::names( $page ) , $page->total ] ) ;
+        $this->assertSame( [ [] , 3 ] , [ $this->reader->page( [ 'offset' => 9 ] )->guides , $this->reader->page( [ 'offset' => 9 ] )->total ] ) ;
+    }
+
+    public function testASearchGivesTheBestFirstWithThePlaceOfTheWords() :void
+    {
+        $this->online->found = [ 'videos' , 'quotes' , 'new' , 'basket' ] ; // as if the View were late : what is not online is left out
+        $page                = $this->reader->page( [ 'search' => 'Comment ouvrir quotes ?' ] ) ;
+
+        $this->assertSame( [ [ 'quotes' , 'basket' ] , 2 ] , [ self::names( $page ) , $page->total ] ) ;
+        $this->assertSame( [ 'Contenu quotes' , [ [ 8 , 14 ] ] ] , [ $page->guides[ 0 ]->match->text , $page->guides[ 0 ]->match->marks ] ) ;
+        $this->assertNull( $page->guides[ 1 ]->match ) ;
+        $this->assertObjectNotHasProperty( 'text' , $page->guides[ 0 ] ) ;
+
+        $page = $this->reader->page( [ 'search' => 'quotes' , 'sort' => 'position' , 'limit' => 1 , 'offset' => 1 ] ) ;
+
+        $this->assertSame( [ [ 'quotes' ] , 2 ] , [ self::names( $page ) , $page->total ] ) ;
+        $this->assertSame( [] , $this->guides->asked ) ; // a reader never goes through the model of those who write
+    }
+
+    public function testAReaderSearchesTheTextTheyWillRead() :void
+    {
+        $this->online->found                              = [ 'basket' ] ;
+        $this->online->rows[ 'basket' ][ 'text' ][ 'en' ] = 'Choose the cart' ;
+
+        $this->assertSame( 'Choose the cart' , $this->reader->page( [ 'search' => 'cart' ] , language : 'en' )->guides[ 0 ]->match->text ) ;
+        $this->assertNull( $this->reader->page( [ 'search' => 'contenu' ] , language : 'en' )->guides[ 0 ]->match ) ;
+        $this->assertNull( $this->reader->page( [ 'search' => 'corrigé' ] )->guides[ 0 ]->match ) ; // that of the draft
+
+        unset( $this->online->rows[ 'basket' ][ 'text' ][ 'en' ] ) ;
+
+        $this->assertSame( 'Contenu basket' , $this->reader->page( [ 'search' => 'contenu' ] , language : 'en' )->guides[ 0 ]->match->text ) ;
+    }
+
+    public function testTheModelReceivesTheWordsTheLanguageAndTheFilter() :void
+    {
+        $filter = [ 'key' => 'about' , 'val' => 'selling' ] ;
+        $page   = $this->reader->page( [ 'search' => 'comment créer un devis' , 'filter' => $filter , 'facetCounts' => [ 'places' ] , 'facetCountsLimit' => 5 ] , language : 'en' ) ;
+
+        $this->assertSame( [ 'places' => [] ] , $page->facets ) ;
+
+        $asked = $this->online->asked ;
+
+        $this->assertSame
+        (
+            [ 'comment créer un devis' , 'en' , $filter , [ 'places' ] , 5 , [ 'doc.status == @help_status' ] ] ,
+            [ $asked[ 'search' ] , $asked[ 'lang' ] , $asked[ 'filter' ] , $asked[ 'facetCounts' ] , $asked[ 'facetCountsLimit' ] , $asked[ 'conditions' ] ]
+        ) ;
+
+        $this->reader->page( [ 'search' => 'comment créer un devis' ] ) ;
+
+        $this->assertSame( [ 'créer devis' , 'fr' ] , [ $this->online->asked[ 'search' ] , $this->online->asked[ 'lang' ] ] ) ;
+    }
+
+    public function testWhoWritesSearchesTheDraftsInAnyLanguage() :void
+    {
+        $this->guides->found                              = [ 'new' , 'basket' ] ;
+        $this->guides->rows[ 'basket' ][ 'text' ][ 'en' ] = 'Choose the cart' ;
+
+        $page = $this->reader->page( [ 'search' => 'corrigé' ] , manage : true ) ;
+
+        $this->assertSame( [ 'new' , 'basket' ] , self::names( $page ) ) ;
+        $this->assertSame( [ 'Corrigé' , 'Corrigé' ] , [ $page->guides[ 0 ]->match->text , $page->guides[ 1 ]->match->text ] ) ;
+        $this->assertSame( [ true , null , [] ] , [ $page->guides[ 1 ]->pending , $this->guides->asked[ 'lang' ] ?? null , $this->online->asked ] ) ;
+        $this->assertSame( 'Choose the cart' , $this->reader->page( [ 'search' => 'cart' ] , true , 'fr' )->guides[ 1 ]->match->text ) ;
+
+        $this->reader->page( [ 'search' => 'the devis' ] , manage : true , language : 'fr' ) ;
+        $this->assertSame( [ 'the' , 'devis' ] , array_column( $this->guides->asked[ 'asked' ] , 'word' ) ) ;
+
+        $this->reader->page( [ 'search' => 'the devis' ] , manage : true ) ; // the small words of every language
+        $this->assertSame( [ 'devis' ] , array_column( $this->guides->asked[ 'asked' ] , 'word' ) ) ;
+    }
+
+    public function testTheGuidesAreSorted() :void
+    {
+        $this->online->rows[ 'lost'   ][ 'alternateName' ] = [ 'fr' => 'Écrire' ] ;
+        $this->online->rows[ 'quotes' ][ 'alternateName' ] = [ 'fr' => 'Zoom' , 'en' => 'a zoom' ] ;
+        $this->online->rows[ 'basket' ][ 'alternateName' ] = [ 'fr' => 'faire' ] ;
+
+        $sorted = fn( string $sort , bool $manage = false , ?string $language = null ) :array => self::names( $this->reader->page( [ 'sort' => $sort ] , $manage , $language ) ) ;
+
+        $this->assertSame( [ 'lost' , 'basket' , 'quotes' ] , $sorted( 'alternateName' ) ) ;
+        $this->assertSame( [ 'quotes' , 'basket' , 'lost' ] , $sorted( '-alternateName' ) ) ;
+        $this->assertSame( [ 'quotes' , 'lost' , 'basket' ] , $sorted( 'alternateName' , language : 'en' ) ) ;
+        $this->assertSame( [ 'lost' , 'quotes' , 'basket' ] , $sorted( '-position' ) ) ;
+        $this->assertSame( [ 'basket' , 'quotes' , 'lost' ] , $sorted( '' ) ) ;
+
+        foreach( [ 'quotes' => '2' , 'videos' => '3' , 'lost' => '3' , 'new' => '1' ] as $name => $modified )
+        {
+            $this->guides->rows[ $name ][ 'modified' ] = $modified ;
+        }
+
+        $this->assertSame( [ 'videos' , 'lost' , 'quotes' , 'new' , 'basket' ] , $sorted( '-modified' , true ) ) ; // that of `basket` is unknown
+        $this->assertSame( 'new' , $sorted( 'alternateName' , true )[ 0 ] ) ; // by the title of its draft
+    }
+
+    public function testAPageOfASearchHasALimit() :void
+    {
+        for( $index = 0 ; $index < 60 ; $index++ )
+        {
+            $this->online->rows[ 'g' . $index ] = self::guide( 'g' . $index , 'selling' , 10 + $index , HelpGuideStatus::PUBLISHED ) ;
+            $this->online->found[]              = 'g' . $index ;
+        }
+
+        foreach( [ 0 => 50 , 5 => 5 , 100 => 50 ] as $limit => $count )
+        {
+            $page = $this->reader->page( [ 'search' => 'contenu' , 'limit' => $limit ] ) ;
+
+            $this->assertSame( [ $count , 60 ] , [ count( $page->guides ) , $page->total ] ) ;
+        }
+
+        $this->assertCount( 63 , $this->reader->page()->guides ) ;
+    }
+
+    public function testWhatCannotBeAskedIsRefused() :void
+    {
+        $alone = new HelpReader( $this->guides , new HelpModel() , 'users.model' , 'fr' ) ;
+        $half  = new HelpReader( $this->guides , new HelpModel() , 'users.model' , 'fr' , search : new HelpSearch( HelpSearchTest::ANALYZERS , 'parts' ) ) ;
+
+        $refused =
+        [
+            'an unknown sort'                  => fn() => $this->reader->page( [ 'sort' => 'name' ] ) ,
+            'the sort of who writes'           => fn() => $this->reader->page( [ 'sort' => 'modified' ] ) ,
+            'two hyphens'                      => fn() => $this->reader->page( [ 'sort' => '--position' ] ) ,
+            'a long search'                    => fn() => $this->reader->page( [ 'search' => str_repeat( 'x' , 101 ) ] ) ,
+            'a search that is not set'         => fn() => $alone->page( [ 'search' => 'devis' ] , manage : true ) ,
+            'a filter that is not set'         => fn() => $alone->page( [ 'filter' => [ 'key' => 'about' , 'val' => 'x' ] ] ) ,
+            'facets without the readers model' => fn() => $half->page( [ 'facetCounts' => [ 'about' ] ] ) ,
+            'a search without that model'      => fn() => $half->page( [ 'search' => 'devis' ] ) ,
+        ] ;
+
+        foreach( $refused as $what => $read )
+        {
+            try
+            {
+                $read() ;
+            }
+            catch( Error400 )
+            {
+                continue ;
+            }
+
+            $this->fail( $what . ' was taken.' ) ;
+        }
+
+        $this->assertSame( [ 'basket' , 'quotes' , 'lost' ] , self::names( $alone->page( [ 'search' => 'comment' ] ) ) ) ;
+    }
+
+    /**
+     * Returns the names of the guides of a page.
+     *
+     * @return list<string>
+     */
+    private static function names( HelpPage $page ) :array
+    {
+        return array_column( $page->guides , '_key' ) ;
     }
 
     /**

@@ -62,6 +62,8 @@
             "src/oihana/api/helpers/legal/legalAccountJoins.php" ,
             "src/oihana/api/helpers/legal/legalFingerprint.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownMedias.php" ,
+            "src/oihana/api/helpers/markdown/getMarkdownSteps.php" ,
+            "src/oihana/api/helpers/markdown/getMarkdownText.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownThreats.php" ,
             "src/oihana/api/helpers/payload/referenceKey.php" ,
             "src/oihana/api/helpers/payload/routeArgument.php" ,
