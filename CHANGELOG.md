@@ -2124,6 +2124,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **What the texts people read or accept had alone can serve another domain** (2026-12-30) — the classes of `/legal` held it, and a
+  second register would have copied it. Nothing changes for who calls `/legal`, but the sentence of its `403`.
+  - `AnswerRefusalTrait` answers the refusals of a route, `ManageTrait` checks who asks for `?manage=true`, `IconWriteTrait` writes
+    an icon with the other fields.
+  - `BodyInput` checks a body field by field, and `accountJoins()` joins the accounts a document names.
+  - `InvalidFieldsException` and `RefusedException` are the parents of `LegalInvalidException` and `LegalRefusedException`.
 - **The hash of the access token no longer has to be served to tell the session of the caller** (2026-12-29) —
   `GET /me/sessions` wrote `current` by comparing `tokenHash`, so the model had to give it to the client. The session is now
   recognized by its key, which the authentication gives with the request ; without it, it is looked for by the hash, as

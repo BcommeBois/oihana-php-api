@@ -2,9 +2,8 @@
 
 namespace oihana\api\legal ;
 
-use Somnambulist\Components\Validation\Factory ;
-
 use oihana\api\exceptions\LegalInvalidException ;
+use oihana\api\input\BodyInput ;
 use oihana\api\rules\MarkdownRule ;
 use oihana\enums\Char ;
 
@@ -16,8 +15,6 @@ use xyz\oihana\schema\constants\LegalStrategy ;
 use xyz\oihana\schema\legal\LegalAgreement ;
 use xyz\oihana\schema\legal\LegalDocument ;
 use xyz\oihana\schema\legal\LegalDocumentVersion ;
-
-use function org\iso\helpers\isIso8601DateTime ;
 
 /**
  * Checks what a request tells of a text people read or accept, before {@see LegalRegister} writes it.
@@ -38,7 +35,7 @@ use function org\iso\helpers\isIso8601DateTime ;
  * @package oihana\api\legal
  * @author  Marc Alcaraz
  */
-class LegalInput
+class LegalInput extends BodyInput
 {
     /**
      * Creates the checks.
@@ -53,28 +50,17 @@ class LegalInput
      */
     public function __construct
     (
-        private readonly array $languages ,
+        array                  $languages ,
         private readonly int   $maxTitle   = self::MAX_TITLE ,
         int                    $maxText    = MarkdownRule::MAX_LENGTH ,
         private readonly int   $maxSummary = self::MAX_SUMMARY ,
         ?callable              $baseRole   = null
     )
     {
-        $this->baseRole  = $baseRole ;
-        $this->validator = new Factory() ;
+        parent::__construct( $languages , $maxText ) ;
 
-        $this->validator->addRule( MarkdownRule::NAME , new MarkdownRule( $maxText ) ) ;
+        $this->baseRole = $baseRole ;
     }
-
-    /**
-     * What a color is made of : `#RRGGBB`.
-     */
-    public const string COLOR_PATTERN = '/^#[0-9a-fA-F]{6}\z/' ;
-
-    /**
-     * The most characters a short name holds.
-     */
-    public const int MAX_NAME = 64 ;
 
     /**
      * How many persons are reminded at once, at most.
@@ -97,19 +83,9 @@ class LegalInput
     public const int MAX_TITLE = 200 ;
 
     /**
-     * What a short name is made of : words in lowercase, joined by hyphens.
-     */
-    public const string NAME_PATTERN = '/^[a-z0-9]+(-[a-z0-9]+)*\z/' ;
-
-    /**
      * The field that names the persons to remind.
      */
     public const string RECIPIENTS = 'recipients' ;
-
-    /**
-     * The end of a date that tells its time zone.
-     */
-    private const string TIME_ZONE_PATTERN = '/(Z|[+-]\d{2}:?\d{2})\z/' ;
 
     /**
      * Returns the key of the base role, if any.
@@ -117,11 +93,6 @@ class LegalInput
      * @var callable():(string|null)|null
      */
     private $baseRole ;
-
-    /**
-     * What checks the values.
-     */
-    private readonly Factory $validator ;
 
     /**
      * Checks what a person tells when they answer to a text : its name, the version and the language they were shown.
@@ -269,96 +240,15 @@ class LegalInput
     }
 
     /**
-     * Returns the rules of a text by language.
+     * Returns the refusal of a request about a text.
      *
-     * @param string       $field The name of the field.
-     * @param list<string> $rules The rules of the text of each language.
+     * @param array<string, string> $errors What is wrong, by field.
      *
-     * @return array<string, list<string>>
+     * @return LegalInvalidException
      */
-    private function byLanguage( string $field , array $rules ) :array
+    protected function refusal( array $errors ) :LegalInvalidException
     {
-        return
-        [
-            $field        => [ 'nullable' , 'array' , 'array_can_only_have_keys:' . implode( Char::COMMA , $this->languages ) ] ,
-            $field . '.*' => $rules ,
-        ] ;
-    }
-
-    /**
-     * Checks the fields of a request. One it does not know is refused : a date whose name is misspelt would be lost.
-     *
-     * @param array<array-key, mixed>     $body   What the request tells.
-     * @param array<string, list<string>> $rules  The rules of each field.
-     * @param list<string>                $dates  The fields that hold a date, or nothing.
-     * @param list<string>                $flags  The fields that hold true or false, or nothing.
-     * @param array<string, string>       $errors What was already refused, by field.
-     *
-     * @return array<string, mixed>
-     *
-     * @throws LegalInvalidException When a field is missing or refused.
-     */
-    private function check( array $body , array $rules , array $dates = [] , array $flags = [] , array $errors = [] ) :array
-    {
-        $validation = $this->validator->validate( $body , $rules ) ;
-        $errors     = [ ...$errors , ...$validation->errors()->firstOfAll( dotNotation : true ) ] ;
-
-        foreach( $dates as $field )
-        {
-            $date = $body[ $field ] ?? null ;
-
-            if( $date !== null && !self::isDate( $date ) )
-            {
-                $errors[ $field ] = sprintf( '%s must be a date with its time and its time zone' , $field ) ;
-            }
-        }
-
-        foreach( $flags as $field )
-        {
-            if( !in_array( $body[ $field ] ?? null , [ null , true , false ] , true ) )
-            {
-                $errors[ $field ] = sprintf( '%s must be true or false' , $field ) ;
-            }
-        }
-
-        $known = [ ...$rules , ...array_flip( [ ...$dates , ...$flags ] ) ] ;
-
-        foreach( array_keys( array_diff_key( $body , $known ) ) as $field )
-        {
-            $errors[ $field ] = sprintf( '%s is not expected here' , $field ) ;
-        }
-
-        return $errors === [] ? $body : throw new LegalInvalidException( $errors ) ;
-    }
-
-    /**
-     * Refuses a color that is not written `#RRGGBB`. An empty one is refused too, where the rules would take it for none.
-     *
-     * @param array<array-key, mixed> $body What the request tells.
-     *
-     * @return array<string, string> The error, by field ; empty when the color suits, or when there is none.
-     */
-    private static function colorErrors( array $body ) :array
-    {
-        $color = $body[ LegalDocument::COLOR ] ?? null ;
-
-        return $color === null || ( is_string( $color ) && preg_match( self::COLOR_PATTERN , $color ) === 1 )
-             ? []
-             : [ LegalDocument::COLOR => LegalDocument::COLOR . ' must be written #RRGGBB' ] ;
-    }
-
-    /**
-     * Whether a value is a date that tells its time and its time zone.
-     *
-     * @param mixed $value The value.
-     *
-     * @return bool
-     */
-    private static function isDate( mixed $value ) :bool
-    {
-        return is_string( $value )
-            && preg_match( self::TIME_ZONE_PATTERN , $value ) === 1
-            && isIso8601DateTime( $value , strict : true ) ;
+        return new LegalInvalidException( $errors ) ;
     }
 
     /**
@@ -373,19 +263,6 @@ class LegalInput
             LegalDocument::AGREEMENT_TYPE => $this->oneOf( LegalAgreementType::getAll() , required : true ) ,
             Schema::ALTERNATE_NAME        => [ 'required' , ...array_slice( $this->told()[ Schema::ALTERNATE_NAME ] , 1 ) ] ,
         ] ;
-    }
-
-    /**
-     * Returns the rules of a value taken from a list.
-     *
-     * @param array<array-key, mixed> $values   The values of the list.
-     * @param bool                    $required Whether it is needed.
-     *
-     * @return list<string>
-     */
-    private function oneOf( array $values , bool $required = false ) :array
-    {
-        return [ $required ? 'required' : 'nullable' , 'string' , 'in:' . implode( Char::COMMA , $values ) ] ;
     }
 
     /**
@@ -412,19 +289,6 @@ class LegalInput
         return $base !== null && in_array( $base , $roles , true )
              ? [ LegalDocument::ROLES => LegalDocument::ROLES . ' must not hold the base role : leave it empty for everybody' ]
              : [] ;
-    }
-
-    /**
-     * Returns the rules of a text that is not in Markdown.
-     *
-     * @param int  $max      The most characters it holds.
-     * @param bool $required Whether it is needed.
-     *
-     * @return list<string>
-     */
-    private function text( int $max , bool $required = false ) :array
-    {
-        return [ $required ? 'required' : 'nullable' , 'string' , 'max:' . $max ] ;
     }
 
     /**

@@ -10,17 +10,14 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
-use oihana\api\exceptions\LegalInvalidException ;
+use oihana\api\controllers\traits\IconWriteTrait ;
 use oihana\api\legal\LegalInput ;
-use oihana\arango\enums\Arango ;
 use oihana\controllers\traits\prepare\PrepareSearch ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
 use oihana\exceptions\http\Error400 ;
 use oihana\medias\controllers\traits\MediaPropertyWriteTrait ;
-use oihana\medias\enums\MediaFieldType ;
 use oihana\medias\enums\MediaRelation ;
-use oihana\medias\exceptions\MediaRejectedException ;
 
 use org\schema\constants\Schema ;
 
@@ -28,8 +25,6 @@ use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
-
-use xyz\oihana\schema\legal\LegalDocument ;
 
 /**
  * The routes of the texts people read or accept.
@@ -89,8 +84,8 @@ class LegalDocumentsController extends LegalController
         }
     }
 
-    use MediaPropertyWriteTrait ,
-        PrepareSearch ;
+    use IconWriteTrait ,
+        PrepareSearch  ;
 
     /**
      * Removes a text that was never published : `DELETE /legal/{id}`.
@@ -288,108 +283,6 @@ class LegalDocumentsController extends LegalController
 
             return $this->written( $request , $response , $name ) ;
         }) ;
-    }
-
-    /**
-     * Does what a route asks, and answers the refusals, that of an icon among them.
-     *
-     * @param Request|null     $request  The request.
-     * @param Response|null    $response The response.
-     * @param callable():mixed $work     What the route does.
-     *
-     * @return mixed
-     *
-     * @throws Throwable When the base cannot be read or written.
-     */
-    protected function answer( ?Request $request , ?Response $response , callable $work ) :mixed
-    {
-        try
-        {
-            return parent::answer( $request , $response , $work ) ;
-        }
-        catch( MediaRejectedException $rejection )
-        {
-            return $this->rejectMedia( $request , $response , LegalDocument::ICON , $rejection ) ;
-        }
-    }
-
-    /**
-     * Checks the icon a request names, before anything is written.
-     *
-     * @param Request|null         $request The request.
-     * @param string|null          $name    The short name of the text ; `null` for one about to be created.
-     * @param array<string, mixed> $icon    What {@see self::takeIcon()} gave.
-     *
-     * @return void
-     *
-     * @throws MediaRejectedException When the media would be refused.
-     * @throws Throwable              When the base cannot be read.
-     */
-    private function checkIcon( ?Request $request , ?string $name , array $icon ) :void
-    {
-        [ $attacher , $resource ] = $icon === [] ? [ null , null ] : $this->mediaLinks() ;
-
-        $attacher?->assertReplaceable
-        (
-            $resource ,
-            $name ,
-            LegalDocument::ICON ,
-            $icon[ LegalDocument::ICON ][ Arango::VALUE ] ,
-            catalogues : $this->mediaRelationCatalogues( $request )
-        ) ;
-    }
-
-    /**
-     * Links the icon a request names to its text, just written, or takes it out.
-     *
-     * @param Request|null         $request The request.
-     * @param string               $name    The short name of the text.
-     * @param array<string, mixed> $icon    What {@see self::takeIcon()} gave.
-     *
-     * @return void
-     *
-     * @throws MediaRejectedException When the media left since it was checked. The rest of the text is written.
-     * @throws Throwable              When the base cannot be read or written.
-     */
-    private function linkIcon( ?Request $request , string $name , array $icon ) :void
-    {
-        $this->linkMedias( $request , [ Arango::RELATIONS => $icon ] , (object) [ Schema::_KEY => $name ] ) ;
-    }
-
-    /**
-     * Takes the icon out of the body of a request : it is a link to a media, not a field of the text. Without the options of the
-     * icon, the body is left as it is, and the field is refused with the unknown ones.
-     *
-     * @param array<array-key, mixed> $body What the request tells (by reference).
-     *
-     * @return array<string, mixed> The icon, as {@see MediaPropertyWriteTrait} writes it ; empty when the request names none.
-     *
-     * @throws LegalInvalidException When it is neither a key nor null.
-     */
-    private function takeIcon( array &$body ) :array
-    {
-        if( $this->mediaResource === null || !array_key_exists( LegalDocument::ICON , $body ) )
-        {
-            return [] ;
-        }
-
-        $media = $body[ LegalDocument::ICON ] ;
-
-        unset( $body[ LegalDocument::ICON ] ) ;
-
-        if( $media !== null && !is_int( $media ) && ( !is_string( $media ) || $media === '' ) )
-        {
-            throw new LegalInvalidException([ LegalDocument::ICON => sprintf( self::MEDIA_RULE , LegalDocument::ICON ) ]) ;
-        }
-
-        return
-        [
-            LegalDocument::ICON =>
-            [
-                Arango::TYPE  => MediaFieldType::MEDIA ,
-                Arango::VALUE => $media === null ? null : (string) $media ,
-            ] ,
-        ] ;
     }
 
     /**

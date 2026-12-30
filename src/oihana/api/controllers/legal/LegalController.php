@@ -11,29 +11,20 @@ use DI\DependencyException ;
 use DI\NotFoundException ;
 
 use oihana\api\controllers\auth\traits\CurrentUserTrait ;
-use oihana\api\exceptions\LegalInvalidException ;
-use oihana\api\exceptions\LegalRefusedException ;
+use oihana\api\controllers\traits\AnswerRefusalTrait ;
+use oihana\api\controllers\traits\ManageTrait ;
 use oihana\api\legal\LegalInput ;
 use oihana\api\legal\LegalReader ;
 use oihana\api\legal\LegalRegister ;
-use oihana\arango\controllers\traits\AuthorizationContextTrait ;
 use oihana\arango\enums\Arango ;
-use oihana\auth\controllers\traits\CapabilityContextTrait ;
-use oihana\auth\controllers\traits\PermissionAuthorizerTrait ;
 use oihana\controllers\Controller ;
-use oihana\controllers\traits\prepare\PrepareBoolean ;
 use oihana\controllers\traits\prepare\PrepareLang ;
-use oihana\enums\http\HttpStatusCode ;
-use oihana\enums\Output ;
-use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error403 ;
-use oihana\exceptions\http\Error404 ;
 use oihana\medias\controllers\traits\MediaHeldTrait ;
 use oihana\medias\enums\MediaRelation ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
-use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
 use function oihana\core\container\resolveDependency ;
@@ -106,28 +97,16 @@ abstract class LegalController extends Controller
         $this->register   = $register ;
     }
 
-    use AuthorizationContextTrait ,
-        CapabilityContextTrait    ,
-        CurrentUserTrait          ,
-        MediaHeldTrait            ,
-        PermissionAuthorizerTrait ,
-        PrepareBoolean            ,
-        PrepareLang               ;
+    use AnswerRefusalTrait ,
+        CurrentUserTrait   ,
+        ManageTrait        ,
+        MediaHeldTrait     ,
+        PrepareLang        ;
 
     /**
      * The option of the checks : a {@see LegalInput}, or its service in the container.
      */
     public const string INPUT = 'input' ;
-
-    /**
-     * The parameter that asks to see every text : `?manage=true`.
-     */
-    public const string MANAGE = 'manage' ;
-
-    /**
-     * The option of the permission `?manage=true` needs : its subject, `legal.draft:get` for instance.
-     */
-    public const string PERMISSION = 'permission' ;
 
     /**
      * The option of the reader : a {@see LegalReader}, or its service in the container.
@@ -145,11 +124,6 @@ abstract class LegalController extends Controller
     protected readonly LegalInput $input ;
 
     /**
-     * The subject of the permission `?manage=true` needs, if any.
-     */
-    protected readonly ?string $permission ;
-
-    /**
      * What reads the texts.
      */
     protected readonly LegalReader $reader ;
@@ -158,71 +132,6 @@ abstract class LegalController extends Controller
      * What writes the texts.
      */
     protected readonly LegalRegister $register ;
-
-    /**
-     * Answers a request, or tells why it is refused.
-     *
-     * @param Request|null     $request  The request.
-     * @param Response|null    $response The response.
-     * @param callable():mixed $work     Does what is asked, and returns the answer.
-     *
-     * @return mixed
-     *
-     * @throws Throwable When something else than a refusal happens : the error handler of the application answers.
-     */
-    protected function answer( ?Request $request , ?Response $response , callable $work ) :mixed
-    {
-        try
-        {
-            return $work() ;
-        }
-        catch( Error400 $exception )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::BAD_REQUEST , $exception->getMessage() ) ;
-        }
-        catch( Error403 $exception )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::FORBIDDEN , $exception->getMessage() ) ;
-        }
-        catch( Error404 )
-        {
-            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND ) ;
-        }
-        catch( LegalInvalidException $exception )
-        {
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                HttpStatusCode::UNPROCESSABLE_ENTITY ,
-                $exception->getMessage() ,
-                [ Output::ERRORS => $exception->errors ]
-            ) ;
-        }
-        catch( LegalRefusedException $exception )
-        {
-            return $this->fail
-            (
-                $request ,
-                $response ,
-                HttpStatusCode::CONFLICT ,
-                $exception->getMessage() ,
-                [ Output::REASON => $exception->reason ]
-            ) ;
-        }
-    }
-
-    /**
-     * Returns the body of a request, as a table.
-     *
-     * @param Request|null $request The request.
-     *
-     * @return array<array-key, mixed>
-     */
-    protected function bodyOf( ?Request $request ) :array
-    {
-        return (array) ( $request?->getParsedBody() ?? [] ) ;
-    }
 
     /**
      * Returns the key of the account of the caller, kept with what they write.
@@ -262,19 +171,7 @@ abstract class LegalController extends Controller
      */
     protected function readerOf( ?Request $request , array $init ) :?callable
     {
-        if( $this->prepareBoolean( $request , $init , name : self::MANAGE ) !== true )
-        {
-            return $this->rolesOf( $request ) ;
-        }
-
-        $authorizer = $this->buildPermissionAuthorizer( $request ) ;
-
-        if( $authorizer === null || $this->permission === null || !$authorizer( $this->permission ) )
-        {
-            throw new Error403( 'Seeing every text needs the permission to write them' ) ;
-        }
-
-        return null ;
+        return $this->manages( $request , $init ) ? null : $this->rolesOf( $request ) ;
     }
 
     /**

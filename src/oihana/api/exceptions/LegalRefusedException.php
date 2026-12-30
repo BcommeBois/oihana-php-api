@@ -4,8 +4,6 @@ namespace oihana\api\exceptions ;
 
 use oihana\api\enums\ApiReason ;
 
-use oihana\exceptions\http\Error409 ;
-
 /**
  * A write on a text people read or accept, or an answer to it, that its state does not allow : the text was published, it is
  * retired, its draft changed, another version is in force. A route answers `409`, with the reason.
@@ -24,16 +22,16 @@ use oihana\exceptions\http\Error409 ;
  * @package oihana\api\exceptions
  * @author  Marc Alcaraz
  */
-class LegalRefusedException extends Error409
+class LegalRefusedException extends RefusedException
 {
     /**
      * Creates the refusal.
      *
      * @param string $reason Why : one of the `LEGAL_…` constants of {@see ApiReason}.
      */
-    public function __construct( public readonly string $reason )
+    public function __construct( string $reason )
     {
-        parent::__construct( self::DETAILS[ $reason ] ?? self::DEFAULT_MESSAGE ) ;
+        parent::__construct( $reason , self::DETAILS[ $reason ] ?? null ) ;
     }
 
     /**
