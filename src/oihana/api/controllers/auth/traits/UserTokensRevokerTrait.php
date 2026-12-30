@@ -10,7 +10,9 @@ use oihana\api\auth\ExpectedAccountLocks;
 
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\enums\Arango;
+use oihana\enums\Char;
 use oihana\enums\http\HttpStatusCode;
+use oihana\zitadel\enums\ZitadelErrorId;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
@@ -152,8 +154,9 @@ trait UserTokensRevokerTrait
      * Runs a single `unlockUser` attempt and retries on transient
      * failure with the {@see $unlockRetryDelaysMs} backoff schedule.
      *
-     * A `200` on any attempt or a `409` "not locked" status is
-     * treated as success. Any other outcome (`5xx`, transport error,
+     * A `200` on any attempt is a success, and so is the refusal that
+     * tells that the user is not locked : an earlier attempt unlocked it,
+     * and its answer was lost. Any other outcome (`5xx`, transport error,
      * `no_token`) triggers a wait + retry until the schedule is
      * exhausted.
      *
@@ -177,7 +180,7 @@ trait UserTokensRevokerTrait
             $result = $this->zitadelClient->unlockUser( $identifier ) ;
 
             $ok = ( $result[ ZitadelOutput::SUCCESS ] ?? false )
-               || ( $result[ ZitadelOutput::STATUS  ] ?? 0     ) === HttpStatusCode::CONFLICT ;
+               || $this->isLockStateRefusal( $result , ZitadelErrorId::USER_NOT_LOCKED ) ;
 
             if( $ok )
             {
@@ -203,9 +206,9 @@ trait UserTokensRevokerTrait
      * Arango `tokensInvalidBefore` cutoff already gives the API
      * surface its protection ; the IdP-side cut is best-effort.
      *
-     * A pre-existing `409` lock state is treated as managed by
-     * another admin and left untouched (no unlock attempted) to
-     * avoid clobbering an external gesture.
+     * A user that is locked already, or deactivated, is treated as
+     * managed by another admin and left untouched (no unlock attempted)
+     * to avoid clobbering an external gesture.
      *
      * @param string      $userKey    Arango `_key` of the user, for log context only.
      * @param string|null $identifier Zitadel user identifier, or null when unresolvable.
@@ -246,13 +249,13 @@ trait UserTokensRevokerTrait
             $this->expectedLocks?->take( $identifier ) ; // no lock was set : the next one is a true one
         }
 
-        if( $lockStatus === HttpStatusCode::CONFLICT )
+        if( $this->isLockStateRefusal( $lockResult , ZitadelErrorId::USER_NOT_LOCKABLE ) )
         {
             $this->logger?->warning
             (
-                "revokeAllUserTokens: user $identifier was already locked on Zitadel — abstaining from "
-                . "unlock to avoid clobbering an external admin gesture. Refresh tokens are invalidated "
-                . "by the earlier lock; local tokensInvalidBefore cutoff stays in effect."
+                "revokeAllUserTokens: user $identifier was already locked or deactivated on Zitadel — "
+                . "abstaining from unlock to avoid clobbering an external admin gesture. That state already "
+                . "keeps its refresh tokens from being used; local tokensInvalidBefore cutoff stays in effect."
             ) ;
             return ;
         }
@@ -280,6 +283,23 @@ trait UserTokensRevokerTrait
                 . "are invalidated."
             ) ;
         }
+    }
+
+    /**
+     * Tells whether Zitadel refused a lock, or an unlock, for the state of the user : what was asked is done already.
+     *
+     * Zitadel answers a `400`, as to a request that is wrong : the identifier of the error tells them apart. The `409` some
+     * versions could answer is accepted too.
+     *
+     * @param array<string, mixed> $result  What the client of Zitadel gave back.
+     * @param string               $errorId The identifier expected ({@see ZitadelErrorId}).
+     *
+     * @return bool Whether the state of the user is the reason.
+     */
+    private function isLockStateRefusal( array $result , string $errorId ) :bool
+    {
+        return ( $result[ ZitadelOutput::STATUS ] ?? 0 ) === HttpStatusCode::CONFLICT
+            || ZitadelErrorId::bodyMatchesAny( $result[ ZitadelOutput::RAW_BODY ] ?? Char::EMPTY , [ $errorId ] ) ;
     }
 
     /**

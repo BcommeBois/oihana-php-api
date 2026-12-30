@@ -2623,6 +2623,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Closing the sessions of an account that is already locked is no longer told as a failure** (2026-12-30) — the API locks the
+  account in Zitadel, then unlocks it at once. It expected a `409` when the account was locked already, or deactivated : Zitadel
+  answers a `400`. `UserTokensRevokerTrait` now reads the identifier of the error (`ZitadelErrorId::USER_NOT_LOCKABLE`), and
+  writes a warning where it wrote an error. The account is left as it is, as before.
+  - The unlock had the same defect : when the answer to a first one was lost, the next one was told that the account is not
+    locked, and the log said that it was left locked, to be unlocked by hand. That answer (`ZitadelErrorId::USER_NOT_LOCKED`) is
+    now a success.
+  - Any other `400` stays an error. `ZitadelClient` still writes its own line for each answer that is an error.
 - **An event of Zitadel received twice is handled once** (2026-12-29) — `ZitadelPasswordChangedWebhookController` looked for the
   number of the event, and Zitadel gives none : every delivery was handled, and the person could receive the email « password
   changed » twice. `ZitadelEvent`, new, makes one of the instance, the account and the rank of the event.

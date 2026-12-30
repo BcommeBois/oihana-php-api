@@ -11,6 +11,7 @@ use oihana\api\controllers\auth\traits\UserTokensRevokerTrait;
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
 use oihana\zitadel\enums\ZitadelError;
+use oihana\zitadel\enums\ZitadelErrorId;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\ZitadelClient;
 
@@ -114,6 +115,20 @@ class UserTokensRevokerTraitTest extends TestCase
     private function rawFailure( int $status , string $error = ZitadelError::HTTP_ERROR ) :array
     {
         return ZitadelOutput::failure( $error , $status ) ;
+    }
+
+    /**
+     * What Zitadel answers when the state of the user is the reason of its refusal : a `400`, and an identifier.
+     *
+     * @param string $errorId The identifier of the error.
+     *
+     * @return array<string, mixed>
+     */
+    private function rawRefusal( string $errorId ) :array
+    {
+        $rawBody = json_encode( [ 'code' => 9 , 'message' => "Refused ($errorId)" ] ) ;
+
+        return ZitadelOutput::failure( ZitadelError::HTTP_ERROR , 400 , json_decode( $rawBody ) , $rawBody ) ;
     }
 
     private function userObject( string $identifier ) :stdClass
@@ -259,6 +274,82 @@ class UserTokensRevokerTraitTest extends TestCase
         $fixture->logger = $logger ;
 
         $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+    }
+
+    /**
+     * Zitadel answers a `400` to the lock of a user that is locked already, or deactivated : it is told in a warning, never as
+     * a failure, and the user is not unlocked.
+     */
+    public function testAUserThatCannotBeLockedIsLeftAsItIs() :void
+    {
+        $locks   = new ExpectedAccountLocks( new InMemoryMemcached() ) ;
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->expects( $this->once()  )->method( 'lockUser'   )->willReturn( $this->rawRefusal( ZitadelErrorId::USER_NOT_LOCKABLE ) ) ;
+        $zitadel->expects( $this->never() )->method( 'unlockUser' ) ;
+
+        $fixture = $this->announcing( $locks , $zitadel ) ;
+        $fixture->logger = $logger = new RecordingLogger() ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+        $this->assertSame( [ LogLevel::WARNING ] , array_column( $logger->lines , 'level' ) ) ;
+        $this->assertStringContainsString( 'zid-1 was already locked or deactivated on Zitadel' , $logger->lines[ 0 ][ 'message' ] ) ;
+        $this->assertFalse( $locks->take( 'zid-1' ) , 'No lock was set : the next one is a true one.' ) ;
+    }
+
+    /**
+     * Any other `400` stays a failure, the refusal of an unlock included.
+     */
+    #[TestWith([ 'COMMAND-other1' ])]
+    #[TestWith([ ZitadelErrorId::USER_NOT_LOCKED ])]
+    public function testAnotherRefusalOfTheLockIsAnError( string $errorId ) :void
+    {
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->expects( $this->once()  )->method( 'lockUser'   )->willReturn( $this->rawRefusal( $errorId ) ) ;
+        $zitadel->expects( $this->never() )->method( 'unlockUser' ) ;
+
+        $fixture = $this->announcing( new ExpectedAccountLocks( new InMemoryMemcached() ) , $zitadel ) ;
+        $fixture->logger = $logger = new RecordingLogger() ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+        $this->assertSame( [ LogLevel::ERROR ] , array_column( $logger->lines , 'level' ) ) ;
+    }
+
+    /**
+     * The first unlock was done but its answer was lost : the second one is told that the user is not locked. Nothing is wrong.
+     */
+    public function testAnUnlockWhoseAnswerWasLostIsNotAnAlert() :void
+    {
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->method( 'lockUser' )->willReturn( $this->rawSuccess() ) ;
+        $zitadel->expects( $this->exactly( 2 ) )->method( 'unlockUser' )->willReturnOnConsecutiveCalls
+        (
+            $this->rawFailure( 0 , ZitadelError::TRANSPORT_ERROR ) ,
+            $this->rawRefusal( ZitadelErrorId::USER_NOT_LOCKED )
+        ) ;
+
+        $fixture = $this->announcing( new ExpectedAccountLocks( new InMemoryMemcached() ) , $zitadel ) ;
+        $fixture->logger = $logger = new RecordingLogger() ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+        $this->assertSame( [] , $logger->lines ) ;
+    }
+
+    /**
+     * Any other refusal of the unlock leaves the user locked, and is told as such.
+     */
+    #[TestWith([ 'COMMAND-other1' ])]
+    #[TestWith([ ZitadelErrorId::USER_NOT_LOCKABLE ])]
+    public function testAnotherRefusalOfTheUnlockIsAnAlert( string $errorId ) :void
+    {
+        $zitadel = $this->createZitadelClientMock() ;
+        $zitadel->method( 'lockUser' )->willReturn( $this->rawSuccess() ) ;
+        $zitadel->expects( $this->exactly( 3 ) )->method( 'unlockUser' )->willReturn( $this->rawRefusal( $errorId ) ) ;
+
+        $fixture = $this->announcing( new ExpectedAccountLocks( new InMemoryMemcached() ) , $zitadel ) ;
+        $fixture->logger = $logger = new RecordingLogger() ;
+
+        $this->assertTrue( $fixture->callRevoke( 'u-1' ) ) ;
+        $this->assertSame( [ LogLevel::CRITICAL ] , array_column( $logger->lines , 'level' ) ) ;
     }
 
     public function testLogsErrorOnLockFailure() :void
