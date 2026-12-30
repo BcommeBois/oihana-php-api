@@ -82,6 +82,34 @@ class ApiReason
     public const string EXPIRATION_INVALID = 'expiration_invalid' ;
 
     /**
+     * `409`. The draft of a help guide changed since it was read, or somebody
+     * wrote one meanwhile. Nothing is written : the client reads it again.
+     */
+    public const string HELP_DRAFT_CHANGED = 'help_draft_changed' ;
+
+    /**
+     * `409`. The help guide has nothing to publish : it has no draft, and it
+     * is not a guide taken offline.
+     */
+    public const string HELP_DRAFT_MISSING = 'help_draft_missing' ;
+
+    /**
+     * `409`. A help guide already has this short name.
+     */
+    public const string HELP_GUIDE_EXISTS = 'help_guide_exists' ;
+
+    /**
+     * `409`. The help guide is not online : it cannot be taken offline.
+     */
+    public const string HELP_GUIDE_NOT_ONLINE = 'help_guide_not_online' ;
+
+    /**
+     * `409`. The guides sent to be sorted are not exactly those of the
+     * subject, those that are not online included. Nothing is written.
+     */
+    public const string HELP_ORDER_MISMATCH = 'help_order_mismatch' ;
+
+    /**
      * `400`. The `Idempotency-Key` header is empty, or longer than the
      * accepted length. Emitted by {@see \oihana\api\middlewares\Idempotency} :
      * the key is refused rather than ignored, since an ignored key would

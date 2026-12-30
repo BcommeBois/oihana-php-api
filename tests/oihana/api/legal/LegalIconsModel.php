@@ -24,10 +24,16 @@ final class LegalIconsModel implements ListModel
     /**
      * Creates the model.
      *
-     * @param MediaLinksModel   $links  The links between the texts and the media.
-     * @param MediaRecordsModel $medias The media.
+     * @param MediaLinksModel   $links      The links between the texts and the media.
+     * @param MediaRecordsModel $medias     The media.
+     * @param string            $collection The collection of the texts.
      */
-    public function __construct( private readonly MediaLinksModel $links , private readonly MediaRecordsModel $medias )
+    public function __construct
+    (
+        private readonly MediaLinksModel   $links ,
+        private readonly MediaRecordsModel $medias ,
+        private readonly string            $collection = 'legal_documents'
+    )
     {
     }
 
@@ -61,7 +67,7 @@ final class LegalIconsModel implements ListModel
 
         foreach( $init[ Arango::BINDS ][ MediaHeldReader::BIND_KEYS ] as $name )
         {
-            $link  = $this->links->order( 'legal_documents/' . $name , 'icon' )[ 0 ] ?? null ;
+            $link  = $this->links->order( $this->collection . '/' . $name , 'icon' )[ 0 ] ?? null ;
             $media = array_find( $this->medias->records , static fn( array $media ) :bool => $link === '0:medias/' . $media[ '_key' ] ) ;
             $read  = in_array( $media[ 'catalogue' ] ?? null , $init[ Arango::BINDS ][ MediaRelation::BIND ] , true ) ;
 

@@ -150,6 +150,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Help guides** (2026-12-30) — an application can hold the guides that show how to use it : who writes them corrects one without
+  anybody reading it half done.
+  - `HelpRegister` keeps what is online and, beside it, one draft. Publishing replaces the first by the second in one write. A
+    draft somebody changed since it was read is neither overwritten nor published : `409`, `help_draft_changed`.
+  - A language is published whole : its title, its sentence and its content. The first one of the application is needed.
+  - The last ten contents published are kept, the one online among them, to go back to one of them.
+  - A guide belongs to a subject, and has a place in it : `order()` sorts all the guides of a subject at once, or none of them.
+  - `HelpReader` gives the guides that are online to their readers, and everything to those who write, with `?manage=true`.
+  - `HelpGuidesController` and `HelpRevisionsController` are the routes, `HelpInput` checks what they receive. A guide has an icon
+    once the application gives its options, as the texts of `/legal` do.
+  - The reasons are `help_draft_changed`, `help_draft_missing`, `help_guide_exists`, `help_guide_not_online` and
+    `help_order_mismatch`.
 - **A place may be dated by a year** (2026-12-30) — `PrivacyReader` tells from when to when the rows of a place go, but only when
   their date is text. Rows that hold a year as a number, such as yearly figures, had none : the year is now told, as text.
 - **The address of somebody chosen is compared whatever its case** (2026-12-29) — `PrivacyReader` ignored the case of the address

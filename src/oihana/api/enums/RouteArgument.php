@@ -23,6 +23,11 @@ class RouteArgument
     public const string ACTIVITY_ID = 'activityId' ;
 
     /**
+     * `{revision}` — the key of a content of a help guide published before.
+     */
+    public const string REVISION = 'revision' ;
+
+    /**
      * `{serviceId}` — the key of a service account.
      */
     public const string SERVICE_ID = 'serviceId' ;
