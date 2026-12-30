@@ -72,6 +72,19 @@ final class PrivacyRegistryTest extends TestCase
         self::registry( $places ) ;
     }
 
+    public function testAnAddressIsTheOneGivenOrTheOneAKindDeclares() :void
+    {
+        $registry = new PrivacyRegistry( [ 'users' => new PrivacyKind( new PrivacyModel( 'users' ) , emails : [ 'email' ] ) ] , [] ) ;
+
+        $this->assertTrue( $registry->isEmail( PrivacyPlace::EMAIL ) ) ;
+        $this->assertTrue( $registry->isEmail( 'users.email' ) ) ;
+
+        foreach( [ 'users' , 'users.identifier' , 'people.email' , 'people' ] as $source )
+        {
+            $this->assertFalse( $registry->isEmail( $source ) , $source ) ;
+        }
+    }
+
     public function testTheAttributesThePlacesNeedAreGivenOnce() :void
     {
         $registry = self::registry

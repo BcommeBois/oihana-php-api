@@ -106,6 +106,28 @@ final class PrivacyReaderTest extends TestCase
         ) ;
     }
 
+    /**
+     * 🚨 An invitation sent to `Nadia@Example.com` would be missed in silence, as `nadia@example.com` is the address of the account.
+     */
+    public function testTheAddressOfSomebodyChosenIsLookedForWhateverItsCase() :void
+    {
+        $answer = static fn() :array => [ (object) [ '_key' => '42' , 'email' => ' Nadia@Example.com ' , 'login' => 'Nadia' ] , (object) [ '_key' => '43' , 'email' => null , 'login' => null ] ] ;
+        $model  = new PrivacyModel( 'invitations' ) ;
+        $places = [ new PrivacyPlace( 'invitations' , $model , [ 'to[*].email' => 'users.email' , 'login' => 'users.login' ] , except : [ 'email' => 'users.email' ] ) ] ;
+
+        self::reader( $places , [ 'users' => new PrivacyKind( new PrivacyModel( 'users' , $answer ) , emails : [ 'email' ] ) ] )
+            ->report( new PrivacySubject( [ 'users' => [ '42' , '43' ] ] ) ) ;
+
+        $this->assertSame
+        (
+            [
+                '(LENGTH(doc.to[* FILTER LOWER(CURRENT.email) IN ["nadia@example.com"]]) > 0 || doc.login IN ["Nadia"])' ,
+                '!(LOWER(doc.email) IN ["nadia@example.com"])' ,
+            ] ,
+            $model->conditions()
+        ) ;
+    }
+
     public function testAPlaceThatCannotSpeakOfThePersonIsNotRead() :void
     {
         $model  = new PrivacyModel( 'sessions' , static fn() :array => [ (object) [ PrivacyField::TOTAL => 9 ] ] ) ;

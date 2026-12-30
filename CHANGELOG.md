@@ -150,6 +150,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The address of somebody chosen is compared whatever its case** (2026-12-29) — `PrivacyReader` ignored the case of the address
+  that was typed, not of the one read on an account. An invitation sent to `Nadia@Example.com` was missed, in silence, when the
+  account says `nadia@example.com`.
+  - An attribute a `PrivacyKind` declares among its `emails` is an address wherever a place names it : `users.email`.
+    `PrivacyRegistry::isEmail()` tells it. Every other attribute is compared as it is written.
 - **The routes that answer a person who asks for their data** (2026-12-29) — the classes of `oihana\api\privacy` could find a person
   and what is kept about them, but no route used them. `PrivacyController` gives three, that an application declares.
   - `POST /privacy/search` takes an `email` or a `name`, and proposes records. Somebody then chooses those that are really the

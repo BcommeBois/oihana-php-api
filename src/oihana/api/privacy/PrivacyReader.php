@@ -200,16 +200,16 @@ class PrivacyReader
      *
      * @throws Throwable When a path or a bind variable is refused.
      */
-    private static function conditionsOf( PrivacyPlace $place , array $values , array &$binds ) :?array
+    private function conditionsOf( PrivacyPlace $place , array $values , array &$binds ) :?array
     {
-        $matches = self::matches( $place->match , $values , $binds ) ;
+        $matches = $this->matches( $place->match , $values , $binds ) ;
 
         if( $matches === [] )
         {
             return null ;
         }
 
-        $others = self::matches( $place->except , $values , $binds ) ;
+        $others = $this->matches( $place->except , $values , $binds ) ;
 
         return
         [
@@ -244,7 +244,7 @@ class PrivacyReader
     private function keysToReview( PrivacyPlace $place , array $values ) :array
     {
         $binds      = [] ;
-        $conditions = self::conditionsOf( $place , $values , $binds ) ?? [] ;
+        $conditions = $this->conditionsOf( $place , $values , $binds ) ?? [] ;
 
         return array_column( $place->model->list
         ([
@@ -283,7 +283,7 @@ class PrivacyReader
      *
      * @throws Throwable When a path or a bind variable is refused.
      */
-    private static function matches( array $paths , array $values , array &$binds ) :array
+    private function matches( array $paths , array $values , array &$binds ) :array
     {
         $conditions = [] ;
 
@@ -298,12 +298,17 @@ class PrivacyReader
                     continue ;
                 }
 
-                $isEmail = $source === PrivacyPlace::EMAIL ;
-                $bind    = aqlBind( $isEmail ? $found[ 0 ] : $found , $binds , self::BIND . count( $binds ) ) ;
+                $isGiven = $source === PrivacyPlace::EMAIL ;
+                $isEmail = $this->registry->isEmail( $source ) ;
+                $bind    = aqlBind( $isGiven ? $found[ 0 ] : $found , $binds , self::BIND . count( $binds ) ) ;
 
-                $conditions[] = $isEmail
+                $conditions[] = $isGiven
                               ? self::whereEmail( $path , $bind )
-                              : whereAnyValue( $path , static fn( string $value ) :string => in( $value , $bind ) ) ;
+                              : whereAnyValue
+                                (
+                                    $path ,
+                                    static fn( string $value ) :string => in( $isEmail ? lower( $value ) : $value , $bind ) ,
+                                ) ;
             }
         }
 
@@ -323,7 +328,7 @@ class PrivacyReader
     private function measure( PrivacyPlace $place , array $values ) :array
     {
         $binds      = [] ;
-        $conditions = self::conditionsOf( $place , $values , $binds ) ;
+        $conditions = $this->conditionsOf( $place , $values , $binds ) ;
         $row        = null ;
 
         if( $conditions !== null )
@@ -384,7 +389,7 @@ class PrivacyReader
 
         $rows = $place->model->list
         ([
-            Arango::CONDITIONS   => self::conditionsOf( $place , $values , $binds ) ?? [] ,
+            Arango::CONDITIONS   => $this->conditionsOf( $place , $values , $binds ) ?? [] ,
             Arango::BINDS        => $binds ,
             Arango::LIMIT        => $this->maxRows ,
             Arango::QUERY_FIELDS => $place->fields ,
@@ -487,10 +492,19 @@ class PrivacyReader
 
             foreach( $attributes as $attribute )
             {
-                $read = array_map( static fn( object $record ) :mixed => $record->{ $attribute } ?? null , $records ) ;
-                $read = array_filter( $read , static fn( mixed $value ) :bool => $value !== null ) ;
+                $read   = array_map( static fn( object $record ) :mixed => $record->{ $attribute } ?? null , $records ) ;
+                $source = $name . Char::DOT . $attribute ;
 
-                $values[ $name . Char::DOT . $attribute ] = array_values( $read ) ;
+                if( $this->registry->isEmail( $source ) )
+                {
+                    $read = array_map
+                    (
+                        static fn( mixed $value ) :?string => is_string( $value ) ? PrivacySubject::normalize( $value ) : null ,
+                        $read
+                    ) ;
+                }
+
+                $values[ $source ] = array_values( array_filter( $read , static fn( mixed $value ) :bool => $value !== null ) ) ;
             }
         }
 

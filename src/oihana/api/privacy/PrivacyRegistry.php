@@ -110,6 +110,22 @@ final readonly class PrivacyRegistry
     }
 
     /**
+     * Tells whether a source is an email address : it is then compared whatever its case, as people write it.
+     *
+     * It is the address given, {@see PrivacyPlace::EMAIL}, or an attribute its kind declares among its addresses : `users.email`.
+     *
+     * @param string $source The source.
+     *
+     * @return bool
+     */
+    public function isEmail( string $source ) :bool
+    {
+        [ $kind , $attribute ] = [ ...explode( Char::DOT , $source , 2 ) , null ] ;
+
+        return $source === PrivacyPlace::EMAIL || in_array( $attribute , $this->kinds[ $kind ]->emails ?? [] , true ) ;
+    }
+
+    /**
      * Returns the collections nobody spoke of.
      *
      * @param list<string> $collections The names of the collections.

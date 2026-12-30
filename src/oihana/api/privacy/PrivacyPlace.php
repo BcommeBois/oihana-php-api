@@ -18,7 +18,8 @@ use org\schema\constants\Schema ;
  *
  * - `users` : the keys of the accounts chosen ;
  * - `users._id` : their identifiers in the base, `users/42`, as an edge holds them ;
- * - `users.identifier` : another attribute of theirs ;
+ * - `users.identifier` : another attribute of theirs. `users.email` is compared whatever its case, when the kind declares it among
+ *   its addresses ;
  * - {@see self::EMAIL} : the email address given. An address may be shared : a place names it only when it holds nothing better.
  *
  * ```php
