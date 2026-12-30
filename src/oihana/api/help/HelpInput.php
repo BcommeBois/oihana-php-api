@@ -38,16 +38,19 @@ class HelpInput extends BodyInput
      * @param int          $maxTitle       The most characters a title holds, in each language.
      * @param int          $maxText        The most characters a content holds, in each language.
      * @param int          $maxDescription The most characters the sentence that presents a guide holds, in each language.
+     * @param bool         $medias         Whether a content takes the images of the media library. The register and the reader then
+     *                                     need {@see HelpMedias}, which checks and shows them.
      */
     public function __construct
     (
         array                $languages ,
         private readonly int $maxTitle       = self::MAX_TITLE ,
         int                  $maxText        = MarkdownRule::MAX_LENGTH ,
-        private readonly int $maxDescription = self::MAX_DESCRIPTION
+        private readonly int $maxDescription = self::MAX_DESCRIPTION ,
+        bool                 $medias         = false
     )
     {
-        parent::__construct( $languages , $maxText ) ;
+        parent::__construct( $languages , $maxText , $medias ) ;
     }
 
     /**

@@ -206,7 +206,8 @@ final class HelpModel extends Documents
     }
 
     /**
-     * Whether a document holds what the conditions ask : each one is `doc.field == @value`, where the field may be `draft.modified`.
+     * Whether a document holds what the conditions ask : each one is `doc.field == @value`, where the field may be `draft.modified`,
+     * or `doc.field IN @values`.
      *
      * @param array<string, mixed>    $row
      * @param array<array-key, mixed> $init
@@ -215,14 +216,16 @@ final class HelpModel extends Documents
     {
         foreach( $init[ Arango::CONDITIONS ] ?? [] as $condition )
         {
-            if( sscanf( $condition , 'doc.%s == @%s' , $path , $bind ) !== 2 )
+            $among = sscanf( $condition , 'doc.%s IN @%s' , $path , $bind ) === 2 ;
+
+            if( !$among && sscanf( $condition , 'doc.%s == @%s' , $path , $bind ) !== 2 )
             {
                 return false ;
             }
 
             $value = array_reduce( explode( '.' , $path ) , static fn( mixed $from , string $field ) :mixed => $from[ $field ] ?? null , $row ) ;
 
-            if( $value !== $init[ Arango::BINDS ][ $bind ] )
+            if( !in_array( $value , $among ? $init[ Arango::BINDS ][ $bind ] : [ $init[ Arango::BINDS ][ $bind ] ] , true ) )
             {
                 return false ;
             }

@@ -14,6 +14,9 @@ use function oihana\api\helpers\markdown\getMarkdownThreats ;
  * It refuses HTML, the images and the links to an address that is not taken ({@see getMarkdownThreats()}), and a text that is too
  * long. The message tells which.
  *
+ * With `medias`, the images of the media library are taken, written `![description](/medias/100042)` : the rule does not tell whether
+ * the media exists.
+ *
  * It does not tell which languages are taken, nor that a text is missing : a language may be `null`, and an empty text passes.
  *
  * ```php
@@ -31,9 +34,10 @@ class MarkdownRule extends Rule
     /**
      * Creates the rule.
      *
-     * @param int $maxLength The most characters a text holds, in each language.
+     * @param int  $maxLength The most characters a text holds, in each language.
+     * @param bool $medias    Whether the images of the media library are taken.
      */
-    public function __construct( int $maxLength = self::MAX_LENGTH )
+    public function __construct( int $maxLength = self::MAX_LENGTH , private readonly bool $medias = false )
     {
         $this->params[ self::PARAM_MAX_LENGTH ] = $maxLength ;
     }
@@ -52,6 +56,11 @@ class MarkdownRule extends Rule
      * The name of the parameter that tells the most characters a text holds, in the messages.
      */
     public const string PARAM_MAX_LENGTH = 'maxLength' ;
+
+    /**
+     * What is told of an image that is not one of the media library, where those are taken.
+     */
+    private const string MESSAGE_MEDIA = ':attribute holds an image that is not written ![description](/medias/123)' ;
 
     /**
      * What is told when the value is neither a text nor a text by language.
@@ -123,8 +132,13 @@ class MarkdownRule extends Rule
             return self::MESSAGE_TOO_LONG ;
         }
 
-        $threats = getMarkdownThreats( $text ) ;
+        $threat = getMarkdownThreats( $text , $this->medias )[ 0 ] ?? null ;
 
-        return $threats === [] ? null : self::MESSAGES[ $threats[ 0 ] ] ;
+        return match( true )
+        {
+            $threat === null                                   => null ,
+            $threat === MarkdownThreat::IMAGE && $this->medias => self::MESSAGE_MEDIA ,
+            default                                            => self::MESSAGES[ $threat ] ,
+        } ;
     }
 }

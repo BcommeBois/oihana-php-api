@@ -152,7 +152,7 @@ class HelpRevisionsController extends HelpController
             $fields   = $this->input->draft( $this->bodyOf( $request ) ) ;
             $modified = $fields[ Schema::MODIFIED ] ?? null ;
 
-            $this->register->write( $name , $fields , $modified , $this->callerOf( $request ) ) ;
+            $this->register->write( $name , $fields , $modified , $this->callerOf( $request ) , $this->cataloguesOf( $request ) ) ;
 
             return $this->success( $request , $response , $this->reader->draft( $name ) ) ;
         }) ;

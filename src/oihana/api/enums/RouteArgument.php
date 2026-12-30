@@ -23,6 +23,11 @@ class RouteArgument
     public const string ACTIVITY_ID = 'activityId' ;
 
     /**
+     * `{media}` — the key of a media a help guide shows.
+     */
+    public const string MEDIA = 'media' ;
+
+    /**
      * `{revision}` — the key of a content of a help guide published before.
      */
     public const string REVISION = 'revision' ;

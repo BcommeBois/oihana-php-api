@@ -57,13 +57,25 @@ trait ManageTrait
             return false ;
         }
 
-        $authorizer = $this->buildPermissionAuthorizer( $request ) ;
-
-        if( $authorizer === null || $this->permission === null || !$authorizer( $this->permission ) )
+        if( !$this->mayManage( $request ) )
         {
             throw new Error403( 'Seeing everything needs the permission to write it' ) ;
         }
 
         return true ;
+    }
+
+    /**
+     * Whether the caller may see everything, whether they ask or not.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return bool False when nothing can tell it.
+     */
+    protected function mayManage( ?Request $request ) :bool
+    {
+        $authorizer = $this->buildPermissionAuthorizer( $request ) ;
+
+        return $authorizer !== null && $this->permission !== null && $authorizer( $this->permission ) ;
     }
 }

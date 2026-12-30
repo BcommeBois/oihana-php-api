@@ -35,12 +35,13 @@ abstract class BodyInput
      *
      * @param list<string> $languages The languages of the application.
      * @param int          $maxText   The most characters a content in Markdown holds, in each language.
+     * @param bool         $medias    Whether a content in Markdown takes the images of the media library.
      */
-    public function __construct( protected readonly array $languages , int $maxText = MarkdownRule::MAX_LENGTH )
+    public function __construct( protected readonly array $languages , int $maxText = MarkdownRule::MAX_LENGTH , bool $medias = false )
     {
         $this->validator = new Factory() ;
 
-        $this->validator->addRule( MarkdownRule::NAME , new MarkdownRule( $maxText ) ) ;
+        $this->validator->addRule( MarkdownRule::NAME , new MarkdownRule( $maxText , $medias ) ) ;
     }
 
     /**

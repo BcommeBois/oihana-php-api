@@ -109,6 +109,25 @@ final class MarkdownRuleTest extends TestCase
         $this->assertSame( 'text must not exceed 5 characters' , $this->refusal( [ 'en' => 'éé' , 'fr' => 'àààààà' ] , $rule ) ) ;
     }
 
+    /**
+     * With the media library, one of its images is taken, and the message of another one tells how to write it.
+     *
+     * @return void
+     */
+    public function testAnImageOfTheMediaLibraryIsTaken() :void
+    {
+        $rule = new MarkdownRule( medias : true ) ;
+
+        $this->assertNull( $this->refusal( [ 'en' => '![The basket](/medias/100042)' ] , $rule ) ) ;
+        $this->assertSame( 'text must not hold an image' , $this->refusal( '![The basket](/medias/100042)' ) ) ;
+        $this->assertSame( 'text must not hold HTML' , $this->refusal( '<b>![The basket](/medias/100042)</b>' , $rule ) ) ;
+        $this->assertSame
+        (
+            'text holds an image that is not written ![description](/medias/123)' ,
+            $this->refusal( '![](/medias/100042)' , $rule )
+        ) ;
+    }
+
     public function testTheLengthWhenNothingIsSaid() :void
     {
         $this->assertNull( $this->refusal( str_repeat( 'a' , MarkdownRule::MAX_LENGTH ) ) ) ;

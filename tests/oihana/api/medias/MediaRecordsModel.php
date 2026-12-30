@@ -4,6 +4,7 @@ namespace tests\oihana\api\medias ;
 
 use RuntimeException ;
 
+use oihana\api\help\HelpMedias ;
 use oihana\arango\db\enums\Clause ;
 use oihana\arango\enums\Arango ;
 use oihana\medias\embeds\MediaEmbedRecorder ;
@@ -269,13 +270,15 @@ final class MediaRecordsModel implements CountModel , DeleteModel , GetModel , I
             return array_map( fn( array $record ) :object => $this->document( $record ) , $this->ofCatalogue( $init ) ) ;
         }
 
-        if ( array_key_exists( MediaPortraits::BIND_KEYS , $binds ) )
+        $keys = $binds[ MediaPortraits::BIND_KEYS ] ?? $binds[ HelpMedias::BIND_KEYS ] ?? null ;
+
+        if ( $keys !== null )
         {
             $trash = !in_array( mediaTrashCondition() , (array) ( $init[ Arango::CONDITIONS ] ?? [] ) , true ) ;
             $found = array_filter
             (
                 $this->records ,
-                static fn( array $record ) :bool => in_array( $record[ Schema::_KEY ] , (array) $binds[ MediaPortraits::BIND_KEYS ] , true )
+                static fn( array $record ) :bool => in_array( $record[ Schema::_KEY ] , (array) $keys , true )
                                                  && ( $trash || ( $record[ MediaProp::TRASHED ] ?? null ) === null )
             ) ;
 

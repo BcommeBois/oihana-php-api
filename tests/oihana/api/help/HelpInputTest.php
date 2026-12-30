@@ -49,6 +49,15 @@ final class HelpInputTest extends TestCase
         $this->assertSame( [ 'keywords' => [ 'fr' => [ 'offre' , 'prix' ] ] ] , $input->draft( [ 'keywords' => [ 'fr' => [ 'offre' , ' offre ' , 'prix' ] ] ] ) ) ;
     }
 
+    public function testAnImageOfTheMediaLibraryIsTakenOnceTheApplicationSaysSo() :void
+    {
+        $input = new HelpInput( [ 'fr' ] , medias : true ) ;
+        $says  = [ 'text' => [ 'fr' => 'Ouvrez : ![Le panier](/medias/100042)' ] ] ;
+
+        $this->assertSame( $says , $input->draft( $says ) ) ;
+        $this->assertRefused( 'text.fr' , static fn() :array => $input->draft( [ 'text' => [ 'fr' => '![Le panier](https://example.org/a.png)' ] ] ) ) ;
+    }
+
     public function testTheLengthsAreThoseOfTheApplication() :void
     {
         $input = new HelpInput( [ 'fr' ] , maxTitle : 3 , maxText : 4 , maxDescription : 5 ) ;

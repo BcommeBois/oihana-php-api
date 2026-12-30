@@ -250,7 +250,7 @@ class HelpGuidesController extends HelpController
 
             $this->checkIcon( $request , null , $icon ) ;
 
-            $this->register->create( $name , $fields , $this->callerOf( $request ) ) ;
+            $this->register->create( $name , $fields , $this->callerOf( $request ) , $this->cataloguesOf( $request ) ) ;
 
             $this->linkIcon( $request , $name , $icon ) ;
 

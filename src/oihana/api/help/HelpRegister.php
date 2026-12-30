@@ -7,6 +7,7 @@ use DateTimeZone ;
 use Throwable ;
 
 use oihana\api\enums\ApiReason ;
+use oihana\api\exceptions\HelpMediaRefusedException ;
 use oihana\api\exceptions\HelpRefusedException ;
 use oihana\api\exceptions\InvalidFieldsException ;
 use oihana\arango\clients\exceptions\ArangoException ;
@@ -47,6 +48,9 @@ use function oihana\core\strings\key ;
  * - the last contents published are kept ({@see self::MAX_REVISIONS}), the one online among them ;
  * - what belongs to the guide, not to what it says — its subject, its place, its pages, its color — changes at once.
  *
+ * With {@see HelpMedias}, a content may name images of the media library. Each one it did not name yet is checked before anything is
+ * written, and the guide is linked to those of what is online and of its draft once it is.
+ *
  * It does not look at the shape of what it receives : {@see HelpInput} does. It checks what a guide needs to be published, which a
  * draft may still lack.
  *
@@ -71,6 +75,7 @@ class HelpRegister
      * @param Documents                         $subjects  The model of the subjects : {@see \xyz\oihana\schema\thesaurus\HelpSubjectTerm}.
      * @param list<string>                      $languages The languages of the application. A guide needs the first one only.
      * @param callable():DateTimeImmutable|null $clock     Returns the current date ; `null` to read the one of the system.
+     * @param HelpMedias|null                   $medias    The media the contents name ; `null` when they name none.
      */
     public function __construct
     (
@@ -78,7 +83,8 @@ class HelpRegister
         protected readonly Documents $revisions ,
         protected readonly Documents $subjects ,
         protected readonly array     $languages ,
-        ?callable                    $clock = null
+        ?callable                    $clock = null ,
+        public readonly ?HelpMedias  $medias = null
     )
     {
         $this->clock = $clock ;
@@ -185,24 +191,30 @@ class HelpRegister
     /**
      * Creates a guide, last in its subject. Its readers do not see it until it is published.
      *
-     * @param string               $name   Its short name, which never changes.
-     * @param array<string, mixed> $fields What is told of it, among {@see self::SETTING_FIELDS}, its subject at least ; and what it
-     *                                     says, among {@see self::CONTENT_FIELDS}, which makes its first draft. The rest is left out.
-     * @param string|null          $by     The key of the user who creates it.
+     * @param string               $name       Its short name, which never changes.
+     * @param array<string, mixed> $fields     What is told of it, among {@see self::SETTING_FIELDS}, its subject at least ; and what
+     *                                         it says, among {@see self::CONTENT_FIELDS}, which makes its first draft. The rest is
+     *                                         left out.
+     * @param string|null          $by         The key of the user who creates it.
+     * @param list<string>|null    $catalogues The catalogues of the media library this user reads ; `null` for all.
      *
      * @return void
      *
-     * @throws HelpRefusedException   When a guide already has this name.
-     * @throws InvalidFieldsException When the subject is missing, or not known.
-     * @throws Throwable              When the base cannot be read or written.
+     * @throws HelpMediaRefusedException When what it says names a media it cannot.
+     * @throws HelpRefusedException      When a guide already has this name.
+     * @throws InvalidFieldsException    When the subject is missing, or not known.
+     * @throws Throwable                 When the base cannot be read or written.
      */
-    public function create( string $name , array $fields , ?string $by ) :void
+    public function create( string $name , array $fields , ?string $by , ?array $catalogues = null ) :void
     {
         $about = (string) ( $fields[ HelpGuide::ABOUT ] ?? Char::EMPTY ) ;
 
         $this->checkSubject( $about ) ;
 
-        $said  = self::only( $fields , self::CONTENT_FIELDS ) ;
+        $said = self::only( $fields , self::CONTENT_FIELDS ) ;
+
+        $this->medias?->check( null , HelpMedias::keysOf( $said[ Schema::TEXT ] ?? null ) , catalogues : $catalogues ) ;
+
         $guide =
         [
             HelpGuide::PLACES => [] ,
@@ -226,6 +238,8 @@ class HelpRegister
                 ? new HelpRefusedException( ApiReason::HELP_GUIDE_EXISTS )
                 : $exception ;
         }
+
+        $this->linkMedias( $name ) ;
     }
 
     /**
@@ -247,6 +261,8 @@ class HelpRegister
         }
 
         $this->patch( $name , [ HelpGuide::DRAFT => null , HelpGuide::MODIFIED_BY => $by ] ) ;
+
+        $this->linkMedias( $name ) ;
     }
 
     /**
@@ -351,6 +367,8 @@ class HelpRegister
         }
 
         $this->forget( array_slice( $this->revisionsOf( $name ) , self::MAX_REVISIONS ) ) ;
+
+        $this->linkMedias( $name ) ;
     }
 
     /**
@@ -402,19 +420,21 @@ class HelpRegister
      *
      * What is left out stays. A text by language replaces the former one whole : a language left out is no longer there.
      *
-     * @param string               $name     The short name of the guide.
-     * @param array<string, mixed> $fields   What is told, among {@see self::CONTENT_FIELDS} ; the rest is left out.
-     * @param string|null          $modified The `modified` of the draft, as it was shown to the person who writes it ; `null` when
-     *                                       there was none.
-     * @param string|null          $by       The key of the user who writes it : the author of a draft is the last one who wrote it.
+     * @param string               $name       The short name of the guide.
+     * @param array<string, mixed> $fields     What is told, among {@see self::CONTENT_FIELDS} ; the rest is left out.
+     * @param string|null          $modified   The `modified` of the draft, as it was shown to the person who writes it ; `null` when
+     *                                         there was none.
+     * @param string|null          $by         The key of the user who writes it : the author of a draft is the last one who wrote it.
+     * @param list<string>|null    $catalogues The catalogues of the media library this user reads ; `null` for all.
      *
      * @return void
      *
-     * @throws Error404             When there is no such guide.
-     * @throws HelpRefusedException When the draft is not the one that was shown.
-     * @throws Throwable            When the base cannot be read or written.
+     * @throws Error404                  When there is no such guide.
+     * @throws HelpMediaRefusedException When the draft names a media it cannot.
+     * @throws HelpRefusedException      When the draft is not the one that was shown.
+     * @throws Throwable                 When the base cannot be read or written.
      */
-    public function write( string $name , array $fields , ?string $modified , ?string $by ) :void
+    public function write( string $name , array $fields , ?string $modified , ?string $by , ?array $catalogues = null ) :void
     {
         $guide = $this->read( $name ) ;
         $draft = self::draftOf( $guide ) ;
@@ -432,6 +452,16 @@ class HelpRegister
             Schema::MODIFIED => $this->now( $modified ) ,
         ] ;
 
+        $online = $guide->{ Schema::TEXT } ?? null ;
+
+        $this->medias?->check
+        (
+            $name ,
+            HelpMedias::keysOf( $online , $written[ Schema::TEXT ] ?? null ) ,
+            HelpMedias::keysOf( $online , $draft->{ Schema::TEXT } ?? null ) ,
+            $catalogues
+        ) ;
+
         // The date is asked again when it is written : of two people who write at once, the second one is told.
         $patch = [ HelpGuide::DRAFT => $written , HelpGuide::MODIFIED_BY => $by ] ;
 
@@ -439,6 +469,8 @@ class HelpRegister
         {
             throw new HelpRefusedException( ApiReason::HELP_DRAFT_CHANGED ) ;
         }
+
+        $this->linkMedias( $name ) ;
     }
 
     /**
@@ -629,6 +661,29 @@ class HelpRegister
         $places = array_map( static fn( object $guide ) :int => (int) ( $guide->{ Schema::POSITION } ?? 0 ) , $this->guidesOf( $about ) ) ;
 
         return max( [ 0 , ...$places ] ) ;
+    }
+
+    /**
+     * Links a guide to the media it names now, online and in its draft. It is read again : somebody may have written it meanwhile.
+     *
+     * @param string $name The short name of the guide.
+     *
+     * @return void
+     *
+     * @throws Error404  When it was removed meanwhile.
+     * @throws Throwable When the base cannot be read or written.
+     */
+    private function linkMedias( string $name ) :void
+    {
+        if( $this->medias === null )
+        {
+            return ;
+        }
+
+        $guide = $this->read( $name ) ;
+        $draft = self::draftOf( $guide ) ;
+
+        $this->medias->link( $name , HelpMedias::keysOf( $guide->{ Schema::TEXT } ?? null , $draft->{ Schema::TEXT } ?? null ) ) ;
     }
 
     /**

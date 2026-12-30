@@ -38,6 +38,9 @@ use function oihana\core\strings\key ;
  *
  * What a guide says is long : it is read with one guide, one draft or one former content, never in a list.
  *
+ * With {@see HelpMedias}, what says something comes with `medias`, the images it shows and their addresses. Without it, there is no such
+ * field.
+ *
  * ```php
  * $reader = new HelpReader( $guides , $revisions , 'users.model' , 'fr' ) ;
  *
@@ -58,17 +61,20 @@ class HelpReader
     /**
      * Creates the reader.
      *
-     * @param Documents $guides          The model of the guides : {@see HelpGuide}.
-     * @param Documents $revisions       The model of the contents published : {@see HelpGuideRevision}.
-     * @param string    $users           The users model, its service in the container : it gives the name of the author of a draft.
-     * @param string    $defaultLanguage The language read when the one asked is missing.
+     * @param Documents       $guides          The model of the guides : {@see HelpGuide}.
+     * @param Documents       $revisions       The model of the contents published : {@see HelpGuideRevision}.
+     * @param string          $users           The users model, its service in the container : it gives the name of the author of a
+     *                                         draft.
+     * @param string          $defaultLanguage The language read when the one asked is missing.
+     * @param HelpMedias|null $medias          The media the contents name ; `null` when they name none.
      */
     public function __construct
     (
         protected readonly Documents $guides ,
         protected readonly Documents $revisions ,
         protected readonly string    $users ,
-        protected readonly string    $defaultLanguage
+        protected readonly string    $defaultLanguage ,
+        public readonly ?HelpMedias  $medias = null
     )
     {
     }
@@ -161,7 +167,9 @@ class HelpReader
         $guide = $this->guides->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => $this->draftField( self::TEXT_FIELDS ) ] ) ;
         $draft = $guide?->{ HelpGuide::DRAFT } ?? throw self::notFound() ;
 
-        return new HelpGuideRevision( $this->translated( (array) $draft , HelpRegister::CONTENT_FIELDS , $language ) ) ;
+        $draft = $this->translated( (array) $draft , HelpRegister::CONTENT_FIELDS , $language ) ;
+
+        return new HelpGuideRevision( $this->illustrated( $draft , $name ) ) ;
     }
 
     /**
@@ -185,7 +193,7 @@ class HelpReader
             Arango::QUERY_FIELDS => [ ...$this->guideFields( $manage ) , ...self::TEXT_FIELDS ] ,
         ]) ;
 
-        return $this->shown( $guide ?? throw self::notFound() , $manage , $language ) ;
+        return $this->illustrated( $this->shown( $guide ?? throw self::notFound() , $manage , $language ) , $name ) ;
     }
 
     /**
@@ -236,7 +244,9 @@ class HelpReader
             Arango::QUERY_FIELDS => [ ...self::REVISION_FIELDS , ...self::TEXT_FIELDS ] ,
         ]) ;
 
-        return $this->translated( $revision ?? throw self::notFound() , HelpRegister::CONTENT_FIELDS , $language ) ;
+        $revision = $this->translated( $revision ?? throw self::notFound() , HelpRegister::CONTENT_FIELDS , $language ) ;
+
+        return $this->illustrated( $revision , $name ) ;
     }
 
     /**
@@ -270,6 +280,47 @@ class HelpReader
     }
 
     /**
+     * Whether a guide shows a media to somebody.
+     *
+     * A reader is shown those of what is online. Who writes is also shown those of the draft, and of the former contents : they are
+     * read to go back to one of them.
+     *
+     * @param string $name   The short name of the guide.
+     * @param string $media  The key of the media.
+     * @param bool   $manage Whether it is for who writes.
+     *
+     * @return bool False also when there is no such guide for this person.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function shows( string $name , string $media , bool $manage = false ) :bool
+    {
+        $guide = $this->guides->get
+        ([
+            Arango::VALUE => $name ,
+            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
+            Arango::QUERY_FIELDS => $manage ? [ ...self::TEXT_FIELDS , HelpGuide::DRAFT => Filter::DEFAULT ] : self::TEXT_FIELDS ,
+        ]) ;
+
+        if( $guide === null )
+        {
+            return false ;
+        }
+
+        $draft = $manage ? (object) ( $guide->{ HelpGuide::DRAFT } ?? [] ) : null ;
+        $named = HelpMedias::keysOf( $guide->{ Schema::TEXT } ?? null , $draft->{ Schema::TEXT } ?? null ) ;
+
+        if( !$manage || in_array( $media , $named , true ) )
+        {
+            return in_array( $media , $named , true ) ;
+        }
+
+        $revisions = $this->revisions->list( [ ...self::where( [ Schema::IS_PART_OF => $name ] ) , Arango::QUERY_FIELDS => self::TEXT_FIELDS ] ) ;
+
+        return in_array( $media , HelpMedias::keysOf( ...array_column( $revisions , Schema::TEXT ) ) , true ) ;
+    }
+
+    /**
      * Returns how the draft of a guide is read : null when there is none.
      *
      * @param array<string, string> $besides What is read of it besides {@see self::DRAFT_FIELDS}.
@@ -300,6 +351,23 @@ class HelpReader
     private function guideFields( bool $manage ) :array
     {
         return $manage ? [ ...self::GUIDE_FIELDS , ...self::MANAGED_FIELDS , ...$this->draftField() ] : self::GUIDE_FIELDS ;
+    }
+
+    /**
+     * Gives a content the media it names, in the languages it is read in.
+     *
+     * @template T of array<string, mixed>|object
+     *
+     * @param T      $content A guide, its draft or a former content, with its text.
+     * @param string $name    The short name of the guide.
+     *
+     * @return T
+     */
+    private function illustrated( array|object $content , string $name ) :array|object
+    {
+        return $this->medias === null
+             ? $content
+             : setKeyValue( $content , HelpGuide::MEDIAS , $this->medias->show( $name , HelpMedias::keysOf( getKeyValue( $content , Schema::TEXT ) ) ) ) ;
     }
 
     /**

@@ -13,18 +13,27 @@ use DI\NotFoundException ;
 use oihana\api\controllers\auth\traits\CurrentUserTrait ;
 use oihana\api\controllers\traits\AnswerRefusalTrait ;
 use oihana\api\controllers\traits\ManageTrait ;
+use oihana\api\exceptions\HelpMediaRefusedException ;
 use oihana\api\help\HelpInput ;
 use oihana\api\help\HelpReader ;
 use oihana\api\help\HelpRegister ;
 use oihana\arango\enums\Arango ;
 use oihana\controllers\Controller ;
 use oihana\controllers\traits\prepare\PrepareLang ;
+use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\http\RequestAttribute ;
+use oihana\enums\Output ;
+use oihana\medias\enums\MediaLinkField ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
+use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
+use xyz\oihana\schema\help\HelpGuide ;
+
 use function oihana\core\container\resolveDependency ;
+use function oihana\medias\helpers\mediaReadableCatalogues ;
 
 /**
  * What the routes of the help guides share : who asks, in which language, and how a refusal is answered.
@@ -42,6 +51,7 @@ use function oihana\core\container\resolveDependency ;
  * | `404` | nothing the caller may see has this name |
  * | `409` | the state of the guide does not allow it : `reason` tells why ({@see \oihana\api\enums\ApiReason}) |
  * | `422` | the body is refused : `errors` tells what is wrong, by field |
+ * | `422` | the content names a media it cannot : `reason` tells why ({@see \oihana\medias\enums\MediaRejection}), `media` gives its key |
  *
  * @package oihana\api\controllers\help
  * @author  Marc Alcaraz
@@ -86,10 +96,11 @@ abstract class HelpController extends Controller
         $this->register   = $register ;
     }
 
-    use AnswerRefusalTrait ,
-        CurrentUserTrait   ,
-        ManageTrait        ,
-        PrepareLang        ;
+    use AnswerRefusalTrait { answer as private answerRefusal ; }
+
+    use CurrentUserTrait ,
+        ManageTrait      ,
+        PrepareLang      ;
 
     /**
      * The option of the checks : a {@see HelpInput}, or its service in the container.
@@ -122,6 +133,36 @@ abstract class HelpController extends Controller
     protected readonly HelpRegister $register ;
 
     /**
+     * Answers a request, or tells why it is refused, a media that a content names among the reasons.
+     *
+     * @param Request|null     $request  The request.
+     * @param Response|null    $response The response.
+     * @param callable():mixed $work     Does what is asked, and returns the answer.
+     *
+     * @return mixed
+     *
+     * @throws Throwable When something else than a refusal happens : the error handler of the application answers.
+     */
+    protected function answer( ?Request $request , ?Response $response , callable $work ) :mixed
+    {
+        try
+        {
+            return $this->answerRefusal( $request , $response , $work ) ;
+        }
+        catch( HelpMediaRefusedException $exception )
+        {
+            $options = [ Output::REASON => $exception->reason , MediaLinkField::PROPERTY => HelpGuide::MEDIAS ] ;
+
+            if( $exception->media !== null )
+            {
+                $options[ MediaLinkField::MEDIA ] = $exception->media ;
+            }
+
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , $exception->getMessage() , $options ) ;
+        }
+    }
+
+    /**
      * Returns the key of the account of the caller, kept with what they write.
      *
      * @param Request|null $request The request.
@@ -133,6 +174,24 @@ abstract class HelpController extends Controller
     protected function callerOf( ?Request $request ) :?string
     {
         return $this->resolveUserKey( $this->getCurrentUserId( $request ) ) ;
+    }
+
+    /**
+     * Returns the catalogues of the media library the caller reads : the media of a content are chosen there.
+     *
+     * @param Request|null $request The request.
+     *
+     * @return list<string> Empty when nothing tells it : no media is taken then.
+     *
+     * @throws Throwable When the rights cannot be read.
+     */
+    protected function cataloguesOf( ?Request $request ) :array
+    {
+        $medias = $this->register->medias ;
+
+        return $medias === null
+             ? []
+             : mediaReadableCatalogues( $medias->catalogues , $this->capabilityEnforcer , $request?->getAttribute( RequestAttribute::USER_ID ) , $medias->object ) ;
     }
 
     /**

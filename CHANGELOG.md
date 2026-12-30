@@ -150,6 +150,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The images of the help guides** (2026-12-30) — a guide could only be text. It can now show images of the media library, and its
+  readers see them without any right on the catalogue that holds them.
+  - `HelpInput` takes `![description](/medias/100042)` with `medias: true`, and nothing else : no address elsewhere, no image without a
+    description. `MarkdownRule` and `getMarkdownThreats()` have the same option. Without it an image is refused, as in the texts of
+    `/legal`. `getMarkdownMedias()` gives the media a text names.
+  - `HelpMedias` checks them before anything is written, among the catalogues the writer reads. A refusal is a `422`, with the
+    `reason` (`unknownMedia`, `notAdmitted`, `propertyFull`…), `property: medias` and the key under `media`. An image the guide
+    already names is not checked again : one that was thrown away does not keep people from correcting the text around it.
+  - The guide is linked to the images of what is online and of its draft, by its property `medias` : the media library tells that they
+    are used. A former content holds none.
+  - `HelpReader` adds `medias` to a guide, a draft and a former content : the key, the type and the addresses of each image. One that
+    is gone is missing there.
+  - `HelpMediasController` sends the file, `GET /help/{id}/medias/{media}`, with `?size=` as the media library. A reader is given the
+    images of what is online ; those of a draft or of a former content need the permission to read the drafts. Anything else is
+    `404`, without telling why.
+  - `HelpRegister` and `HelpReader` receive the same `HelpMedias`. Without it, nothing changes.
+- **The media library no longer names a guide that is not online** (2026-12-30) — the icon of a guide may be in a catalogue everybody
+  reads, and its uses gave the name of a guide nobody had published. `HelpGuideGuard`, that the type of the guides names under
+  `MediaResource::GUARD`, keeps it from who may not read the drafts. It needs `oihana/php-medias` with `MediaResourceGuard`.
 - **Help guides** (2026-12-30) — an application can hold the guides that show how to use it : who writes them corrects one without
   anybody reading it half done.
   - `HelpRegister` keeps what is online and, beside it, one draft. Publishing replaces the first by the second in one write. A

@@ -96,6 +96,57 @@ final class GetMarkdownThreatsTest extends TestCase
     }
 
     /**
+     * What is written around an image of the media library, or in its place.
+     *
+     * @return array<string,array{string,list<string>}>
+     */
+    public static function images() :array
+    {
+        $image = [ MarkdownThreat::IMAGE ] ;
+
+        return
+        [
+            'an image'                              => [ '![The basket](/medias/100042)' , [] ] ,
+            'two images on a line'                  => [ '![One](/medias/1) ![Two](/medias/2)' , [] ] ,
+            'an image in a link'                    => [ '[![The basket](/medias/100042)](https://example.org)' , [] ] ,
+            'an image behind an exclamation'        => [ 'Here !![The basket](/medias/100042)' , [] ] ,
+            'an image without a description'        => [ '![](/medias/100042)' , $image ] ,
+            'a description made of spaces'          => [ '![  ](/medias/100042)' , $image ] ,
+            'a description on two lines'            => [ "![The\nbasket](/medias/100042)" , $image ] ,
+            'a description with a bracket'          => [ '![The [basket]](/medias/100042)' , $image ] ,
+            'a description with a backslash'        => [ '![The basket\\](/medias/100042)' , $image ] ,
+            'a title'                               => [ '![The basket](/medias/100042 "Title")' , $image ] ,
+            'a size'                                => [ '![The basket](/medias/100042?size=small)' , $image ] ,
+            'a key that is not a number'            => [ '![The basket](/medias/../users)' , $image ] ,
+            'another page of the application'       => [ '![The basket](/users/100042)' , $image ] ,
+            'an address elsewhere'                  => [ '![The basket](https://example.org/medias/100042)' , $image ] ,
+            'a site that looks like a page'         => [ '![The basket](//medias/100042)' , [ MarkdownThreat::IMAGE , MarkdownThreat::LINK ] ] ,
+            'an image by reference'                 => [ "![The basket][1]\n\n[1]: /medias/100042" , $image ] ,
+            'one that is taken, then one that is not' => [ '![One](/medias/1) ![Two](https://example.org/b.png)' , $image ] ,
+            'one inside the description of another' => [ '![a ![b](/medias/1) c](https://example.org/a.png)' , $image ] ,
+            'an image followed by another address'  => [ '!![b](/medias/1)[a](https://example.org/a.png)' , [] ] ,
+            'an image beside HTML'                  => [ '<b>![The basket](/medias/100042)</b>' , [ MarkdownThreat::HTML ] ] ,
+            'an image between the signs of HTML'    => [ '<![b](/medias/1)b>' , [ MarkdownThreat::HTML ] ] ,
+            'an image that hides a link'            => [ '[Click](![b](/medias/1)javascript:alert(1))' , [ MarkdownThreat::LINK ] ] ,
+        ] ;
+    }
+
+    /**
+     * An image of the media library is taken when it is asked, any other one never.
+     *
+     * @param string       $markdown
+     * @param list<string> $threats
+     *
+     * @return void
+     */
+    #[DataProvider( 'images' )]
+    public function testAnImageOfTheMediaLibraryIsTakenWhenAsked( string $markdown , array $threats ) :void
+    {
+        $this->assertSame( $threats , getMarkdownThreats( $markdown , medias : true ) ) ;
+        $this->assertContains( MarkdownThreat::IMAGE , getMarkdownThreats( $markdown ) ) ;
+    }
+
+    /**
      * @param string $markdown
      *
      * @return void
@@ -151,9 +202,9 @@ final class GetMarkdownThreatsTest extends TestCase
     {
         $start = hrtime( true ) ;
 
-        foreach( [ '[' , '[a' , "[\n" , '](' , '<a:' , '\\[' , '[\\' , '- ' , '> [' , '![' ] as $piece )
+        foreach( [ '[' , '[a' , "[\n" , '](' , '<a:' , '\\[' , '[\\' , '- ' , '> [' , '![' , '![a' , '![a](/medias/1' ] as $piece )
         {
-            getMarkdownThreats( str_repeat( $piece , intdiv( 100_000 , strlen( $piece ) ) ) ) ;
+            getMarkdownThreats( str_repeat( $piece , intdiv( 100_000 , strlen( $piece ) ) ) , medias : true ) ;
         }
 
         $this->assertLessThan( 2.0 , ( hrtime( true ) - $start ) / 1e9 ) ;

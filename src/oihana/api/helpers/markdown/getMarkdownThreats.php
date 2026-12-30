@@ -2,6 +2,7 @@
 
 namespace oihana\api\helpers\markdown ;
 
+use oihana\api\enums\MarkdownPattern ;
 use oihana\api\enums\MarkdownThreat ;
 
 /**
@@ -11,7 +12,8 @@ use oihana\api\enums\MarkdownThreat ;
  *
  * - {@see MarkdownThreat::HTML} : a `<` followed by a letter, `/`, `!` or `?`. An address between angle brackets is a link, not
  *   HTML ; `a < b` is text.
- * - {@see MarkdownThreat::IMAGE} : `![`, wherever it stands.
+ * - {@see MarkdownThreat::IMAGE} : `![`, wherever it stands. With `$medias`, an image of the media library is taken when it is
+ *   written `![description](/medias/100042)` ({@see MarkdownPattern::MEDIA}), and any other one is still refused.
  * - {@see MarkdownThreat::LINK} : a link whose address does not start with `https://`, `mailto:`, `tel:`, `/` or `#`. Every way
  *   to write a link is looked at : `[text](address)`, `[text]: address`, `<address>`. `http://` is refused wherever it stands.
  *
@@ -22,6 +24,7 @@ use oihana\api\enums\MarkdownThreat ;
  * (`[^1]: …`), written as a link is. The page that shows the text still has to clean what it renders.
  *
  * @param string $markdown The text.
+ * @param bool   $medias   Whether the images of the media library are taken.
  *
  * @return list<string> The reasons, values of {@see MarkdownThreat} in alphabetical order ; none when the text is taken.
  *
@@ -30,12 +33,13 @@ use oihana\api\enums\MarkdownThreat ;
  * getMarkdownThreats( '## Kept' . PHP_EOL . 'See [the rules](https://example.org).' ) ; // []
  * getMarkdownThreats( '[Click](javascript:alert(1))' ) ;                                // [ 'link' ]
  * getMarkdownThreats( '<b>Bold</b> ![](https://example.org/a.png)' ) ;                  // [ 'html' , 'image' ]
+ * getMarkdownThreats( '![The basket](/medias/100042)' , medias : true ) ;               // []
  * ```
  *
  * @package oihana\api\helpers\markdown
  * @author  Marc Alcaraz
  */
-function getMarkdownThreats( string $markdown ) :array
+function getMarkdownThreats( string $markdown , bool $medias = false ) :array
 {
     // A carriage return alone ends a line too : `^` would not see what follows it.
     $text  = str_replace( [ "\r\n" , "\r" ] , "\n" , $markdown ) ;
@@ -66,7 +70,10 @@ function getMarkdownThreats( string $markdown ) :array
     $check( '~<([a-z][a-z\d+.\-]+:[^\s<>]*)>~i' ) ;                                          // <address>
     $check( '~(http://)~i' ) ;                                                               // http://… wherever it stands
 
-    if( str_contains( $text , '![' ) )
+    // The images that are taken are set aside to look for the others only : the rest is checked on the whole text.
+    $images = $medias ? preg_replace( MarkdownPattern::MEDIA , ' ' , $text ) : $text ;
+
+    if( $images === null || str_contains( $images , '![' ) )
     {
         $found[ MarkdownThreat::IMAGE ] = true ;
     }
