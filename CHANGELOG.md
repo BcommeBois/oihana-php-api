@@ -164,6 +164,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Writing to the administrators from an application** (2026-12-31) — somebody who met a problem, had a question, needed an access or saw
+  a wrong telephone number left the application to write an email, and forgot half of what the administrator needs. `ContactController`
+  answers `POST /contact` : `{ "kind" : "problem" , "message" : "…" , "context" : { "page" : "/customers/1234" } }`.
+  - Four kinds : `problem`, `question`, `access`, `data`. Each has its subject, and may have its own recipients. The answer is `204` once
+    the mail server took the message.
+  - **Nobody chooses who receives it, nor signs with another name** : the recipients come from the configuration, the name and the address
+    from the account. An answer goes to the person who wrote. A field that is not expected is refused, and so is a page of another site.
+  - An image may be joined, in a `multipart/form-data` form, under `file` : a PNG, a JPEG or a WebP, 1.5 MiB at most. Its type is read in
+    its content, and the antivirus must have read it whole. It is then turned upright, made smaller, written again as a JPEG without the
+    position nor the date a camera leaves, and named after the moment and the page. An image refused keeps the message from leaving.
+  - A person writes five messages an hour (`429`). `503` `contact_unavailable` tells that nobody receives them, `502` `email_not_sent` that
+    the mail did not leave.
+  - Nothing is kept, neither the message nor the image.
+
+  An application declares `ContactInput`, `ContactImage`, `ContactMailer` and `ContactController`, writes the template `contact`, and leaves
+  `message` and `context` out of its log. The image needs `ext-imagick`.
+- **A mail to several people, with an address for the answers and files** (2026-12-31) — `MailerService::sendTemplate()` takes a list of
+  addresses, `replyTo`, `replyToName` and `attachments`. All are optional : the mails sent until now do not change.
 - **The searches that no help guide answers** (2026-12-31) — somebody searched the help, found nothing, and nobody else knew : nothing told
   which guide to write next. The API now counts these searches, for those who write the guides.
   - `POST /help/searches`, with `{ "search" : "redo an invoice" }` : the application tells a search once the person stops typing. The

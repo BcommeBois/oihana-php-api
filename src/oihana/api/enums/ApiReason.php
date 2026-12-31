@@ -55,6 +55,13 @@ class ApiReason
     public const string CANNOT_DISABLE_SELF = 'cannot_disable_self' ;
 
     /**
+     * `503`. Nobody receives the messages to the administrators on this
+     * instance : its configuration names no recipient. The client keeps
+     * what the person wrote.
+     */
+    public const string CONTACT_UNAVAILABLE = 'contact_unavailable' ;
+
+    /**
      * `409`. A POST or PATCH carrying an email address collided with a
      * user that already owns it (active or pending). Emitted by
      * `POST /users` (creation), `POST /me/email` and
@@ -65,8 +72,9 @@ class ApiReason
     public const string EMAIL_ALREADY_USED = 'email_already_used' ;
 
     /**
-     * `502`. The mail of an invitation did not leave. The invitation is
-     * kept : sending it again is enough.
+     * `502`. The mail did not leave : the mail server refused it, or did
+     * not answer. An invitation is kept, and sending it again is enough ;
+     * a message to the administrators is not kept, the client sends it again.
      */
     public const string EMAIL_NOT_SENT = 'email_not_sent' ;
 

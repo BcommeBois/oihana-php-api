@@ -14,7 +14,9 @@ use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\MailerInterface;
+use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Part\DataPart;
 use Symfony\Component\Mime\RawMessage;
 
 use Throwable;
@@ -105,6 +107,61 @@ class MailerServiceTest extends TestCase
         $this->assertSame( '<p>Marc</p>' , $email->getHtmlBody() ) ;
     }
 
+    /**
+     * What the mails that existed before did not ask for, they do not get.
+     *
+     * @throws Throwable
+     */
+    public function testAMailAsksForNothingMore() :void
+    {
+        $this->makeService()->sendTemplate( 'marc@example.com' , 'Bonjour' , 'reset' , [ 'firstName' => 'Marc' ] , 'Marc' ) ;
+
+        $email = $this->sent[ 0 ] ;
+
+        $this->assertInstanceOf( Email::class , $email ) ;
+        $this->assertEquals( [ new Address( 'marc@example.com' , 'Marc' ) ] , $email->getTo() ) ;
+        $this->assertSame( [ [] , [] , [] , [] ] , [ $email->getReplyTo() , $email->getAttachments() , $email->getCc() , $email->getBcc() ] ) ;
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function testOneMailReachesSeveralPeople() :void
+    {
+        $this->makeService()->sendTemplate( [ 'marie@example.com' , 'lea@example.com' ] , 'Bonjour' , 'reset' , [ 'firstName' => 'Marc' ] , 'Marc' ) ;
+
+        $this->assertCount( 1 , $this->sent ) ;
+
+        $email = $this->sent[ 0 ] ;
+
+        $this->assertInstanceOf( Email::class , $email ) ;
+        $this->assertEquals( [ new Address( 'marie@example.com' ) , new Address( 'lea@example.com' ) ] , $email->getTo() , 'one name does not suit two people' ) ;
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function testAnAnswerMayGoToSomebodyElseWithAFileJoined() :void
+    {
+        $this->makeService()->sendTemplate
+        (
+            to          : 'help@example.com' ,
+            subject     : 'Bonjour' ,
+            template    : 'reset' ,
+            variables   : [ 'firstName' => 'Marc' ] ,
+            replyTo     : 'alice@example.com' ,
+            replyToName : 'Alice Durand' ,
+            attachments : [ new DataPart( 'JPEG' , 'capture.jpg' , 'image/jpeg' ) ]
+        ) ;
+
+        $email = $this->sent[ 0 ] ;
+
+        $this->assertInstanceOf( Email::class , $email ) ;
+        $this->assertEquals( [ new Address( 'alice@example.com' , 'Alice Durand' ) ] , $email->getReplyTo() ) ;
+        $this->assertSame( 'noreply@example.com' , $email->getFrom()[ 0 ]->getAddress() ) ;
+        $this->assertSame( [ 'capture.jpg' ] , array_map( static fn( DataPart $part ) :?string => $part->getFilename() , $email->getAttachments() ) ) ;
+    }
+
     public function testTheRendererGivenIsTheOneReturned() :void
     {
         $renderer = new EmailTemplateRenderer( new Environment( new ArrayLoader() ) ) ;
@@ -167,5 +224,9 @@ class MailerServiceTest extends TestCase
 
         $this->assertSame( LogLevel::INFO , $logger->lines[ 0 ][ 'level' ] ?? null ) ;
         $this->assertSame( [ 'to' => 'a•••@example.com' , 'template' => 'reset' ] , $logger->lines[ 0 ][ 'context' ] , 'neither the whole address nor the subject' ) ;
+
+        $service->sendTemplate( to : [ 'marie@example.com' , 'lea@example.com' ] , subject : 'Bonjour' , template : 'reset' , replyTo : 'paul@example.com' ) ;
+
+        $this->assertSame( [ 'to' => 'm•••@example.com, l•••@example.com' , 'template' => 'reset' ] , $logger->lines[ 1 ][ 'context' ] , 'nor who an answer goes to' ) ;
     }
 }

@@ -157,6 +157,7 @@
         "phpunit/phpunit" : "^13"
     } ,
     "suggest" : {
+        "ext-imagick" : "Required by ContactImage, which prepares the image joined to a message to the administrators." ,
         "oihana/php-m2m" : "Required by AuthTestServicePocCommand, AuthTestServiceProbeCommand and AuthTestServicesFullCommand, which test the machine-to-machine access from the client side."
     } ,
     "minimum-stability" : "dev" ,

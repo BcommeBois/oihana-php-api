@@ -10,6 +10,7 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Part\DataPart;
 
 use Throwable;
 
@@ -61,11 +62,24 @@ class MailerService implements MediaMailer
     public const string SUBJECT_SEPARATOR = ' — ' ;
 
     /**
-     * The keys of the context logged with each e-mail sent or refused.
+     * The key of the error, in the context logged with an e-mail refused.
      */
-    private const string LOG_FIELD_ERROR    = 'error'    ;
+    private const string LOG_FIELD_ERROR = 'error' ;
+
+    /**
+     * The key of the template, in the context logged with each e-mail.
+     */
     private const string LOG_FIELD_TEMPLATE = 'template' ;
-    private const string LOG_FIELD_TO       = 'to'       ;
+
+    /**
+     * The key of the recipients, in the context logged with each e-mail.
+     */
+    private const string LOG_FIELD_TO = 'to' ;
+
+    /**
+     * What separates the recipients in the log.
+     */
+    private const string LOG_SEPARATOR = ', ' ;
 
     /**
      * Returns the subject as it is sent : `[STAGING] Acme — Réinitialisation de mot de passe`.
@@ -128,14 +142,20 @@ class MailerService implements MediaMailer
      *
      * The subject gets the brand and the environment at its head ({@see formatSubject()}).
      *
-     * The log tells that a mail left, or not, with its template and the address of its recipient partly hidden. It never
-     * holds the subject, which may name a person or a folder.
+     * Several recipients receive the same email, and each one sees the others. One the server refuses may keep it from leaving
+     * for all of them.
      *
-     * @param string               $to        Recipient email address.
-     * @param string               $subject   Email subject (already interpolated), without the brand.
-     * @param string               $template  Template base name (e.g. "invitation").
-     * @param array<string, mixed> $variables Variables injected into the template.
-     * @param string|null          $toName    Optional recipient display name.
+     * The log tells that a mail left, or not, with its template and the addresses of its recipients partly hidden. It never
+     * holds the subject, which may name a person or a folder, nor the address of the reply.
+     *
+     * @param string|list<string>  $to          Recipient email address, or several ones.
+     * @param string               $subject     Email subject (already interpolated), without the brand.
+     * @param string               $template    Template base name (e.g. "invitation").
+     * @param array<string, mixed> $variables   Variables injected into the template.
+     * @param string|null          $toName      Optional recipient display name, for a single recipient.
+     * @param string|null          $replyTo     The address an answer goes to ; null : the sender.
+     * @param string|null          $replyToName Optional display name of the address an answer goes to.
+     * @param list<DataPart>       $attachments The files joined to the email.
      *
      * @return void
      *
@@ -144,21 +164,37 @@ class MailerService implements MediaMailer
      */
     public function sendTemplate
     (
-        string  $to         ,
-        string  $subject    ,
-        string  $template   ,
-        array   $variables  = [] ,
-        ?string $toName     = null
+        string|array $to          ,
+        string       $subject     ,
+        string       $template    ,
+        array        $variables   = [] ,
+        ?string      $toName      = null ,
+        ?string      $replyTo     = null ,
+        ?string      $replyToName = null ,
+        array        $attachments = []
     ) :void
     {
-        $html    = $this->renderer->render( $template , $variables ) ;
-        $subject = $this->formatSubject( $subject ) ;
+        $html       = $this->renderer->render( $template , $variables ) ;
+        $subject    = $this->formatSubject( $subject ) ;
+        $recipients = (array) $to ;
+        $name       = count( $recipients ) === 1 ? $toName ?? '' : '' ;
+        $logged     = implode( self::LOG_SEPARATOR , array_map( maskEmailPartially( ... ) , $recipients ) ) ;
 
         $email = new Email()
             ->from    ( new Address( $this->defaultFrom , $this->defaultFromName ?? '' ) )
-            ->to      ( new Address( $to , $toName ?? '' ) )
+            ->to      ( ...array_map( static fn( string $recipient ) :Address => new Address( $recipient , $name ) , $recipients ) )
             ->subject ( $subject )
             ->html    ( $html    ) ;
+
+        if( $replyTo !== null )
+        {
+            $email->replyTo( new Address( $replyTo , $replyToName ?? '' ) ) ;
+        }
+
+        foreach( $attachments as $attachment )
+        {
+            $email->addPart( $attachment ) ;
+        }
 
         try
         {
@@ -167,7 +203,7 @@ class MailerService implements MediaMailer
             $this->logger?->info
             (
                 'MailerService: email sent' ,
-                [ self::LOG_FIELD_TO => maskEmailPartially( $to ) , self::LOG_FIELD_TEMPLATE => $template ]
+                [ self::LOG_FIELD_TO => $logged , self::LOG_FIELD_TEMPLATE => $template ]
             ) ;
         }
         catch( TransportExceptionInterface $e )
@@ -176,7 +212,7 @@ class MailerService implements MediaMailer
             (
                 'MailerService: transport failure' ,
                 [
-                    self::LOG_FIELD_TO       => maskEmailPartially( $to ) ,
+                    self::LOG_FIELD_TO       => $logged ,
                     self::LOG_FIELD_TEMPLATE => $template ,
                     self::LOG_FIELD_ERROR    => maskEmailsIn( $e->getMessage() ) ,
                 ]
