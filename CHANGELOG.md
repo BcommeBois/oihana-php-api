@@ -164,6 +164,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A help guide for some readers only** (2026-12-31) — every account read every guide online, those about the administration among them.
+  Who writes may now keep a guide for some roles, some people, or both. For anybody else it does not exist : not in the list, the search,
+  the counts nor the closest guides, and `404` on its page and its images.
+  - `PATCH /help/{id}` and `POST /help` take `roles` and `users`, lists of keys sent together. Two empty lists open the guide to everybody.
+    The change is immediate, and has no draft. A key that is added must exist, else `422`.
+  - `restricted` is written by the API alone. A guide whose last reader is removed stays closed : it never opens by itself.
+  - Only who writes is told `restricted`, `roles` and `users`. A role or an account that is gone is not shown : `restricted` tells whether
+    a guide is for everybody, not the length of the lists.
+  - Whoever may write reads as the others do without `?manage=true`. A caller without an account, a service for instance, reads what is for
+    everybody.
+  - `filter` takes `restricted`, `true` or `false`, for everybody : an application that shows the guides of some pages can add those kept
+    for the reader. It keeps some of the guides they read already, and does not tell whom each one is for. A guide written before is not
+    restricted.
+  - `AudienceRegister` checks the readers, and takes an account that is removed out of every list. `AudienceMember`, `audienceCondition()`
+    and `audienceJoins()` serve any model that has the same fields, and `getCurrentUserMember()` of `CurrentUserTrait` gives the caller.
+  - The media library does not name such a guide to who only reads the guides, even when it is for them.
+
+  Nothing changes until the application gives `audience` to `HelpRegister` and to `HelpReader`, and `audienceJoins()` to the model of the
+  guides : `roles` and `users` are refused with `422`, and every guide is for everybody.
+  ⚠️ With them, `HelpGuidesController` needs the permission of both fields in its `Capability::FIELDS`. Without it, whoever changes a guide
+  chooses its readers. Needs `HelpGuide::RESTRICTED`, `ROLES` and `USERS` of `oihana/php-schema`.
 - **Writing to the administrators from an application** (2026-12-31) — somebody who met a problem, had a question, needed an access or saw
   a wrong telephone number left the application to write an email, and forgot half of what the administrator needs. `ContactController`
   answers `POST /contact` : `{ "kind" : "problem" , "message" : "…" , "context" : { "page" : "/customers/1234" } }`.

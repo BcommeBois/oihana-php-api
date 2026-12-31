@@ -4,6 +4,7 @@ namespace oihana\api\help ;
 
 use Throwable ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -21,16 +22,19 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
 use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 use xyz\oihana\schema\help\HelpGuide ;
 
+use function oihana\api\helpers\audience\audienceCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
 
 /**
- * Keeps the help guides that are not online from those who only read them, where the media library tells what uses a media.
+ * Keeps the help guides that are not online, or that are for some readers only, from those who only read them, where the media library
+ * tells what uses a media.
  *
  * The icon of a guide may be in a catalogue everybody reads : its uses would give the name of a guide nobody published yet. Whoever
- * holds the permission to read the drafts is told everything. When nothing can tell whether the caller holds it, they do not.
+ * holds the permission to read the drafts is told everything. The others are not told the guides that are for some readers, even when they
+ * are one of them. When nothing can tell whether the caller holds it, they do not.
  *
  * ```php
  * MediaResource::from( 'help_guides' , [ … , MediaResource::GUARD => HelpGuideGuard::class ] ) ;
@@ -66,6 +70,11 @@ class HelpGuideGuard implements MediaResourceGuard
     use PermissionAuthorizerTrait ;
 
     /**
+     * What the bind variables of the readers begin with.
+     */
+    private const string BIND = 'helpGuard_' ;
+
+    /**
      * The bind variable of the short names of the guides.
      */
     private const string BIND_KEYS = 'helpGuardKeys' ;
@@ -81,7 +90,7 @@ class HelpGuideGuard implements MediaResourceGuard
     protected ?CapabilityEnforcerInterface $capabilityEnforcer ;
 
     /**
-     * Returns the guides the caller may not know : those that are not online, or that are gone.
+     * Returns the guides the caller may not know : those that are not online, that are for some readers only, or that are gone.
      *
      * @param Request|null  $request  The request.
      * @param MediaResource $resource The type of the guides.
@@ -107,6 +116,7 @@ class HelpGuideGuard implements MediaResourceGuard
             [
                 in   ( key( Schema::_KEY      , AQL::DOC ) , aqlBind( $ids                       , $binds , self::BIND_KEYS   ) ) ,
                 equal( key( HelpGuide::STATUS , AQL::DOC ) , aqlBind( HelpGuideStatus::PUBLISHED , $binds , self::BIND_STATUS ) ) ,
+                audienceCondition( new AudienceMember() , $binds , self::BIND ) ,
             ] ,
             Arango::BINDS        => $binds ,
             Arango::LIMIT        => count( $ids ) ,

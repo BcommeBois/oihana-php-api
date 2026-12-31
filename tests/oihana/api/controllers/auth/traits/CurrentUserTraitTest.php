@@ -30,6 +30,7 @@ class CurrentUserFixture
     {
         getCurrentUserId       as public ;
         getCurrentUserMaxLevel as public ;
+        getCurrentUserMember   as public ;
         getCurrentUserRoleKeys as public ;
         resolveUserKey         as public ;
     }
@@ -143,6 +144,30 @@ final class CurrentUserTraitTest extends TestCase
 
         $this->assertSame( 70 , $fixture->getCurrentUserMaxLevel( $this->callerRequest() , $model ) ) ;
         $this->assertSame( [ Arango::KEY => Schema::IDENTIFIER , Arango::VALUE => self::CALLER_ID , Arango::SKIN => Skin::DEFAULT ] , $read ) ;
+    }
+
+    // =========================================================================
+    // getCurrentUserMember
+    // =========================================================================
+
+    public function testACallerReadsWithTheirKeyAndTheirRoles() :void
+    {
+        $user   = (object) [ Schema::_KEY => self::CALLER_KEY , User::ROLES => [ (object) [ Schema::_KEY => '30' ] , (object) [] ] ] ;
+        $member = new CurrentUserFixture()->withUsersModel( $this->usersModel( $user ) )->getCurrentUserMember( $this->callerRequest() ) ;
+
+        $this->assertSame( [ self::CALLER_KEY , [ '30' ] ] , [ $member->key , $member->roles ] ) ;
+    }
+
+    public function testWhoIsNoAccountReadsWithNothing() :void
+    {
+        $user = (object) [ Schema::_KEY => self::CALLER_KEY ] ;
+
+        foreach( [ [ null , $this->callerRequest() ] , [ $user , $this->anonymousRequest() ] , [ (object) [ Schema::_KEY => 12 , User::ROLES => '30' ] , $this->callerRequest() ] ] as [ $found , $request ] )
+        {
+            $member = new CurrentUserFixture()->withUsersModel( $this->usersModel( $found ) )->getCurrentUserMember( $request ) ;
+
+            $this->assertSame( [ null , [] ] , [ $member->key , $member->roles ] ) ;
+        }
     }
 
     // =========================================================================

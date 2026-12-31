@@ -86,9 +86,19 @@ class HelpInput extends BodyInput
     public const int MAX_PLACES = 50 ;
 
     /**
+     * How many roles a guide is for, at most.
+     */
+    public const int MAX_ROLES = 50 ;
+
+    /**
      * The most characters a title holds, when nothing says otherwise.
      */
     public const int MAX_TITLE = 200 ;
+
+    /**
+     * How many people a guide is for, at most, besides its roles.
+     */
+    public const int MAX_USERS = 200 ;
 
     /**
      * What the name of a page is made of : letters and digits, joined by dots, hyphens or underscores.
@@ -231,6 +241,34 @@ class HelpInput extends BodyInput
     }
 
     /**
+     * Refuses the readers that are not told whole : one list alone, or something else than a list.
+     *
+     * Two people who each send one list could empty both, and open a guide nobody wanted to open.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, string> The errors, by field.
+     */
+    private static function audienceErrors( array $body ) :array
+    {
+        $errors = [] ;
+
+        foreach( [ HelpGuide::ROLES => HelpGuide::USERS , HelpGuide::USERS => HelpGuide::ROLES ] as $field => $other )
+        {
+            if( !array_key_exists( $field , $body ) )
+            {
+                $errors += array_key_exists( $other , $body ) ? [ $field => sprintf( '%s must be sent with %s' , $field , $other ) ] : [] ;
+            }
+            else if( !is_array( $body[ $field ] ) || !array_is_list( $body[ $field ] ) )
+            {
+                $errors[ $field ] = $field . ' must be a list' ;
+            }
+        }
+
+        return $errors ;
+    }
+
+    /**
      * Returns the rules of what a guide says.
      *
      * @return array<string, list<string>>
@@ -293,12 +331,16 @@ class HelpInput extends BodyInput
             HelpGuide::COLOR         => [ 'nullable' ] , // colorErrors() checks it
             HelpGuide::PLACES        => [ 'nullable' , 'array' , 'max:' . self::MAX_PLACES ] ,
             HelpGuide::PLACES . '.*' => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::PLACE_PATTERN ] ,
+            HelpGuide::ROLES         => [ 'nullable' , 'array' , 'max:' . self::MAX_ROLES ] , // audienceErrors() checks the rest
+            HelpGuide::ROLES . '.*'  => $this->text( self::MAX_NAME , required : true ) ,
+            HelpGuide::USERS         => [ 'nullable' , 'array' , 'max:' . self::MAX_USERS ] , // audienceErrors() checks the rest
+            HelpGuide::USERS . '.*'  => $this->text( self::MAX_NAME , required : true ) ,
             Schema::POSITION         => [ 'nullable' ] , // settingsErrors() checks it
         ] ;
     }
 
     /**
-     * Refuses what the rules cannot tell of a guide : its color, its pages and its place in its subject.
+     * Refuses what the rules cannot tell of a guide : its color, its pages, its readers and its place in its subject.
      *
      * @param array<array-key, mixed> $body What the request tells.
      *
@@ -306,8 +348,13 @@ class HelpInput extends BodyInput
      */
     private static function settingsErrors( array $body ) :array
     {
-        $errors   = [ ...self::colorErrors( $body ) , ...self::listErrors( HelpGuide::PLACES , $body[ HelpGuide::PLACES ] ?? null ) ] ;
         $position = $body[ Schema::POSITION ] ?? null ;
+        $errors   =
+        [
+            ...self::audienceErrors( $body ) ,
+            ...self::colorErrors( $body ) ,
+            ...self::listErrors( HelpGuide::PLACES , $body[ HelpGuide::PLACES ] ?? null ) ,
+        ] ;
 
         if( array_key_exists( Schema::POSITION , $body ) && ( !is_int( $position ) || $position < 1 ) )
         {
@@ -318,7 +365,7 @@ class HelpInput extends BodyInput
     }
 
     /**
-     * Keeps each page and each word once.
+     * Keeps each page, each reader and each word once.
      *
      * @param array<string, mixed> $fields The fields taken.
      *
@@ -328,9 +375,12 @@ class HelpInput extends BodyInput
     {
         $once = static fn( array $words ) :array => array_values( array_unique( array_map( trim( ... ) , $words ) ) ) ;
 
-        if( isset( $fields[ HelpGuide::PLACES ] ) )
+        foreach( [ HelpGuide::PLACES , HelpGuide::ROLES , HelpGuide::USERS ] as $field )
         {
-            $fields[ HelpGuide::PLACES ] = $once( $fields[ HelpGuide::PLACES ] ) ;
+            if( isset( $fields[ $field ] ) )
+            {
+                $fields[ $field ] = $once( $fields[ $field ] ) ;
+            }
         }
 
         if( isset( $fields[ Schema::KEYWORDS ] ) )

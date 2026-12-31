@@ -9,6 +9,7 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
+use oihana\api\audience\AudienceMember;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
@@ -95,6 +96,22 @@ trait CurrentUserTrait
     }
 
     /**
+     * Returns the currently authenticated user as one of the readers something is for : their account and its roles, read once.
+     *
+     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     *
+     * @return AudienceMember Without a key and without a role when no user asks : they read what is for everybody.
+     */
+    protected function getCurrentUserMember( ?Request $request ) :AudienceMember
+    {
+        $user  = $this->readCurrentUser( $request ) ;
+        $key   = $user->{ Schema::_KEY } ?? null ;
+        $roles = $user->roles            ?? null ;
+
+        return new AudienceMember( is_string( $key ) ? $key : null , self::roleKeys( is_array( $roles ) ? $roles : [] ) ) ;
+    }
+
+    /**
      * Returns the keys of the roles of the currently authenticated user.
      *
      * @param Request|null $request The current PSR-7 request containing JWT attributes.
@@ -103,9 +120,7 @@ trait CurrentUserTrait
      */
     protected function getCurrentUserRoleKeys( ?Request $request ) :array
     {
-        $key = static fn( mixed $role ) :?string => is_object( $role ) && is_string( $role->_key ?? null ) ? $role->_key : null ;
-
-        return array_values( array_filter( array_map( $key , $this->getCurrentUserRoles( $request ) ) ) ) ;
+        return self::roleKeys( $this->getCurrentUserRoles( $request ) ) ;
     }
 
     /**
@@ -118,22 +133,7 @@ trait CurrentUserTrait
      */
     protected function getCurrentUserRoles( ?Request $request , ?GetModel $model = null ) :array
     {
-        $model  = $model ?? $this->usersModel ?? null ;
-        $userId = $this->getCurrentUserId( $request ) ;
-
-        if( !$model || !$userId )
-        {
-            return [] ;
-        }
-
-        $user = $model->get
-        ([
-            Arango::KEY   => Schema::IDENTIFIER ,
-            Arango::VALUE => $userId ,
-            Arango::SKIN  => Skin::DEFAULT ,
-        ]) ;
-
-        $roles = is_object( $user ) ? ( $user->roles ?? null ) : null ;
+        $roles = $this->readCurrentUser( $request , $model )->roles ?? null ;
 
         return is_array( $roles ) ? $roles : [] ;
     }
@@ -176,5 +176,47 @@ trait CurrentUserTrait
         $key = is_object( $user ) ? ( $user->_key ?? null ) : null ;
 
         return is_string( $key ) ? $key : null ;
+    }
+
+    /**
+     * Reads the account of the currently authenticated user, with the skin `default` : it holds the roles, without their permissions.
+     *
+     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     * @param ?GetModel    $model   Optional users model override. Falls back to `$this->usersModel` when null.
+     *
+     * @return object|null Null when no user asks.
+     */
+    private function readCurrentUser( ?Request $request , ?GetModel $model = null ) :?object
+    {
+        $model  = $model ?? $this->usersModel ?? null ;
+        $userId = $this->getCurrentUserId( $request ) ;
+
+        if( !$model || !$userId )
+        {
+            return null ;
+        }
+
+        $user = $model->get
+        ([
+            Arango::KEY   => Schema::IDENTIFIER ,
+            Arango::VALUE => $userId ,
+            Arango::SKIN  => Skin::DEFAULT ,
+        ]) ;
+
+        return is_object( $user ) ? $user : null ;
+    }
+
+    /**
+     * Returns the keys of some roles. A role without a key is left out.
+     *
+     * @param array<array-key, mixed> $roles The roles, as they were read.
+     *
+     * @return list<string>
+     */
+    private static function roleKeys( array $roles ) :array
+    {
+        $key = static fn( mixed $role ) :?string => is_object( $role ) && is_string( $role->_key ?? null ) ? $role->_key : null ;
+
+        return array_values( array_filter( array_map( $key , $roles ) ) ) ;
     }
 }

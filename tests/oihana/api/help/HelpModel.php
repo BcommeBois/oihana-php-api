@@ -9,6 +9,7 @@ use oihana\arango\clients\exceptions\ConflictException ;
 use oihana\arango\clients\exceptions\enums\ErrorCode ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Field ;
+use oihana\arango\enums\Filter ;
 use oihana\arango\models\Documents ;
 
 use org\schema\constants\Schema ;
@@ -77,7 +78,7 @@ final class HelpModel extends Documents
     public mixed $options = null ;
 
     /**
-     * Whether the last write of several documents left their date as it was.
+     * Whether the last write of several documents, or of a value they all hold, left their date as it was.
      */
     public bool $untouched = false ;
 
@@ -92,6 +93,31 @@ final class HelpModel extends Documents
      * How many writes were made : it gives the dates and the keys.
      */
     private int $writes = 0 ;
+
+    /**
+     * Takes a value out of the list every document holds.
+     *
+     * @param array<array-key, mixed> $init
+     */
+    public function arrayPurgeRef( array $init = [] ) :int
+    {
+        if( $this->error !== null )
+        {
+            throw new ArangoException( 'refused' , $this->error ) ;
+        }
+
+        $this->untouched = ( $init[ Arango::TOUCH ] ?? true ) === false ;
+
+        $field = $init[ Arango::FIELD ] ;
+        $held  = array_filter( $this->rows , static fn( array $row ) :bool => in_array( $init[ Arango::VALUE ] , $row[ $field ] ?? [] , true ) ) ;
+
+        foreach( $held as $key => $row )
+        {
+            $this->rows[ $key ][ $field ] = array_values( array_diff( $row[ $field ] , [ $init[ Arango::VALUE ] ] ) ) ;
+        }
+
+        return count( $held ) ;
+    }
 
     /**
      * Removes one document, or several.
@@ -297,8 +323,31 @@ final class HelpModel extends Documents
     }
 
     /**
+     * Whether somebody the binds name reads a document, as {@see \oihana\api\helpers\audience\audienceCondition()} asks it.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $binds
+     */
+    private static function hasReader( array $row , string $condition , array $binds ) :bool
+    {
+        $roles = $row[ 'roles' ] ?? [] ;
+        $users = $row[ 'users' ] ?? [] ;
+
+        if( ( $row[ 'restricted' ] ?? null ) !== true && $roles === [] && $users === [] )
+        {
+            return true ;
+        }
+
+        $asked = static fn( string $pattern ) :mixed => preg_match( $pattern , $condition , $found ) === 1 ? $binds[ $found[ 1 ] ] : null ;
+        $role  = array_intersect( $roles , $asked( '/doc\.roles ANY IN @(\w+)/' ) ?? [] ) !== [] ;
+        $user  = in_array( $asked( '/@(\w+) IN doc\.users/' ) , $users , true ) ;
+
+        return $role || $user ;
+    }
+
+    /**
      * Whether a document holds what the conditions ask : each one is `doc.field == @value`, where the field may be `draft.modified`,
-     * or `doc.field IN @values`.
+     * `doc.field IN @values`, or the one of its readers.
      *
      * @param array<string, mixed>    $row
      * @param array<array-key, mixed> $init
@@ -307,6 +356,16 @@ final class HelpModel extends Documents
     {
         foreach( $init[ Arango::CONDITIONS ] ?? [] as $condition )
         {
+            if( str_contains( $condition , 'doc.restricted' ) )
+            {
+                if( !self::hasReader( $row , $condition , $init[ Arango::BINDS ] ) )
+                {
+                    return false ;
+                }
+
+                continue ;
+            }
+
             $among = sscanf( $condition , 'doc.%s IN @%s' , $path , $bind ) === 2 ;
 
             if( !$among && sscanf( $condition , 'doc.%s == @%s' , $path , $bind ) !== 2 )
@@ -339,8 +398,8 @@ final class HelpModel extends Documents
     }
 
     /**
-     * Returns the fields that are asked, and them alone : null when the document does not hold one. A draft and a subject
-     * that is joined are tables, as the base gives them.
+     * Returns the fields that are asked, and them alone : null when the document does not hold one. A draft, a subject that is
+     * joined and a list that is are tables, as the base gives them.
      *
      * @param array<string, mixed>    $row
      * @param array<array-key, mixed> $init
@@ -353,6 +412,13 @@ final class HelpModel extends Documents
         if( is_array( $fields[ 'about' ] ?? null ) && isset( $this->subjects[ $read[ 'about' ] ] ) )
         {
             $read[ 'about' ] = $this->subjects[ $read[ 'about' ] ] ;
+        }
+
+        foreach( array_keys( $fields , Filter::JOINS , true ) as $list )
+        {
+            $joined = static fn( string $key ) :array => [ '_key' => $key , 'alternateName' => [ 'fr' => 'Nom ' . $key , 'en' => 'Name ' . $key ] ] ;
+
+            $read[ $list ] = array_map( $joined , $read[ $list ] ?? [] ) ;
         }
 
         if( is_array( $read[ 'draft' ] ?? null ) )

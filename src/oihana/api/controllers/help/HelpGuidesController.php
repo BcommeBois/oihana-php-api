@@ -16,6 +16,7 @@ use oihana\api\help\HelpPage ;
 use oihana\arango\controllers\traits\PrepareFacetCountsLimitTrait ;
 use oihana\arango\controllers\traits\PrepareFacetCountsTrait ;
 use oihana\arango\enums\Arango ;
+use oihana\auth\controllers\traits\CapabilityFieldsTrait ;
 use oihana\controllers\traits\prepare\PrepareFilter ;
 use oihana\controllers\traits\prepare\PrepareLimit ;
 use oihana\controllers\traits\prepare\PrepareSearch ;
@@ -66,7 +67,27 @@ use xyz\oihana\schema\help\HelpGuide ;
  * The media is checked first : when it is refused, nothing is written, not even the color. The answer tells the `reason`, and the
  * field under `property`. Without these options, `icon` is refused as any unknown field.
  *
- * It is shown once the application gives those of {@see MediaHeldTrait} : the model that reads the icon of the guides, under
+ * A guide is for everybody, or for some readers once the register has its {@see \oihana\api\audience\AudienceRegister}. Both lists are
+ * sent together, and two empty ones open the guide to everybody :
+ *
+ * ```http
+ * PATCH /help/set-a-role
+ *
+ * { "roles" : [ "2101" ] , "users" : [ "73005" ] }
+ * ```
+ *
+ * The application says which permission they need, with the capabilities of the controller ({@see CapabilityFieldsTrait}). Without this
+ * permission, the answer is `403`. Only who writes is told the readers.
+ *
+ * ```php
+ * ControllerParam::CAPABILITIES =>
+ * [
+ *     Capability::OBJECT => '/help' ,
+ *     Capability::FIELDS => [ Capability::VALUES => [ 'help:audience.update' => HelpRegister::AUDIENCE_FIELDS ] ] ,
+ * ] ,
+ * ```
+ *
+ * The icon is shown once the application gives those of {@see MediaHeldTrait} : the model that reads the icon of the guides, under
  * {@see MediaRelation::ITSELF}. The icon is read apart, once the guides are : one that cannot be read keeps no guide from being
  * shown.
  *
@@ -101,7 +122,8 @@ class HelpGuidesController extends HelpController
         }
     }
 
-    use IconWriteTrait               ,
+    use CapabilityFieldsTrait        ,
+        IconWriteTrait               ,
         MediaHeldTrait               ,
         PrepareFacetCountsLimitTrait ,
         PrepareFacetCountsTrait      ,
@@ -149,7 +171,13 @@ class HelpGuidesController extends HelpController
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
             $manage = $this->manages( $request , $init ) ;
-            $guide  = $this->reader->guide( $this->nameOf( $args ) , $manage , $this->prepareLang( $request , $init ) ) ;
+            $guide  = $this->reader->guide
+            (
+                $this->nameOf( $args ) ,
+                $manage ,
+                $this->prepareLang( $request , $init ) ,
+                $this->memberOf( $request , $manage )
+            ) ;
 
             $this->showMediaHeld( $request , $guide ) ;
 
@@ -199,7 +227,8 @@ class HelpGuidesController extends HelpController
                     Arango::SORT               => $this->prepareSort            ( $request , $init ) ,
                 ] ,
                 $manage ,
-                $this->prepareLang( $request , $init )
+                $this->prepareLang( $request , $init ) ,
+                $this->memberOf( $request , $manage )
             ) ;
 
             $options =
@@ -257,7 +286,7 @@ class HelpGuidesController extends HelpController
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
             $name   = $this->nameOf( $args ) ;
-            $body   = $this->bodyOf( $request ) ;
+            $body   = $this->enforceFields( $request , $this->bodyOf( $request ) ) ;
             $icon   = $this->takeIcon( $body ) ;
             $fields = $this->input->change( $body ) ;
 
@@ -289,7 +318,7 @@ class HelpGuidesController extends HelpController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $body   = $this->bodyOf( $request ) ;
+            $body   = $this->enforceFields( $request , $this->bodyOf( $request ) ) ;
             $icon   = $this->takeIcon( $body ) ;
             $fields = $this->input->creation( $body ) ;
             $name   = $fields[ Schema::NAME ] ;

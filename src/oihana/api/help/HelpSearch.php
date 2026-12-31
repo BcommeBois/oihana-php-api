@@ -47,7 +47,8 @@ use function oihana\medias\helpers\mediaFilterOperator ;
  * | `searchDraft`     | the draft                                                | those who write |
  *
  * **A draft never reaches a reader** : they do not search the same View as those who write, and theirs holds `searchOnline` alone. A
- * filter on what they do not see, the state of a guide for instance, is refused.
+ * filter on what they do not see, the state of a guide for instance, is refused. They may ask whether a guide is for some readers only,
+ * among those they read : it is not told to whom.
  *
  * A reader searches one language. A guide that is not translated in it is searched in the first language of the application, the one
  * they will read. Who writes searches them all.
@@ -302,8 +303,9 @@ class HelpSearch
     {
         $filters =
         [
-            HelpGuide::ABOUT  => FilterType::STRING ,
-            HelpGuide::PLACES => FilterType::ARRAY  ,
+            HelpGuide::ABOUT      => FilterType::STRING ,
+            HelpGuide::PLACES     => FilterType::ARRAY  ,
+            HelpGuide::RESTRICTED => self::flagFilter( HelpGuide::RESTRICTED , self::restricted( ... ) ) ,
         ] ;
 
         return !$manage ? $filters :
@@ -311,11 +313,39 @@ class HelpSearch
             ...$filters ,
             HelpGuide::MODIFIED_BY => FilterType::STRING ,
             HelpGuide::OUTDATED    => FilterType::ARRAY  ,
-            HelpGuide::PENDING     => self::pendingFilter() ,
+            HelpGuide::PENDING     => self::flagFilter( HelpGuide::PENDING , self::pending( ... ) ) ,
             HelpGuide::STATUS      => FilterType::STRING ,
             Schema::IN_LANGUAGE    => FilterType::ARRAY  ,
             Schema::MODIFIED       => FilterType::DATE   ,
         ] ;
+    }
+
+    /**
+     * Returns the filter on what is true or false of a guide : `{"key":"pending","val":true}`.
+     *
+     * A guide that does not hold the field is found with `false`.
+     *
+     * @param string                  $field      The name of the filter.
+     * @param Closure(string): string $expression Writes the expression that is true or false, from the name of the guide in the query.
+     *
+     * @return Closure
+     */
+    private static function flagFilter( string $field , Closure $expression ) :Closure
+    {
+        return static function( array $init , array &$binds , string $docRef ) use ( $field , $expression ) :string
+        {
+            $operator = mediaFilterOperator( $field , $init ) ;
+            $value    = $init[ FilterParam::VAL ] ?? null ;
+
+            if( !is_bool( $value ) || !in_array( $operator , [ FilterComparator::EQ , FilterComparator::NE ] , true ) )
+            {
+                throw new RequestValidationException( sprintf( 'The filter "%s" expects true or false, with eq or ne.' , $field ) ) ;
+            }
+
+            $flag = $expression( $docRef ) ;
+
+            return $value === ( $operator === FilterComparator::EQ ) ? $flag : logicalNot( $flag ) ;
+        } ;
     }
 
     /**
@@ -356,29 +386,6 @@ class HelpSearch
     }
 
     /**
-     * Returns the filter on the guides that are online and being corrected : `{"key":"pending","val":true}`.
-     *
-     * @return Closure
-     */
-    private static function pendingFilter() :Closure
-    {
-        return static function( array $init , array &$binds , string $docRef ) :string
-        {
-            $operator = mediaFilterOperator( HelpGuide::PENDING , $init ) ;
-            $value    = $init[ FilterParam::VAL ] ?? null ;
-
-            if( !is_bool( $value ) || !in_array( $operator , [ FilterComparator::EQ , FilterComparator::NE ] , true ) )
-            {
-                throw new RequestValidationException( sprintf( 'The filter "%s" expects true or false, with eq or ne.' , HelpGuide::PENDING ) ) ;
-            }
-
-            $pending = self::pending( $docRef ) ;
-
-            return $value === ( $operator === FilterComparator::EQ ) ? $pending : logicalNot( $pending ) ;
-        } ;
-    }
-
-    /**
      * Returns what the readers search : what is online, in the language they read it.
      *
      * @return array<string, array<string, mixed>>
@@ -399,6 +406,18 @@ class HelpSearch
         }
 
         return $fields ;
+    }
+
+    /**
+     * Returns the expression that tells whether a guide is for some readers only.
+     *
+     * @param string $docRef The name of the guide in the query.
+     *
+     * @return string
+     */
+    private static function restricted( string $docRef ) :string
+    {
+        return betweenParentheses( equal( key( HelpGuide::RESTRICTED , $docRef ) , 'true' ) , trim : false ) ;
     }
 
     /**

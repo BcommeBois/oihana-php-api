@@ -40,6 +40,12 @@ final class HelpGuideGuardTest extends TestCase
         $this->assertSame( [] , $this->hidden( self::request( 'paul' ) , [] ) ) ;
     }
 
+    public function testAGuideForSomeReadersIsNotNamed() :void
+    {
+        $this->assertSame( [ 'closed' , 'admins' ] , $this->hidden( self::request( 'paul' ) , [ 'online' , 'closed' , 'admins' ] ) ) ;
+        $this->assertSame( [] , $this->hidden( self::request( 'marie' ) , [ 'online' , 'closed' , 'admins' ] ) ) ;
+    }
+
     public function testWhoWritesKnowsThemAll() :void
     {
         $this->assertSame( [] , $this->hidden( self::request( 'marie' ) ) ) ;
@@ -67,6 +73,8 @@ final class HelpGuideGuardTest extends TestCase
 
         $guides = new HelpModel
         ([
+            'admins'  => [ '_key' => 'admins'  , 'status' => HelpGuideStatus::PUBLISHED , 'roles' => [ '7' ] , 'users' => [] , 'restricted' => true ] ,
+            'closed'  => [ '_key' => 'closed'  , 'status' => HelpGuideStatus::PUBLISHED , 'roles' => []      , 'users' => [] , 'restricted' => true ] ,
             'new'     => [ '_key' => 'new'     , 'status' => HelpGuideStatus::DRAFT       ] ,
             'offline' => [ '_key' => 'offline' , 'status' => HelpGuideStatus::UNPUBLISHED ] ,
             'online'  => [ '_key' => 'online'  , 'status' => HelpGuideStatus::PUBLISHED   ] ,

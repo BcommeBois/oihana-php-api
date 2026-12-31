@@ -51,6 +51,14 @@ final class HelpInputTest extends TestCase
         $this->assertSame( [ 'keywords' => [ 'fr' => [ 'offre' , 'prix' ] ] ] , $input->draft( [ 'keywords' => [ 'fr' => [ 'offre' , ' offre ' , 'prix' ] ] ] ) ) ;
     }
 
+    public function testEachReaderIsKeptOnce() :void
+    {
+        $told = new HelpInput( [ 'fr' , 'en' ] )->change( [ 'roles' => [ '7' , '8' , '7' ] , 'users' => [ '42' , '42' ] ] ) ;
+
+        $this->assertSame( [ 'roles' => [ '7' , '8' ] , 'users' => [ '42' ] ] , $told ) ;
+        $this->assertSame( [ 'roles' => [] , 'users' => [] ] , new HelpInput( [ 'fr' ] )->change( [ 'roles' => [] , 'users' => [] ] ) ) ;
+    }
+
     public function testAnImageOfTheMediaLibraryIsTakenOnceTheApplicationSaysSo() :void
     {
         $input = new HelpInput( [ 'fr' ] , medias : true ) ;
@@ -111,6 +119,17 @@ final class HelpInputTest extends TestCase
         yield 'a page that is an address'  => [ 'change'   , [ 'places' => [ 'basket' , '/quotes' ] ]           , 'places.1'        ] ;
         yield 'a page that is empty'       => [ 'change'   , [ 'places' => [ '' ] ]                             , 'places.0'        ] ;
         yield 'too many pages'             => [ 'change'   , [ 'places' => array_map( strval( ... ) , range( 1 , 51 ) ) ] , 'places' ] ;
+        yield 'roles without the people'   => [ 'change'   , [ 'roles' => [] ]                                  , 'users'           ] ;
+        yield 'people without the roles'   => [ 'creation' , [ ...self::GUIDE , 'users' => [ '42' ] ]           , 'roles'           ] ;
+        yield 'roles that are nothing'     => [ 'change'   , [ 'roles' => null , 'users' => [] ]                , 'roles'           ] ;
+        yield 'roles that are a text'      => [ 'change'   , [ 'roles' => '7' , 'users' => [] ]                 , 'roles'           ] ;
+        yield 'people that are no list'    => [ 'change'   , [ 'roles' => [] , 'users' => [ 'a' => '42' ] ]     , 'users'           ] ;
+        yield 'a role that is a number'    => [ 'change'   , [ 'roles' => [ 7 ] , 'users' => [] ]               , 'roles.0'         ] ;
+        yield 'a person that is empty'     => [ 'change'   , [ 'roles' => [] , 'users' => [ '' ] ]              , 'users.0'         ] ;
+        yield 'too many roles'             => [ 'change'   , [ 'roles' => array_map( strval( ... ) , range( 1 , 51 ) ) , 'users' => [] ] , 'roles' ] ;
+        yield 'too many people'            => [ 'change'   , [ 'roles' => [] , 'users' => array_map( strval( ... ) , range( 1 , 201 ) ) ] , 'users' ] ;
+        yield 'a guide closed by hand'     => [ 'change'   , [ 'restricted' => false ]                          , 'restricted'      ] ;
+        yield 'readers in a draft'         => [ 'draft'    , [ 'roles' => [] ]                                  , 'roles'           ] ;
         yield 'a new guide that is behind' => [ 'creation' , [ ...self::GUIDE , 'outdated' => [ 'en' ] ]        , 'outdated'        ] ;
         yield 'a draft that is behind'     => [ 'draft'    , [ 'outdated' => [ 'en' ] ]                         , 'outdated'        ] ;
         yield 'languages that are a text'  => [ 'change'   , [ 'outdated' => 'en' ]                             , 'outdated'        ] ;

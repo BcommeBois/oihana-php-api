@@ -26,6 +26,11 @@ use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 #[CoversClass( HelpReader::class )]
 final class HelpReaderTest extends TestCase
 {
+    /**
+     * What keeps the guides that are for everybody.
+     */
+    private const string OPEN = '(doc.restricted != true && LENGTH(doc.roles) == 0 && LENGTH(doc.users) == 0)' ;
+
     protected function setUp() :void
     {
         $media   = [ '_key' => 'media'   , 'position' => 2 , 'alternateName' => [ 'fr' => 'Médias' ] ] ;
@@ -211,7 +216,7 @@ final class HelpReaderTest extends TestCase
 
         $this->assertSame
         (
-            [ 'comment créer un devis' , 'en' , $filter , [ 'places' ] , 5 , [ 'doc.status == @help_status' ] ] ,
+            [ 'comment créer un devis' , 'en' , $filter , [ 'places' ] , 5 , [ 'doc.status == @help_status' , self::OPEN ] ] ,
             [ $asked[ 'search' ] , $asked[ 'lang' ] , $asked[ 'filter' ] , $asked[ 'facetCounts' ] , $asked[ 'facetCountsLimit' ] , $asked[ 'conditions' ] ]
         ) ;
 
@@ -237,7 +242,7 @@ final class HelpReaderTest extends TestCase
         // The facets count the guides that are offered, and no other.
         $asked = $this->online->asked ;
 
-        $this->assertSame( [ null , [ 'doc.status == @help_status' , 'doc._key IN @help__key' ] ] , [ $asked[ 'search' ] , $asked[ 'conditions' ] ] ) ;
+        $this->assertSame( [ null , [ 'doc.status == @help_status' , self::OPEN , 'doc._key IN @help__key' ] ] , [ $asked[ 'search' ] , $asked[ 'conditions' ] ] ) ;
         $this->assertSame( [ 'help_status' => HelpGuideStatus::PUBLISHED , 'help__key' => [ 'quotes' , 'basket' ] ] , $asked[ 'binds' ] ) ;
 
         // The filter goes with every try.

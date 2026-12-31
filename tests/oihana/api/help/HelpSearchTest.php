@@ -113,10 +113,10 @@ final class HelpSearchTest extends TestCase
         $readers = $this->search->model( 'online' ) ;
         $writers = $this->search->model( 'all' , manage : true ) ;
 
-        $this->assertSame( [ 'about' , 'places' ] , array_keys( $readers[ AQL::FILTERS ] ) ) ;
+        $this->assertSame( [ 'about' , 'places' , 'restricted' ] , array_keys( $readers[ AQL::FILTERS ] ) ) ;
         $this->assertSame( [ 'about' , 'places' ] , array_keys( $readers[ AQL::FACETS  ] ) ) ;
 
-        $this->assertEqualsCanonicalizing( [ 'about' , 'places' , 'modifiedBy' , 'outdated' , 'pending' , 'status' , 'inLanguage' , 'modified' ] , array_keys( $writers[ AQL::FILTERS ] ) ) ;
+        $this->assertEqualsCanonicalizing( [ 'about' , 'places' , 'restricted' , 'modifiedBy' , 'outdated' , 'pending' , 'status' , 'inLanguage' , 'modified' ] , array_keys( $writers[ AQL::FILTERS ] ) ) ;
         $this->assertEqualsCanonicalizing( [ 'about' , 'places' , 'outdated' , 'pending' , 'status' , 'inLanguage' ] , array_keys( $writers[ AQL::FACETS ] ) ) ;
     }
 
@@ -146,6 +146,32 @@ final class HelpSearchTest extends TestCase
             catch( RequestValidationException $exception )
             {
                 $this->assertStringContainsString( 'pending' , $exception->getMessage() ) ;
+            }
+        }
+    }
+
+    public function testAGuideForSomeReadersIsFilteredByAnyReader() :void
+    {
+        foreach( [ false , true ] as $manage )
+        {
+            $filter = $this->search->model( 'view' , $manage )[ AQL::FILTERS ][ 'restricted' ] ;
+            $binds  = [] ;
+
+            $this->assertSame( '(g.restricted == true)' , $filter( [ 'key' => 'restricted' , 'val' => true ] , $binds , 'g' ) ) ;
+            $this->assertSame( '(g.restricted == true)' , $filter( [ 'key' => 'restricted' , 'op' => 'ne' , 'val' => false ] , $binds , 'g' ) ) ;
+
+            // A guide written before the field is one of those that are for everybody.
+            $this->assertSame( '!(g.restricted == true)' , str_replace( ' (' , '(' , $filter( [ 'key' => 'restricted' , 'val' => false ] , $binds , 'g' ) ) ) ;
+            $this->assertSame( [] , $binds ) ;
+
+            try
+            {
+                $filter( [ 'key' => 'restricted' , 'val' => 'true' ] , $binds , 'g' ) ;
+                $this->fail( 'A text was taken.' ) ;
+            }
+            catch( RequestValidationException $exception )
+            {
+                $this->assertStringContainsString( 'restricted' , $exception->getMessage() ) ;
             }
         }
     }

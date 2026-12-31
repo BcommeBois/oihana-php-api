@@ -110,7 +110,9 @@ class HelpMediasController extends HelpController
         $medias   = $this->reader->medias ?? throw new LogicException( 'The reader of the guides has no media.' ) ;
         $storages = $this->storages       ?? throw new LogicException( 'The controller of the media of the guides needs the storages.' ) ;
         $key      = (string) ( $args[ RouteArgument::MEDIA ] ?? '' ) ;
-        $media    = $this->reader->shows( $this->nameOf( $args ) , $key , $this->mayManage( $request ) ) ? $medias->find( $key ) : null ;
+        $manage   = $this->mayManage( $request ) ;
+        $shown    = $this->reader->shows( $this->nameOf( $args ) , $key , $manage , $this->memberOf( $request , $manage ) ) ;
+        $media    = $shown ? $medias->find( $key ) : null ;
 
         if( $media === null )
         {

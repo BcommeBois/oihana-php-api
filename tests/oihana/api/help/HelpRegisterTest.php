@@ -4,6 +4,7 @@ namespace tests\oihana\api\help ;
 
 use DateTimeImmutable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\ApiReason ;
 use oihana\api\exceptions\HelpRefusedException ;
 use oihana\api\exceptions\InvalidFieldsException ;
@@ -75,6 +76,68 @@ final class HelpRegisterTest extends TestCase
      * The contents published, in memory.
      */
     private HelpModel $revisions ;
+
+    // =========================================================================
+    // The readers
+    // =========================================================================
+
+    public function testAGuideIsForEverybodyUntilSomebodyChoosesItsReaders() :void
+    {
+        $register = $this->registerWithReaders() ;
+
+        $register->create( 'open' , [ 'about' => 'selling' ] , 'marie' ) ;
+        $register->create( self::GUIDE , [ 'about' => 'selling' , 'roles' => [ '7' ] , 'users' => [] ] , 'marie' ) ;
+
+        $readers = fn( string $name ) :array => array_intersect_key( $this->guides->rows[ $name ] , array_flip( [ 'roles' , 'users' , 'restricted' ] ) ) ;
+
+        $this->assertSame( [] , $readers( 'open' ) ) ;
+        $this->assertEquals( [ 'roles' => [ '7' ] , 'users' => [] , 'restricted' => true ] , $readers( self::GUIDE ) ) ;
+
+        $register->change( self::GUIDE , [ 'roles' => [] , 'users' => [ '42' ] ] , 'luc' ) ;
+
+        $this->assertEquals( [ 'roles' => [] , 'users' => [ '42' ] , 'restricted' => true ] , $readers( self::GUIDE ) ) ;
+        $this->assertSame( 'luc' , $this->guides->rows[ self::GUIDE ][ 'modifiedBy' ] ) ;
+
+        $register->change( self::GUIDE , [ 'color' => '#000000' ] , 'luc' ) ;
+        $this->assertTrue( $readers( self::GUIDE )[ 'restricted' ] ) ;
+
+        $register->change( self::GUIDE , [ 'roles' => [] , 'users' => [] ] , 'luc' ) ;
+        $this->assertFalse( $readers( self::GUIDE )[ 'restricted' ] ) ;
+    }
+
+    public function testAnUnknownReaderWritesNothing() :void
+    {
+        $register = $this->registerWithReaders() ;
+
+        $this->assertInvalid( [ 'users' ] , fn() => $register->create( self::GUIDE , [ 'about' => 'selling' , 'roles' => [ '7' ] , 'users' => [ '999' ] ] , 'marie' ) ) ;
+        $this->assertSame( [] , $this->guides->rows ) ;
+
+        $register->create( self::GUIDE , [ 'about' => 'selling' , 'roles' => [ '7' ] , 'users' => [] ] , 'marie' ) ;
+
+        $before = $this->guides->rows ;
+
+        $this->assertInvalid( [ 'roles' ] , fn() => $register->change( self::GUIDE , [ 'roles' => [ '999' ] , 'users' => [] , 'color' => '#000000' ] , 'marie' ) ) ;
+        $this->assertSame( $before , $this->guides->rows ) ;
+    }
+
+    public function testAReaderThatIsGoneDoesNotKeepFromChangingTheOthers() :void
+    {
+        $register = $this->registerWithReaders() ;
+
+        $register->create( self::GUIDE , [ 'about' => 'selling' ] , 'marie' ) ;
+
+        $this->guides->rows[ self::GUIDE ] = [ ...$this->guides->rows[ self::GUIDE ] , 'roles' => [ '999' ] , 'users' => [] , 'restricted' => true ] ;
+
+        $register->change( self::GUIDE , [ 'roles' => [ '999' ] , 'users' => [ '42' ] ] , 'marie' ) ;
+
+        $this->assertSame( [ '42' ] , $this->guides->rows[ self::GUIDE ][ 'users' ] ) ;
+    }
+
+    public function testWithoutTheirRegisterTheReadersAreRefused() :void
+    {
+        $this->assertInvalid( [ 'roles' , 'users' ] , fn() => $this->register->create( self::GUIDE , [ 'about' => 'selling' , 'roles' => [] , 'users' => [] ] , 'marie' ) ) ;
+        $this->assertSame( [] , $this->guides->rows ) ;
+    }
 
     // =========================================================================
     // The text to search
@@ -656,5 +719,20 @@ final class HelpRegisterTest extends TestCase
 
         $this->register->write( self::GUIDE , [ ...self::SAYS , ...$says ] , $this->draftDate() , 'marie' ) ;
         $this->register->publish( self::GUIDE , $this->draftDate() , 'marie' ) ;
+    }
+
+    /**
+     * Returns the register of guides that may have readers : the role 7 and the account 42 exist.
+     */
+    private function registerWithReaders() :HelpRegister
+    {
+        return new HelpRegister
+        (
+            $this->guides ,
+            $this->revisions ,
+            new HelpModel( [ 'selling' => [ '_key' => 'selling' ] ] ) ,
+            [ 'fr' , 'en' ] ,
+            audience : new AudienceRegister( $this->guides , new HelpModel( [ '7' => [ '_key' => '7' ] ] ) , new HelpModel( [ '42' => [ '_key' => '42' ] ] ) )
+        ) ;
     }
 }

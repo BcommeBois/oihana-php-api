@@ -10,6 +10,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\api\controllers\auth\traits\CurrentUserTrait ;
 use oihana\api\controllers\traits\AnswerRefusalTrait ;
 use oihana\api\controllers\traits\ManageTrait ;
@@ -42,13 +43,16 @@ use function oihana\medias\helpers\mediaReadableCatalogues ;
  * Every read answers the guides that are online. `?manage=true` shows the rest to those who write them : it needs the permission
  * {@see self::PERMISSION} names, else the answer is `403`. When nothing can tell whether the caller holds it, they do not.
  *
+ * A guide may be for some roles and some people only : for anybody else, it does not exist. Whoever holds the permission reads as the
+ * others do as long as they do not ask `?manage=true`.
+ *
  * `?lang=en` gives each text in one language, the first one of the application when it is not translated. Without it, each text is
  * given in all of them.
  *
  * | Answer | When |
  * |---|---|
  * | `400` | a parameter of the address cannot be read, or is not one of this person : a filter on the state of a guide for its readers |
- * | `403` | `?manage=true` without the permission |
+ * | `403` | `?manage=true` without the permission, or `roles` and `users` without the one to choose the readers |
  * | `404` | nothing the caller may see has this name |
  * | `409` | the state of the guide does not allow it : `reason` tells why ({@see \oihana\api\enums\ApiReason}) |
  * | `422` | the body is refused : `errors` tells what is wrong, by field |
@@ -197,6 +201,21 @@ abstract class HelpController extends Controller
         return $medias === null
              ? []
              : mediaReadableCatalogues( $medias->catalogues , $this->capabilityEnforcer , $request?->getAttribute( RequestAttribute::USER_ID ) , $medias->object ) ;
+    }
+
+    /**
+     * Returns the caller as one of those a guide may be for.
+     *
+     * @param Request|null $request The request.
+     * @param bool         $manage  Whether they see every guide : nothing is read then.
+     *
+     * @return AudienceMember|null
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    protected function memberOf( ?Request $request , bool $manage ) :?AudienceMember
+    {
+        return $manage ? null : $this->getCurrentUserMember( $request ) ;
     }
 
     /**

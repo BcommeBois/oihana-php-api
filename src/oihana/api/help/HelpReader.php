@@ -5,6 +5,7 @@ namespace oihana\api\help ;
 use Collator ;
 use Throwable ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\api\search\SearchMatcher ;
 use oihana\api\search\SearchQuestion ;
 use oihana\arango\db\enums\AQL ;
@@ -24,6 +25,7 @@ use xyz\oihana\schema\help\HelpGuideMatch ;
 use xyz\oihana\schema\help\HelpGuideRevision ;
 
 use function oihana\api\helpers\accounts\accountJoins ;
+use function oihana\api\helpers\audience\audienceCondition ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\in ;
@@ -37,6 +39,9 @@ use function oihana\core\strings\key ;
  *
  * **A reader** sees the guides that are online. One that is not is not found, and nothing tells that a guide is being corrected, nor
  * who wrote it.
+ *
+ * A guide may be for some roles and some people only : for anybody else, it does not exist ({@see AudienceMember}). It is found by none of
+ * their readings, neither counted nor offered.
  *
  * **Who writes** sees everything : the guides that are not online, the state of each one, the translations to read again, and the
  * draft that waits.
@@ -60,11 +65,14 @@ use function oihana\core\strings\key ;
  * $reader->guide ( 'from-basket-to-quote' ) ;               // one of them, with what it says
  * $reader->draft ( 'from-basket-to-quote' ) ;               // what is being written, for who writes it
  *
+ * $reader->guides( member : $member ) ;                     // with those that are for this person, or for one of their roles
+ *
  * $reader->page( [ Arango::SEARCH => 'how do I make a quote ?' ] , language : 'en' ) ; // those that say it, the best one first
  * ```
  *
  * The model of the guides joins the subject, `about`, with the fields it shows of it, its `position` among them : it sorts the
- * list. Both models give the names of the accounts when they spread {@see accountJoins()}, with `modifiedBy` and `publishedBy`.
+ * list. Both models give the names of the accounts when they spread {@see accountJoins()}, with `modifiedBy` and `publishedBy`. The one of
+ * the guides gives their readers when it spreads {@see \oihana\api\helpers\audience\audienceJoins()}.
  *
  * @package oihana\api\help
  * @author  Marc Alcaraz
@@ -83,6 +91,8 @@ class HelpReader
      * @param HelpSearch|null $search          How the guides are searched ; `null` when they are not. Both models then spread
      *                                         {@see HelpSearch::model()}.
      * @param Documents|null  $online          The model the readers search : the same collection, with the View of what is online.
+     * @param bool            $audience        Whether who writes is shown who reads each guide ({@see self::AUDIENCE_FIELDS}). The model of
+     *                                         the guides then joins the roles and the accounts.
      */
     public function __construct
     (
@@ -92,10 +102,22 @@ class HelpReader
         protected readonly string    $defaultLanguage ,
         public readonly ?HelpMedias  $medias = null ,
         private readonly ?HelpSearch $search = null ,
-        private readonly ?Documents  $online = null
+        private readonly ?Documents  $online = null ,
+        private readonly bool        $audience = false
     )
     {
     }
+
+    /**
+     * Who reads a guide, for those who write. A role or an account that is gone is not shown : `restricted` tells whether the guide is for
+     * everybody, never the length of the lists.
+     */
+    public const array AUDIENCE_FIELDS =
+    [
+        HelpGuide::RESTRICTED => Filter::DEFAULT ,
+        HelpGuide::ROLES      => Filter::JOINS   ,
+        HelpGuide::USERS      => Filter::JOINS   ,
+    ] ;
 
     /**
      * What everybody reads of a guide, what it says aside. A subject that is gone is given by its key.
@@ -214,21 +236,23 @@ class HelpReader
     /**
      * Reads a guide, with what it says.
      *
-     * @param string      $name     The short name of the guide.
-     * @param bool        $manage   Whether it is for who writes : they find it whatever its state.
-     * @param string|null $language The language asked ; `null` for all of them.
+     * @param string              $name     The short name of the guide.
+     * @param bool                $manage   Whether it is for who writes : they find it whatever its state.
+     * @param string|null         $language The language asked ; `null` for all of them.
+     * @param AudienceMember|null $member   Who reads, among those a guide may be for ; `null` for nobody in particular : what is for
+     *                                     everybody. Who writes finds every guide.
      *
      * @return object
      *
      * @throws Error404  When there is no such guide for this person.
      * @throws Throwable When the base cannot be read.
      */
-    public function guide( string $name , bool $manage = false , ?string $language = null ) :object
+    public function guide( string $name , bool $manage = false , ?string $language = null , ?AudienceMember $member = null ) :object
     {
         $guide = $this->guides->get
         ([
             Arango::VALUE => $name ,
-            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
+            ...self::visible( $manage , $member ) ,
             Arango::QUERY_FIELDS => [ ...$this->guideFields( $manage ) , ...self::TEXT_FIELDS ] ,
         ]) ;
 
@@ -238,24 +262,21 @@ class HelpReader
     /**
      * Reads the guides, without what they say : by the place of their subject, then by their own.
      *
-     * @param bool        $manage   Whether it is for who writes : they find every guide, whatever its state.
-     * @param string|null $language The language asked ; `null` for all of them.
-     * @param string|null $about    The key of a subject, to read its guides alone.
+     * @param bool                $manage   Whether it is for who writes : they find every guide, whatever its state.
+     * @param string|null         $language The language asked ; `null` for all of them.
+     * @param string|null         $about    The key of a subject, to read its guides alone.
+     * @param AudienceMember|null $member   Who reads, among those a guide may be for ; `null` for nobody in particular : what is for
+     *                                     everybody. Who writes finds every guide.
      *
      * @return list<object>
      *
      * @throws Throwable When the base cannot be read.
      */
-    public function guides( bool $manage = false , ?string $language = null , ?string $about = null ) :array
+    public function guides( bool $manage = false , ?string $language = null , ?string $about = null , ?AudienceMember $member = null ) :array
     {
-        $asked = $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ;
+        $kept = self::visible( $manage , $member , $about === null ? [] : [ HelpGuide::ABOUT => $about ] ) ;
 
-        if( $about !== null )
-        {
-            $asked[ HelpGuide::ABOUT ] = $about ;
-        }
-
-        $guides = $this->guides->list( [ ...self::where( $asked ) , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
+        $guides = $this->guides->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
 
         $this->sort( $guides , Schema::POSITION , $language ) ;
 
@@ -288,6 +309,8 @@ class HelpReader
      * @param bool                 $manage   Whether it is for who writes : they find every guide, whatever its state, and search the drafts.
      * @param string|null          $language The language asked ; `null` for all of them. The readers then search in the first one of the
      *                                       application.
+     * @param AudienceMember|null  $member   Who reads, among those a guide may be for ; `null` for nobody in particular : what is for
+     *                                       everybody. Who writes finds every guide.
      *
      * @return HelpPage
      *
@@ -296,7 +319,7 @@ class HelpReader
      * @throws \oihana\arango\exceptions\RequestValidationException When a filter cannot be read, or is not one of this person.
      * @throws Throwable                                                When the base cannot be read.
      */
-    public function page( array $asked = [] , bool $manage = false , ?string $language = null ) :HelpPage
+    public function page( array $asked = [] , bool $manage = false , ?string $language = null , ?AudienceMember $member = null ) :HelpPage
     {
         $sort     = self::sortOf( $asked[ Arango::SORT ] ?? null , $manage ) ;
         $question = $this->questionOf( $asked[ Arango::SEARCH ] ?? null , $manage , $language ) ;
@@ -311,7 +334,8 @@ class HelpReader
 
         $model ??= $this->guides ;
 
-        $kept = [ ...$this->searched( $question , $manage , $language ) , Arango::FILTER => $filter ] ;
+        $visible = self::visible( $manage , $member ) ;
+        $kept    = [ ...$visible , ...$this->searched( $question , $manage , $language ) , Arango::FILTER => $filter ] ;
 
         $guides  = $model->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
         $offered = $guides === [] && !$manage ? $this->closest( $model , $kept , $question ) : [] ;
@@ -334,7 +358,7 @@ class HelpReader
 
         if( !$question->isEmpty() )
         {
-            $this->mark( $page , $question , $model , $manage , $language ) ;
+            $this->mark( $page , $question , $model , $visible , $manage , $language ) ;
         }
 
         return new HelpPage
@@ -413,20 +437,21 @@ class HelpReader
      * A reader is shown those of what is online. Who writes is also shown those of the draft, and of the former contents : they are
      * read to go back to one of them.
      *
-     * @param string $name   The short name of the guide.
-     * @param string $media  The key of the media.
-     * @param bool   $manage Whether it is for who writes.
+     * @param string              $name   The short name of the guide.
+     * @param string              $media  The key of the media.
+     * @param bool                $manage Whether it is for who writes.
+     * @param AudienceMember|null $member Who reads, among those a guide may be for ; `null` for nobody in particular.
      *
      * @return bool False also when there is no such guide for this person.
      *
      * @throws Throwable When the base cannot be read.
      */
-    public function shows( string $name , string $media , bool $manage = false ) :bool
+    public function shows( string $name , string $media , bool $manage = false , ?AudienceMember $member = null ) :bool
     {
         $guide = $this->guides->get
         ([
             Arango::VALUE => $name ,
-            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
+            ...self::visible( $manage , $member ) ,
             Arango::QUERY_FIELDS => $manage ? [ ...self::TEXT_FIELDS , HelpGuide::DRAFT => Filter::DEFAULT ] : self::TEXT_FIELDS ,
         ]) ;
 
@@ -451,6 +476,8 @@ class HelpReader
     /**
      * Returns the words of a search that no guide online has all of. The closest guides do not count : they do not answer it.
      *
+     * A guide that is for some readers only does, whoever searches : it is written, so there is nothing to write.
+     *
      * @param string      $search   What somebody typed.
      * @param string|null $language The language asked ; `null` for the first one of the application.
      *
@@ -470,6 +497,7 @@ class HelpReader
 
         $found = $this->online->list
         ([
+            ...self::where( [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
             ...$this->searched( $question , false , $language ) ,
             Arango::LIMIT        => 1 ,
             Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
@@ -557,7 +585,12 @@ class HelpReader
      */
     private function guideFields( bool $manage ) :array
     {
-        return $manage ? [ ...self::GUIDE_FIELDS , ...self::MANAGED_FIELDS , ...$this->draftField() ] : self::GUIDE_FIELDS ;
+        if( !$manage )
+        {
+            return self::GUIDE_FIELDS ;
+        }
+
+        return [ ...self::GUIDE_FIELDS , ...self::MANAGED_FIELDS , ...( $this->audience ? self::AUDIENCE_FIELDS : [] ) , ...$this->draftField() ] ;
     }
 
     /**
@@ -580,27 +613,27 @@ class HelpReader
     /**
      * Gives each guide of a page the place where the words were found.
      *
-     * @param list<object> $guides   The guides, as they are shown.
-     * @param SearchQuestion $question What is searched.
-     * @param Documents    $model    The model of this person.
-     * @param bool         $manage   Whether it is for who writes : the words may be in the draft, or in any language.
-     * @param string|null  $language The language asked.
+     * @param list<object>         $guides   The guides, as they are shown.
+     * @param SearchQuestion       $question What is searched.
+     * @param Documents            $model    The model of this person.
+     * @param array<string, mixed> $visible  The conditions of the guides this person finds.
+     * @param bool                 $manage   Whether it is for who writes : the words may be in the draft, or in any language.
+     * @param string|null          $language The language asked.
      *
      * @return void
      *
      * @throws Throwable When the base cannot be read.
      */
-    private function mark( array $guides , SearchQuestion $question , Documents $model , bool $manage , ?string $language ) :void
+    private function mark( array $guides , SearchQuestion $question , Documents $model , array $visible , bool $manage , ?string $language ) :void
     {
         if( $guides === [] || $this->search === null )
         {
             return ;
         }
 
-        $kept = self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ;
         $said = $model->list
         ([
-            ...self::among( $guides , $kept ) ,
+            ...self::among( $guides , $visible ) ,
             Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , ...self::TEXT_FIELDS , ...( $manage ? [ HelpGuide::DRAFT => Filter::DEFAULT ] : [] ) ] ,
         ]) ;
 
@@ -690,7 +723,7 @@ class HelpReader
     }
 
     /**
-     * Returns what is asked of the base to search the guides.
+     * Returns what is asked of the base to search the guides, whatever keeps some of them.
      *
      * @param SearchQuestion $question What is searched.
      * @param bool           $manage   Whether it is for who writes : they search every guide, in any language.
@@ -702,7 +735,6 @@ class HelpReader
     {
         return
         [
-            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
             Arango::LANG   => $manage ? null : $this->search?->languageOf( $language ) ,
             Arango::SEARCH => $question->isEmpty() ? null : implode( Char::SPACE , $question->words ) ,
         ] ;
@@ -733,6 +765,15 @@ class HelpReader
             if( $draft !== null )
             {
                 $guide->{ HelpGuide::DRAFT } = $this->translated( $draft , HelpRegister::CONTENT_FIELDS , $language ) ;
+            }
+
+            if( $this->audience )
+            {
+                $named = fn( mixed $role ) :mixed => is_array( $role ) || is_object( $role ) ? $this->translated( $role , [ Schema::ALTERNATE_NAME ] , $language ) : $role ;
+
+                $guide->{ HelpGuide::RESTRICTED } = ( $guide->{ HelpGuide::RESTRICTED } ?? false ) === true ;
+                $guide->{ HelpGuide::ROLES      } = array_map( $named , (array) ( $guide->{ HelpGuide::ROLES } ?? [] ) ) ;
+                $guide->{ HelpGuide::USERS      } ??= [] ;
             }
 
             $guide->{ HelpGuide::PENDING } = $draft !== null && $guide->{ HelpGuide::STATUS } === HelpGuideStatus::PUBLISHED ;
@@ -841,11 +882,37 @@ class HelpReader
     }
 
     /**
+     * Writes the conditions of the guides somebody finds, for the model : all of them for who writes ; else those that are online and for
+     * this person.
+     *
+     * @param bool                  $manage Whether it is for who writes.
+     * @param AudienceMember|null   $member Who reads ; `null` for nobody in particular.
+     * @param array<string, string> $asked  The value some fields must have besides.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws Throwable When a bind variable is refused.
+     */
+    private static function visible( bool $manage , ?AudienceMember $member , array $asked = [] ) :array
+    {
+        if( $manage )
+        {
+            return self::where( $asked ) ;
+        }
+
+        $kept = self::where( [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED , ...$asked ] ) ;
+
+        $kept[ Arango::CONDITIONS ][] = audienceCondition( $member ?? new AudienceMember() , $kept[ Arango::BINDS ] , self::BIND ) ;
+
+        return $kept ;
+    }
+
+    /**
      * Writes the conditions that some fields have a value, for the model.
      *
      * @param array<string, string> $asked The value of each field.
      *
-     * @return array<string, mixed>
+     * @return array{binds: array<string, mixed>, conditions: list<string>}
      *
      * @throws Throwable When a bind variable is refused.
      */

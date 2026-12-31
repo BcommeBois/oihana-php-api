@@ -45,6 +45,8 @@
         } ,
         "files" : [
             "src/oihana/api/helpers/accounts/accountJoins.php" ,
+            "src/oihana/api/helpers/audience/audienceCondition.php" ,
+            "src/oihana/api/helpers/audience/audienceJoins.php" ,
             "src/oihana/api/helpers/auth/serviceOwnerStatus.php" ,
             "src/oihana/api/helpers/auth/tokenClientId.php" ,
             "src/oihana/api/helpers/cookies/buildAuthCookieOptions.php" ,

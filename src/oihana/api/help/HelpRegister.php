@@ -6,6 +6,7 @@ use DateTimeImmutable ;
 use DateTimeZone ;
 use Throwable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\ApiReason ;
 use oihana\api\exceptions\HelpMediaRefusedException ;
 use oihana\api\exceptions\HelpRefusedException ;
@@ -48,12 +49,15 @@ use function oihana\core\strings\key ;
  * - a translation that did not follow is told : when the first language is corrected and another one is not, publishing names the
  *   latter in `outdated`. It leaves it once it is corrected too, or when somebody tells that it is right ({@see self::change()}) ;
  * - the last contents published are kept ({@see self::MAX_REVISIONS}), the one online among them ;
- * - what belongs to the guide, not to what it says — its subject, its place, its pages, its color — changes at once.
+ * - what belongs to the guide, not to what it says — its subject, its place, its pages, its color, its readers — changes at once.
  *
  * With {@see HelpMedias}, a content may name images of the media library. Each one it did not name yet is checked before anything is
  * written, and the guide is linked to those of what is online and of its draft once it is.
  *
  * With {@see HelpSearch}, a guide keeps the text to search beside what it says. Both are written at once.
+ *
+ * With an {@see AudienceRegister}, a guide may be for some roles and some people only. Without it, a guide that is given readers is
+ * refused.
  *
  * It does not look at the shape of what it receives : {@see HelpInput} does. It checks what a guide needs to be published, which a
  * draft may still lack.
@@ -81,16 +85,18 @@ class HelpRegister
      * @param callable():DateTimeImmutable|null $clock     Returns the current date ; `null` to read the one of the system.
      * @param HelpMedias|null                   $medias    The media the contents name ; `null` when they name none.
      * @param HelpSearch|null                   $search    How the guides are searched ; `null` when they are not.
+     * @param AudienceRegister|null             $audience  Who reads the guides ; `null` when each one is for everybody.
      */
     public function __construct
     (
-        protected readonly Documents $guides ,
-        protected readonly Documents $revisions ,
-        protected readonly Documents $subjects ,
-        protected readonly array     $languages ,
-        ?callable                    $clock = null ,
-        public readonly ?HelpMedias  $medias = null ,
-        private readonly ?HelpSearch $search = null
+        protected readonly Documents      $guides ,
+        protected readonly Documents      $revisions ,
+        protected readonly Documents      $subjects ,
+        protected readonly array          $languages ,
+        ?callable                         $clock = null ,
+        public readonly ?HelpMedias       $medias = null ,
+        private readonly ?HelpSearch      $search = null ,
+        public readonly ?AudienceRegister $audience = null
     )
     {
         $this->clock = $clock ;
@@ -106,6 +112,11 @@ class HelpRegister
         Schema::KEYWORDS       ,
         Schema::TEXT           ,
     ] ;
+
+    /**
+     * Who reads a guide : both are told together.
+     */
+    public const array AUDIENCE_FIELDS = [ HelpGuide::ROLES , HelpGuide::USERS ] ;
 
     /**
      * How many contents published are kept for each guide, the one online among them.
@@ -141,7 +152,9 @@ class HelpRegister
         HelpGuide::ABOUT       => Filter::DEFAULT ,
         HelpGuide::DRAFT       => Filter::DEFAULT ,
         HelpGuide::OUTDATED    => Filter::DEFAULT ,
+        HelpGuide::ROLES       => Filter::DEFAULT ,
         HelpGuide::STATUS      => Filter::DEFAULT ,
+        HelpGuide::USERS       => Filter::DEFAULT ,
         Schema::_KEY           => Filter::DEFAULT ,
         Schema::ALTERNATE_NAME => Filter::DEFAULT ,
         Schema::DESCRIPTION    => Filter::DEFAULT ,
@@ -165,7 +178,8 @@ class HelpRegister
      * `outdated` names the translations to read again, among those that are published : an empty list tells that all of them are right.
      *
      * @param string               $name    The short name of the guide.
-     * @param array<string, mixed> $fields  What changes, among {@see self::SETTING_FIELDS} and `outdated` ; the rest is left out.
+     * @param array<string, mixed> $fields  What changes, among {@see self::SETTING_FIELDS}, {@see self::AUDIENCE_FIELDS} and
+     *                                      `outdated` ; the rest is left out.
      * @param string|null          $by      The key of the user who changes it.
      * @param bool                 $touched Whether something else of the guide changes, its icon for instance : who changed it, and
      *                                      when, is then kept even without a field.
@@ -173,13 +187,14 @@ class HelpRegister
      * @return void
      *
      * @throws Error404               When there is no such guide.
-     * @throws InvalidFieldsException When the subject is not known, or when `outdated` names something else than a translation.
+     * @throws InvalidFieldsException When the subject or a reader is not known, or when `outdated` names something else than a
+     *                                translation.
      * @throws Throwable              When the base cannot be read or written.
      */
     public function change( string $name , array $fields , ?string $by , bool $touched = false ) :void
     {
         $guide = $this->read( $name ) ;
-        $patch = self::settings( $fields ) ;
+        $patch = [ ...self::settings( $fields ) , ...$this->audienceOf( $fields , $guide ) ] ;
 
         if( array_key_exists( HelpGuide::OUTDATED , $fields ) )
         {
@@ -207,9 +222,9 @@ class HelpRegister
      * Creates a guide, last in its subject. Its readers do not see it until it is published.
      *
      * @param string               $name       Its short name, which never changes.
-     * @param array<string, mixed> $fields     What is told of it, among {@see self::SETTING_FIELDS}, its subject at least ; and what
-     *                                         it says, among {@see self::CONTENT_FIELDS}, which makes its first draft. The rest is
-     *                                         left out.
+     * @param array<string, mixed> $fields     What is told of it, among {@see self::SETTING_FIELDS}, its subject at least ; who reads
+     *                                         it, {@see self::AUDIENCE_FIELDS}, everybody when nothing tells it ; and what it says,
+     *                                         among {@see self::CONTENT_FIELDS}, which makes its first draft. The rest is left out.
      * @param string|null          $by         The key of the user who creates it.
      * @param list<string>|null    $catalogues The catalogues of the media library this user reads ; `null` for all.
      *
@@ -217,7 +232,7 @@ class HelpRegister
      *
      * @throws HelpMediaRefusedException When what it says names a media it cannot.
      * @throws HelpRefusedException      When a guide already has this name.
-     * @throws InvalidFieldsException    When the subject is missing, or not known.
+     * @throws InvalidFieldsException    When the subject is missing, or when it or a reader is not known.
      * @throws Throwable                 When the base cannot be read or written.
      */
     public function create( string $name , array $fields , ?string $by , ?array $catalogues = null ) :void
@@ -226,7 +241,8 @@ class HelpRegister
 
         $this->checkSubject( $about ) ;
 
-        $said = self::only( $fields , self::CONTENT_FIELDS ) ;
+        $audience = $this->audienceOf( $fields ) ;
+        $said     = self::only( $fields , self::CONTENT_FIELDS ) ;
 
         $this->medias?->check( null , HelpMedias::keysOf( $said[ Schema::TEXT ] ?? null ) , catalogues : $catalogues ) ;
 
@@ -234,6 +250,7 @@ class HelpRegister
         [
             HelpGuide::PLACES => [] ,
             ...self::settings( $fields ) ,
+            ...$audience ,
             HelpGuide::DRAFT       => $said === [] ? null : [ ...$said , Schema::AUTHOR => $by , Schema::MODIFIED => $this->now() ] ,
             HelpGuide::MODIFIED_BY => $by ,
             HelpGuide::STATUS      => HelpGuideStatus::DRAFT ,
@@ -498,6 +515,41 @@ class HelpRegister
         }
 
         $this->linkMedias( $name ) ;
+    }
+
+    /**
+     * Returns what is written of the readers a request tells.
+     *
+     * @param array<string, mixed> $fields What the request tells.
+     * @param object|null          $guide  The guide as it is stored ; `null` when it is about to be created.
+     *
+     * @return array<string, mixed> Empty when it tells none.
+     *
+     * @throws InvalidFieldsException When a reader is not known, or when the guides are for everybody here.
+     * @throws Throwable              When the base cannot be read.
+     */
+    private function audienceOf( array $fields , ?object $guide = null ) :array
+    {
+        $told = self::only( $fields , self::AUDIENCE_FIELDS ) ;
+
+        if( $told === [] )
+        {
+            return [] ;
+        }
+
+        if( $this->audience === null )
+        {
+            $errors = [] ;
+
+            foreach( array_keys( $told ) as $field )
+            {
+                $errors[ $field ] = $field . ' is not expected here' ;
+            }
+
+            throw new InvalidFieldsException( $errors ) ;
+        }
+
+        return $this->audience->chosen( $told[ HelpGuide::ROLES ] ?? [] , $told[ HelpGuide::USERS ] ?? [] , $guide ) ;
     }
 
     /**
