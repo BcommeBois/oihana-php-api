@@ -129,6 +129,8 @@ final class HelpFolderTest extends TestCase
         yield 'an image that is not there'      => [ [ 'fr.md' => '![Le panier](images/basket.png)' ]    , 'The image "basket.png" is not beside the text.' ] ;
         yield 'an image told by its number'     => [ [ 'fr.md' => '![Le panier](/medias/100042)' ]       , '"fr.md" names "/medias/100042"' ] ;
         yield 'a link to a media by its number' => [ [ 'fr.md' => '[Le panier](/medias/100042)' ]        , '"fr.md" names "/medias/100042"' ] ;
+        yield 'an icon that is not there'       => [ [ 'fr.md' => '[Panier](#icon-basket.svg)' ]         , 'The icon "basket.svg" is not beside the text.' ] ;
+        yield 'an icon told by its number'      => [ [ 'fr.md' => '> [Livraison](#note-info-100042)' ]   , '"fr.md" names the icon "100042"' ] ;
     }
 
     /**

@@ -247,7 +247,8 @@ class HelpImportCommand extends Kernel
             return $line ;
         }
 
-        $line .= sprintf( ' (%s, %d image(s))' , $guide->languages === [] ? 'no text' : implode( ', ' , $guide->languages ) , $guide->images ) ;
+        $icons = $guide->icons === 0 ? Char::EMPTY : sprintf( ', %d icon(s)' , $guide->icons ) ;
+        $line .= sprintf( ' (%s, %d image(s)%s)' , $guide->languages === [] ? 'no text' : implode( ', ' , $guide->languages ) , $guide->images , $icons ) ;
 
         return $guide->different === [] ? $line : $line . sprintf( ' — not as in the folder, and left as it is : %s' , implode( ', ' , $guide->different ) ) ;
     }

@@ -164,6 +164,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The icons among the words of a help guide are followed** (2026-12-31) — a text may show an icon of the media library in a sentence,
+  `[Basket](#icon-100042)`, or in the title of a note, `[Delivery](#note-success-100042)`. Only the images were known : an icon went to
+  the trash without a word, and a guide copied elsewhere kept a number that is another media there.
+  - The guides hold their icons by a new property of the media library, `icons`, as they hold their images by `medias` : what is online
+    and the draft count. Removing one that is used now answers `409`, with the reason `used`.
+  - An icon added to a text is checked : `422`, with `property` : `icons`. One that is already in the text never keeps from correcting the
+    rest. A guide written before holds its icons from its next writing.
+  - `help:export` writes the icons in a directory `icons`, beside `images`, and the text names their files : `[Basket](#icon-basket.svg)`.
+    `help:import` records them in their own catalogue, or uses again those it holds, and gives the text their keys. A guide one of whose
+    icons is gone is left out and named.
+  - `#note-123456` is a color, not an icon.
+  - `getMarkdownIcons()` and `replaceMarkdownIcons()` read and change these icons ; `MarkdownPattern::ICON` and `ICON_FILE` tell how they
+    are written.
+
+  It is in service when the type of the guides shows the property `icons`, when this property exists in the media library, and when
+  `HelpImporter` is given the catalogue of the icons.
+
+  ⚠️ Until then nothing changes in the application, but `help:export` leaves out a guide that shows an icon, rather than carry a wrong
+  number. In every case, `help:import` refuses a text that names an icon by its number : export the guide again.
 - **A help guide for some readers only** (2026-12-31) — every account read every guide online, those about the administration among them.
   Who writes may now keep a guide for some roles, some people, or both. For anybody else it does not exist : not in the list, the search,
   the counts nor the closest guides, and `404` on its page and its images.

@@ -32,8 +32,6 @@ use Psr\Container\NotFoundExceptionInterface ;
 use Psr\Http\Message\ResponseInterface as Response ;
 use Psr\Http\Message\ServerRequestInterface as Request ;
 
-use xyz\oihana\schema\help\HelpGuide ;
-
 use function oihana\core\container\resolveDependency ;
 use function oihana\medias\helpers\mediaReadableCatalogues ;
 
@@ -160,7 +158,7 @@ abstract class HelpController extends Controller
         }
         catch( HelpMediaRefusedException $exception )
         {
-            $options = [ Output::REASON => $exception->reason , MediaLinkField::PROPERTY => HelpGuide::MEDIAS ] ;
+            $options = [ Output::REASON => $exception->reason , MediaLinkField::PROPERTY => $exception->property ] ;
 
             if( $exception->media !== null )
             {

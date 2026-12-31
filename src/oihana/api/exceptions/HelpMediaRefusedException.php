@@ -7,9 +7,11 @@ use Exception ;
 use oihana\medias\enums\MediaLinkField ;
 use oihana\medias\exceptions\MediaRejectedException ;
 
+use xyz\oihana\schema\help\HelpGuide ;
+
 /**
  * A media the content of a help guide names, and cannot : it does not exist, the guides do not take it, or they would hold too many.
- * A route answers `422`, with the reason and the key of the media.
+ * A route answers `422`, with the reason, the property and the key of the media.
  *
  * ```php
  * try
@@ -18,8 +20,9 @@ use oihana\medias\exceptions\MediaRejectedException ;
  * }
  * catch( HelpMediaRefusedException $exception )
  * {
- *     $exception->reason ; // 'unknownMedia'
- *     $exception->media ;  // '100042'
+ *     $exception->reason ;   // 'unknownMedia'
+ *     $exception->property ; // 'medias', or 'icons' for an icon among the words
+ *     $exception->media ;    // '100042'
  * }
  * ```
  *
@@ -32,8 +35,9 @@ class HelpMediaRefusedException extends Exception
      * Creates the refusal.
      *
      * @param MediaRejectedException $rejection What the media library says.
+     * @param string                 $property  The property of the guide that refuses the media.
      */
-    public function __construct( MediaRejectedException $rejection )
+    public function __construct( MediaRejectedException $rejection , public readonly string $property = HelpGuide::MEDIAS )
     {
         parent::__construct( $rejection->getMessage() , previous : $rejection ) ;
 

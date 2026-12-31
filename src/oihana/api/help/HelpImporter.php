@@ -25,6 +25,7 @@ use org\schema\constants\Schema ;
 use xyz\oihana\schema\help\HelpGuide ;
 
 use function oihana\api\helpers\help\helpSubjectNames ;
+use function oihana\api\helpers\markdown\replaceMarkdownIcons ;
 use function oihana\api\helpers\markdown\replaceMarkdownImages ;
 
 /**
@@ -40,13 +41,13 @@ use function oihana\api\helpers\markdown\replaceMarkdownImages ;
  * | cannot enter                    | it stays out, with the reason, and the others enter                       |
  *
  * Nothing is published, and nobody is the author of what enters. The texts pass the checks of the routes ({@see HelpInput}), the
- * images those of their catalogue ({@see MediaRecorder}) : every image of a guide is checked before the first one is recorded, so
- * that a guide refused leaves none behind. An image already in the catalogue is used again when the catalogue asks it.
+ * images and the icons those of their catalogue ({@see MediaRecorder}) : every file of a guide is checked before the first one is
+ * recorded, so that a guide refused leaves none behind. A file already in its catalogue is used again when the catalogue asks it.
  *
  * An import that stopped is run again : it takes what is missing.
  *
  * ```php
- * $importer = new HelpImporter( $guides , $subjects , $register , $input , $recorder , 'help' ) ;
+ * $importer = new HelpImporter( $guides , $subjects , $register , $input , $recorder , 'help' , 'icons' ) ;
  *
  * $importer->import( '/srv/api/backups/help' ) ;                // tells what would be, and writes nothing
  * $importer->import( '/srv/api/backups/help' , apply : true ) ;
@@ -67,9 +68,12 @@ final readonly class HelpImporter
      * @param MediaRecorder|null $recorder  The way in of the images ; `null` when the guides have none. The register then needs its
      *                                      media too.
      * @param string|null        $catalogue The key of the catalogue the images enter ; needed with `$recorder`.
+     * @param string|null        $icons     The key of the catalogue the icons among the words enter ; `null` when a guide that shows one
+     *                                      stays out. It needs `$recorder`, and guides that hold their icons
+     *                                      ({@see HelpMedias::showsIcons()}).
      *
      * @throws InvalidArgumentException When the way in of the images comes without their catalogue, or without the media of the
-     *                                  register.
+     *                                  register, or when the catalogue of the icons comes without what it needs.
      */
     public function __construct
     (
@@ -78,12 +82,18 @@ final readonly class HelpImporter
         private HelpRegister   $register ,
         private HelpInput      $input ,
         private ?MediaRecorder $recorder  = null ,
-        private ?string        $catalogue = null
+        private ?string        $catalogue = null ,
+        private ?string        $icons     = null
     )
     {
         if( $recorder !== null && ( $catalogue === null || $register->medias === null ) )
         {
             throw new InvalidArgumentException( 'The import of the help guides needs the catalogue of their images, and a register that has the media.' ) ;
+        }
+
+        if( $icons !== null && ( $recorder === null || !$register->medias->showsIcons() ) )
+        {
+            throw new InvalidArgumentException( 'The import of the icons of the help guides needs their way in, and guides that hold their icons.' ) ;
         }
     }
 
@@ -91,6 +101,11 @@ final readonly class HelpImporter
      * The address of an image that is not recorded yet, for the checks of the text.
      */
     private const string PENDING = '/medias/0' ;
+
+    /**
+     * The key of an icon that is not recorded yet, for the checks of the text.
+     */
+    private const string PENDING_ICON = '0' ;
 
     /**
      * What is read of a guide already here.
@@ -161,7 +176,7 @@ final readonly class HelpImporter
             $starts() ;
         }
 
-        $bytes = [] ; // what the images that would enter weigh, by their content
+        $bytes = [] ; // what the files that would enter weigh, by catalogue, then by their content
 
         foreach( $entering as $guide )
         {
@@ -179,64 +194,81 @@ final readonly class HelpImporter
     }
 
     /**
-     * Checks the images of a guide. None is recorded.
+     * Returns the catalogue the images or the icons enter.
      *
-     * @param HelpFolder           $folder The folder.
-     * @param HelpFolderGuide      $guide  The guide.
-     * @param object|null          $here   The guide already here, if any : what it shows online stays linked to it.
-     * @param array<string, int>   $bytes  What the images that would enter weigh, by their content.
+     * @param string $kind {@see HelpFolder::IMAGES} or {@see HelpFolder::ICONS}.
      *
-     * @return array<string, int> The same, with the images of this guide.
+     * @return string|null Null when the guides take none here.
+     */
+    private function catalogueOf( string $kind ) :?string
+    {
+        return $kind === HelpFolder::ICONS ? $this->icons : $this->catalogue ;
+    }
+
+    /**
+     * Checks the images or the icons of a guide. None is recorded.
      *
-     * @throws FileException          When an image cannot be read.
-     * @throws MediaRejectedException When its catalogue refuses it.
+     * @param string                            $kind   {@see HelpFolder::IMAGES} or {@see HelpFolder::ICONS}.
+     * @param HelpFolder                        $folder The folder.
+     * @param HelpFolderGuide                   $guide  The guide.
+     * @param object|null                       $here   The guide already here, if any : what it shows online stays linked to it.
+     * @param array<string, array<string, int>> $bytes  What the files that would enter weigh, by catalogue, then by their content.
+     *
+     * @return array<string, array<string, int>> The same, with the files of this guide.
+     *
+     * @throws FileException          When a file cannot be read or is refused.
+     * @throws MediaRejectedException When the guides hold no such media.
      * @throws Throwable              When the base or the storage cannot be read.
      */
-    private function checkImages( HelpFolder $folder , HelpFolderGuide $guide , ?object $here , array $bytes ) :array
+    private function checkFiles( string $kind , HelpFolder $folder , HelpFolderGuide $guide , ?object $here , array $bytes ) :array
     {
-        $images = $guide->images() ;
+        $isIcon    = $kind === HelpFolder::ICONS ;
+        $word      = $isIcon ? 'icon' : 'image' ;
+        $files     = $isIcon ? $guide->icons() : $guide->images() ;
+        $catalogue = $this->catalogueOf( $kind ) ;
 
-        if( $images === [] )
+        if( $files === [] )
         {
             return $bytes ;
         }
 
-        if( $this->recorder === null || $this->catalogue === null )
+        if( $this->recorder === null || $catalogue === null )
         {
-            throw new FileException( 'The guides take no image here.' ) ;
+            throw new FileException( sprintf( 'The guides take no %s here.' , $word ) ) ;
         }
 
-        $shown = array_fill_keys( HelpMedias::keysOf( $here->{ Schema::TEXT } ?? null ) , true ) ;
+        $online = $here->{ Schema::TEXT } ?? null ;
+        $shown  = array_fill_keys( $isIcon ? HelpMedias::iconsOf( $online ) : HelpMedias::keysOf( $online ) , true ) ;
 
-        foreach( $images as $image )
+        foreach( $files as $file )
         {
-            $path  = $folder->image( $guide->name , $image ) ;
-            $total = array_sum( $bytes ) ;
+            $entering = array_sum( $bytes[ $catalogue ] ?? [] ) ;
+            $stored   = array_sum( array_map( array_sum( ... ) , $bytes ) ) ;
 
             try
             {
-                $entry = $this->recorder->check( $this->catalogue , $path , $image , entering : $total , stored : $total ) ;
+                $entry = $this->recorder->check( $catalogue , self::path( $kind , $folder , $guide->name , $file ) , $file , entering : $entering , stored : $stored ) ;
             }
             catch( MediaRejectedException $exception )
             {
-                throw new FileException( sprintf( 'The image "%s" is refused : %s' , $image , $exception->getMessage() ) , previous : $exception ) ;
+                throw new FileException( sprintf( 'The %s "%s" is refused : %s' , $word , $file , $exception->getMessage() ) , previous : $exception ) ;
             }
 
             $key = $entry->existing === null ? null : self::keyOf( $entry->existing ) ;
 
             if( $key === null )
             {
-                $bytes[ $entry->sha256 ] = $entry->size ;
+                $bytes[ $catalogue ][ $entry->sha256 ] = $entry->size ;
             }
 
             $shown[ $key ?? $entry->sha256 ] = true ;
         }
 
-        $max = $this->register->medias?->max() ?? 0 ;
+        $max = $this->register->medias?->max( $isIcon ? HelpMedias::ICONS : HelpGuide::MEDIAS ) ?? 0 ;
 
         if( count( $shown ) > $max )
         {
-            throw new FileException( sprintf( 'It would show %d images, those that are online among them : a guide shows %d at most.' , count( $shown ) , $max ) ) ;
+            throw new FileException( sprintf( 'It would show %1$d %2$s, those that are online among them : a guide shows %3$d at most.' , count( $shown ) , $kind , $max ) ) ;
         }
 
         return $bytes ;
@@ -295,21 +327,23 @@ final readonly class HelpImporter
      * @param object|null              $here     The guide already here, if any : it has no draft.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
      * @param bool                     $apply    Whether it is written.
-     * @param array<string, int>       $bytes    What the images that would enter weigh, by their content : those of this guide are added.
+     * @param array<string, array<string, int>> $bytes What the files that would enter weigh, by catalogue, then by their content : those
+     *                                                 of this guide are added.
      *
      * @return HelpImportGuide
      *
-     * @throws FileException             When its subject is not here, or when an image cannot be read or is refused.
-     * @throws HelpMediaRefusedException When it cannot show an image.
+     * @throws FileException             When its subject is not here, or when an image or an icon cannot be read or is refused.
+     * @throws HelpMediaRefusedException When it cannot show an image or an icon.
      * @throws HelpRefusedException      When somebody wrote it meanwhile.
      * @throws InvalidFieldsException    When something it tells is refused.
      * @throws Throwable                 When the base or the storage cannot be read or written.
      */
     private function enter( HelpFolder $folder , HelpFolderGuide $guide , ?object $here , array $subjects , bool $apply , array &$bytes ) :HelpImportGuide
     {
+        $icons   = $guide->icons() ;
         $images  = $guide->images() ;
         $content = array_intersect_key( $guide->fields , array_flip( HelpRegister::CONTENT_FIELDS ) ) ;
-        $pending = self::shows( $guide , array_fill_keys( $images , self::PENDING ) ) ;
+        $pending = self::shows( $guide , array_fill_keys( $images , self::PENDING ) , array_fill_keys( $icons , self::PENDING_ICON ) ) ;
 
         if( $here === null )
         {
@@ -331,11 +365,14 @@ final readonly class HelpImporter
             $about  = null ;
         }
 
-        $weighed = $this->checkImages( $folder , $guide , $here , $apply ? [] : $bytes ) ;
+        $weighed = $this->checkFiles( HelpFolder::IMAGES , $folder , $guide , $here , $apply ? [] : $bytes ) ;
+        $weighed = $this->checkFiles( HelpFolder::ICONS  , $folder , $guide , $here , $weighed ) ;
 
         if( $apply )
         {
-            $fields = [ ...$fields , ...self::shows( $guide , $this->record( $folder , $guide->name , $images ) ) ] ;
+            $addresses = array_map( static fn( string $key ) :string => '/medias/' . $key , $this->record( HelpFolder::IMAGES , $folder , $guide->name , $images ) ) ;
+            $keys      = $this->record( HelpFolder::ICONS , $folder , $guide->name , $icons ) ;
+            $fields    = [ ...$fields , ...self::shows( $guide , $addresses , $keys ) ] ;
 
             if( $here === null )
             {
@@ -356,7 +393,8 @@ final readonly class HelpImporter
             $here === null ? HelpImportOutcome::CREATED : HelpImportOutcome::REPLACED ,
             array_keys( $guide->texts() ) ,
             count( $images ) ,
-            $here === null ? [] : self::different( $here , $guide->fields , $subjects )
+            $here === null ? [] : self::different( $here , $guide->fields , $subjects ) ,
+            icons : count( $icons )
         ) ;
     }
 
@@ -397,36 +435,54 @@ final readonly class HelpImporter
     }
 
     /**
-     * Records the images of a guide.
+     * Returns the path of an image or of an icon in the folder.
      *
+     * @param string     $kind   {@see HelpFolder::IMAGES} or {@see HelpFolder::ICONS}.
+     * @param HelpFolder $folder The folder.
+     * @param string     $guide  The short name of the guide.
+     * @param string     $file   The name of the file.
+     *
+     * @return string
+     *
+     * @throws FileException When the guide has no such name.
+     */
+    private static function path( string $kind , HelpFolder $folder , string $guide , string $file ) :string
+    {
+        return $kind === HelpFolder::ICONS ? $folder->icon( $guide , $file ) : $folder->image( $guide , $file ) ;
+    }
+
+    /**
+     * Records the images or the icons of a guide.
+     *
+     * @param string       $kind   {@see HelpFolder::IMAGES} or {@see HelpFolder::ICONS}.
      * @param HelpFolder   $folder The folder.
      * @param string       $guide  The short name of the guide.
-     * @param list<string> $images The names of their files. They were checked.
+     * @param list<string> $files  The names of their files. They were checked.
      *
-     * @return array<string, string> Their addresses in the media library, by the names of their files.
+     * @return array<string, string> Their keys in the media library, by the names of their files.
      *
      * @throws Throwable When the base or the storage cannot be written.
      */
-    private function record( HelpFolder $folder , string $guide , array $images ) :array
+    private function record( string $kind , HelpFolder $folder , string $guide , array $files ) :array
     {
-        $addresses = [] ;
+        $keys = [] ;
 
-        foreach( $images as $image )
+        foreach( $files as $file )
         {
             $media = $this->recorder?->record
             (
-                catalogue  : (string) $this->catalogue ,
-                file       : $folder->image( $guide , $image ) ,
+                catalogue  : (string) $this->catalogueOf( $kind ) ,
+                file       : self::path( $kind , $folder , $guide , $file ) ,
                 provenance : MediaProvenance::UPLOADED ,
-                fields     : [ Schema::NAME => $image ] ,
-                filename   : $image ,
+                fields     : [ Schema::NAME => $file ] ,
+                filename   : $file ,
                 examined   : true // by the check
             ) ;
 
-            $addresses[ $image ] = '/medias/' . self::keyOf( $media ) ;
+            $keys[ $file ] = self::keyOf( $media ) ;
         }
 
-        return $addresses ;
+        return $keys ;
     }
 
     /**
@@ -442,16 +498,23 @@ final readonly class HelpImporter
     }
 
     /**
-     * Returns the texts of a guide, with other addresses for its images.
+     * Returns the texts of a guide, with other addresses for its images and the keys of its icons.
      *
      * @param HelpFolderGuide       $guide     The guide.
-     * @param array<string, string> $addresses The addresses, by the names of the files.
+     * @param array<string, string> $addresses The addresses of the images, by the names of their files.
+     * @param array<string, string> $keys      The keys of the icons, by the names of their files.
      *
      * @return array<string, array<string, string>> The field of its texts ; empty when it has none.
      */
-    private static function shows( HelpFolderGuide $guide , array $addresses ) :array
+    private static function shows( HelpFolderGuide $guide , array $addresses , array $keys ) :array
     {
-        $shows = static fn( string $text ) :string => replaceMarkdownImages( $text , MarkdownPattern::FILE , $addresses ) ;
+        $shows = static fn( string $text ) :string => replaceMarkdownIcons
+        (
+            replaceMarkdownImages( $text , MarkdownPattern::FILE , $addresses ) ,
+            MarkdownPattern::ICON_FILE ,
+            $keys
+        ) ;
+
         $texts = array_map( $shows , $guide->texts() ) ;
 
         return $texts === [] ? [] : [ Schema::TEXT => $texts ] ;

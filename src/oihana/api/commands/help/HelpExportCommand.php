@@ -137,7 +137,9 @@ class HelpExportCommand extends Kernel
 
         foreach( $export->guides as $name => $images )
         {
-            $io->writeln( sprintf( ' %s : %d image(s)' , $name , $images ) ) ;
+            $icons = $export->icons[ $name ] ?? 0 ;
+
+            $io->writeln( sprintf( ' %s : %d image(s)' , $name , $images ) . ( $icons === 0 ? Char::EMPTY : sprintf( ', %d icon(s)' , $icons ) ) ) ;
         }
 
         if( $export->drafts !== [] )

@@ -33,6 +33,8 @@ use function oihana\files\writeFileAtomic ;
  *     ├── guide.toml            its subject, its color, its pages, its titles…
  *     ├── fr.md                 what it says in French
  *     ├── en.md                 what it says in English
+ *     ├── icons/
+ *     │   └── basket.svg        shown by `[Basket](#icon-basket.svg)`, or by a note, `[Delivery](#note-success-basket.svg)`
  *     └── images/
  *         └── basket.png        shown by `![The basket](images/basket.png)`
  * ```
@@ -83,6 +85,11 @@ final readonly class HelpFolder
     ] ;
 
     /**
+     * The directory of the icons among the words of a guide.
+     */
+    public const string ICONS = 'icons' ;
+
+    /**
      * The directory of the images of a guide.
      */
     public const string IMAGES = 'images' ;
@@ -106,6 +113,21 @@ final readonly class HelpFolder
      * What names a language : `fr`, `pt-BR`.
      */
     private const string LANGUAGE_PATTERN = '/^[a-z]{2,3}(-[A-Za-z0-9]+)*\z/' ;
+
+    /**
+     * Returns the path of an icon of a guide.
+     *
+     * @param string $guide The short name of the guide.
+     * @param string $icon  The name of the file, as {@see HelpFolderGuide::icons()} gives it.
+     *
+     * @return string
+     *
+     * @throws FileException When the guide has no such name.
+     */
+    public function icon( string $guide , string $icon ) :string
+    {
+        return joinPaths( $this->path( $guide ) , self::ICONS , basename( $icon ) ) ;
+    }
 
     /**
      * Returns the path of an image of a guide.
@@ -147,7 +169,8 @@ final readonly class HelpFolder
      *
      * @throws DirectoryException When its directory cannot be read.
      * @throws FileException      When its settings are missing or cannot be read, when they tell something unknown, when a text is not
-     *                            named by its language or names a media by its number, or when an image is missing.
+     *                            named by its language or names a media by its number, or when an image or an icon is
+     *                            missing.
      */
     public function read( string $name ) :HelpFolderGuide
     {
@@ -179,21 +202,30 @@ final readonly class HelpFolder
             }
         }
 
+        foreach( $guide->icons() as $icon )
+        {
+            if( !$this->holds( $this->icon( $name , $icon ) ) )
+            {
+                throw new FileException( sprintf( 'The icon "%s" is not beside the text.' , $icon ) ) ;
+            }
+        }
+
         return $guide ;
     }
 
     /**
-     * Writes a guide. A text or an image already there is replaced.
+     * Writes a guide. A text, an image or an icon already there is replaced.
      *
      * @param HelpFolderGuide                 $guide  The guide. What it does not tell is not written.
      * @param array<string, iterable<string>> $images The contents of its images, piece by piece, by the name of their file.
+     * @param array<string, iterable<string>> $icons  The contents of its icons, in the same way.
      *
      * @return void
      *
      * @throws DirectoryException When a directory cannot be made.
      * @throws FileException      When the guide or a language has no name a file can have, or when a file cannot be written.
      */
-    public function write( HelpFolderGuide $guide , array $images = [] ) :void
+    public function write( HelpFolderGuide $guide , array $images = [] , array $icons = [] ) :void
     {
         $directory = $this->path( $guide->name ) ;
         $settings  = [] ;
@@ -222,14 +254,17 @@ final readonly class HelpFolder
             self::put( joinPaths( $directory , $language . FileExtension::MD ) , $text ) ;
         }
 
-        if( $images !== [] )
+        foreach( [ self::IMAGES => $images , self::ICONS => $icons ] as $kind => $files )
         {
-            makeDirectory( joinPaths( $directory , self::IMAGES ) , self::DIRECTORY_PERMISSIONS ) ;
-        }
+            if( $files !== [] )
+            {
+                makeDirectory( joinPaths( $directory , $kind ) , self::DIRECTORY_PERMISSIONS ) ;
+            }
 
-        foreach( $images as $image => $content )
-        {
-            writeFileAtomic( $this->image( $guide->name , $image ) , $content , self::FILE_PERMISSIONS ) ;
+            foreach( $files as $file => $content )
+            {
+                writeFileAtomic( joinPaths( $directory , $kind , basename( $file ) ) , $content , self::FILE_PERMISSIONS ) ;
+            }
         }
     }
 
@@ -344,6 +379,11 @@ final readonly class HelpFolder
         if( preg_match( MarkdownPattern::MEDIA_ADDRESS , $text , $address ) === 1 )
         {
             throw new FileException( sprintf( '"%s" names "%s" : this number is another media here. Put the image in "%s".' , basename( $file ) , $address[ 0 ] , self::IMAGES ) ) ;
+        }
+
+        if( preg_match( MarkdownPattern::ICON , $text , $icon ) === 1 )
+        {
+            throw new FileException( sprintf( '"%s" names the icon "%s" : this number is another media here. Put the icon in "%s".' , basename( $file ) , $icon[ 1 ] , self::ICONS ) ) ;
         }
 
         return $text ;

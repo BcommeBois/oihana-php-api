@@ -21,6 +21,7 @@ use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 use xyz\oihana\schema\help\HelpGuide ;
 
 use function oihana\api\helpers\help\helpSubjectNames ;
+use function oihana\api\helpers\markdown\replaceMarkdownIcons ;
 use function oihana\api\helpers\markdown\replaceMarkdownImages ;
 use function oihana\core\strings\slugify ;
 use function oihana\files\deleteDirectory ;
@@ -29,7 +30,8 @@ use function oihana\medias\helpers\mediaFileName ;
 /**
  * Writes the help guides in a folder ({@see HelpFolder}), to bring them in another installation.
  *
- * What changes from an installation to another is told otherwise : the subject by its name, the images by their files.
+ * What changes from an installation to another is told otherwise : the subject by its name, the images and the icons among the words by
+ * their files.
  *
  * | The guide                | What is written                                              |
  * |--------------------------|--------------------------------------------------------------|
@@ -37,8 +39,8 @@ use function oihana\medias\helpers\mediaFileName ;
  * | offline, with a draft    | its draft                                                    |
  * | offline, without a draft | what was online                                              |
  *
- * Its author, its dates, its former contents and its icon are not written. The icon travels with its catalogue, by the export of the
- * media library.
+ * Its author, its dates, its former contents and its own icon are not written. This icon travels with its catalogue, by the export of
+ * the media library.
  *
  * ```php
  * $exporter = new HelpExporter( $guides , $subjects , $medias , $storages ) ;
@@ -84,6 +86,16 @@ final readonly class HelpExporter
     private const int CHUNK = 65536 ;
 
     /**
+     * An icon, for the reasons of a refusal. It also names the file of one that has no name.
+     */
+    private const string ICON = 'icon' ;
+
+    /**
+     * An image, for the reasons of a refusal.
+     */
+    private const string IMAGE = 'image' ;
+
+    /**
      * What is read of a guide, as it is stored.
      */
     private const array GUIDE_FIELDS =
@@ -104,8 +116,8 @@ final readonly class HelpExporter
     /**
      * Writes the guides in a new folder.
      *
-     * A guide that cannot be written whole is left out and told : its subject or one of its images is gone, or its text names a media
-     * otherwise than by an image. The others are written.
+     * A guide that cannot be written whole is left out and told : its subject, one of its images or of its icons is gone, or its text
+     * names a media otherwise. The others are written.
      *
      * @param string       $directory The path of the folder : nothing may be there.
      * @param list<string> $names     The short names of the guides to write ; none for all of them.
@@ -129,6 +141,7 @@ final readonly class HelpExporter
         $written  = [] ;
         $drafts   = [] ;
         $refused  = [] ;
+        $counts   = [] ;
 
         try
         {
@@ -139,7 +152,7 @@ final readonly class HelpExporter
 
                 try
                 {
-                    [ $fields , $images ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects ) ;
+                    [ $fields , $images , $icons ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects ) ;
                 }
                 catch( FileException $exception )
                 {
@@ -147,9 +160,10 @@ final readonly class HelpExporter
                     continue ;
                 }
 
-                $folder->write( new HelpFolderGuide( $name , $fields ) , $images ) ;
+                $folder->write( new HelpFolderGuide( $name , $fields ) , $images , $icons ) ;
 
                 $written[ $name ] = count( $images ) ;
+                $counts [ $name ] = count( $icons  ) ;
 
                 if( $online && $draft !== null )
                 {
@@ -167,7 +181,7 @@ final readonly class HelpExporter
             throw $exception ;
         }
 
-        return new HelpExport( $directory , $written , $drafts , $refused ) ;
+        return new HelpExport( $directory , $written , $drafts , $refused , $counts ) ;
     }
 
     /**
@@ -219,32 +233,33 @@ final readonly class HelpExporter
     }
 
     /**
-     * Finds the images some texts show, and gives each one a file.
+     * Finds the images or the icons some texts show, and gives each one a file.
      *
-     * @param array<string, mixed> $texts The texts, by language.
+     * @param string                   $kind         {@see self::IMAGE} or {@see self::ICON}.
+     * @param array<array-key, string> $descriptions The description of each one, by its key.
      *
-     * @return array{array<array-key, string>, array<string, iterable<string>>} The name of the file of each image, by its key, then the
+     * @return array{array<array-key, string>, array<string, iterable<string>>} The name of the file of each one, by its key, then the
      *                                                                         contents of the files, by their names.
      *
-     * @throws FileException When an image or its file is gone.
+     * @throws FileException When one of them or its file is gone.
      * @throws Throwable     When the base or the storage cannot be read.
      */
-    private function images( array $texts ) :array
+    private function files( string $kind , array $descriptions ) :array
     {
         $files    = [] ; // the name of each file, by its content : an image sent twice is written once
         $names    = [] ;
         $contents = [] ;
 
-        foreach( self::descriptions( $texts ) as $key => $description )
+        foreach( $descriptions as $key => $description )
         {
             $key     = (string) $key ;
-            $media   = $this->medias?->find( $key ) ?? throw new FileException( sprintf( 'The image /medias/%s is gone.' , $key ) ) ;
+            $media   = $this->medias?->find( $key ) ?? throw new FileException( sprintf( 'The %s /medias/%s is gone.' , $kind , $key ) ) ;
             $sha256  = self::text( $media , Schema::SHA256 ) ;
             $storage = $this->storages?->get( self::text( $media , MediaProp::STORAGE ) ) ;
 
             if( $storage === null || $sha256 === Char::EMPTY || !$storage->has( $sha256 ) )
             {
-                throw new FileException( sprintf( 'The file of the image /medias/%s is missing.' , $key ) ) ;
+                throw new FileException( sprintf( 'The file of the %s /medias/%s is missing.' , $kind , $key ) ) ;
             }
 
             $files[ $sha256 ] ??= self::fileName( $media , $description , $key , $files ) ;
@@ -373,8 +388,8 @@ final readonly class HelpExporter
      * @param object                   $content  What it says : itself, or its draft.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
      *
-     * @return array{array<string, mixed>, array<string, iterable<string>>} Its fields, then the contents of its images, by the names of
-     *                                                                     their files.
+     * @return array{array<string, mixed>, array<string, iterable<string>>, array<string, iterable<string>>} Its fields, then the
+     *         contents of its images and those of its icons, by the names of their files.
      *
      * @throws FileException When it cannot be written whole.
      * @throws Throwable     When the base or the storage cannot be read.
@@ -390,13 +405,23 @@ final readonly class HelpExporter
 
         $texts = self::byLanguage( $content->{ Schema::TEXT } ?? null ) ;
 
-        [ $names , $images ] = $this->images( $texts ) ;
+        $shown = HelpMedias::iconsOf( $texts ) ;
+
+        if( $shown !== [] && $this->medias?->showsIcons() !== true )
+        {
+            throw new FileException( sprintf( 'Its text shows the icon %s, and the icons of the guides do not travel : this number is another media elsewhere.' , $shown[ 0 ] ) ) ;
+        }
+
+        [ $names , $images ] = $this->files( self::IMAGE , self::descriptions( $texts ) ) ;
+        [ $marks , $icons  ] = $this->files( self::ICON  , array_fill_keys( $shown , self::ICON ) ) ;
 
         $addresses = array_map( static fn( string $name ) :string => HelpFolder::IMAGES . Char::SLASH . $name , $names ) ;
 
         foreach( $texts as $language => $text )
         {
-            $texts[ $language ] = replaceMarkdownImages( is_string( $text ) ? $text : Char::EMPTY , MarkdownPattern::MEDIA , $addresses ) ;
+            $text = replaceMarkdownImages( is_string( $text ) ? $text : Char::EMPTY , MarkdownPattern::MEDIA , $addresses ) ;
+
+            $texts[ $language ] = replaceMarkdownIcons( $text , MarkdownPattern::ICON , $marks ) ;
 
             if( preg_match( MarkdownPattern::MEDIA_ADDRESS , $texts[ $language ] , $address ) === 1 )
             {
@@ -416,6 +441,6 @@ final readonly class HelpExporter
             Schema::TEXT           => $texts ,
         ] ;
 
-        return [ array_filter( $fields , static fn( mixed $value ) :bool => $value !== null && $value !== [] ) , $images ] ;
+        return [ array_filter( $fields , static fn( mixed $value ) :bool => $value !== null && $value !== [] ) , $images , $icons ] ;
     }
 }

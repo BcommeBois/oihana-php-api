@@ -244,7 +244,7 @@ class HelpRegister
         $audience = $this->audienceOf( $fields ) ;
         $said     = self::only( $fields , self::CONTENT_FIELDS ) ;
 
-        $this->medias?->check( null , HelpMedias::keysOf( $said[ Schema::TEXT ] ?? null ) , catalogues : $catalogues ) ;
+        $this->checkMedias( null , [ $said[ Schema::TEXT ] ?? null ] , [] , $catalogues ) ;
 
         $guide =
         [
@@ -498,13 +498,7 @@ class HelpRegister
 
         $online = $guide->{ Schema::TEXT } ?? null ;
 
-        $this->medias?->check
-        (
-            $name ,
-            HelpMedias::keysOf( $online , $written[ Schema::TEXT ] ?? null ) ,
-            HelpMedias::keysOf( $online , $draft->{ Schema::TEXT } ?? null ) ,
-            $catalogues
-        ) ;
+        $this->checkMedias( $name , [ $online , $written[ Schema::TEXT ] ?? null ] , [ $online , $draft->{ Schema::TEXT } ?? null ] , $catalogues ) ;
 
         // The date is asked again when it is written : of two people who write at once, the second one is told.
         $patch = [ HelpGuide::DRAFT => $written , HelpGuide::MODIFIED_BY => $by , ...( $this->search?->drafted( $written ) ?? [] ) ] ;
@@ -550,6 +544,25 @@ class HelpRegister
         }
 
         return $this->audience->chosen( $told[ HelpGuide::ROLES ] ?? [] , $told[ HelpGuide::USERS ] ?? [] , $guide ) ;
+    }
+
+    /**
+     * Refuses the images and the icons some texts cannot name, before anything is written.
+     *
+     * @param string|null       $name       The short name of the guide ; null when it is about to be created.
+     * @param list<mixed>       $texts      The texts the guide would hold, online and in its draft.
+     * @param list<mixed>       $known      Those it holds : what they name is not checked again.
+     * @param list<string>|null $catalogues The catalogues the writer reads ; null for all.
+     *
+     * @return void
+     *
+     * @throws HelpMediaRefusedException When a media is refused, or when the guide would hold too many.
+     * @throws Throwable                 When the base cannot be read.
+     */
+    private function checkMedias( ?string $name , array $texts , array $known , ?array $catalogues ) :void
+    {
+        $this->medias?->check     ( $name , HelpMedias::keysOf ( ...$texts ) , HelpMedias::keysOf ( ...$known ) , $catalogues ) ;
+        $this->medias?->checkIcons( $name , HelpMedias::iconsOf( ...$texts ) , HelpMedias::iconsOf( ...$known ) , $catalogues ) ;
     }
 
     /**
@@ -762,7 +775,9 @@ class HelpRegister
         $guide = $this->read( $name ) ;
         $draft = self::draftOf( $guide ) ;
 
-        $this->medias->link( $name , HelpMedias::keysOf( $guide->{ Schema::TEXT } ?? null , $draft->{ Schema::TEXT } ?? null ) ) ;
+        $texts = [ $guide->{ Schema::TEXT } ?? null , $draft->{ Schema::TEXT } ?? null ] ;
+
+        $this->medias->link( $name , HelpMedias::keysOf( ...$texts ) , HelpMedias::iconsOf( ...$texts ) ) ;
     }
 
     /**
