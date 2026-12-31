@@ -63,6 +63,7 @@ final class LegalInputTest extends TestCase
         yield 'an empty draft'               => [ 'draft'    , [] ] ;
         yield 'a draft that lacks a lot'     => [ 'draft'    , [ 'headline' => [ 'en' => 'Your data' ] , 'text' => null , 'strategy' => null , 'deadline' => null , 'fullReadRequired' => null , 'reviewRequired' => null ] ] ;
         yield 'a draft, all of it'           => [ 'draft'    , [ 'headline' => [ 'fr' => 'Titre' ] , 'text' => [ 'fr' => "# Titre\n\n**Vos données**" ] , 'changeSummary' => [ 'fr' => 'Une durée change' ] , 'strategy' => 'deadline' , 'deadline' => '2030-04-16T00:00:00+02:00' , 'fullReadRequired' => true , 'reviewRequired' => false ] ] ;
+        yield 'a draft and the date read'    => [ 'draft'    , [ 'modified' => '2030-03-03T08:58:12.401Z' , 'strategy' => 'reminder' ] ] ;
         yield 'the longest title'            => [ 'draft'    , [ 'headline' => [ 'fr' => str_repeat( 'é' , 200 ) ] ] ] ;
         yield 'the longest summary'          => [ 'draft'    , [ 'changeSummary' => [ 'fr' => str_repeat( 'é' , 2_000 ) ] ] ] ;
         yield 'the longest content'          => [ 'draft'    , [ 'text' => [ 'fr' => str_repeat( 'é' , 100_000 ) ] ] ] ;
@@ -159,6 +160,7 @@ final class LegalInputTest extends TestCase
         yield 'a word to read in full'    => [ 'draft' , [ 'fullReadRequired' => 'true' ]                             , 'fullReadRequired' , 'true or false' ] ;
         yield 'a number to read in full'  => [ 'draft' , [ 'fullReadRequired' => 0 ]                                  , 'fullReadRequired' , 'true or false' ] ;
         yield 'a list to read in full'    => [ 'draft' , [ 'fullReadRequired' => [] ]                                 , 'fullReadRequired' , 'true or false' ] ;
+        yield 'a draft and a wrong date'  => [ 'draft' , [ 'modified' => 7 ]                                          , 'modified' , 'string' ] ;
         yield 'a draft and its author'    => [ 'draft' , [ 'author' => '42' ]                                         , 'author' , 'not expected' ] ;
         yield 'a deadline without a zone' => [ 'draft' , [ 'deadline' => '2030-04-16T00:00:00' ]                      , 'deadline' , 'time zone' ] ;
 

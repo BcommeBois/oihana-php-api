@@ -124,11 +124,11 @@ final class LegalRegisterTest extends TestCase
     }
 
     /**
-     * The date of the draft, as the person who publishes it was shown.
+     * The date of the draft, as the person who writes or publishes it was shown ; `null` when there is none.
      */
-    private function modified() :string
+    private function modified() :?string
     {
-        return $this->versions->rows[ self::NAME . '-draft' ][ Schema::MODIFIED ] ;
+        return $this->versions->rows[ self::NAME . '-draft' ][ Schema::MODIFIED ] ?? null ;
     }
 
     /**
@@ -138,7 +138,7 @@ final class LegalRegisterTest extends TestCase
      */
     private function publish( array $fields = [] , ?string $from = null , ?string $through = null ) :int
     {
-        $this->register->write( self::NAME , self::fields( $fields ) , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields( $fields ) , $this->modified() , self::LEA ) ;
 
         return $this->register->publish( self::NAME , $this->modified() , self::MARIE , $from , $through ) ;
     }
@@ -268,7 +268,7 @@ final class LegalRegisterTest extends TestCase
 
         $this->assertFalse( $this->version( 2 )[ LegalDocumentVersion::REVIEW_REQUIRED ] ) ;
 
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
 
         $this->assertTrue( $this->version( 'draft' )[ LegalDocumentVersion::REVIEW_REQUIRED ] ) ; // told anew each time
     }
@@ -281,7 +281,7 @@ final class LegalRegisterTest extends TestCase
     {
         $kept = fn( int|string $number ) :mixed => $this->version( $number )[ LegalDocumentVersion::FULL_READ_REQUIRED ] ;
 
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
         $this->assertFalse( $kept( 'draft' ) ) ;
 
         $this->publish() ;
@@ -290,7 +290,7 @@ final class LegalRegisterTest extends TestCase
         $this->publish( [ LegalDocumentVersion::FULL_READ_REQUIRED => true ] ) ;
         $this->assertTrue( $kept( 2 ) ) ;
 
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
         $this->assertTrue( $kept( 'draft' ) ) ;
 
         $this->publish( [ LegalDocumentVersion::FULL_READ_REQUIRED => null ] ) ;
@@ -307,7 +307,7 @@ final class LegalRegisterTest extends TestCase
 
         unset( $this->versions->rows[ self::NAME . '-1' ][ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
 
-        $this->register->write( self::NAME , self::fields( [] ) , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields( [] ) , $this->modified() , self::LEA ) ;
         $this->assertFalse( $this->version( 'draft' )[ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
 
         unset( $this->versions->rows[ self::NAME . '-draft' ][ LegalDocumentVersion::FULL_READ_REQUIRED ] ) ;
@@ -441,17 +441,17 @@ final class LegalRegisterTest extends TestCase
      */
     public function testADraftChangedSinceItWasReadIsNotPublished() :void
     {
-        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields() , $this->modified() , self::LEA ) ;
 
         $read = $this->modified() ;
 
-        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ) ) ;
         $this->assertSame( [ 'draft' => LegalDocumentStatus::DRAFT ] , $this->states() ) ;
 
         // It is told first : what is missing is not what the person sees.
-        $this->register->write( self::NAME , [ Schema::TEXT => null ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::TEXT => null ] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $read , self::MARIE ) ) ) ;
     }
@@ -461,9 +461,9 @@ final class LegalRegisterTest extends TestCase
      */
     public function testADraftChangedAtTheSameMomentIsNotPublished() :void
     {
-        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields() , $this->modified() , self::LEA ) ;
 
-        $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , self::LEA ) ;
+        $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ) ;
         $this->assertSame( [ 'draft' ] , array_keys( $this->states() ) ) ;
@@ -476,7 +476,7 @@ final class LegalRegisterTest extends TestCase
     public function testTheSameRequestTwicePublishesOneVersion() :void
     {
         $this->publish() ;
-        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields() , $this->modified() , self::LEA ) ;
 
         $read = $this->modified() ;
 
@@ -491,7 +491,7 @@ final class LegalRegisterTest extends TestCase
      */
     public function testANumberTakenAtTheSameMomentIsNotGivenTwice() :void
     {
-        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields() , $this->modified() , self::LEA ) ;
 
         // The first write takes the draft, the second one inserts the version.
         $this->versions->before = fn() => $this->versions->before = fn() => $this->versions->rows[ self::NAME . '-1' ] = [ Schema::VERSION => 1 ] ;
@@ -506,9 +506,9 @@ final class LegalRegisterTest extends TestCase
      */
     public function testWhatIsWrittenWhileADraftIsPublishedIsKept() :void
     {
-        $this->register->write( self::NAME , self::fields() , self::LEA ) ;
+        $this->register->write( self::NAME , self::fields() , $this->modified() , self::LEA ) ;
 
-        $this->versions->before = fn() => $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Suite' ] ] , self::LEA ) ;
+        $this->versions->before = fn() => $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Suite' ] ] , $this->modified() , self::LEA ) ;
 
         $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ;
 
@@ -543,7 +543,7 @@ final class LegalRegisterTest extends TestCase
         $this->publish() ;
         $this->publish( [ Schema::TEXT => [ 'fr' => 'À venir' ] ] , '2030-02-01' ) ;
 
-        $this->register->write( self::NAME , [ LegalDocumentVersion::CHANGE_SUMMARY => [ 'fr' => 'Suite' ] ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ LegalDocumentVersion::CHANGE_SUMMARY => [ 'fr' => 'Suite' ] ] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( [ 'fr' => 'À venir' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
         $this->assertSame( ApiReason::LEGAL_VERSION_UPCOMING , $this->refusal( fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ) ) ;
@@ -616,7 +616,7 @@ final class LegalRegisterTest extends TestCase
     {
         $this->publish() ;
         $this->register->cancel( self::NAME , 1 , 'Une faute' , self::MARIE ) ;
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( [ 'fr' => 'Le texte' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
         $this->assertSame( [ 'fr' => 'Vos données' ] , $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
@@ -636,7 +636,7 @@ final class LegalRegisterTest extends TestCase
 
         $this->versions->rows = array_reverse( $this->versions->rows , true ) ;
 
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( [ 'fr' => 'Le deuxième' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
     }
@@ -649,7 +649,7 @@ final class LegalRegisterTest extends TestCase
         $this->publish() ;
         $this->publish( [ Schema::TEXT => [ 'fr' => 'Une erreur' ] ] ) ;
         $this->register->cancel( self::NAME , 2 , 'Une erreur' , self::MARIE ) ;
-        $this->register->write( self::NAME , [] , self::LEA ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( [ 'fr' => 'Le texte' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
     }
@@ -659,8 +659,8 @@ final class LegalRegisterTest extends TestCase
      */
     public function testADraftIsWrittenLittleByLittle() :void
     {
-        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' , 'en' => 'One' ] , Schema::VERSION => 9 , LegalDocumentVersion::SHA256 => 'x' ] , self::LEA ) ;
-        $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , self::MARIE ) ;
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' , 'en' => 'One' ] , Schema::VERSION => 9 , LegalDocumentVersion::SHA256 => 'x' ] , $this->modified() , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , $this->modified() , self::MARIE ) ;
 
         $draft = $this->version( 'draft' ) ;
 
@@ -669,7 +669,7 @@ final class LegalRegisterTest extends TestCase
         $this->assertArrayNotHasKey( Schema::VERSION , $draft ) ;
         $this->assertArrayNotHasKey( LegalDocumentVersion::SHA256 , $draft ) ;
 
-        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] , Schema::HEADLINE => [] ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] , Schema::HEADLINE => [] ] , $this->modified() , self::LEA ) ;
 
         $this->assertSame( [ 'fr' => 'Un' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
         $this->assertNull( $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
@@ -678,18 +678,96 @@ final class LegalRegisterTest extends TestCase
     }
 
     /**
-     * Two people begin the draft at once : there is one, and what both told is in it.
+     * Two people read the same draft : the French of the first one does not go back to what the second one read.
      */
-    public function testADraftBegunAtTheSameMomentIsTheSame() :void
+    public function testADraftChangedSinceItWasReadIsNotOverwritten() :void
     {
-        // The first write finds no draft, the second one creates it.
-        $this->versions->before = fn() => $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] ] , self::LEA ) ;
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Ancien' , 'en' => 'Old' ] ] , null , self::LEA ) ;
 
-        $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , self::MARIE ) ;
+        $read = $this->modified() ;
 
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Nouveau' , 'en' => 'Old' ] ] , $read , self::LEA ) ;
+
+        $kept = $this->versions->rows ;
+
+        foreach( [ $read , null , '' ] as $modified )
+        {
+            $write = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Ancien' , 'en' => 'New' ] ] , $modified , self::MARIE ) ;
+
+            $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( $write ) ) ;
+        }
+
+        $this->assertSame( $kept , $this->versions->rows ) ;
+    }
+
+    /**
+     * The draft changes between the moment the request comes and the one it is written.
+     */
+    public function testADraftChangedAtTheSameMomentIsNotOverwritten() :void
+    {
+        $this->register->write( self::NAME , self::fields() , null , self::LEA ) ;
+
+        $read = $this->modified() ;
+
+        $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Autre' ] ] , $read , self::LEA ) ;
+
+        $write = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Encore' ] ] , $read , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( $write ) ) ;
+        $this->assertSame( [ 'fr' => 'Autre' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
+        $this->assertSame( self::LEA , $this->version( 'draft' )[ Schema::AUTHOR ] ) ;
+    }
+
+    /**
+     * A draft published while somebody writes it is not begun again with what they read before.
+     */
+    public function testADraftPublishedMeanwhileIsNotBegunAgain() :void
+    {
+        $this->register->write( self::NAME , self::fields() , null , self::LEA ) ;
+
+        $read = $this->modified() ;
+
+        $this->register->publish( self::NAME , $read , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->write( self::NAME , self::fields() , $read , self::LEA ) ) ) ;
+        $this->assertSame( [ 1 ] , array_keys( $this->states() ) ) ;
+    }
+
+    /**
+     * Two people begin the draft at once : the first one has it, the second one is told.
+     */
+    public function testADraftBegunAtTheSameMomentIsTheOneOfTheFirst() :void
+    {
+        $this->versions->before = fn() => $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Un' ] ] , null , self::LEA ) ;
+
+        $write = fn() => $this->register->write( self::NAME , [ Schema::HEADLINE => [ 'fr' => 'Titre' ] ] , null , self::MARIE ) ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( $write ) ) ;
         $this->assertCount( 1 , $this->versions->rows ) ;
         $this->assertSame( [ 'fr' => 'Un' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
-        $this->assertSame( [ 'fr' => 'Titre' ] , $this->version( 'draft' )[ Schema::HEADLINE ] ) ;
+        $this->assertNull( $this->version( 'draft' )[ Schema::HEADLINE ] ?? null ) ;
+    }
+
+    /**
+     * A draft somebody changed since it was read, or is writing right now, is not thrown away.
+     */
+    public function testADraftChangedSinceItWasReadIsNotThrownAway() :void
+    {
+        $this->register->write( self::NAME , self::fields() , null , self::LEA ) ;
+
+        $read = $this->modified() ;
+
+        $this->register->write( self::NAME , [ Schema::TEXT => [ 'fr' => 'Deux heures de travail' ] ] , $read , self::MARIE ) ;
+
+        foreach( [ $read , null ] as $modified )
+        {
+            $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->discard( self::NAME , $modified ) ) ) ;
+        }
+
+        $this->versions->conflict = true ;
+
+        $this->assertSame( ApiReason::LEGAL_DRAFT_CHANGED , $this->refusal( fn() => $this->register->discard( self::NAME , $this->modified() ) ) ) ;
+        $this->assertSame( [ 'fr' => 'Deux heures de travail' ] , $this->version( 'draft' )[ Schema::TEXT ] ) ;
     }
 
     /**
@@ -698,13 +776,13 @@ final class LegalRegisterTest extends TestCase
     public function testADraftIsThrownAway() :void
     {
         $this->publish() ;
-        $this->register->write( self::NAME , [] , self::LEA ) ;
-        $this->register->discard( self::NAME ) ;
+        $this->register->write( self::NAME , [] , $this->modified() , self::LEA ) ;
+        $this->register->discard( self::NAME , $this->modified() ) ;
 
         $this->assertSame( [ self::NAME . '-1' ] , array_keys( $this->versions->rows ) ) ;
 
         $this->expectException( Error404::class ) ;
-        $this->register->discard( self::NAME ) ;
+        $this->register->discard( self::NAME , $this->modified() ) ;
     }
 
     /**
@@ -775,7 +853,7 @@ final class LegalRegisterTest extends TestCase
         $this->assertSame( ApiReason::LEGAL_DOCUMENT_PUBLISHED , $this->refusal( fn() => $this->register->remove( self::NAME ) ) ) ;
 
         $this->register->create( 'terms' , [] ) ;
-        $this->register->write ( 'terms' , [] , self::LEA ) ;
+        $this->register->write ( 'terms' , [] , null , self::LEA ) ;
         $this->register->remove( 'terms' ) ;
 
         $this->assertSame( [ self::NAME ] , array_keys( $this->documents->rows ) ) ;
@@ -788,7 +866,7 @@ final class LegalRegisterTest extends TestCase
     public function testARetiredTextTakesNothing() :void
     {
         $this->publish() ;
-        $this->register->write ( self::NAME , [] , self::LEA ) ;
+        $this->register->write ( self::NAME , [] , $this->modified() , self::LEA ) ;
         $this->register->retire( self::NAME , self::MARIE ) ;
 
         $this->assertSame( '2030-01-05T09:00:00Z' , $this->documents->rows[ self::NAME ][ LegalDocument::RETIRED_AT ] ) ;
@@ -798,10 +876,10 @@ final class LegalRegisterTest extends TestCase
         [
             fn() => $this->register->cancel ( self::NAME , 1 , 'Non' , self::MARIE ) ,
             fn() => $this->register->change ( self::NAME , [] ) ,
-            fn() => $this->register->discard( self::NAME ) ,
+            fn() => $this->register->discard( self::NAME , $this->modified() ) ,
             fn() => $this->register->publish( self::NAME , $this->modified() , self::MARIE ) ,
             fn() => $this->register->retire ( self::NAME , self::LEA ) ,
-            fn() => $this->register->write  ( self::NAME , [] , self::LEA ) ,
+            fn() => $this->register->write  ( self::NAME , [] , $this->modified() , self::LEA ) ,
         ] ;
 
         foreach( $writes as $write )
@@ -962,12 +1040,12 @@ final class LegalRegisterTest extends TestCase
         [
             fn() => $this->register->cancel ( 'unknown' , 1 , 'Non' , self::MARIE ) ,
             fn() => $this->register->change ( 'unknown' , [] ) ,
-            fn() => $this->register->discard( 'unknown' ) ,
+            fn() => $this->register->discard( 'unknown' , null ) ,
             fn() => $this->register->publish( 'unknown' , 'x' , self::MARIE ) ,
             fn() => $this->register->remove ( 'unknown' ) ,
             fn() => $this->register->restore( 'unknown' ) ,
             fn() => $this->register->retire ( 'unknown' , self::MARIE ) ,
-            fn() => $this->register->write  ( 'unknown' , [] , self::LEA ) ,
+            fn() => $this->register->write  ( 'unknown' , [] , null , self::LEA ) ,
         ] ;
 
         $found = 0 ;

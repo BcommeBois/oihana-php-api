@@ -225,10 +225,44 @@ final class LegalControllersTest extends TestCase
         $this->create() ;
         $this->write() ;
 
-        $this->assertSame( [ 204 , null ] , $this->versions( 'deleteDraft' , self::MARIE , self::NAME ) ) ;
+        $date = $this->modified() ;
+
+        foreach( [ '' , 'modified=x' , 'modified[]=' . urlencode( $date ) ] as $query )
+        {
+            $refused = $this->versions( 'deleteDraft' , self::MARIE , self::NAME , query : $query ) ;
+
+            $this->assertSame( [ 409 , ApiReason::LEGAL_DRAFT_CHANGED ] , [ $refused[ 0 ] , $refused[ 1 ][ 'reason' ] ] , $query ) ;
+        }
+
+        $this->assertSame( [ 204 , null ] , $this->versions( 'deleteDraft' , self::MARIE , self::NAME , query : 'modified=' . urlencode( $date ) ) ) ;
         $this->assertSame( [] , $this->versions->rows ) ;
         $this->assertSame( [ 204 , null ] , $this->texts( 'delete' , self::MARIE , self::NAME ) ) ;
         $this->assertSame( [] , $this->documents->rows ) ;
+    }
+
+    /**
+     * Marie and Paul read the same draft. What Marie saved stays, and Paul is told.
+     */
+    public function testADraftIsWrittenByWhoReadIt() :void
+    {
+        $this->create() ;
+
+        $read  = $this->write()[ 1 ][ 'result' ][ 'modified' ] ;
+        $write = fn( string $who , array $body ) :array => $this->versions( 'patchDraft' , $who , self::NAME , $body ) ;
+
+        $this->assertSame( 200 , $write( self::MARIE , [ 'modified' => $read , 'text' => [ 'fr' => 'Corrigé' ] ] )[ 0 ] ) ;
+
+        foreach( [ [ 'modified' => $read ] , [] ] as $told )
+        {
+            $refused = $write( self::PAUL , [ ...$told , 'text' => [ 'fr' => 'Contenu' , 'en' => 'Content' ] ] ) ;
+
+            $this->assertSame( [ 409 , ApiReason::LEGAL_DRAFT_CHANGED ] , [ $refused[ 0 ] , $refused[ 1 ][ 'reason' ] ] ) ;
+        }
+
+        $draft = $this->versions( 'getDraft' , self::MARIE , self::NAME ) ;
+
+        $this->assertSame( [ 200 , [ 'fr' => 'Corrigé' ] ] , $this->pick( $draft , 'text' ) ) ;
+        $this->assertSame( 200 , $write( self::PAUL , [ 'modified' => $draft[ 1 ][ 'result' ][ 'modified' ] , 'text' => [ 'fr' => 'Corrigé' , 'en' => 'Content' ] ] )[ 0 ] ) ;
     }
 
     // =========================================================================
@@ -503,6 +537,14 @@ final class LegalControllersTest extends TestCase
     }
 
     /**
+     * The date of the draft, as the person who writes or publishes it was shown.
+     */
+    private function modified() :string
+    {
+        return $this->versions->rows[ 'personal-data-draft' ][ 'modified' ] ;
+    }
+
+    /**
      * Returns the options of both controllers.
      *
      * @return array<string, mixed>
@@ -546,7 +588,7 @@ final class LegalControllersTest extends TestCase
      */
     private function publish( array $body = [] ) :array
     {
-        return $this->versions( 'publish' , self::MARIE , self::NAME , [ 'modified' => $this->versions->rows[ 'personal-data-draft' ][ 'modified' ] , ...$body ] ) ;
+        return $this->versions( 'publish' , self::MARIE , self::NAME , [ 'modified' => $this->modified() , ...$body ] ) ;
     }
 
     /**

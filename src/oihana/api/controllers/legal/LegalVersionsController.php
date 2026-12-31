@@ -64,7 +64,9 @@ class LegalVersionsController extends LegalController
     }
 
     /**
-     * Gives the draft up : `DELETE /legal/{id}/draft`.
+     * Gives the draft up : `DELETE /legal/{id}/draft?modified=2030-03-03T08:58:12.401Z`.
+     *
+     * `modified` is the date of the draft that was read : one somebody changed since then is not removed. Without it, neither is it.
      *
      * @param Request|null         $request  The request.
      * @param Response|null        $response The response.
@@ -86,7 +88,9 @@ class LegalVersionsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $this->register->discard( $this->nameOf( $args ) ) ;
+            $modified = $request?->getQueryParams()[ Schema::MODIFIED ] ?? null ;
+
+            $this->register->discard( $this->nameOf( $args ) , is_string( $modified ) ? $modified : null ) ;
 
             return $response?->withStatus( HttpStatusCode::NO_CONTENT ) ;
         }) ;
@@ -166,7 +170,8 @@ class LegalVersionsController extends LegalController
     /**
      * Writes the draft : `PATCH /legal/{id}/draft`. What the body leaves out stays.
      *
-     * A text without a draft gets one, which starts from its last version.
+     * A text without a draft gets one, which starts from its last version. Else the body gives `modified`, the date of the draft that
+     * was read : one somebody changed since then is not overwritten.
      *
      * @param Request|null         $request  The request.
      * @param Response|null        $response The response.
@@ -181,9 +186,10 @@ class LegalVersionsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $name = $this->nameOf( $args ) ;
+            $name   = $this->nameOf( $args ) ;
+            $fields = $this->input->draft( $this->bodyOf( $request ) ) ;
 
-            $this->register->write( $name , $this->input->draft( $this->bodyOf( $request ) ) , $this->callerOf( $request ) ) ;
+            $this->register->write( $name , $fields , $fields[ Schema::MODIFIED ] ?? null , $this->callerOf( $request ) ) ;
 
             return $this->success( $request , $response , $this->reader->draft( $name ) ) ;
         }) ;

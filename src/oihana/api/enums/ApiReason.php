@@ -224,7 +224,8 @@ class ApiReason
 
     /**
      * `409`. The draft is not the one the caller read : somebody changed
-     * it, or published it, in between. The UI shows it again.
+     * it, published it, or began one in between. Nothing is written : the
+     * client reads it again.
      */
     public const string LEGAL_DRAFT_CHANGED = 'legal_draft_changed' ;
 

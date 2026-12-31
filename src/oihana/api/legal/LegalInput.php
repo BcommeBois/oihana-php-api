@@ -189,7 +189,7 @@ class LegalInput extends BodyInput
      *
      * @param array<array-key, mixed> $body What the request tells.
      *
-     * @return array<string, mixed> The fields taken.
+     * @return array<string, mixed> The fields taken ; `modified` is the date of the draft that was shown, absent when there was none.
      *
      * @throws LegalInvalidException When a field is refused.
      */
@@ -203,6 +203,7 @@ class LegalInput extends BodyInput
                 ...$this->byLanguage( Schema::HEADLINE                     , $this->text( $this->maxTitle   ) ) ,
                 ...$this->byLanguage( Schema::TEXT                         , [ 'nullable' , MarkdownRule::NAME ] ) ,
                 LegalDocumentVersion::STRATEGY => $this->oneOf( LegalStrategy::getAll() ) ,
+                Schema::MODIFIED               => [ 'nullable' , 'string' ] ,
             ] ,
             dates : [ LegalDocumentVersion::DEADLINE ] ,
             flags : [ LegalDocumentVersion::FULL_READ_REQUIRED , LegalDocumentVersion::REVIEW_REQUIRED ]

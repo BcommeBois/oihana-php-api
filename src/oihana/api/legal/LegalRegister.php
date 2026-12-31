@@ -46,7 +46,8 @@ use function oihana\core\strings\key ;
  * - **a published version is neither changed nor removed**. A mistake is corrected by the next version, or by cancelling this
  *   one ;
  * - a text has one draft at most. It starts as a copy of the version in force ;
- * - what is published is what was read : {@see self::publish()} receives the `modified` of the draft that was shown ;
+ * - a draft is written, published or given up by who read it : each one receives the `modified` of the draft that was shown, and is
+ *   refused when somebody changed it since ;
  * - one version at most waits for its date ;
  * - a number is never given twice, even once its version is cancelled ;
  * - a text that was published is retired, never removed.
@@ -61,7 +62,8 @@ use function oihana\core\strings\key ;
  * $register = new LegalRegister( $documents , $versions , [ 'fr' , 'en' ] ) ;
  *
  * $register->create( 'personal-data' , [ LegalDocument::AGREEMENT_TYPE => LegalAgreementType::READ ] ) ;
- * $register->write( 'personal-data' , [ Schema::HEADLINE => [ 'fr' => 'Vos données' ] , … ] , $userKey ) ;
+ * $register->write( 'personal-data' , [ Schema::HEADLINE => [ 'fr' => 'Vos données' ] , … ] , null , $userKey ) ; // begins the draft
+ * $register->write( 'personal-data' , [ Schema::TEXT => [ 'fr' => '…' ] ] , $draft->modified , $userKey ) ;
  *
  * $register->publish( 'personal-data' , $draft->modified , $userKey ) ;                      // 1, in force now
  * $register->publish( 'personal-data' , $draft->modified , $userKey , '2030-03-16' ) ;       // 2, in force on the 16th of March
@@ -301,21 +303,24 @@ class LegalRegister
     /**
      * Removes the draft of a text. Its versions stay.
      *
-     * @param string $name The short name of the text.
+     * @param string      $name     The short name of the text.
+     * @param string|null $modified The `modified` of the draft, as it was shown to the person who gives it up.
      *
      * @return void
      *
      * @throws Error404              When there is no such text, or when it has no draft.
-     * @throws LegalRefusedException When the text is retired.
+     * @throws LegalRefusedException When the text is retired, or when the draft is not the one that was shown.
      * @throws Throwable             When the base cannot be read or written.
      */
-    public function discard( string $name ) :void
+    public function discard( string $name , ?string $modified ) :void
     {
         $this->used( $name ) ;
 
-        if( $this->versions->delete( [ Arango::VALUE => $this->versionKey( $name , self::DRAFT_KEY ) ] ) === null )
+        if( !$this->forgetDraft( $name , $modified ) )
         {
-            throw new Error404( 'Not found' ) ;
+            throw array_key_exists( self::DRAFT_KEY , $this->versionsOf( $name ) )
+                ? new LegalRefusedException( ApiReason::LEGAL_DRAFT_CHANGED )
+                : new Error404( 'Not found' ) ;
         }
     }
 
@@ -461,6 +466,9 @@ class LegalRegister
     /**
      * Writes the draft of a text : creates it, or changes what is told.
      *
+     * Who writes tells which draft they read. When somebody changed it since, or began one meanwhile, nothing is written : what the
+     * second person sends would bring back what the first one corrected.
+     *
      * A new draft starts with the title, the content and the strategy of the version to come, or else of the one in force, and
      * with whether it has to be read in full : what was just published is not lost by the next one. When there is neither, it
      * starts with those of the last one published, so that a version cancelled for a mistake is corrected, not written again.
@@ -468,39 +476,39 @@ class LegalRegister
      *
      * A text by language replaces the former one whole : a language left out is no longer there.
      *
-     * @param string               $name   The short name of the text.
-     * @param array<string, mixed> $fields What is told, among {@see self::DRAFT_FIELDS} ; the rest is left out.
-     * @param string|null          $by     The key of the user who writes it : the author of a draft is the last one who wrote it.
+     * @param string               $name     The short name of the text.
+     * @param array<string, mixed> $fields   What is told, among {@see self::DRAFT_FIELDS} ; the rest is left out.
+     * @param string|null          $modified The `modified` of the draft, as it was shown to the person who writes it ; `null` when
+     *                                       there was none.
+     * @param string|null          $by       The key of the user who writes it : the author of a draft is the last one who wrote it.
      *
      * @return void
      *
      * @throws Error404              When there is no such text.
-     * @throws LegalRefusedException When the text is retired.
+     * @throws LegalRefusedException When the text is retired, or when the draft is not the one that was shown.
      * @throws Throwable             When the base cannot be read or written.
      */
-    public function write( string $name , array $fields , ?string $by ) :void
+    public function write( string $name , array $fields , ?string $modified , ?string $by ) :void
     {
         $this->used( $name ) ;
 
         $key   = $this->versionKey( $name , self::DRAFT_KEY ) ;
         $patch = [ ...self::only( $fields , self::DRAFT_FIELDS ) , Schema::AUTHOR => $by ] ;
 
-        if( $this->patch( $this->versions , $key , $patch ) !== null )
-        {
-            return ;
-        }
+        // The base looks at the date, or at the key, when it writes : of two people who write at once, the second one is refused.
+        $written = $modified === null
+                 ? $this->insert( $this->versions ,
+                   [
+                       ...$this->startingPoint( $this->versionsOf( $name ) ) ,
+                       ...$patch ,
+                       Schema::_KEY       => $key ,
+                       Schema::IS_PART_OF => $name ,
+                   ])
+                 : $this->patch( $this->versions , $key , $patch , Schema::MODIFIED , $modified ) !== null ;
 
-        $draft =
-        [
-            ...$this->startingPoint( $this->versionsOf( $name ) ) ,
-            ...$patch ,
-            Schema::_KEY       => $key ,
-            Schema::IS_PART_OF => $name ,
-        ] ;
-
-        if( !$this->insert( $this->versions , $draft ) )
+        if( !$written )
         {
-            $this->patch( $this->versions , $key , $patch ) ; // somebody created it at the same moment
+            throw new LegalRefusedException( ApiReason::LEGAL_DRAFT_CHANGED ) ;
         }
     }
 
@@ -557,31 +565,32 @@ class LegalRegister
     }
 
     /**
-     * Removes the draft that was just published, unless somebody changed it in between : what they wrote is still to publish.
+     * Removes a draft, unless somebody changed it in between : what they wrote is still to publish.
      *
-     * @param string $name     The short name of the text.
-     * @param string $modified The `modified` of the draft once it was taken.
+     * @param string      $name     The short name of the text.
+     * @param string|null $modified The `modified` the draft has to hold.
      *
-     * @return void
+     * @return bool False when it stays, or when there is none.
      *
      * @throws Throwable When the base cannot be written.
      */
-    private function forgetDraft( string $name , string $modified ) :void
+    private function forgetDraft( string $name , ?string $modified ) :bool
     {
         $binds = [] ;
 
         try
         {
-            $this->versions->delete
+            return $this->versions->delete
             ([
                 Arango::VALUE      => $this->versionKey( $name , self::DRAFT_KEY ) ,
                 Arango::CONDITIONS => [ self::where( Schema::MODIFIED , $modified , $binds ) ] ,
                 Arango::BINDS      => $binds ,
-            ]) ;
+            ])
+            !== null ;
         }
         catch( ConflictException )
         {
-            // somebody is writing it right now
+            return false ; // somebody is writing it right now
         }
     }
 

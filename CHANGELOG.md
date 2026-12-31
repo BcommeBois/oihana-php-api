@@ -2852,6 +2852,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The draft of a legal text is no longer overwritten by who read it before** (2026-12-31) — two people opened the same draft, and
+  each one corrected a language. A language is sent with the others, so the second save put back the text the first one had just
+  corrected, and both were told it was saved. In the same way, a page left open gave up the work of somebody else, and saving while
+  the draft was published began a new one with the former text.
+  - `PATCH /legal/{id}/draft` takes `modified`, the date of the draft that was read, and `DELETE /legal/{id}/draft` takes it in the
+    query, `?modified=`. It is the rule of the help guides, and the one `POST /legal/{id}/publish` already had.
+  - When the draft changed since, was published or given up, or when somebody began one meanwhile, nothing is written : `409`
+    `legal_draft_changed`. The base looks at the date when it writes, so that of two requests at the same moment one is refused.
+  - Without `modified`, `PATCH` only begins a draft, and is refused when there is one. `DELETE` is refused too.
+
+  ⚠️ A client that writes a draft without `modified` receives `409` as soon as the draft exists : it has to send the date it read.
+  It cannot do so before this version, which refused the field with `422`.
+
+  ⚠️ `LegalRegister::write()` takes `$modified` before `$by`, and `LegalRegister::discard()` takes it after the name.
 - **A request is no longer refused because of the value it holds** (2026-12-31) — `casbinRoutePattern()` found the permission of a
   request by looking for the values of its arguments in the path. A value equal to a word of the route, or to another value, was
   replaced at both places : `/legal/retire/retire` became `/legal/:id/:id`, and `/roles/7/permissions/7` became
