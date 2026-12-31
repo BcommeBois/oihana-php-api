@@ -12,6 +12,7 @@ use DI\NotFoundException ;
 
 use oihana\api\controllers\traits\IconWriteTrait ;
 use oihana\api\help\HelpInput ;
+use oihana\api\help\HelpPage ;
 use oihana\arango\controllers\traits\PrepareFacetCountsLimitTrait ;
 use oihana\arango\controllers\traits\PrepareFacetCountsTrait ;
 use oihana\arango\enums\Arango ;
@@ -168,6 +169,8 @@ class HelpGuidesController extends HelpController
      * | `sort`             | `position`, the default, or `alternateName`, and `modified` for who writes ; `-` before it turns the order round |
      * | `limit`, `offset`  | a page of them ; `total` counts them all |
      *
+     * When no guide has all the words that are searched, a reader is given the closest ones, and the answer holds `closest: true`.
+     *
      * They are read by {@see \oihana\api\help\HelpReader::page()}.
      *
      * @param Request|null         $request  The request.
@@ -199,7 +202,11 @@ class HelpGuidesController extends HelpController
                 $this->prepareLang( $request , $init )
             ) ;
 
-            $options = $page->facets === null ? [] : [ Arango::FACETS => $page->facets ] ;
+            $options =
+            [
+                ...( $page->closest         ? [ HelpPage::CLOSEST => true          ] : [] ) ,
+                ...( $page->facets !== null ? [ Arango::FACETS    => $page->facets ] : [] ) ,
+            ] ;
 
             return $this->listed( $request , $response , $page->guides , $page->total , $options ) ;
         }) ;

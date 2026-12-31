@@ -48,6 +48,13 @@ final class HelpModel extends Documents
     public array $asked = [] ;
 
     /**
+     * The keys a search finds when fewer words are enough, by how many are asked.
+     *
+     * @var array<int, list<string>>
+     */
+    public array $closest = [] ;
+
+    /**
      * Whether the next removal meets a write of somebody else.
      */
     public bool $conflict = false ;
@@ -73,6 +80,13 @@ final class HelpModel extends Documents
      * Whether the last write of several documents left their date as it was.
      */
     public bool $untouched = false ;
+
+    /**
+     * How many words each search asked for ; `null` for all of them.
+     *
+     * @var list<int|null>
+     */
+    public array $words = [] ;
 
     /**
      * How many writes were made : it gives the dates and the keys.
@@ -199,7 +213,10 @@ final class HelpModel extends Documents
 
         if( isset( $init[ Arango::SEARCH ] ) )
         {
-            $rows = array_intersect_key( array_replace( array_flip( $this->found ) , $rows ) , array_flip( $this->found ) , $rows ) ;
+            $this->words[] = $words = $init[ Arango::SEARCH_WORDS ] ?? null ;
+
+            $found = array_flip( $words === null ? $this->found : $this->closest[ $words ] ?? [] ) ;
+            $rows  = array_intersect_key( array_replace( $found , $rows ) , $found , $rows ) ;
         }
 
         if( array_key_exists( Arango::SEARCH , $init ) )

@@ -259,6 +259,15 @@ final class HelpControllersTest extends TestCase
         $this->assertArrayNotHasKey( 'heading' , $found[ 1 ][ 'result' ][ 0 ][ 'match' ] ) ; // before the first one
         $this->assertSame( [ 'key' => 'about' , 'val' => 'selling' ] , $readers->asked[ 'filter' ] ) ;
 
+        $this->assertArrayNotHasKey( 'closest' , $found[ 1 ] ) ;
+
+        [ $readers->found , $readers->closest ] = [ [] , [ 1 => [ self::GUIDE[ 'id' ] ] ] ] ;
+
+        $offered = $list( 'lang=fr&search=' . urlencode( 'imprimer le panier ?' ) . '&facetCounts=about' ) ;
+
+        $this->assertSame( [ 200 , true , 1 , 1 , [ 'about' => [] ] ] , [ $offered[ 0 ] , ...array_map( static fn( string $field ) :mixed => $offered[ 1 ][ $field ] , [ 'closest' , 'count' , 'total' , 'facets' ] ) ] ) ;
+        $this->assertSame( [ [ 10 , 16 ] ] , $offered[ 1 ][ 'result' ][ 0 ][ 'match' ][ 'marks' ] ) ;
+
         $page = $list( 'limit=1&offset=1' ) ;
 
         $this->assertSame( [ 200 , 0 , 1 ] , [ $page[ 0 ] , $page[ 1 ][ 'count' ] , $page[ 1 ][ 'total' ] ] ) ;

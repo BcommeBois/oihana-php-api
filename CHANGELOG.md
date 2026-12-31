@@ -150,6 +150,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The closest help guides, when none has all the words** (2026-12-31) — « add a user » found nothing where the guide says « create an
+  account » : every word is needed. `GET /help?search=` now offers the guides that have the most words, and the answer holds
+  `closest: true`, for the application to say that they may be off the subject.
+  - A guide needs half of the words at least, and three guides are offered at most. `total` and `facets` count them alone.
+  - A search that finds a guide with all the words is as before, and so is a search of one word.
+  - Who writes, with `?manage=true`, is offered nothing : they look for a guide they know.
+
+  It needs `Arango::SEARCH_WORDS`, of `oihana/php-arango`.
 - **A translation of a help guide that did not follow is told** (2026-12-30) — a guide was corrected in the first language of the
   application, and nothing told that the others still said what it said before. `outdated` names them.
   - Publishing fills it : a language enters when the title, the sentence or the content is corrected in the first one, and not in it. It

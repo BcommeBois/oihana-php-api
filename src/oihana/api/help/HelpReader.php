@@ -129,6 +129,11 @@ class HelpReader
     ] ;
 
     /**
+     * How many guides are offered at most, when none has all the words that are searched.
+     */
+    public const int MAX_CLOSEST = 3 ;
+
+    /**
      * How many guides a page holds at most, when they are searched.
      */
     public const int MAX_FOUND = 50 ;
@@ -266,6 +271,10 @@ class HelpReader
      *
      * A question made only of small words asks nothing yet ({@see SearchQuestion}) : it gives the same as none.
      *
+     * **The closest guides.** When no guide has all the words, a reader is offered those that have the most of them : half of the words
+     * at least, and {@see self::MAX_CLOSEST} guides at most. {@see HelpPage::$closest} tells it, the total and the facets count these
+     * guides alone. Who writes looks for a guide they know : they are offered nothing.
+     *
      * | Asked | What it is |
      * |---|---|
      * | `search`           | what somebody typed |
@@ -310,7 +319,14 @@ class HelpReader
             Arango::SEARCH => $question->isEmpty() ? null : implode( Char::SPACE , $question->words ) ,
         ] ;
 
-        $guides = $model->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
+        $guides  = $model->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
+        $offered = $guides === [] && !$manage ? $this->closest( $model , $kept , $question ) : [] ;
+
+        if( $offered !== [] )
+        {
+            $guides = $offered ;
+            $kept   = [ ...self::among( $offered , $kept ) , Arango::SEARCH => null ] ;
+        }
 
         if( $question->isEmpty() || $sort !== null )
         {
@@ -329,14 +345,15 @@ class HelpReader
 
         return new HelpPage
         (
-            guides : $page ,
-            total  : count( $guides ) ,
-            facets : empty( $counted ) ? null : $model->facetCounts
+            guides  : $page ,
+            total   : count( $guides ) ,
+            facets  : empty( $counted ) ? null : $model->facetCounts
             ([
                 ...$kept ,
                 Arango::FACET_COUNTS       => $counted ,
                 Arango::FACET_COUNTS_LIMIT => $asked[ Arango::FACET_COUNTS_LIMIT ] ?? null ,
-            ])
+            ]) ,
+            closest : $offered !== []
         ) ;
     }
 
@@ -438,6 +455,55 @@ class HelpReader
     }
 
     /**
+     * Keeps some guides alone.
+     *
+     * @param list<object>            $guides The guides, with their key.
+     * @param array<array-key, mixed> $kept   What is asked of the base, with the conditions of {@see self::where()}.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function among( array $guides , array $kept ) :array
+    {
+        $binds = [] ;
+        $keys  = aqlBind( array_column( $guides , Schema::_KEY ) , $binds , self::BIND . Schema::_KEY ) ;
+
+        return
+        [
+            ...$kept ,
+            Arango::BINDS      => [ ...$kept[ Arango::BINDS ] , ...$binds ] ,
+            Arango::CONDITIONS => [ ...$kept[ Arango::CONDITIONS ] , in( key( Schema::_KEY , AQL::DOC ) , $keys ) ] ,
+        ] ;
+    }
+
+    /**
+     * Finds the guides that have the most words of a question, half of them at least, the best one first.
+     *
+     * @param Documents               $model    The model of the readers.
+     * @param array<array-key, mixed> $kept     What is asked of the base, the search among it.
+     * @param SearchQuestion          $question What is searched. A question of one word, or of none, has nothing to give up.
+     *
+     * @return list<object> {@see self::MAX_CLOSEST} at most, empty when no guide has enough words.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    private function closest( Documents $model , array $kept , SearchQuestion $question ) :array
+    {
+        $words = count( $question->words ) ;
+
+        for( $least = $words - 1 ; $least > 0 && $least * 2 >= $words ; $least-- )
+        {
+            $guides = $model->list( [ ...$kept , Arango::SEARCH_WORDS => $least , Arango::QUERY_FIELDS => self::GUIDE_FIELDS ] ) ;
+
+            if( $guides !== [] )
+            {
+                return array_slice( $guides , 0 , self::MAX_CLOSEST ) ;
+            }
+        }
+
+        return [] ;
+    }
+
+    /**
      * Returns how the draft of a guide is read : null when there is none.
      *
      * @param array<string, string> $besides What is read of it besides {@see self::DRAFT_FIELDS}.
@@ -507,13 +573,10 @@ class HelpReader
             return ;
         }
 
-        $binds = [] ;
-        $keys  = aqlBind( array_column( $guides , Schema::_KEY ) , $binds , self::BIND . Schema::_KEY ) ;
-        $kept  = self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ;
-        $said  = $model->list
+        $kept = self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ;
+        $said = $model->list
         ([
-            Arango::BINDS        => [ ...$kept[ Arango::BINDS ] , ...$binds ] ,
-            Arango::CONDITIONS   => [ ...$kept[ Arango::CONDITIONS ] , in( key( Schema::_KEY , AQL::DOC ) , $keys ) ] ,
+            ...self::among( $guides , $kept ) ,
             Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , ...self::TEXT_FIELDS , ...( $manage ? [ HelpGuide::DRAFT => Filter::DEFAULT ] : [] ) ] ,
         ]) ;
 

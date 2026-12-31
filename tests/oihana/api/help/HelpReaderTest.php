@@ -9,6 +9,7 @@ use oihana\exceptions\http\Error400 ;
 use oihana\exceptions\http\Error404 ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
 
 use xyz\oihana\schema\enumerations\HelpGuideStatus ;
@@ -217,6 +218,95 @@ final class HelpReaderTest extends TestCase
         $this->reader->page( [ 'search' => 'comment créer un devis' ] ) ;
 
         $this->assertSame( [ 'créer devis' , 'fr' ] , [ $this->online->asked[ 'search' ] , $this->online->asked[ 'lang' ] ] ) ;
+    }
+
+    /**
+     * No guide has the three words, two have two of them : they are offered, and the page tells it.
+     */
+    public function testTheClosestGuidesAreOfferedWhenNoneHasAllTheWords() :void
+    {
+        $this->online->closest = [ 2 => [ 'quotes' , 'basket' ] , 1 => [ 'lost' ] ] ;
+
+        $page = $this->reader->page( [ 'search' => 'contenu quotes imprimante' , 'facetCounts' => [ 'about' ] ] ) ;
+
+        $this->assertTrue( $page->closest ) ;
+        $this->assertSame( [ [ 'quotes' , 'basket' ] , 2 ] , [ self::names( $page ) , $page->total ] ) ;
+        $this->assertSame( 'Contenu quotes' , $page->guides[ 0 ]->match->text ) ;
+        $this->assertSame( [ null , 2 ] , $this->online->words ) ;
+
+        // The facets count the guides that are offered, and no other.
+        $asked = $this->online->asked ;
+
+        $this->assertSame( [ null , [ 'doc.status == @help_status' , 'doc._key IN @help__key' ] ] , [ $asked[ 'search' ] , $asked[ 'conditions' ] ] ) ;
+        $this->assertSame( [ 'help_status' => HelpGuideStatus::PUBLISHED , 'help__key' => [ 'quotes' , 'basket' ] ] , $asked[ 'binds' ] ) ;
+
+        // The filter goes with every try.
+        $filter = [ 'key' => 'about' , 'val' => 'selling' ] ;
+
+        $this->assertTrue( $this->reader->page( [ 'search' => 'contenu quotes imprimante' , 'filter' => $filter , 'facetCounts' => [ 'about' ] ] )->closest ) ;
+        $this->assertSame( $filter , $this->online->asked[ 'filter' ] ) ;
+    }
+
+    /**
+     * Fewer and fewer words are asked, never less than half of them.
+     *
+     * @param list<int|null> $tried How many words each search asks for.
+     */
+    #[DataProvider( 'provideWords' )]
+    public function testHalfOfTheWordsAreAskedAtLeast( string $search , array $tried ) :void
+    {
+        $page = $this->reader->page( [ 'search' => $search ] ) ;
+
+        $this->assertSame( [ [] , 0 , false ] , [ $page->guides , $page->total , $page->closest ] ) ;
+        $this->assertSame( $tried , $this->online->words ) ;
+    }
+
+    /**
+     * @return array<string, array{string, list<int|null>}>
+     */
+    public static function provideWords() :array
+    {
+        return
+        [
+            'one word'       => [ 'comment imprimer ?'        , [ null ] ] ,
+            'the same twice' => [ 'imprimer imprimer ?'       , [ null ] ] ,
+            'two words'      => [ 'imprimer facture ?'        , [ null , 1 ] ] ,
+            'three words'    => [ 'imprimer facture client ?' , [ null , 2 ] ] ,
+            'four words'     => [ 'aa bb cc dd ?'             , [ null , 3 , 2 ] ] ,
+            'five words'     => [ 'aa bb cc dd ee ?'          , [ null , 4 , 3 ] ] ,
+        ] ;
+    }
+
+    public function testThreeGuidesAreOfferedAtMostTheBestOnes() :void
+    {
+        $this->online->rows[ 'more' ] = self::guide( 'more' , 'media' , 1 , HelpGuideStatus::PUBLISHED ) ;
+        $this->online->closest        = [ 1 => [ 'lost' , 'quotes' , 'basket' , 'more' ] ] ;
+
+        $names = fn( array $asked ) :array => ( $page = $this->reader->page( [ 'search' => 'contenu imprimante' , ...$asked ] ) )->closest ? [ self::names( $page ) , $page->total ] : [] ;
+
+        $this->assertSame( [ [ 'lost' , 'quotes' , 'basket' ] , 3 ] , $names( [] ) ) ;
+        $this->assertSame( [ [ 'basket' , 'quotes' , 'lost' ] , 3 ] , $names( [ 'sort' => 'position' ] ) ) ; // among the best ones
+        $this->assertSame( [ [ 'quotes' ] , 3 ] , $names( [ 'limit' => 1 , 'offset' => 1 ] ) ) ;
+        $this->assertSame( [ [] , 3 ] , $names( [ 'offset' => 3 ] ) ) ;
+    }
+
+    public function testNothingIsOfferedWhenAGuideHasAllTheWordsNorToWhoWrites() :void
+    {
+        $this->online->found   = [ 'basket' ] ;
+        $this->online->closest = [ 1 => [ 'quotes' ] ] ;
+        $this->guides->closest = [ 1 => [ 'quotes' ] ] ;
+
+        $page = $this->reader->page( [ 'search' => 'contenu basket' ] ) ;
+
+        $this->assertSame( [ [ 'basket' ] , false , [ null ] ] , [ self::names( $page ) , $page->closest , $this->online->words ] ) ;
+
+        $beyond = $this->reader->page( [ 'search' => 'contenu basket' , 'offset' => 5 ] ) ; // a page that is empty is no search that failed
+
+        $this->assertSame( [ [] , 1 , false ] , [ $beyond->guides , $beyond->total , $beyond->closest ] ) ;
+
+        $written = $this->reader->page( [ 'search' => 'contenu imprimante' ] , manage : true ) ;
+
+        $this->assertSame( [ [] , false , [ null ] ] , [ $written->guides , $written->closest , $this->guides->words ] ) ;
     }
 
     public function testWhoWritesSearchesTheDraftsInAnyLanguage() :void
