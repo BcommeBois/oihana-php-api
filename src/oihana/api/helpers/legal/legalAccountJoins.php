@@ -33,6 +33,7 @@ function legalAccountJoins( string $users ) :array
     (
         $users ,
         LegalDocument::RETIRED_BY          ,
+        LegalDocument::USERS               ,
         LegalDocumentVersion::CANCELLED_BY ,
         LegalDocumentVersion::PUBLISHED_BY ,
         Schema::AUTHOR

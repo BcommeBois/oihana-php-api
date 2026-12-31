@@ -16,17 +16,22 @@ final readonly class LegalAudience
     /**
      * Creates the audience.
      *
-     * @param string        $name     The short name of the text.
-     * @param list<string>  $roles    The keys of the roles it is for ; empty for everybody.
-     * @param bool          $retired  Whether the text is retired : it waits for nobody any more.
-     * @param LegalTimeline $timeline Its versions.
+     * @param string        $name       The short name of the text.
+     * @param list<string>  $roles      The keys of the roles it is for.
+     * @param bool          $retired    Whether the text is retired : it waits for nobody any more.
+     * @param LegalTimeline $timeline   Its versions.
+     * @param list<string>  $users      The keys of the accounts it is for, besides those roles.
+     * @param bool          $restricted Whether it is for them only. One that names somebody is, whatever this tells ; one that names
+     *                                  nobody and is restricted is for nobody.
      */
     public function __construct
     (
         public string        $name ,
         public array         $roles ,
         public bool          $retired ,
-        public LegalTimeline $timeline
+        public LegalTimeline $timeline ,
+        public array         $users      = [] ,
+        public bool          $restricted = false
     )
     {
     }

@@ -5,6 +5,7 @@ namespace tests\oihana\api\legal ;
 use Closure ;
 use DateTimeImmutable ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\api\legal\LegalReader ;
 use oihana\exceptions\http\Error404 ;
 
@@ -417,6 +418,46 @@ final class LegalReaderTest extends TestCase
         $this->assertNotFound( fn() => $this->reader->draft( 'terms' ) ) ;
     }
 
+    /**
+     * Nobody is told whom a text names, not even those it does.
+     */
+    public function testATextNamesPeopleBesidesItsRoles() :void
+    {
+        $text = &$this->documents->rows[ 'personal-data' ] ;
+        $text = [ ...$text , 'roles' => [ '12' ] , 'users' => [ '43' ] , 'restricted' => true ] ;
+
+        $this->assertHidden( '13' ) ;
+
+        $text[ 'users' ][] = '42' ;
+
+        $read = $this->reader->document( 'personal-data' , $this->roles( '13' ) ) ;
+
+        $this->assertCount( 1 , $this->reader->documents( $this->roles( '13' ) ) ) ;
+        $this->assertCount( 1 , $this->reader->versions( 'personal-data' , $this->roles() ) ) ;
+        $this->assertObjectNotHasProperty( 'users' , $read ) ;
+        $this->assertObjectNotHasProperty( 'restricted' , $read ) ;
+    }
+
+    public function testATextWhoseLastReaderIsGoneIsForNobody() :void
+    {
+        $this->documents->rows[ 'personal-data' ] = [ ...$this->documents->rows[ 'personal-data' ] , 'roles' => [] , 'users' => [] , 'restricted' => true ] ;
+
+        $this->assertHidden( '12' ) ;
+        $this->assertTrue( $this->reader->document( 'personal-data' , null )->restricted ) ;
+        $this->assertTrue( $this->reader->audience( 'personal-data' )->restricted ) ;
+    }
+
+    public function testWhoWritesSeesWhoATextIsForEvenAnOlderOne() :void
+    {
+        $this->text( 'cookies' , [ 'roles' => [ '12' ] , 'users' => [ '42' ] , 'restricted' => true ] ) ;
+        $this->text( 'terms'   , [ 'roles' => [ '12' ] ] ) ; // before a text could name people
+
+        $told = array_map( static fn( object $text ) :array => [ $text->roles , $text->users , $text->restricted ] , $this->reader->documents( null ) ) ;
+
+        $this->assertSame( [ [ [ '12' ] , [ '42' ] , true ] , [ null , [] , false ] , [ [ '12' ] , [] , true ] ] , $told ) ;
+        $this->assertSame( [ [ '12' ] , [ '42' ] ] , [ $this->reader->audience( 'cookies' )->roles , $this->reader->audience( 'cookies' )->users ] ) ;
+    }
+
     public function testWhoWritesSeesAVersionCancelled() :void
     {
         $this->versions->rows[ 'personal-data-2' ] = [ ...$this->versions->rows[ 'personal-data-2' ] , 'cancelledAt' => '2030-02-20T09:00:00Z' , 'cancelledBy' => '7' , 'cancelledReason' => 'La durée est fausse' ] ;
@@ -525,11 +566,11 @@ final class LegalReaderTest extends TestCase
     }
 
     /**
-     * Returns what gives the roles of a reader.
+     * Returns what gives a reader, the account 42, with their roles.
      */
     private function roles( string ...$keys ) :Closure
     {
-        return static fn() :array => $keys ;
+        return static fn() :AudienceMember => new AudienceMember( '42' , array_values( $keys ) ) ;
     }
 
     /**

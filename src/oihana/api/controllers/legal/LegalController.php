@@ -10,6 +10,7 @@ use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\api\controllers\auth\traits\CurrentUserTrait ;
 use oihana\api\controllers\traits\AnswerRefusalTrait ;
 use oihana\api\controllers\traits\ManageTrait ;
@@ -32,9 +33,9 @@ use function oihana\core\container\resolveDependency ;
 /**
  * What the routes of the texts people read or accept share : who asks, in which language, and how a refusal is answered.
  *
- * Every read answers what the caller may see : the texts for their roles, in force. `?manage=true` shows the rest to those who
- * write the texts : it needs the permission {@see self::PERMISSION} names, else the answer is `403`. When nothing can tell whether
- * the caller holds it, they do not.
+ * Every read answers what the caller may see : the texts for them or for their roles, in force. `?manage=true` shows the rest to
+ * those who write the texts : it needs the permission {@see self::PERMISSION} names, else the answer is `403`. When nothing can tell
+ * whether the caller holds it, they do not.
  *
  * `?lang=en` gives each text in one language, the first one of the application when it is not translated. Without it, each text is
  * given in all of them.
@@ -160,18 +161,24 @@ abstract class LegalController extends Controller
     }
 
     /**
-     * Returns what gives the keys of the roles of the caller, or `null` when they ask to see every text.
+     * Returns what gives the caller as one of those a text may be for, or `null` when they ask to see every text. Their account is read
+     * once, and only when a text is not for everybody.
      *
      * @param Request|null         $request The request.
      * @param array<string, mixed> $init    The options of the route.
      *
-     * @return callable():list<string>|null
+     * @return callable():AudienceMember|null
      *
      * @throws Error403 When the caller asks to see every text without the permission.
      */
     protected function readerOf( ?Request $request , array $init ) :?callable
     {
-        return $this->manages( $request , $init ) ? null : $this->rolesOf( $request ) ;
+        $member = null ;
+
+        return $this->manages( $request , $init ) ? null : function() use ( $request , &$member ) :AudienceMember
+        {
+            return $member ??= $this->getCurrentUserMember( $request ) ;
+        } ;
     }
 
     /**

@@ -2,6 +2,8 @@
 
 namespace oihana\api\audience ;
 
+use oihana\api\enums\AudienceField ;
+
 /**
  * Somebody who asks to read what may be for some roles or some people only.
  *
@@ -25,5 +27,18 @@ final readonly class AudienceMember
      */
     public function __construct( public ?string $key = null , public array $roles = [] )
     {
+    }
+
+    /**
+     * Whether a thing names them, or one of their roles. What is for everybody names nobody : see {@see AudienceRegister::isRestricted()}.
+     *
+     * @param object $thing The thing as it is stored, with the keys of its readers.
+     *
+     * @return bool
+     */
+    public function isNamedBy( object $thing ) :bool
+    {
+        return array_intersect( (array) ( $thing->{ AudienceField::ROLES } ?? [] ) , $this->roles ) !== []
+            || ( $this->key !== null && in_array( $this->key , (array) ( $thing->{ AudienceField::USERS } ?? [] ) , true ) ) ;
     }
 }

@@ -9,6 +9,7 @@ use RuntimeException ;
 
 use DI\Container ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\controllers\legal\LegalController ;
 use oihana\api\controllers\legal\LegalDocumentsController ;
 use oihana\api\controllers\legal\LegalVersionsController ;
@@ -18,7 +19,10 @@ use oihana\api\legal\LegalReader ;
 use oihana\api\legal\LegalRegister ;
 use oihana\arango\models\Documents ;
 use oihana\auth\CapabilityEnforcerInterface ;
+use oihana\auth\enums\Capability ;
+use oihana\auth\enums\CapabilityMode ;
 use oihana\auth\PermissionSubjectResolverInterface ;
+use oihana\controllers\enums\ControllerParam ;
 use oihana\enums\http\RequestAttribute ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
@@ -31,6 +35,7 @@ use Slim\Psr7\Factory\ServerRequestFactory ;
 use Slim\Psr7\Response ;
 
 use tests\oihana\api\controllers\ControllerContainer ;
+use tests\oihana\api\help\HelpModel ;
 use tests\oihana\api\legal\LegalModel ;
 
 use xyz\oihana\schema\enumerations\LegalDocumentStatus ;
@@ -161,6 +166,40 @@ final class LegalControllersTest extends TestCase
 
         $this->assertSame( [ 200 , LegalDocumentStatus::CANCELLED ] , $this->pick( $cancelled , 'creativeWorkStatus' ) ) ;
         $this->assertSame( [ 'k-' . self::MARIE , 'La durée est fausse' ] , [ $cancelled[ 1 ][ 'result' ][ 'cancelledBy' ] , $cancelled[ 1 ][ 'result' ][ 'cancelledReason' ] ] ) ;
+    }
+
+    /**
+     * Marie may choose who a text is for, Paul may not : what he sends is refused whole, and he changes the rest.
+     */
+    public function testWhoATextIsForNeedsItsPermission() :void
+    {
+        $audience = new AudienceRegister( $this->documents , new HelpModel( [ '13' => [ '_key' => '13' ] ] ) , new HelpModel( [ 'k-' . self::PAUL => [ '_key' => 'k-' . self::PAUL ] ] ) ) ;
+        $people   = [ 'roles' => [ '13' ] , 'users' => [ 'k-' . self::PAUL ] ] ;
+
+        $this->options[ LegalController::REGISTER ]     = new LegalRegister( $this->documents , $this->versions , [ 'fr' , 'en' ] , fn() :DateTimeImmutable => new DateTimeImmutable( $this->now ) , $audience ) ;
+        $this->options[ ControllerParam::CAPABILITIES ] =
+        [
+            Capability::OBJECT => '/legal' ,
+            Capability::FIELDS => [ Capability::VALUES => [ 'legal:audience.update' => LegalRegister::AUDIENCE_FIELDS ] ] ,
+        ] ;
+
+        $this->create() ;
+        $this->write() ;
+        $this->publish() ;
+
+        $this->assertSame( 403 , $this->texts( 'patch' , self::PAUL , self::NAME , $people )[ 0 ] ) ;
+        $this->assertSame( 403 , $this->texts( 'patch' , self::PAUL , self::NAME , [ 'roles' => [] ] )[ 0 ] ) ;
+        $this->assertSame( 403 , $this->texts( 'post'  , self::PAUL , body : [ 'name' => 'terms' , 'agreementType' => 'read' , 'alternateName' => [ 'fr' => 'Règles' ] , ...$people ] )[ 0 ] ) ;
+        $this->assertSame( 200 , $this->texts( 'patch' , self::PAUL , self::NAME , [ 'color' => '#22C55E' ] )[ 0 ] ) ;
+
+        $changed = $this->texts( 'patch' , self::MARIE , self::NAME , $people ) ;
+
+        $this->assertSame( [ 200 , true ] , $this->pick( $changed , 'restricted' ) ) ;
+        $this->assertSame( $people , array_intersect_key( $changed[ 1 ][ 'result' ] , $people ) ) ;
+        $this->assertSame( [ 200 , null ] , $this->pick( $this->texts( 'get' , self::PAUL , self::NAME ) , 'users' ) ) ;
+        $this->assertSame( 404 , $this->texts( 'get' , self::MARIE , self::NAME )[ 0 ] ) ; // it is not for her
+        $this->assertSame( 422 , $this->texts( 'patch' , self::MARIE , self::NAME , [ 'roles' => [ '13' ] ] )[ 0 ] ) ;
+        $this->assertSame( 422 , $this->texts( 'patch' , self::MARIE , self::NAME , [ 'roles' => [ '999' ] , 'users' => [] ] )[ 0 ] ) ;
     }
 
     public function testATextIsChangedRetiredAndPutBack() :void
@@ -443,6 +482,7 @@ final class LegalControllersTest extends TestCase
         $resolver = $this->createStub( PermissionSubjectResolverInterface::class ) ;
 
         $enforcer->method( 'enforceObjectAction' )->willReturnCallback( static fn( string $who , string $object , string $action ) :bool => [ $who , $object , $action ] === [ self::MARIE , '/legal/:id/draft' , 'GET' ] ) ;
+        $enforcer->method( 'check' )->willReturnCallback( static fn( string ...$asked ) :bool => $asked === [ self::MARIE , '/legal' , 'audience.update' , CapabilityMode::REQUIRE , 'FIELDS' ] ) ;
         $resolver->method( 'resolve' )->willReturnCallback( static fn( string $subject ) :?array => $subject === self::PERMISSION ? [ 'object' => '/legal/:id/draft' , 'action' => 'GET' ] : null ) ;
 
         return ControllerContainer::create

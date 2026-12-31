@@ -56,6 +56,9 @@ final class LegalInputTest extends TestCase
         yield 'a color taken out'            => [ 'change'   , [ 'color' => null ] ] ;
         yield 'a change of nothing'          => [ 'change'   , [] ] ;
         yield 'a change of one thing'        => [ 'change'   , [ 'roles' => [ '12' , '13' ] ] ] ;
+        yield 'a change of who it is for'    => [ 'change'   , [ 'roles' => [ '12' ] , 'users' => [ '42' , '43' ] ] ] ;
+        yield 'a text put before everybody'  => [ 'change'   , [ 'roles' => [] , 'users' => [] ] ] ;
+        yield 'a creation for one person'    => [ 'creation' , [ ...self::CREATED , 'roles' => [] , 'users' => [ '42' ] ] ] ;
         yield 'a change of the title'        => [ 'change'   , [ 'alternateName' => [ 'fr' => 'Vos données' , 'en' => 'Your data' ] ] ] ;
         yield 'an empty draft'               => [ 'draft'    , [] ] ;
         yield 'a draft that lacks a lot'     => [ 'draft'    , [ 'headline' => [ 'en' => 'Your data' ] , 'text' => null , 'strategy' => null , 'deadline' => null , 'fullReadRequired' => null , 'reviewRequired' => null ] ] ;
@@ -120,6 +123,15 @@ final class LegalInputTest extends TestCase
         yield 'a description too long'    => [ 'creation' , [ ...self::CREATED , 'description' => [ 'fr' => str_repeat( 'é' , 2_001 ) ] ] , 'description.fr' , '2000' ] ;
         yield 'roles that are not a list' => [ 'creation' , [ ...self::CREATED , 'roles' => '12' ]                   , 'roles' , 'array' ] ;
         yield 'a role without its key'    => [ 'creation' , [ ...self::CREATED , 'roles' => [ '12' , 13 ] ]          , 'roles.1' , 'string' ] ;
+        yield 'too many roles'            => [ 'change'   , [ 'roles' => array_map( strval( ... ) , range( 1 , 51 ) ) ] , 'roles' , '50' ] ;
+        yield 'people without the roles'  => [ 'change'   , [ 'users' => [ '42' ] ]                                  , 'roles' , 'sent with users' ] ;
+        yield 'people that are no list'   => [ 'change'   , [ 'roles' => [] , 'users' => '42' ]                      , 'users' , 'array' ] ;
+        yield 'people that are a table'   => [ 'change'   , [ 'roles' => [] , 'users' => [ 'a' => '42' ] ]           , 'users' , 'must be a list' ] ;
+        yield 'people that are nothing'   => [ 'change'   , [ 'roles' => [] , 'users' => null ]                      , 'users' , 'must be a list' ] ;
+        yield 'roles of nothing'          => [ 'change'   , [ 'roles' => null , 'users' => [] ]                      , 'roles' , 'must be a list' ] ;
+        yield 'a person without a key'    => [ 'change'   , [ 'roles' => [] , 'users' => [ 42 ] ]                    , 'users.0' , 'string' ] ;
+        yield 'too many people'           => [ 'change'   , [ 'roles' => [] , 'users' => array_map( strval( ... ) , range( 1 , 201 ) ) ] , 'users' , '200' ] ;
+        yield 'a text that says it is closed' => [ 'change' , [ 'restricted' => false ]                              , 'restricted' , 'not expected' ] ;
         yield 'an unknown field'          => [ 'creation' , [ ...self::CREATED , 'retiredAt' => 'x' ]                , 'retiredAt' , 'not expected' ] ;
 
         yield 'a color by its name'       => [ 'change' , [ 'color' => 'green' ]       , 'color' , '#RRGGBB' ] ;
@@ -178,6 +190,13 @@ final class LegalInputTest extends TestCase
         yield 'a reminder of an empty key' => [ 'reminding' , [ 'recipients' => [ '' ] ]                                 , 'recipients.0' , 'required' ] ;
         yield 'a reminder with a message' => [ 'reminding' , [ 'recipients' => [ '4242' ] , 'message' => 'x' ]           , 'message' , 'not expected' ] ;
         yield 'a reason too long'         => [ 'cancellation' , [ 'cancelledReason' => str_repeat( 'é' , 2_001 ) ]       , 'cancelledReason' , '2000' ] ;
+    }
+
+    public function testEachRoleAndEachPersonIsKeptOnce() :void
+    {
+        $body = [ 'roles' => [ '12' , '12' , '13' ] , 'users' => [ '42' , '42' ] ] ;
+
+        $this->assertSame( [ 'roles' => [ '12' , '13' ] , 'users' => [ '42' ] ] , $this->input()->change( $body ) ) ;
     }
 
     public function testEverythingWrongIsToldAtOnce() :void

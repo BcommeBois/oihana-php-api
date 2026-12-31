@@ -2,9 +2,12 @@
 
 namespace tests\oihana\api\legal ;
 
+use Closure ;
 use DateTimeImmutable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\ApiReason ;
+use oihana\api\exceptions\InvalidFieldsException ;
 use oihana\api\exceptions\LegalInvalidException ;
 use oihana\api\exceptions\LegalRefusedException ;
 use oihana\api\legal\LegalRegister ;
@@ -18,6 +21,8 @@ use org\schema\constants\Schema ;
 use PHPUnit\Framework\Attributes\CoversClass ;
 use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\TestCase ;
+
+use tests\oihana\api\help\HelpModel ;
 
 use xyz\oihana\schema\constants\LegalAgreementType ;
 use xyz\oihana\schema\constants\LegalStrategy ;
@@ -815,6 +820,137 @@ final class LegalRegisterTest extends TestCase
 
         $this->assertSame( $rows , $this->documents->rows ) ;
         $this->assertSame( [ 1 => LegalDocumentStatus::PUBLISHED , 'draft' => LegalDocumentStatus::DRAFT ] , $this->states() ) ;
+    }
+
+    // =========================================================================
+    // Who it is for
+    // =========================================================================
+
+    public function testATextIsForSomeRolesAndSomePeople() :void
+    {
+        $register = $this->withPeople() ;
+
+        $register->change( self::NAME , [ 'roles' => [ '12' ] , 'users' => [ '42' ] ] ) ;
+        $this->assertSame( [ [ '12' ] , [ '42' ] , true ] , $this->audience() ) ;
+
+        $register->change( self::NAME , [ 'color' => '#22C55E' ] ) ;
+        $this->assertSame( [ [ '12' ] , [ '42' ] , true ] , $this->audience() ) ;
+
+        $register->change( self::NAME , [ 'roles' => [] , 'users' => [] ] ) ;
+        $this->assertSame( [ [] , [] , false ] , $this->audience() ) ;
+
+        $register->create( 'terms' , [ 'agreementType' => 'read' , 'roles' => [] , 'users' => [ '42' ] ] ) ;
+        $this->assertSame( [ [] , [ '42' ] , true ] , $this->audience( 'terms' ) ) ;
+    }
+
+    public function testAnUnknownRoleOrPersonWritesNothing() :void
+    {
+        $rows = $this->documents->rows ;
+
+        $this->assertRefusedFields( [ 'roles' ]           , fn() => $this->withPeople()->change( self::NAME , [ 'color' => '#22C55E' , 'roles' => [ '999' ] ] ) ) ;
+        $this->assertRefusedFields( [ 'roles' , 'users' ] , fn() => $this->withPeople()->change( self::NAME , [ 'roles' => [ '999' ] , 'users' => [ '888' ] ] ) ) ;
+        $this->assertRefusedFields( [ 'users' ]           , fn() => $this->withPeople()->create( 'terms' , [ 'roles' => [] , 'users' => [ '888' ] ] ) ) ;
+
+        $this->assertSame( $rows , $this->documents->rows ) ;
+    }
+
+    /**
+     * A role that was removed since keeps nobody from changing the rest : the keys that are added are the only ones checked.
+     */
+    public function testARoleThatIsGoneDoesNotKeepFromChangingTheRest() :void
+    {
+        $this->documents->rows[ self::NAME ][ 'roles' ] = [ '999' ] ;
+
+        $this->withPeople()->change( self::NAME , [ 'color' => '#22C55E' , 'roles' => [ '999' ] ] ) ;
+
+        $this->assertSame( [ [ '999' ] , null , null ] , $this->audience() ) ;
+        $this->assertSame( '#22C55E' , $this->documents->rows[ self::NAME ][ 'color' ] ) ;
+
+        $this->withPeople()->change( self::NAME , [ 'roles' => [ '999' , '12' ] ] ) ;
+
+        $this->assertSame( [ [ '999' , '12' ] , [] , true ] , $this->audience() ) ;
+    }
+
+    /**
+     * An application that does not know the people sends the roles back with the rest.
+     */
+    public function testTheRolesComeAloneWhileATextNamesNobody() :void
+    {
+        $register = $this->withPeople() ;
+
+        $register->change( self::NAME , [ 'roles' => [ '12' ] ] ) ;
+        $this->assertSame( [ [ '12' ] , [] , true ] , $this->audience() ) ;
+
+        $register->change( self::NAME , [ 'roles' => [] ] ) ;
+        $this->assertSame( [ [] , [] , false ] , $this->audience() ) ;
+
+        $this->documents->rows[ self::NAME ][ 'users' ] = [ '42' ] ;
+
+        $this->assertRefusedFields( [ 'users' ] , fn() => $register->change( self::NAME , [ 'roles' => [ '12' ] ] ) ) ;
+        $this->assertSame( [ '42' ] , $this->documents->rows[ self::NAME ][ 'users' ] ) ;
+    }
+
+    public function testATextWhoseLastPersonIsGoneIsNotOpenedByTheRolesSentBack() :void
+    {
+        $this->documents->rows[ self::NAME ] = [ ...$this->documents->rows[ self::NAME ] , 'roles' => [] , 'users' => [] , 'restricted' => true ] ;
+
+        $this->withPeople()->change( self::NAME , [ 'color' => '#22C55E' , 'roles' => [] ] ) ;
+
+        $this->assertSame( [ [] , [] , true ] , $this->audience() ) ;
+    }
+
+    public function testWithoutTheirRegisterThePeopleAreRefusedAndTheRolesStayAsBefore() :void
+    {
+        $this->assertRefusedFields( [ 'users' ] , fn() => $this->register->change( self::NAME , [ 'roles' => [] , 'users' => [ '42' ] ] ) ) ;
+
+        $this->register->change( self::NAME , [ 'roles' => [ '999' ] ] ) ;
+        $this->assertSame( [ [ '999' ] , null , null ] , $this->audience() ) ;
+
+        $this->register->change( self::NAME , [ 'roles' => [] ] ) ;
+        $this->assertSame( [ null , null , null ] , $this->audience() ) ;
+    }
+
+    /**
+     * Checks that some fields are refused.
+     *
+     * @param list<string> $fields
+     */
+    private function assertRefusedFields( array $fields , Closure $write ) :void
+    {
+        try
+        {
+            $write() ;
+        }
+        catch( InvalidFieldsException $exception )
+        {
+            $this->assertSame( $fields , array_keys( $exception->errors ) ) ;
+
+            return ;
+        }
+
+        $this->fail( 'It was written.' ) ;
+    }
+
+    /**
+     * Returns who a text is for, as it is stored : its roles, its people, and whether it is kept for them.
+     *
+     * @return array<int, mixed>
+     */
+    private function audience( string $name = self::NAME ) :array
+    {
+        $text = $this->documents->rows[ $name ] ;
+
+        return [ $text[ 'roles' ] ?? null , $text[ 'users' ] ?? null , $text[ 'restricted' ] ?? null ] ;
+    }
+
+    /**
+     * Returns the register of texts that may name people : the role 12 and the account 42 exist.
+     */
+    private function withPeople() :LegalRegister
+    {
+        $audience = new AudienceRegister( $this->documents , new HelpModel( [ '12' => [ '_key' => '12' ] ] ) , new HelpModel( [ '42' => [ '_key' => '42' ] ] ) ) ;
+
+        return new LegalRegister( $this->documents , $this->versions , [ 'fr' , 'en' ] , audience : $audience ) ;
     }
 
     /**

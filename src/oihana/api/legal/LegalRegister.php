@@ -6,7 +6,9 @@ use DateTimeImmutable ;
 use DateTimeZone ;
 use Throwable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\ApiReason ;
+use oihana\api\exceptions\InvalidFieldsException ;
 use oihana\api\exceptions\LegalInvalidException ;
 use oihana\api\exceptions\LegalRefusedException ;
 use oihana\arango\clients\exceptions\ArangoException ;
@@ -78,26 +80,32 @@ class LegalRegister
      * @param Documents                         $versions  The model of their versions : {@see LegalDocumentVersion}.
      * @param list<string>                      $languages The languages of the application. A version needs the first one only.
      * @param callable():DateTimeImmutable|null $clock     Returns the current date ; `null` to read the one of the system.
+     * @param AudienceRegister|null             $audience  Who the texts are for ; `null` when they name roles only, that nothing checks.
      */
     public function __construct
     (
-        protected readonly Documents $documents ,
-        protected readonly Documents $versions ,
-        protected readonly array     $languages ,
-        ?callable                    $clock = null
+        protected readonly Documents       $documents ,
+        protected readonly Documents       $versions ,
+        protected readonly array           $languages ,
+        ?callable                          $clock = null ,
+        private readonly ?AudienceRegister $audience = null
     )
     {
         $this->clock = $clock ;
     }
 
     /**
-     * What the caller tells of a text. Its name is told once, when it is created.
+     * Who a text is for.
+     */
+    public const array AUDIENCE_FIELDS = [ LegalDocument::ROLES , LegalDocument::USERS ] ;
+
+    /**
+     * What the caller tells of a text, besides who it is for. Its name is told once, when it is created.
      */
     public const array DOCUMENT_FIELDS =
     [
         LegalDocument::AGREEMENT_TYPE ,
         LegalDocument::COLOR          ,
-        LegalDocument::ROLES          ,
         Schema::ADDITIONAL_TYPE       ,
         Schema::ALTERNATE_NAME        ,
         Schema::DESCRIPTION           ,
@@ -134,6 +142,8 @@ class LegalRegister
     [
         LegalDocument::AGREEMENT_TYPE => Filter::DEFAULT ,
         LegalDocument::RETIRED_AT     => Filter::DEFAULT ,
+        LegalDocument::ROLES          => Filter::DEFAULT ,
+        LegalDocument::USERS          => Filter::DEFAULT ,
         Schema::_KEY                  => Filter::DEFAULT ,
     ] ;
 
@@ -226,21 +236,23 @@ class LegalRegister
     }
 
     /**
-     * Changes what is told of a text, whatever its version.
+     * Changes what is told of a text, whatever its version. Who it is for changes at once, and what they answered stays.
      *
      * @param string               $name   The short name of the text.
-     * @param array<string, mixed> $fields What changes, among {@see self::DOCUMENT_FIELDS} ; the rest is left out.
+     * @param array<string, mixed> $fields What changes, among {@see self::DOCUMENT_FIELDS} and {@see self::AUDIENCE_FIELDS} ; the rest
+     *                                     is left out.
      *
      * @return void
      *
-     * @throws Error404              When there is no such text.
-     * @throws LegalRefusedException When the text is retired, or when what it asks would change once it was published.
-     * @throws Throwable             When the base cannot be read or written.
+     * @throws Error404               When there is no such text.
+     * @throws InvalidFieldsException When a role or a person is not known, or when the roles come alone and the text names people.
+     * @throws LegalRefusedException  When the text is retired, or when what it asks would change once it was published.
+     * @throws Throwable              When the base cannot be read or written.
      */
     public function change( string $name , array $fields ) :void
     {
         $document = $this->used( $name ) ;
-        $patch    = self::only( $fields , self::DOCUMENT_FIELDS ) ;
+        $patch    = [ ...self::only( $fields , self::DOCUMENT_FIELDS ) , ...$this->audienceOf( $fields , $document ) ] ;
 
         if( $patch === [] )
         {
@@ -261,16 +273,24 @@ class LegalRegister
      * Creates a text. It has no version yet : its draft is written next.
      *
      * @param string               $name   Its short name, which never changes.
-     * @param array<string, mixed> $fields What is told of it, among {@see self::DOCUMENT_FIELDS} ; the rest is left out.
+     * @param array<string, mixed> $fields What is told of it, among {@see self::DOCUMENT_FIELDS} and {@see self::AUDIENCE_FIELDS} ; the
+     *                                     rest is left out. It is for everybody when nothing tells who it is for.
      *
      * @return void
      *
-     * @throws LegalRefusedException When a text already has this name.
-     * @throws Throwable             When the base cannot be written.
+     * @throws InvalidFieldsException When a role or a person is not known.
+     * @throws LegalRefusedException  When a text already has this name.
+     * @throws Throwable              When the base cannot be read or written.
      */
     public function create( string $name , array $fields ) :void
     {
-        $document = [ ...self::only( $fields , self::DOCUMENT_FIELDS ) , Schema::_KEY => $name , Schema::NAME => $name ] ;
+        $document =
+        [
+            ...self::only( $fields , self::DOCUMENT_FIELDS ) ,
+            ...$this->audienceOf( $fields ) ,
+            Schema::_KEY => $name ,
+            Schema::NAME => $name ,
+        ] ;
 
         if( !$this->insert( $this->documents , $document ) )
         {
@@ -482,6 +502,58 @@ class LegalRegister
         {
             $this->patch( $this->versions , $key , $patch ) ; // somebody created it at the same moment
         }
+    }
+
+    /**
+     * Returns what is written of who a text is for.
+     *
+     * The roles may come alone while the text names nobody, as before it could. An application that sends them back with the rest does
+     * not open a text by mistake : the same roles change nothing, and a text whose last person is gone stays for nobody.
+     *
+     * @param array<string, mixed> $fields   What the caller tells.
+     * @param object|null          $document The text, as it is stored ; `null` when it is about to be created.
+     *
+     * @return array<string, mixed> Empty when it stays as it is.
+     *
+     * @throws InvalidFieldsException When a role or a person is not known, or when one of the lists is missing or not expected.
+     * @throws Throwable              When the base cannot be read.
+     */
+    private function audienceOf( array $fields , ?object $document = null ) :array
+    {
+        $told = array_intersect_key( $fields , array_flip( self::AUDIENCE_FIELDS ) ) ;
+
+        if( $told === [] )
+        {
+            return [] ;
+        }
+
+        $named = array_key_exists( LegalDocument::USERS , $told ) ;
+
+        if( $this->audience === null )
+        {
+            return $named
+                 ? throw new InvalidFieldsException( [ LegalDocument::USERS => LegalDocument::USERS . ' is not expected here' ] )
+                 : self::only( $told , self::AUDIENCE_FIELDS ) ;
+        }
+
+        $roles = $told[ LegalDocument::ROLES ] ?? [] ;
+
+        if( !$named )
+        {
+            if( ( $document->{ LegalDocument::USERS } ?? [] ) !== [] )
+            {
+                throw new InvalidFieldsException( [ LegalDocument::USERS => sprintf( '%s must be sent with %s' , LegalDocument::USERS , LegalDocument::ROLES ) ] ) ;
+            }
+
+            $held = $document->{ LegalDocument::ROLES } ?? [] ;
+
+            if( $document !== null && array_diff( $roles , $held ) === [] && array_diff( $held , $roles ) === [] )
+            {
+                return [] ;
+            }
+        }
+
+        return $this->audience->chosen( $roles , $told[ LegalDocument::USERS ] ?? [] , $document ) ;
     }
 
     /**

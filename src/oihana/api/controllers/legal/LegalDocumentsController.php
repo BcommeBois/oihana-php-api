@@ -12,6 +12,7 @@ use DI\NotFoundException ;
 
 use oihana\api\controllers\traits\IconWriteTrait ;
 use oihana\api\legal\LegalInput ;
+use oihana\auth\controllers\traits\CapabilityFieldsTrait ;
 use oihana\controllers\traits\prepare\PrepareSearch ;
 use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\Output ;
@@ -55,6 +56,26 @@ use Psr\Http\Message\ServerRequestInterface as Request ;
  * The media is checked first : when it is refused, nothing is written, not even the color. The answer tells the `reason`, and the
  * field under `property`. Without these options, `icon` is refused as any unknown field.
  *
+ * A text is for everybody, for some roles, and for some people once the register has its {@see \oihana\api\audience\AudienceRegister}.
+ * Both lists are sent together, and two empty ones open the text to everybody :
+ *
+ * ```http
+ * PATCH /legal/personal-data
+ *
+ * { "roles" : [ "2101" ] , "users" : [ "73005" ] }
+ * ```
+ *
+ * `roles` alone is taken while the text names nobody. The application may ask a permission for them, with the capabilities of the
+ * controller ({@see CapabilityFieldsTrait}) : the answer is `403` without it.
+ *
+ * ```php
+ * ControllerParam::CAPABILITIES =>
+ * [
+ *     Capability::OBJECT => '/legal' ,
+ *     Capability::FIELDS => [ Capability::VALUES => [ 'legal:audience.update' => LegalRegister::AUDIENCE_FIELDS ] ] ,
+ * ] ,
+ * ```
+ *
  * @package oihana\api\controllers\legal
  * @author  Marc Alcaraz
  */
@@ -84,8 +105,9 @@ class LegalDocumentsController extends LegalController
         }
     }
 
-    use IconWriteTrait ,
-        PrepareSearch  ;
+    use CapabilityFieldsTrait ,
+        IconWriteTrait        ,
+        PrepareSearch         ;
 
     /**
      * Removes a text that was never published : `DELETE /legal/{id}`.
@@ -125,8 +147,8 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $roles    = $this->readerOf( $request , $init ) ;
-            $document = $this->reader->document( $this->nameOf( $args ) , $roles , $this->prepareLang( $request , $init ) ) ;
+            $member   = $this->readerOf( $request , $init ) ;
+            $document = $this->reader->document( $this->nameOf( $args ) , $member , $this->prepareLang( $request , $init ) ) ;
 
             $this->showMediaHeld( $request , $document ) ;
 
@@ -160,7 +182,7 @@ class LegalDocumentsController extends LegalController
 
             $documents = $this->reader->documents
             (
-                roles    : $this->readerOf( $request , $init ) ,
+                member   : $this->readerOf( $request , $init ) ,
                 language : $this->prepareLang( $request , $init ) ,
                 search   : $search ,
             ) ;
@@ -192,7 +214,7 @@ class LegalDocumentsController extends LegalController
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
             $name   = $this->nameOf( $args ) ;
-            $body   = $this->bodyOf( $request ) ;
+            $body   = $this->enforceFields( $request , $this->bodyOf( $request ) ) ;
             $icon   = $this->takeIcon( $body ) ;
             $fields = $this->input->change( $body ) ;
 
@@ -222,7 +244,7 @@ class LegalDocumentsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $body   = $this->bodyOf( $request ) ;
+            $body   = $this->enforceFields( $request , $this->bodyOf( $request ) ) ;
             $icon   = $this->takeIcon( $body ) ;
             $fields = $this->input->creation( $body ) ;
             $name   = $fields[ Schema::NAME ] ;

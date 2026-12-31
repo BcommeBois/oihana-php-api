@@ -6,6 +6,7 @@ use DateTimeImmutable ;
 use DateTimeZone ;
 use Throwable ;
 
+use oihana\api\audience\AudienceMember ;
 use oihana\api\enums\ApiReason ;
 use oihana\api\exceptions\LegalInvalidException ;
 use oihana\api\exceptions\LegalRefusedException ;
@@ -137,7 +138,7 @@ class LegalAgreements
     )
     :LegalAnswer
     {
-        $document = $this->reader->document( $name , $roles ) ;
+        $document = $this->reader->document( $name , self::member( $userKey , $roles ) ) ;
         $version  = $document->{ LegalDocument::CURRENT_VERSION } ;
 
         if( $version->{ Schema::VERSION } !== $number )
@@ -250,7 +251,7 @@ class LegalAgreements
             $document->{ LegalDocument::PENDING }   = $timeline->isPending( $numbers ) ;
         } ;
 
-        return $this->reader->documents( $roles , $language , $complete ) ;
+        return $this->reader->documents( self::member( $userKey , $roles ) , $language , $complete ) ;
     }
 
     /**
@@ -388,6 +389,19 @@ class LegalAgreements
 
             throw $exception ;
         }
+    }
+
+    /**
+     * Returns what gives a person as one of those a text may be for. Their roles are read when a text needs it, and not before.
+     *
+     * @param string                  $userKey The key of their account.
+     * @param callable():list<string> $roles   Returns the keys of their roles.
+     *
+     * @return callable():AudienceMember
+     */
+    private static function member( string $userKey , callable $roles ) :callable
+    {
+        return static fn() :AudienceMember => new AudienceMember( $userKey , $roles() ) ;
     }
 
     /**

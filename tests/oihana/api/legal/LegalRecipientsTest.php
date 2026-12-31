@@ -121,6 +121,39 @@ final class LegalRecipientsTest extends TestCase
         ) ;
     }
 
+    public function testATextThatNamesPeopleIsForThemAlone() :void
+    {
+        $this->documents->rows[ 'personal-data' ][ 'users' ] = [ '4242' , '4243' ] ;
+
+        $this->recipients( roles : null )->list( 'personal-data' ) ;
+
+        $asked = $this->users->listed[ 0 ] ;
+
+        $this->assertSame( [ self::ACTIVE , 'doc._key IN @legalUsers' ] , $asked[ Arango::CONDITIONS ] ) ;
+        $this->assertSame( [ 'legalActive' => 'active' , 'legalUsers' => [ '4242' , '4243' ] ] , $asked[ Arango::BINDS ] ) ;
+    }
+
+    /**
+     * Both are one condition on the account : who is named and holds a role is read once.
+     */
+    public function testATextThatNamesRolesAndPeopleIsForBoth() :void
+    {
+        $this->documents->rows[ 'personal-data' ] += [ 'roles' => [ '12' ] , 'users' => [ '4242' ] , 'restricted' => true ] ;
+
+        $this->recipients()->list( 'personal-data' ) ;
+
+        $this->assertSame( [ self::ACTIVE , '(doc._key IN @legalUsers || ' . self::HELD . ' > 0)' ] , $this->users->listed[ 0 ][ Arango::CONDITIONS ] ) ;
+    }
+
+    public function testATextWhoseLastReaderIsGoneIsForNobody() :void
+    {
+        $this->documents->rows[ 'personal-data' ] += [ 'roles' => [] , 'users' => [] , 'restricted' => true ] ;
+
+        $this->assertSame( [] , $this->recipients()->list( 'personal-data' ) ) ;
+        $this->assertSame( [ 'notActivated' => 0 , 'pending' => 0 , 'total' => 0 , 'upToDate' => 0 ] , $this->recipients()->summary( 'personal-data' ) ) ;
+        $this->assertSame( [ [] , [] ] , [ $this->users->listed , $this->users->counted ] ) ; // the accounts are not even read
+    }
+
     public function testABondThatDoesNotTellWhereTheRolesAreIsNotSilent() :void
     {
         $this->documents->rows[ 'personal-data' ][ 'roles' ] = [ '12' ] ;

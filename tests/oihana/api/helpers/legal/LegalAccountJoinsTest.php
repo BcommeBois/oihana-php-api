@@ -26,7 +26,7 @@ final class LegalAccountJoinsTest extends TestCase
     public function testEachAccountIsServedByItsNameAlone() :void
     {
         $joins = legalAccountJoins( 'users.model' ) ;
-        $names = [ LegalDocument::RETIRED_BY , LegalDocumentVersion::CANCELLED_BY , LegalDocumentVersion::PUBLISHED_BY , Schema::AUTHOR ] ;
+        $names = [ LegalDocument::RETIRED_BY , LegalDocument::USERS , LegalDocumentVersion::CANCELLED_BY , LegalDocumentVersion::PUBLISHED_BY , Schema::AUTHOR ] ;
 
         $this->assertEqualsCanonicalizing( $names , array_keys( $joins ) ) ;
 

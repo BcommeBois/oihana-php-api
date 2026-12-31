@@ -68,6 +68,11 @@ class LegalInput extends BodyInput
     public const int MAX_RECIPIENTS = 50 ;
 
     /**
+     * How many roles a text is for, at most.
+     */
+    public const int MAX_ROLES = 50 ;
+
+    /**
      * The most characters a search in the texts holds. Each word is searched in contents that may be very long.
      */
     public const int MAX_SEARCH = 100 ;
@@ -81,6 +86,11 @@ class LegalInput extends BodyInput
      * The most characters a title holds, when nothing says otherwise.
      */
     public const int MAX_TITLE = 200 ;
+
+    /**
+     * How many people a text is for, at most, besides its roles.
+     */
+    public const int MAX_USERS = 200 ;
 
     /**
      * The field that names the persons to remind.
@@ -149,7 +159,7 @@ class LegalInput extends BodyInput
             $needed += $this->title() ;
         }
 
-        return $this->check( $body , [ ...$this->told() , ...$needed ] , errors : $this->toldErrors( $body ) ) ;
+        return self::tidied( $this->check( $body , [ ...$this->told() , ...$needed ] , errors : $this->toldErrors( $body ) ) ) ;
     }
 
     /**
@@ -163,17 +173,15 @@ class LegalInput extends BodyInput
      */
     public function creation( array $body ) :array
     {
-        return $this->check
-        (
-            $body ,
-            [
-                ...$this->told() ,
-                ...$this->needed() ,
-                ...$this->title() ,
-                Schema::NAME => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::NAME_PATTERN ] ,
-            ] ,
-            errors : $this->toldErrors( $body )
-        ) ;
+        $rules =
+        [
+            ...$this->told() ,
+            ...$this->needed() ,
+            ...$this->title() ,
+            Schema::NAME => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::NAME_PATTERN ] ,
+        ] ;
+
+        return self::tidied( $this->check( $body , $rules , errors : $this->toldErrors( $body ) ) ) ;
     }
 
     /**
@@ -252,6 +260,40 @@ class LegalInput extends BodyInput
     }
 
     /**
+     * Refuses the people that are not told with the roles : both lists tell who a text is for.
+     *
+     * The roles may come alone, as before a text could name people : {@see LegalRegister} refuses them when the text names some.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, string> The errors, by field.
+     */
+    private static function audienceErrors( array $body ) :array
+    {
+        $errors = [] ;
+
+        if( array_key_exists( LegalDocument::USERS , $body ) )
+        {
+            if( !array_key_exists( LegalDocument::ROLES , $body ) )
+            {
+                $errors[ LegalDocument::ROLES ] = sprintf( '%s must be sent with %s' , LegalDocument::ROLES , LegalDocument::USERS ) ;
+            }
+
+            foreach( [ LegalDocument::ROLES , LegalDocument::USERS ] as $field )
+            {
+                $list = $body[ $field ] ?? null ;
+
+                if( array_key_exists( $field , $body ) && ( !is_array( $list ) || !array_is_list( $list ) ) )
+                {
+                    $errors[ $field ] = $field . ' must be a list' ;
+                }
+            }
+        }
+
+        return $errors ;
+    }
+
+    /**
      * Returns the rules of what a text cannot do without, its title aside.
      *
      * @return array<string, list<string>>
@@ -292,6 +334,26 @@ class LegalInput extends BodyInput
     }
 
     /**
+     * Keeps each role and each person once.
+     *
+     * @param array<string, mixed> $fields The fields taken.
+     *
+     * @return array<string, mixed>
+     */
+    private static function tidied( array $fields ) :array
+    {
+        foreach( [ LegalDocument::ROLES , LegalDocument::USERS ] as $field )
+        {
+            if( isset( $fields[ $field ] ) )
+            {
+                $fields[ $field ] = array_values( array_unique( $fields[ $field ] ) ) ;
+            }
+        }
+
+        return $fields ;
+    }
+
+    /**
      * Returns the rule of the title in the first language.
      *
      * @return array<string, list<string>>
@@ -314,14 +376,16 @@ class LegalInput extends BodyInput
             ...$this->byLanguage( Schema::DESCRIPTION    , $this->text( $this->maxSummary ) ) ,
             LegalDocument::AGREEMENT_TYPE => $this->oneOf( LegalAgreementType::getAll() ) ,
             LegalDocument::COLOR          => [ 'nullable' ] , // colorErrors() checks it
-            LegalDocument::ROLES          => [ 'nullable' , 'array' ] ,
+            LegalDocument::ROLES          => [ 'nullable' , 'array' , 'max:' . self::MAX_ROLES ] ,
             LegalDocument::ROLES . '.*'   => [ 'required' , 'string' ] ,
+            LegalDocument::USERS          => [ 'nullable' , 'array' , 'max:' . self::MAX_USERS ] , // audienceErrors() checks the rest
+            LegalDocument::USERS . '.*'   => $this->text( self::MAX_NAME , required : true ) ,
             Schema::ADDITIONAL_TYPE       => $this->oneOf( LegalDocumentType::getAll() ) ,
         ] ;
     }
 
     /**
-     * Refuses what the rules cannot tell of a text : its color and its roles.
+     * Refuses what the rules cannot tell of a text : its color, and who it is for.
      *
      * @param array<array-key, mixed> $body What the request tells.
      *
@@ -329,6 +393,6 @@ class LegalInput extends BodyInput
      */
     private function toldErrors( array $body ) :array
     {
-        return [ ...self::colorErrors( $body ) , ...$this->rolesErrors( $body ) ] ;
+        return [ ...self::colorErrors( $body ) , ...self::audienceErrors( $body ) , ...$this->rolesErrors( $body ) ] ;
     }
 }

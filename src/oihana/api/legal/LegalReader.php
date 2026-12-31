@@ -5,6 +5,8 @@ namespace oihana\api\legal ;
 use DateTimeImmutable ;
 use Throwable ;
 
+use oihana\api\audience\AudienceMember ;
+use oihana\api\audience\AudienceRegister ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -27,11 +29,11 @@ use function oihana\core\strings\key ;
 /**
  * Reads the texts people read or accept, for their readers and for those who write them.
  *
- * **A reader** sees the texts that are for their roles, or for everybody, with the version in force, and those it replaced. A text
- * that is not for them is not found, no more than one that is retired or that has no version in force. Nothing tells that a
- * version is being written, waits for its date or was cancelled, nor who wrote one.
+ * **A reader** sees the texts that are for them, for one of their roles or for everybody, with the version in force, and those it
+ * replaced. A text that is not for them is not found, no more than one that is retired or that has no version in force. Nothing tells
+ * that a version is being written, waits for its date or was cancelled, nor who wrote one.
  *
- * **Who writes** sees everything : the roles are then `null`.
+ * **Who writes** sees everything : no reader is then told, `null`.
  *
  * A text is read in the language asked, or in the first one of the application when it is not translated : `inLanguage` tells
  * which languages a version has. Without a language, each text is given in all of them.
@@ -45,7 +47,9 @@ use function oihana\core\strings\key ;
  * ```php
  * $reader = new LegalReader( $documents , $versions , 'fr' ) ;
  *
- * $reader->documents( fn() => [ '12' ] , 'en' ) ;                    // the texts in force for the role 12
+ * $member = fn() => new AudienceMember( '4242' , [ '12' ] ) ;
+ *
+ * $reader->documents( $member , 'en' ) ;                             // the texts in force for the account 4242 and the role 12
  * $reader->documents( null , search : 'retention' ) ;                // those that speak of it, for who writes them
  * $reader->document ( 'personal-data' , fn() => [ '12' ] , 'en' ) ;  // one of them, with what it says
  * $reader->document ( 'personal-data' , null ) ;                     // the same, for who writes it
@@ -96,8 +100,10 @@ class LegalReader
      */
     public const array HIDDEN_DOCUMENT_FIELDS =
     [
+        LegalDocument::RESTRICTED => Filter::DEFAULT ,
         LegalDocument::RETIRED_AT => Filter::DEFAULT ,
         LegalDocument::ROLES      => Filter::DEFAULT ,
+        LegalDocument::USERS      => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -109,13 +115,16 @@ class LegalReader
     ] ;
 
     /**
-     * What those who write read of a text besides.
+     * What those who write read of a text besides. The roles are given by their keys, and the people by their names : one whose account
+     * is gone is not shown.
      */
     public const array MANAGED_DOCUMENT_FIELDS =
     [
+        LegalDocument::RESTRICTED => Filter::DEFAULT ,
         LegalDocument::RETIRED_AT => Filter::DEFAULT ,
         LegalDocument::RETIRED_BY => Filter::JOIN    ,
         LegalDocument::ROLES      => Filter::DEFAULT ,
+        LegalDocument::USERS      => Filter::JOINS   ,
         Schema::CREATED           => Filter::DEFAULT ,
         Schema::MODIFIED          => Filter::DEFAULT ,
     ] ;
@@ -223,7 +232,7 @@ class LegalReader
 
         $answers   = [] ;
         $documents = [] ;
-        $reader    = static fn() :array => [] ; // a reader, whatever their roles
+        $reader    = static fn() :AudienceMember => new AudienceMember() ; // a reader, whoever they are
         $versions  = $this->versionsByText( $reader ) ;
 
         foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $reader ) ] ) as $document )
@@ -275,34 +284,36 @@ class LegalReader
         $document = $this->documents->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => self::HIDDEN_DOCUMENT_FIELDS ] )
                  ?? throw self::notFound() ;
 
-        $versions = $this->versionsOf( $name , static fn() :array => [] ) ;
+        $versions = $this->versionsOf( $name , static fn() :AudienceMember => new AudienceMember() ) ;
 
         return new LegalAudience
         (
-            name     : $name ,
-            roles    : array_values( $document->{ LegalDocument::ROLES } ?? [] ) ,
-            retired  : ( $document->{ LegalDocument::RETIRED_AT } ?? null ) !== null ,
-            timeline : $this->timeline( $versions ) ,
+            name       : $name ,
+            roles      : array_values( $document->{ LegalDocument::ROLES } ?? [] ) ,
+            retired    : ( $document->{ LegalDocument::RETIRED_AT } ?? null ) !== null ,
+            timeline   : $this->timeline( $versions ) ,
+            users      : array_values( $document->{ LegalDocument::USERS } ?? [] ) ,
+            restricted : AudienceRegister::isRestricted( $document ) ,
         ) ;
     }
 
     /**
      * Reads a text, with what its version in force says.
      *
-     * @param string                       $name     The short name of the text.
-     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked ; `null` for all of them.
+     * @param string                         $name     The short name of the text.
+     * @param callable():AudienceMember|null $member   Returns who reads ; `null` for who writes.
+     * @param string|null                    $language The language asked ; `null` for all of them.
      *
      * @return object
      *
      * @throws Error404  When there is no such text for this reader.
      * @throws Throwable When the base cannot be read.
      */
-    public function document( string $name , ?callable $roles , ?string $language = null ) :object
+    public function document( string $name , ?callable $member , ?string $language = null ) :object
     {
-        $found    = $this->find( $name , $roles ) ;
-        $versions = $this->versionsOf( $name , $roles ) ;
-        $document = $this->described( $found , $versions , $this->timeline( $versions ) , $roles , $language ) ;
+        $found    = $this->find( $name , $member ) ;
+        $versions = $this->versionsOf( $name , $member ) ;
+        $document = $this->described( $found , $versions , $this->timeline( $versions ) , $member , $language ) ;
 
         if( $document === null )
         {
@@ -324,8 +335,7 @@ class LegalReader
      * no other : a reader is told nothing of a draft, nor of a version to come. Each model tells the fields it is made in, by
      * `AQL::SEARCHABLE`, and how. A model that tells none finds nothing ; when none of the two does, the search is ignored.
      *
-     * @param callable():list<string>|null                 $roles    Returns the keys of the roles of the reader ; `null` for who
-     *                                                               writes.
+     * @param callable():AudienceMember|null               $member   Returns who reads ; `null` for who writes.
      * @param string|null                                  $language The language asked ; `null` for all of them.
      * @param callable( object , LegalTimeline ):void|null $complete Completes each text that is shown, from its versions.
      * @param string|null                                  $search   The words searched ; `null` or blank for every text.
@@ -336,7 +346,7 @@ class LegalReader
      */
     public function documents
     (
-        ?callable $roles ,
+        ?callable $member ,
         ?string   $language = null ,
         ?callable $complete = null ,
         ?string   $search   = null
@@ -344,15 +354,15 @@ class LegalReader
     :array
     {
         $documents = [] ;
-        $versions  = $this->versionsByText( $roles ) ;
+        $versions  = $this->versionsByText( $member ) ;
 
-        foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $roles ) ] ) as $document )
+        foreach( $this->documents->list( [ Arango::QUERY_FIELDS => self::documentFields( $member ) ] ) as $document )
         {
-            if( self::isFor( $document , $roles ) )
+            if( self::isFor( $document , $member ) )
             {
                 $name     = $document->{ Schema::_KEY } ;
                 $timeline = $this->timeline( $versions[ $name ] ?? [] ) ;
-                $shown    = $this->described( $document , $versions[ $name ] ?? [] , $timeline , $roles , $language ) ;
+                $shown    = $this->described( $document , $versions[ $name ] ?? [] , $timeline , $member , $language ) ;
 
                 if( $shown !== null && $complete !== null )
                 {
@@ -390,19 +400,19 @@ class LegalReader
     /**
      * Reads a version of a text, with what it says.
      *
-     * @param string                       $name     The short name of the text.
-     * @param int                          $number   The number of the version.
-     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked ; `null` for all of them.
+     * @param string                         $name     The short name of the text.
+     * @param int                            $number   The number of the version.
+     * @param callable():AudienceMember|null $member   Returns who reads ; `null` for who writes.
+     * @param string|null                    $language The language asked ; `null` for all of them.
      *
      * @return object
      *
      * @throws Error404  When there is no such version for this reader.
      * @throws Throwable When the base cannot be read.
      */
-    public function version( string $name , int $number , ?callable $roles , ?string $language = null ) :object
+    public function version( string $name , int $number , ?callable $member , ?string $language = null ) :object
     {
-        foreach( $this->versions( $name , $roles , $language ) as $version )
+        foreach( $this->versions( $name , $member , $language ) as $version )
         {
             if( $version->{ Schema::VERSION } === $number )
             {
@@ -419,23 +429,23 @@ class LegalReader
      * A reader sees the one in force and those it replaced ; who writes sees also the one to come and those cancelled. The draft is
      * not a version yet : {@see self::draft()}.
      *
-     * @param string                       $name     The short name of the text.
-     * @param callable():list<string>|null $roles    Returns the keys of the roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked ; `null` for all of them.
+     * @param string                         $name     The short name of the text.
+     * @param callable():AudienceMember|null $member   Returns who reads ; `null` for who writes.
+     * @param string|null                    $language The language asked ; `null` for all of them.
      *
      * @return list<object>
      *
      * @throws Error404  When there is no such text for this reader.
      * @throws Throwable When the base cannot be read.
      */
-    public function versions( string $name , ?callable $roles , ?string $language = null ) :array
+    public function versions( string $name , ?callable $member , ?string $language = null ) :array
     {
-        $this->find( $name , $roles ) ;
+        $this->find( $name , $member ) ;
 
-        $versions = $this->versionsOf( $name , $roles ) ;
+        $versions = $this->versionsOf( $name , $member ) ;
         $timeline = $this->timeline( $versions ) ;
 
-        if( $roles !== null && $timeline->current() === null )
+        if( $member !== null && $timeline->current() === null )
         {
             throw self::notFound() ;
         }
@@ -447,9 +457,9 @@ class LegalReader
             $status = $timeline->statusOf( $version ) ;
             $hidden = $status === LegalDocumentStatus::CANCELLED || $version === $timeline->upcoming() ;
 
-            if( $status !== LegalDocumentStatus::DRAFT && ( $roles === null || !$hidden ) )
+            if( $status !== LegalDocumentStatus::DRAFT && ( $member === null || !$hidden ) )
             {
-                $shown[ $version->{ Schema::VERSION } ] = $this->shown( $version , $timeline , $roles , $language ) ;
+                $shown[ $version->{ Schema::VERSION } ] = $this->shown( $version , $timeline , $member , $language ) ;
             }
         }
 
@@ -481,11 +491,11 @@ class LegalReader
     /**
      * Completes a text with its versions.
      *
-     * @param object                       $document The text, as it is stored.
-     * @param list<object>                 $versions Its versions, as they are stored.
-     * @param LegalTimeline                $timeline The same, today.
-     * @param callable():list<string>|null $roles    The roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked.
+     * @param object                         $document The text, as it is stored.
+     * @param list<object>                   $versions Its versions, as they are stored.
+     * @param LegalTimeline                  $timeline The same, today.
+     * @param callable():AudienceMember|null $member   Returns who reads ; `null` for who writes.
+     * @param string|null                    $language The language asked.
      *
      * @return object|null The text, or `null` when a reader has nothing to read in it.
      *
@@ -496,33 +506,35 @@ class LegalReader
         object        $document ,
         array         $versions ,
         LegalTimeline $timeline ,
-        ?callable     $roles ,
+        ?callable     $member ,
         ?string       $language
     )
     :?object
     {
         $current = $timeline->current() ;
 
-        if( $roles !== null && $current === null )
+        if( $member !== null && $current === null )
         {
             return null ;
         }
 
         $show = fn( ?object $version ) :?object => $version === null
               ? null
-              : $this->shown( $version , $timeline , $roles , $language ) ;
+              : $this->shown( $version , $timeline , $member , $language ) ;
 
         $document->{ LegalDocument::CURRENT_VERSION } = $show( $current ) ;
 
         $this->translated( $document , self::DOCUMENT_TEXTS , $language ) ;
 
-        if( $roles !== null )
+        if( $member !== null )
         {
             return self::without( $document , self::HIDDEN_DOCUMENT_FIELDS ) ;
         }
 
         $document->{ LegalDocument::DRAFT }            = $show( self::draftOf( $versions ) ) ;
+        $document->{ LegalDocument::RESTRICTED }       = AudienceRegister::isRestricted( $document ) ; // an older text has its roles alone
         $document->{ LegalDocument::UPCOMING_VERSION } = $show( $timeline->upcoming() ) ;
+        $document->{ LegalDocument::USERS }          ??= [] ;
 
         if( $document->{ LegalDocument::RETIRED_AT } !== null )
         {
@@ -535,13 +547,13 @@ class LegalReader
     /**
      * Returns what is read of a text in the base.
      *
-     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     * @param callable():AudienceMember|null $member Returns who reads ; `null` for who writes.
      *
      * @return array<string, string>
      */
-    private static function documentFields( ?callable $roles ) :array
+    private static function documentFields( ?callable $member ) :array
     {
-        $besides = $roles === null ? self::MANAGED_DOCUMENT_FIELDS : self::HIDDEN_DOCUMENT_FIELDS ;
+        $besides = $member === null ? self::MANAGED_DOCUMENT_FIELDS : self::HIDDEN_DOCUMENT_FIELDS ;
 
         return [ ...self::DOCUMENT_FIELDS , ...$besides ] ;
     }
@@ -561,19 +573,19 @@ class LegalReader
     /**
      * Reads a text that is for a reader.
      *
-     * @param string                       $name  The short name of the text.
-     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     * @param string                         $name   The short name of the text.
+     * @param callable():AudienceMember|null $member Returns who reads ; `null` for who writes.
      *
      * @return object
      *
      * @throws Error404  When there is no such text for this reader.
      * @throws Throwable When the base cannot be read.
      */
-    private function find( string $name , ?callable $roles ) :object
+    private function find( string $name , ?callable $member ) :object
     {
-        $document = $this->documents->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => self::documentFields( $roles ) ] ) ;
+        $document = $this->documents->get( [ Arango::VALUE => $name , Arango::QUERY_FIELDS => self::documentFields( $member ) ] ) ;
 
-        return $document !== null && self::isFor( $document , $roles ) ? $document : throw self::notFound() ;
+        return $document !== null && self::isFor( $document , $member ) ? $document : throw self::notFound() ;
     }
 
     /**
@@ -602,17 +614,17 @@ class LegalReader
     }
 
     /**
-     * Whether a text is for a reader : it is used, and for everybody or for one of their roles.
+     * Whether a text is for a reader : it is used, and for everybody, for one of their roles or for them.
      *
-     * @param object                       $document The text.
-     * @param callable():list<string>|null $roles    The roles of the reader, asked only when the text is not for everybody ; `null`
-     *                                               for who writes, who reads every text.
+     * @param object                         $document The text.
+     * @param callable():AudienceMember|null $member   Returns who reads, asked only when the text is not for everybody ; `null`
+     *                                                 for who writes, who reads every text.
      *
      * @return bool
      */
-    private static function isFor( object $document , ?callable $roles ) :bool
+    private static function isFor( object $document , ?callable $member ) :bool
     {
-        if( $roles === null )
+        if( $member === null )
         {
             return true ;
         }
@@ -622,9 +634,7 @@ class LegalReader
             return false ;
         }
 
-        $asked = $document->{ LegalDocument::ROLES } ?? [] ;
-
-        return $asked === [] || array_intersect( $asked , $roles() ) !== [] ;
+        return !AudienceRegister::isRestricted( $document ) || $member()->isNamedBy( $document ) ;
     }
 
     /**
@@ -696,16 +706,16 @@ class LegalReader
     /**
      * Returns a version as it is shown. One published before `fullReadRequired` existed does not hold it : it is `false`.
      *
-     * @param object                       $version  The version, as it is stored. It is left as it was.
-     * @param LegalTimeline                $timeline The versions of its text.
-     * @param callable():list<string>|null $roles    The roles of the reader ; `null` for who writes.
-     * @param string|null                  $language The language asked.
+     * @param object                         $version  The version, as it is stored. It is left as it was.
+     * @param LegalTimeline                  $timeline The versions of its text.
+     * @param callable():AudienceMember|null $member   Returns who reads ; `null` for who writes.
+     * @param string|null                    $language The language asked.
      *
      * @return object
      *
      * @throws Throwable When a date of a version cannot be read.
      */
-    private function shown( object $version , LegalTimeline $timeline , ?callable $roles , ?string $language ) :object
+    private function shown( object $version , LegalTimeline $timeline , ?callable $member , ?string $language ) :object
     {
         $shown = clone $version ;
 
@@ -715,7 +725,7 @@ class LegalReader
 
         $this->translated( $shown , self::VERSION_TEXTS , $language ) ;
 
-        return $roles === null ? $shown : self::without( $shown , self::HIDDEN_VERSION_FIELDS ) ;
+        return $member === null ? $shown : self::without( $shown , self::HIDDEN_VERSION_FIELDS ) ;
     }
 
     /**
@@ -782,13 +792,13 @@ class LegalReader
     /**
      * Returns what is read of a version in the base.
      *
-     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     * @param callable():AudienceMember|null $member Returns who reads ; `null` for who writes.
      *
      * @return array<string, string>
      */
-    private static function versionFields( ?callable $roles ) :array
+    private static function versionFields( ?callable $member ) :array
     {
-        $besides = $roles === null ? self::MANAGED_VERSION_FIELDS : self::HIDDEN_VERSION_FIELDS ;
+        $besides = $member === null ? self::MANAGED_VERSION_FIELDS : self::HIDDEN_VERSION_FIELDS ;
 
         return [ ...self::VERSION_FIELDS , ...$besides ] ;
     }
@@ -796,17 +806,17 @@ class LegalReader
     /**
      * Reads the versions of every text.
      *
-     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     * @param callable():AudienceMember|null $member Returns who reads ; `null` for who writes.
      *
      * @return array<string, list<object>> The versions, by the short name of their text.
      *
      * @throws Throwable When the base cannot be read.
      */
-    private function versionsByText( ?callable $roles ) :array
+    private function versionsByText( ?callable $member ) :array
     {
         $versions = [] ;
 
-        foreach( $this->versions->list( [ Arango::QUERY_FIELDS => self::versionFields( $roles ) ] ) as $version )
+        foreach( $this->versions->list( [ Arango::QUERY_FIELDS => self::versionFields( $member ) ] ) as $version )
         {
             $versions[ $version->{ Schema::IS_PART_OF } ][] = $version ;
         }
@@ -817,14 +827,14 @@ class LegalReader
     /**
      * Reads the versions of a text.
      *
-     * @param string                       $name  The short name of the text.
-     * @param callable():list<string>|null $roles The roles of the reader ; `null` for who writes.
+     * @param string                         $name   The short name of the text.
+     * @param callable():AudienceMember|null $member Returns who reads ; `null` for who writes.
      *
      * @return list<object>
      *
      * @throws Throwable When the base cannot be read.
      */
-    private function versionsOf( string $name , ?callable $roles ) :array
+    private function versionsOf( string $name , ?callable $member ) :array
     {
         $binds    = [] ;
         $isPartOf = equal( key( Schema::IS_PART_OF , AQL::DOC ) , aqlBind( $name , $binds , self::BIND_NAME ) ) ;
@@ -833,7 +843,7 @@ class LegalReader
         ([
             Arango::CONDITIONS   => [ $isPartOf ] ,
             Arango::BINDS        => $binds ,
-            Arango::QUERY_FIELDS => self::versionFields( $roles ) ,
+            Arango::QUERY_FIELDS => self::versionFields( $member ) ,
         ]) ;
     }
 

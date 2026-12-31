@@ -172,6 +172,26 @@ final class LegalAgreementsTest extends TestCase
         $this->assertCount( 1 , $this->agreements()->pending( '42' , $this->roles( '12' ) ) ) ;
     }
 
+    /**
+     * Their name is enough, whatever their roles : the text waits for them, and they answer to it. Once they are taken out it waits no
+     * more, and what they answered stays.
+     */
+    public function testATextThatNamesSomebodyWaitsForThem() :void
+    {
+        $text = &$this->documents->rows[ 'personal-data' ] ;
+        $text = [ ...$text , 'roles' => [ '12' ] , 'users' => [ '42' ] , 'restricted' => true ] ;
+
+        $this->assertSame( [ 'personal-data' ] , $this->waiting() ) ;
+        $this->assertSame( [] , $this->waiting( '43' ) ) ;
+
+        $answer = $this->agreements()->agree( '42' , 'personal-data' , 1 , 'fr' , $this->roles() )->agreement ;
+
+        $text[ 'users' ] = [] ;
+
+        $this->assertSame( [] , $this->agreements()->documents( '42' , $this->roles() ) ) ;
+        $this->assertSame( 1 , $this->agreements()->answer( '42' , $answer->_key )->object->version ) ;
+    }
+
     // =========================================================================
     // Answering
     // =========================================================================

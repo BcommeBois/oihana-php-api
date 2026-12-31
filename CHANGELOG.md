@@ -164,6 +164,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A legal text may be for some people, besides some roles** (2026-12-31) — a text could be for one or several roles, and not for
+  somebody in particular. `users` names the accounts, as in a help guide.
+  - Somebody a text names reads it, answers to it, is counted and is reminded as those who hold one of its roles. Who is named and holds
+    a role counts once.
+  - Somebody added after the publication has the text to answer to at once. Somebody taken out has it no more, and what they answered
+    stays.
+  - `roles` and `users` are sent together, and two empty lists open the text to everybody. `roles` alone is still taken while the text
+    names nobody, so an application that does not know the people works as before.
+  - A role or a person that does not exist is refused, `422`. A wrong key was accepted, and the text was then for nobody. Only the keys
+    that are added are checked.
+  - A text whose last role or last person is removed stays for nobody : `restricted` is then `true`, and both lists are empty. Those who
+    write the texts read these three fields with `?manage=true` ; a reader is never told them.
+  - `LegalDocumentsController` takes the capabilities of its fields : `LegalRegister::AUDIENCE_FIELDS` may need a permission, else `403`.
+
+  It is in service when `LegalRegister` is given an `AudienceRegister` made on the model of the texts, and registered on the one of the
+  accounts. Without it, `users` is refused and `roles` is written unchecked, as before.
+
+  ⚠️ `LegalReader` asks who reads by `callable():AudienceMember` where it asked their roles : the parameter `roles` of `document()`,
+  `documents()`, `version()` and `versions()` is now `member`. A text takes 50 roles and 200 people at most. The model of the texts needs
+  `legalAccountJoins()`, that gives the names of the people.
 - **A help guide copied elsewhere keeps its readers** (2026-12-31) — the keys of the roles and of the people are others in another
   installation. A guide kept for some readers would have named somebody else there, or been for everybody.
   - `help:export` writes `restricted = true` and the names of the roles, `roles = [ "admin" ]`, in `guide.toml`. The people are not

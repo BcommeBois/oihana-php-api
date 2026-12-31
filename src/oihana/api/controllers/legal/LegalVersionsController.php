@@ -109,9 +109,9 @@ class LegalVersionsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $roles   = $this->readerOf( $request , $init ) ;
+            $member  = $this->readerOf( $request , $init ) ;
             $lang    = $this->prepareLang( $request , $init ) ;
-            $version = $this->reader->version( $this->nameOf( $args ) , $this->numberOf( $args ) , $roles , $lang ) ;
+            $version = $this->reader->version( $this->nameOf( $args ) , $this->numberOf( $args ) , $member , $lang ) ;
 
             return $this->success( $request , $response , $version ) ;
         }) ;
@@ -155,9 +155,9 @@ class LegalVersionsController extends LegalController
     {
         return $this->answer( $request , $response , function() use ( $request , $response , $args , $init ) :mixed
         {
-            $roles    = $this->readerOf( $request , $init ) ;
+            $member   = $this->readerOf( $request , $init ) ;
             $lang     = $this->prepareLang( $request , $init ) ;
-            $versions = $this->reader->versions( $this->nameOf( $args ) , $roles , $lang ) ;
+            $versions = $this->reader->versions( $this->nameOf( $args ) , $member , $lang ) ;
 
             return $this->success( $request , $response , $versions , [ Output::TOTAL => count( $versions ) ] ) ;
         }) ;

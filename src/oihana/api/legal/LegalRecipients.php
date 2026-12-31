@@ -32,14 +32,17 @@ use function oihana\arango\db\operations\aqlReturn ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\arango\db\operators\greaterThan ;
 use function oihana\arango\db\operators\in ;
+use function oihana\arango\db\operators\logicalOr ;
 use function oihana\arango\db\operators\notEqual ;
+use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 
 /**
  * Who a text is for, and who has not answered to it yet : what follows a text, to remind those it waits for.
  *
- * A text is for the active accounts that hold one of its roles, or for all of them when it names none. The roles are those given to
- * the account itself, as for the person who reads their texts. A disabled account is left out, and a machine is not an account.
+ * A text is for the active accounts that hold one of its roles and for those it names, or for all of them when it is for everybody.
+ * Somebody it names who also holds one of its roles counts once. The roles are those given to the account itself, as for the person who
+ * reads their texts. A disabled account is left out, and a machine is not an account.
  *
  * Whether the text waits for somebody is the rule of {@see LegalTimeline::isPending()}, as for {@see LegalAgreements::documents()}.
  * Nothing of it is stored : the base finds who did not answer to one of the versions that suffice, so that the persons are
@@ -158,6 +161,11 @@ class LegalRecipients
      * The bind variable of the roles the text is for.
      */
     private const string BIND_ROLES = 'legalRoles' ;
+
+    /**
+     * The bind variable of the accounts the text names.
+     */
+    private const string BIND_USERS = 'legalUsers' ;
 
     /**
      * The bind variable of the versions that suffice.
@@ -456,6 +464,25 @@ class LegalRecipients
     }
 
     /**
+     * Writes the condition that a text names somebody, or one of their roles.
+     *
+     * @param LegalAudience        $audience The audience of the text : it names somebody at least.
+     * @param array<string, mixed> $binds    The bind variables, completed.
+     *
+     * @return string
+     *
+     * @throws LogicException When the bond does not tell the collection of the roles.
+     * @throws BindException  When a bind variable is refused.
+     */
+    private function named( LegalAudience $audience , array &$binds ) :string
+    {
+        $roles = $audience->roles === [] ? null : greaterThan( $this->held( $audience->roles , $binds ) , 0 ) ;
+        $users = $audience->users === [] ? null : in( key( Schema::_KEY , AQL::DOC ) , aqlBind( $audience->users , $binds , self::BIND_USERS ) ) ;
+
+        return $roles === null || $users === null ? $roles ?? $users ?? 'false' : betweenParentheses( logicalOr( $users , $roles ) ) ;
+    }
+
+    /**
      * Writes the order the persons are read in : by their names, then by their key. Two persons of the same name would otherwise
      * change places from one page to the next, and one of them would not be shown.
      *
@@ -590,7 +617,9 @@ class LegalRecipients
     {
         $waits = $audience->sufficient() !== [] ;
 
-        if( $pending === true && !$waits )
+        $named = $audience->roles !== [] || $audience->users !== [] ;
+
+        if( ( $pending === true && !$waits ) || ( $audience->restricted && !$named ) )
         {
             return null ;
         }
@@ -598,9 +627,9 @@ class LegalRecipients
         $binds      = [] ;
         $conditions = [ equal( key( User::STATUS , AQL::DOC ) , aqlBind( UserStatus::ACTIVE , $binds , self::BIND_ACTIVE ) ) ] ;
 
-        if( $audience->roles !== [] )
+        if( $named )
         {
-            $conditions[] = greaterThan( $this->held( $audience->roles , $binds ) , 0 ) ;
+            $conditions[] = $this->named( $audience , $binds ) ;
         }
 
         if( $activated !== null )
