@@ -16,6 +16,7 @@ use Throwable;
 
 use oihana\auth\casbin\traits\EnforcerTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
+use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
 use oihana\api\enums\RoleName;
@@ -55,7 +56,9 @@ use function oihana\core\container\resolveDependency;
  * - `'policy'`: validates that the current user possesses every permission
  *   contained in the policy being assigned (traverses POLICY_HAS_PERMISSIONS).
  * - `'role_level'`: validates that the target role's level is less than or
- *   equal to the current user's maximum role level.
+ *   equal to the current user's maximum role level, and that the account the
+ *   role is given to, or taken from, is below the current user — unless it is
+ *   their own.
  *
  * The `'policy'` mode prevents privilege escalation through indirect channels:
  * a user with permission to manage roles or policies must still own every
@@ -70,8 +73,9 @@ use function oihana\core\container\resolveDependency;
  */
 class AuthEdgesController extends EdgesController
 {
-    use CurrentUserTrait ,
-        EnforcerTrait    ;
+    use CurrentUserTrait         ,
+        EnforcerTrait            ,
+        LevelHierarchyGuardTrait ;
 
     /**
      * Creates a new AuthEdgesController instance.
@@ -141,7 +145,7 @@ class AuthEdgesController extends EdgesController
     public const string MODE_POLICY = 'policy' ;
 
     /**
-     * Validation mode: check that the role level is within the user's range.
+     * Validation mode: check that the role level is within the user's range, and that the account is below the user.
      */
     public const string MODE_ROLE_LEVEL = 'role_level' ;
 
@@ -253,7 +257,8 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            return parent::delete( $request , $response , $args , $init ) ;
+            return $this->refuseAccountOutOfReach( $request , $response , $args )
+                ?? parent::delete( $request , $response , $args , $init ) ;
         }
         catch( Exception $e )
         {
@@ -357,7 +362,8 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            return parent::post( $request , $response , $args , $init ) ;
+            return $this->refuseAccountOutOfReach( $request , $response , $args )
+                ?? parent::post( $request , $response , $args , $init ) ;
         }
         catch( Exception $e )
         {
@@ -374,6 +380,35 @@ class AuthEdgesController extends EdgesController
     // =========================================================================
     // Private
     // =========================================================================
+
+    /**
+     * The 403 answered when the account whose role changes is not below the caller ({@see self::MODE_ROLE_LEVEL} only).
+     *
+     * The callers still change their own roles, up to their level. An account that does not exist is left to the parent.
+     *
+     * @param Request|null            $request  The PSR-7 request object.
+     * @param Response|null           $response The PSR-7 response object.
+     * @param array<array-key, mixed> $args     Route placeholders.
+     *
+     * @return Response|null The refusal, or null when the account is within reach.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    private function refuseAccountOutOfReach( ?Request $request , ?Response $response , array $args ) :?Response
+    {
+        $accountKey = $args[ Arango::ID ] ?? null ;
+
+        if( $this->validationMode !== self::MODE_ROLE_LEVEL || !is_string( $accountKey ) || $accountKey === '' )
+        {
+            return null ;
+        }
+
+        return $this->ensureAccountHierarchy( $request , $response , $accountKey ) ;
+    }
 
     /**
      * Validate that the current user is authorized to assign or remove the target.

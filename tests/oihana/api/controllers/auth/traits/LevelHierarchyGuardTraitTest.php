@@ -43,6 +43,7 @@ class LevelHierarchyGuardFixture
         LevelHierarchyGuardTrait
     {
         computeUserMaxLevel         as public ;
+        ensureAccountHierarchy      as public ;
         ensureLevelHierarchy        as public ;
         resolveLevelHierarchyTarget as public ;
     }
@@ -221,6 +222,40 @@ class LevelHierarchyGuardTraitTest extends TestCase
         $this->assertSame( HttpStatusCode::FORBIDDEN , $denied?->getStatusCode() ) ;
     }
 
+    /**
+     * What belongs to an account follows the rule of the account.
+     */
+    public function testWhatBelongsToAnAccountAsksToBeAboveIt() :void
+    {
+        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithAccount( 50 , $this->targetOfLevel( 50 ) ) ) ;
+
+        $this->assertSame( HttpStatusCode::FORBIDDEN , $fixture->ensureAccountHierarchy( $this->callerRequest() , $this->makeResponse() , 'target' )?->getStatusCode() ) ;
+
+        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithAccount( 51 , $this->targetOfLevel( 50 ) ) ) ;
+
+        $this->assertNull( $fixture->ensureAccountHierarchy( $this->callerRequest() , $this->makeResponse() , 'target' ) ) ;
+    }
+
+    /**
+     * Nobody is above their own level : what belongs to the caller is not refused to them.
+     */
+    public function testWhatBelongsToTheCallerIsNotRefused() :void
+    {
+        $account = $this->targetOfLevel( 50 ) ;
+        $account->{ Schema::IDENTIFIER } = 'caller-sub' ;
+
+        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithAccount( 50 , $account ) ) ;
+
+        $this->assertNull( $fixture->ensureAccountHierarchy( $this->callerRequest() , $this->makeResponse() , 'target' ) ) ;
+    }
+
+    public function testAnAccountThatDoesNotExistIsNotJudged() :void
+    {
+        $fixture = new LevelHierarchyGuardFixture()->withUsersModel( $this->usersModelWithAccount( 0 , null ) ) ;
+
+        $this->assertNull( $fixture->ensureAccountHierarchy( $this->callerRequest() , $this->makeResponse() , 'target' ) ) ;
+    }
+
     // =========================================================================
     // resolveLevelHierarchyTarget
     // =========================================================================
@@ -271,6 +306,23 @@ class LevelHierarchyGuardTraitTest extends TestCase
     private function makeResponse() :Response
     {
         return new ResponseFactory()->createResponse() ;
+    }
+
+    /**
+     * A users model serving the caller, by their identifier, and one account, by its key.
+     *
+     * @param int         $callerLevel The level of the caller.
+     * @param object|null $account     The account, null when it does not exist.
+     */
+    private function usersModelWithAccount( int $callerLevel , ?object $account ) :Documents
+    {
+        $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+
+        $model->method( 'get' )->willReturnCallback( static fn( array $init ) :?object => $init[ Arango::KEY ] === Schema::IDENTIFIER
+            ? (object) [ Schema::IDENTIFIER => 'caller-sub' , User::ROLES => [ (object) [ Role::LEVEL => $callerLevel ] ] ]
+            : $account ) ;
+
+        return $model ;
     }
 
     /**

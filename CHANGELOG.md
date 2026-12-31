@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The level of an account protects its roles and its services too** (2026-12-31) — a caller changes an account only when their
+  level is above that of the account. What belongs to the account did not follow the rule everywhere.
+  - Giving a role to an account, or taking one back (`AuthEdgesController`, mode `role_level`), compared the level of the role
+    only. The level of the account is compared too.
+  - Renewing the key of a service, changing it or deleting it (`ServicesController`) compares the level of its owner, as its
+    creation did. When several services are deleted at once, one out of reach refuses them all.
+  - The refusal is the one of the accounts : `403` `level_hierarchy_violation`, with `actor_level` and `target_level`. Nothing is
+    written, and Zitadel is not asked.
+  - Everyone keeps their own roles and services in hand, whatever their level. A service without an owner, or whose owner is
+    gone, is not judged.
+  - `LevelHierarchyGuardTrait::ensureAccountHierarchy()` holds the rule.
+
+  ⚠️ Two people of the same level no longer change the roles or the services of each other : somebody above them does it, or the
+  owner of the service, from their own space.
 - **Renewing the key of a service leaves one key that works** (2026-12-31) — a key of Zitadel has no end date, and two cases left
   one behind, that no later renewal removed. Two renewals at the same moment made two keys, and the row of the service knew only
   the second. A former key that Zitadel failed to delete was only told in the log.

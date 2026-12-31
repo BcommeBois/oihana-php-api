@@ -36,6 +36,10 @@ use xyz\oihana\schema\auth\User;
  * orthogonal and remains gated by the existing self-* guards
  * (`CANNOT_DELETE_SELF`, `CANNOT_DISABLE_SELF`).
  *
+ * The rule also holds what belongs to a user — their roles, their services :
+ * {@see self::ensureAccountHierarchy()} compares the owner, and leaves to
+ * everyone what is their own.
+ *
  * The rule has no exception : no permission lifts it.
  *
  * Designed as an *invariant* layered on top of the capability framework
@@ -99,6 +103,37 @@ trait LevelHierarchyGuardTrait
         }
 
         return (int) max( array_map( fn( $r ) => (int) ( $r->level ?? 0 ) , $user->roles ) ) ;
+    }
+
+    /**
+     * Enforces the level hierarchy rule on what belongs to an account : its roles, its services.
+     *
+     * The caller must be above the account, unless the account is their own : nobody is above their own level.
+     * An account that does not exist is not judged.
+     *
+     * @param Request|null  $request    The current PSR-7 request.
+     * @param Response|null $response   The current PSR-7 response.
+     * @param string        $accountKey The key of the account.
+     *
+     * @return Response|null `null` when allowed, a 403 Response otherwise.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    protected function ensureAccountHierarchy( ?Request $request , ?Response $response , string $accountKey ) :?Response
+    {
+        $account = $this->resolveLevelHierarchyTarget( $accountKey ) ;
+        $caller  = $this->getCurrentUserId( $request ) ;
+
+        if( $caller !== null && ( $account->{ Schema::IDENTIFIER } ?? null ) === $caller )
+        {
+            return null ;
+        }
+
+        return $this->ensureLevelHierarchy( $request , $response , $account ) ;
     }
 
     /**

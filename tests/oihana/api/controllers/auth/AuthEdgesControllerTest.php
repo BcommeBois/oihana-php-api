@@ -24,6 +24,7 @@ use xyz\oihana\schema\auth\User;
 
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\Exception;
 use PHPUnit\Framework\TestCase;
 
@@ -886,7 +887,7 @@ class AuthEdgesControllerTest extends TestCase
             mode       : AuthEdgesController::MODE_ROLE_LEVEL ,
             edges      : $edges ,
             to         : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY , Schema::NAME => 42 , Role::LEVEL => 50 ] ) ,
-            usersModel : $this->usersModelOfLevel( 50 ) ,
+            usersModel : $this->usersModelOfLevel( 50 , accountLevel : 10 ) ,
         ) ;
 
         $response = $controller->delete( $this->callerRequest( 'DELETE' ) , new Response() , $this->routeArgs() ) ;
@@ -932,6 +933,63 @@ class AuthEdgesControllerTest extends TestCase
         $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
 
         $response = $this->edgesController( mode : AuthEdgesController::MODE_ROLE_LEVEL , edges : $edges , withTo : false )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * The two writes of the role of an account.
+     *
+     * @return array<string, array{0:string}>
+     */
+    public static function roleWrites() :array
+    {
+        return [ 'given' => [ 'post' ] , 'taken back' => [ 'delete' ] ] ;
+    }
+
+    /**
+     * The level of the role is not enough : the account it is given to, or taken from, is compared too.
+     */
+    #[DataProvider( 'roleWrites' )]
+    public function testTheRoleOfAnAccountThatIsNotBelowTheCallerDoesNotChange( string $write ) :void
+    {
+        foreach( [ 100 , 1000 ] as $accountLevel )
+        {
+            $response = $this->roleWrittenBy( $write , $this->usersModelOfLevel( 100 , accountLevel : $accountLevel ) , written : false ) ;
+
+            $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot act on a user whose role level is greater than or equal to yours' ) ;
+            $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::TARGET_LEVEL => $accountLevel ] ) ;
+        }
+    }
+
+    #[DataProvider( 'roleWrites' )]
+    public function testTheRoleOfAnAccountBelowTheCallerChanges( string $write ) :void
+    {
+        $response = $this->roleWrittenBy( $write , $this->usersModelOfLevel( 100 , accountLevel : 50 ) ) ;
+
+        $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Nobody is above their own level : a caller still changes their own roles, up to that level.
+     */
+    #[DataProvider( 'roleWrites' )]
+    public function testTheCallerChangesTheirOwnRole( string $write ) :void
+    {
+        $response = $this->roleWrittenBy( $write , $this->usersModelOfLevel( 100 , accountLevel : 100 , account : self::USER_ID ) ) ;
+
+        $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * The other edges start from a role, a policy or a service : their source has no level to compare.
+     */
+    public function testTheSourceOfAnotherEdgeIsNotAnAccount() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+
+        $response = $this->edgesController( edges : $edges , usersModel : $this->usersModelOfLevel( 10 , accountLevel : 1000 ) , withTo : false )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
 
         $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
     }
@@ -1024,6 +1082,31 @@ class AuthEdgesControllerTest extends TestCase
     }
 
     /**
+     * Gives a role of level 10 to an account, or takes it back, and holds the request to what must be written.
+     *
+     * @param string    $write      The method of the controller.
+     * @param Documents $usersModel The users model.
+     * @param bool      $written    Whether the edge must be written.
+     */
+    private function roleWrittenBy( string $write , Documents $usersModel , bool $written = true ) :ResponseInterface
+    {
+        $edges = $this->edgesModel() ;
+        $edges->method( 'existEdge' )->willReturn( $write === 'delete' ) ;
+        $edges->expects( $written && $write === 'post'   ? $this->once() : $this->never() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+        $edges->expects( $written && $write === 'delete' ? $this->once() : $this->never() )->method( 'deleteEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
+
+        $controller = $this->edgesController
+        (
+            mode       : AuthEdgesController::MODE_ROLE_LEVEL ,
+            edges      : $edges ,
+            to         : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY , Schema::NAME => 'reader' , Role::LEVEL => 10 ] ) ,
+            usersModel : $usersModel ,
+        ) ;
+
+        return $controller->{ $write }( $this->callerRequest( strtoupper( $write ) ) , new Response() , $this->routeArgs() ) ;
+    }
+
+    /**
      * The route placeholders : the source vertex and the target vertex.
      *
      * @return array<string, string>
@@ -1047,12 +1130,20 @@ class AuthEdgesControllerTest extends TestCase
     }
 
     /**
-     * A users model answering a caller of the given level.
+     * A users model answering a caller of the given level, by their identifier, and the account of the route, by its key.
+     *
+     * @param int    $level        The level of the caller.
+     * @param int    $accountLevel The level of the account.
+     * @param string $account      The identifier of the account.
      */
-    private function usersModelOfLevel( int $level ) :Documents
+    private function usersModelOfLevel( int $level , int $accountLevel = 0 , string $account = 'another-user-id' ) :Documents
     {
+        $user = static fn( string $identifier , int $level ) :object => (object) [ Schema::IDENTIFIER => $identifier , User::ROLES => [ (object) [ Role::LEVEL => $level ] ] ] ;
+
         $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
-        $model->method( 'get' )->willReturn( (object) [ User::ROLES => [ (object) [ Role::LEVEL => $level ] ] ] ) ;
+        $model->method( 'get' )->willReturnCallback( static fn( array $init ) :object => ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER
+            ? $user( self::USER_ID , $level        )
+            : $user( $account      , $accountLevel ) ) ;
 
         return $model ;
     }

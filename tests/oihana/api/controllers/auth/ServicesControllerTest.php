@@ -396,7 +396,7 @@ final class ServicesControllerTest extends TestCase
     {
         $model = $this->getMockBuilder( Documents::class )
             ->disableOriginalConstructor()
-            ->onlyMethods( [ 'exist' , 'update' ] )
+            ->onlyMethods( [ 'exist' , 'get' , 'update' ] )
             ->getMock() ;
 
         $model->method( 'exist' )->willReturn( false ) ;
@@ -905,6 +905,89 @@ final class ServicesControllerTest extends TestCase
         $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'fictional read failure' ) ;
     }
 
+    // ---------------------------------------------------------------- the level of the owner
+
+    /**
+     * The three writes of a service : its new key, its edit, its removal.
+     *
+     * @return array<string, array{0:string}>
+     */
+    public static function writes() :array
+    {
+        return [ 'a new key' => [ 'rotateKey' ] , 'an edit' => [ 'patch' ] , 'a removal' => [ 'delete' ] ] ;
+    }
+
+    #[DataProvider( 'writes' )]
+    public function testAServiceWhoseOwnerIsNotBelowTheCallerIsNotWritten( string $write ) :void
+    {
+        foreach( [ 50 , 10 ] as $callerLevel )
+        {
+            $response = $this->writtenBy( $write , $this->users( callerLevel : $callerLevel , ownerLevel : 50 ) , written : false ) ;
+
+            $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot act on a user whose role level is greater than or equal to yours' ) ;
+            $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => $callerLevel , ApiRefusalField::TARGET_LEVEL => 50 ] ) ;
+        }
+    }
+
+    #[DataProvider( 'writes' )]
+    public function testAServiceWhoseOwnerIsBelowTheCallerIsWritten( string $write ) :void
+    {
+        $response = $this->writtenBy( $write , $this->users( callerLevel : 100 , ownerLevel : 50 ) ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Nobody is above their own level : the owner of a service keeps it in hand.
+     */
+    #[DataProvider( 'writes' )]
+    public function testTheOwnerOfAServiceWritesIt( string $write ) :void
+    {
+        $response = $this->writtenBy( $write , $this->users( callerLevel : 50 , ownerLevel : 50 , ownerIdentifier : self::CALLER_ID ) ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * No account, no level : a service whose owner is gone, or that never had one, can still be written.
+     */
+    #[DataProvider( 'writes' )]
+    public function testAServiceWithoutAnAccountToCompareIsWritten( string $write ) :void
+    {
+        foreach( [ self::OWNER_KEY , null ] as $owner )
+        {
+            $response = $this->writtenBy( $write , $this->users( callerLevel : 10 , ownerLevel : null ) , owner : $owner ) ;
+
+            $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+            $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        }
+    }
+
+    /**
+     * Several services at once : one the caller cannot touch refuses the whole request, before Zitadel is asked anything.
+     */
+    public function testOneServiceOutOfReachRefusesTheRemovalOfAll() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get' )->willReturnCallback( fn( array $init ) :object => $this->service( owner : ( $init[ Arango::VALUE ] ?? null ) === self::SERVICE_KEY ? self::CALLER_KEY : self::OWNER_KEY ) ) ;
+        $model->expects( $this->never() )->method( 'delete' ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->never() )->method( 'deleteServiceAccount' ) ;
+
+        $users = $this->documentsWith( [ 'get' ] ) ;
+        $users->method( 'get' )->willReturnCallback( fn( array $init ) :object => in_array( $init[ Arango::VALUE ] ?? null , [ self::CALLER_ID , self::CALLER_KEY ] , true )
+            ? (object) [ Schema::_KEY => self::CALLER_KEY , Schema::IDENTIFIER => self::CALLER_ID , User::ROLES => [ (object) [ Role::LEVEL => 50 ] ] ]
+            : (object) [ Schema::_KEY => self::OWNER_KEY  , Schema::IDENTIFIER => self::USER_ID   , User::ROLES => [ (object) [ Role::LEVEL => 50 ] ] ] ) ;
+
+        $request  = $this->request( 'DELETE' , '/services' )->withQueryParams( [ Arango::ID => self::SERVICE_KEY . ',' . self::UNKNOWN_KEY ] ) ;
+        $response = $this->built( $model , $zitadel , [ ServicesController::USERS_MODEL => $users ] )->delete( $request , new Response() ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 50 , ApiRefusalField::TARGET_LEVEL => 50 ] ) ;
+    }
+
     // ---------------------------------------------------------------- helpers
 
     /**
@@ -1307,7 +1390,7 @@ final class ServicesControllerTest extends TestCase
     /**
      * A service document, linked to Zitadel unless told otherwise.
      */
-    private function service( ?string $identifier = self::USER_ID , bool $protected = false ) :object
+    private function service( ?string $identifier = self::USER_ID , bool $protected = false , ?string $owner = null ) :object
     {
         return (object)
         [
@@ -1317,30 +1400,59 @@ final class ServicesControllerTest extends TestCase
             Service::KEY_ID    => self::OLD_KEY_ID ,
             Service::CLIENT_ID => self::OLD_KEY_ID ,
             Service::PROTECTED => $protected ,
+            Schema::OWNER      => $owner ,
         ] ;
     }
 
     /**
      * The `users` model : the caller found by its identifier, the owner by its `_key`, each with one role.
      *
-     * @param int      $callerLevel The level of the caller's role.
-     * @param int|null $ownerLevel  The level of the owner's role, null when no owner exists.
+     * @param int      $callerLevel     The level of the caller's role.
+     * @param int|null $ownerLevel      The level of the owner's role, null when no owner exists.
+     * @param string   $ownerIdentifier The Zitadel account of the owner.
      */
-    private function users( int $callerLevel , ?int $ownerLevel ) :Documents&MockObject
+    private function users( int $callerLevel , ?int $ownerLevel , string $ownerIdentifier = self::USER_ID ) :Documents&MockObject
     {
         $users = $this->documentsWith( [ 'get' ] ) ;
 
-        $users->method( 'get' )->willReturnCallback( function( array $init ) use ( $callerLevel , $ownerLevel ) :?object
+        $users->method( 'get' )->willReturnCallback( function( array $init ) use ( $callerLevel , $ownerLevel , $ownerIdentifier ) :?object
         {
             if( ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER )
             {
                 return (object) [ Schema::_KEY => self::CALLER_KEY , User::ROLES => [ (object) [ Role::LEVEL => $callerLevel ] ] ] ;
             }
 
-            return $ownerLevel === null ? null : (object) [ Schema::_KEY => self::OWNER_KEY , User::ROLES => [ (object) [ Role::LEVEL => $ownerLevel ] ] ] ;
+            return $ownerLevel === null ? null : (object) [ Schema::_KEY => self::OWNER_KEY , Schema::IDENTIFIER => $ownerIdentifier , User::ROLES => [ (object) [ Role::LEVEL => $ownerLevel ] ] ] ;
         }) ;
 
         return $users ;
+    }
+
+    /**
+     * Sends one of the writes of a service, as the caller, and holds it to what must reach the row and Zitadel.
+     *
+     * @param string      $write   The method of the controller.
+     * @param Documents   $users   The users model.
+     * @param string|null $owner   The key of the owner of the service.
+     * @param bool        $written Whether the service must be written.
+     */
+    private function writtenBy( string $write , Documents $users , ?string $owner = self::OWNER_KEY , bool $written = true ) :mixed
+    {
+        $service = $this->service( owner : $owner ) ;
+
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( $service ) ;
+        $model->method( 'exist' )->willReturn( true ) ;
+        $model->expects( $written && $write !== 'delete' ? $this->once() : $this->never() )->method( 'update' )->willReturn( $service ) ;
+        $model->expects( $written && $write === 'delete' ? $this->once() : $this->never() )->method( 'delete' )->willReturn( $service ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $written && $write === 'rotateKey' ? $this->once() : $this->never() )->method( 'createUserKey'        )->willReturn( $this->mintedKey() ) ;
+        $zitadel->expects( $written && $write === 'delete'    ? $this->once() : $this->never() )->method( 'deleteServiceAccount' )->willReturn( true ) ;
+
+        $request = $this->request( $write === 'patch' ? 'PATCH' : 'POST' , '/services/' . self::SERVICE_KEY , [ Schema::NAME => 'another-name' ] ) ;
+
+        return $this->built( $model , $zitadel , [ ServicesController::USERS_MODEL => $users ] )->{ $write }( $request , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
     }
 
     /**

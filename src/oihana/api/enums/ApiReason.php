@@ -257,7 +257,8 @@ class ApiReason
      * `403`. The caller tried to mutate a target whose maximum role
      * level is greater than or equal to their own (strict hierarchy
      * rule). Emitted by `LevelHierarchyGuardTrait` on DELETE / PATCH
-     * `/users/{id}` and on level-sensitive edge mutations.
+     * `/users/{id}`, on the roles of a user, and on what is written on
+     * a service, whose owner is compared.
      *
      * Body envelope additionally exposes `actor_level` and
      * `target_level` so the UI can display a contextualised message

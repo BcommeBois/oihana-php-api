@@ -171,7 +171,7 @@ final class ServicesOwnerStatusTest extends TestCase
         $model = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'exist' , 'get' , 'list' ] )->getStub() ;
 
         $model->method( 'exist' )->willReturn( true ) ;
-        $model->method( 'get'   )->willReturn( (object) [ Schema::_KEY => '12' ] ) ;
+        $model->method( 'get'   )->willReturn( (object) [ Schema::_KEY => '12' , Schema::IDENTIFIER => 'u42' ] ) ; // the caller, who owns what they change
         $model->method( 'list'  )->willReturnCallback( function( array $init ) use ( $failing ) :array
         {
             if( $failing )

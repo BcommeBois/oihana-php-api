@@ -498,7 +498,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $written->keyId = self::NEW_KEY_ID ;
 
         $model = $this->documents() ;
-        $model->method( 'get'    )->willReturnOnConsecutiveCalls( $this->service() , $written ) ;
+        $model->method( 'get'    )->willReturnOnConsecutiveCalls( $this->service() , $this->service() , $written ) ; // the owner, the key, then the row again
         $model->method( 'update' )->willThrowException( new RuntimeException( 'fictional lost answer' ) ) ;
 
         $zitadel = $this->zitadelMock() ;
@@ -518,7 +518,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $model->method( 'update' )->willReturn( null ) ;
         $model->method( 'get'    )->willReturnCallback( function() use ( &$reads ) :object
         {
-            return ++$reads === 1 ? $this->service() : throw new RuntimeException( 'fictional read failure' ) ;
+            return ++$reads <= 2 ? $this->service() : throw new RuntimeException( 'fictional read failure' ) ;
         }) ;
 
         $zitadel = $this->zitadelMock() ;

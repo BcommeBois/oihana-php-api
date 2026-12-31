@@ -17,11 +17,14 @@ use oihana\api\controllers\auth\traits\PolicyAttachmentValidationTrait;
 use oihana\api\controllers\auth\traits\ServiceOwnerStatusTrait;
 use oihana\api\controllers\auth\traits\ServiceProtectionTrait;
 use oihana\api\controllers\auth\traits\ZitadelServiceTrait;
+use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\controllers\DocumentsController;
 use oihana\arango\controllers\enums\ModelOperation;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
+use oihana\exceptions\BindException;
+use oihana\exceptions\ValidationException;
 use oihana\medias\controllers\traits\MediaHeldTrait;
 use oihana\medias\enums\MediaRelation;
 
@@ -57,6 +60,9 @@ use xyz\oihana\schema\auth\Service;
  * - rotateKey() mints a fresh User Key and deletes the earlier ones
  *   (best-effort)
  * - If body contains `policies`, they are attached after creation
+ * - PATCH, DELETE and rotateKey() ask the caller to be above the account
+ *   that owns the service, unless the service is their own
+ *   — see {@see LevelHierarchyGuardTrait}
  * - A service read says the state of the account that owns it
  *   — see {@see ServiceOwnerStatusTrait}
  *
@@ -344,8 +350,8 @@ class ServicesController extends DocumentsController
      * @param array         $args     Route placeholders (expects 'id' key).
      * @param array         $init     Optional settings for the model layer.
      *
-     * @return mixed A 403 response if the service is protected, a 503 if
-     *               Zitadel is needed and not configured, otherwise the parent result.
+     * @return mixed A 403 response if the service is protected or its owner is not below the caller,
+     *               a 503 if Zitadel is needed and not configured, otherwise the parent result.
      *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
@@ -361,7 +367,8 @@ class ServicesController extends DocumentsController
     {
         try
         {
-            $refusal = $this->refuseProtectedService( $request , $response , $args , self::VERB_DELETE ) ;
+            $refusal = $this->refuseProtectedService( $request , $response , $args , self::VERB_DELETE )
+                    ?? $this->refuseOwnerOutOfReach ( $request , $response , $args ) ;
 
             if( $refusal !== null )
             {
@@ -419,7 +426,8 @@ class ServicesController extends DocumentsController
      * @param array         $args     Route placeholders (expects 'id' key).
      * @param array         $init     Optional settings for the model layer.
      *
-     * @return mixed A 403 response if trying to deactivate a protected service, otherwise the parent result.
+     * @return mixed A 403 response if trying to deactivate a protected service or if its owner is not below the caller,
+     *               otherwise the parent result.
      *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
@@ -440,6 +448,7 @@ class ServicesController extends DocumentsController
             $refusal      = $isDeactivate
                           ? $this->refuseProtectedService( $request , $response , $args , self::VERB_DEACTIVATE )
                           : null ;
+            $refusal    ??= $this->refuseOwnerOutOfReach( $request , $response , $args ) ;
 
             if( $refusal !== null )
             {
@@ -531,7 +540,7 @@ class ServicesController extends DocumentsController
      * @param array         $args     Route placeholders (expects 'id' key).
      * @param array         $init     Optional settings.
      *
-     * @return mixed A response with the new keyfile.
+     * @return mixed A response with the new keyfile, or a 403 if the owner of the service is not below the caller.
      */
     public function rotateKey
     (
@@ -544,7 +553,8 @@ class ServicesController extends DocumentsController
     {
         try
         {
-            return $this->performKeyRotation( $request , $response , $args ) ;
+            return $this->refuseOwnerOutOfReach( $request , $response , $args )
+                ?? $this->performKeyRotation   ( $request , $response , $args ) ;
         }
         catch( Exception $e )
         {
@@ -621,5 +631,46 @@ class ServicesController extends DocumentsController
         }
 
         return $body ;
+    }
+
+    /**
+     * The 403 answered when one of the targeted services belongs to an account the caller is not above.
+     *
+     * The caller keeps their own services in hand. A service without an owner, or whose owner is gone, is not judged.
+     *
+     * @param Request|null            $request  The PSR-7 request, whose `id` query parameter lists the ids without a route id.
+     * @param Response|null           $response The PSR-7 response the route received.
+     * @param array<array-key, mixed> $args     Route arguments (expects `Arango::ID`, scalar or list).
+     *
+     * @return Response|null The refusal, or null when every targeted service is within reach.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     * @throws ValidationException
+     */
+    private function refuseOwnerOutOfReach( ?Request $request , ?Response $response , array $args ) :?Response
+    {
+        foreach( $this->deletedIds( $request , $args ) as $serviceId )
+        {
+            $service = $this->model->get([ Arango::VALUE => $serviceId ]) ;
+            $owner   = is_object( $service ) ? ( $service->{ Schema::OWNER } ?? null ) : null ;
+
+            if( !is_string( $owner ) || $owner === '' )
+            {
+                continue ;
+            }
+
+            $refusal = $this->ensureAccountHierarchy( $request , $response , $owner ) ;
+
+            if( $refusal !== null )
+            {
+                return $refusal ;
+            }
+        }
+
+        return null ;
     }
 }
