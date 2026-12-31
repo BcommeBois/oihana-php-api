@@ -147,6 +147,13 @@ class HelpExportCommand extends Kernel
             $io->note( [ 'Written as they are online. The draft of these guides stays behind :' , ...$export->drafts ] ) ;
         }
 
+        if( $export->people !== [] )
+        {
+            $kept = static fn( string $name , int $people ) :string => sprintf( '%s : %d' , $name , $people ) ;
+
+            $io->note( [ 'The people these guides are kept for stay behind :' , ...array_map( $kept , array_keys( $export->people ) , $export->people ) ] ) ;
+        }
+
         if( $export->guides !== [] )
         {
             $io->writeln( [ Char::EMPTY , Char::SPACE . $export->directory ] ) ; // out of the frame, which would cut a long path

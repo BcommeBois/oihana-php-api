@@ -164,6 +164,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A help guide copied elsewhere keeps its readers** (2026-12-31) — the keys of the roles and of the people are others in another
+  installation. A guide kept for some readers would have named somebody else there, or been for everybody.
+  - `help:export` writes `restricted = true` and the names of the roles, `roles = [ "admin" ]`, in `guide.toml`. The people are not
+    written : the command tells how many stay behind, guide by guide.
+  - `help:import` finds the roles by their names. A guide one of whose roles is not here is refused, and the role is named : make it, then
+    import again.
+  - A guide that was kept for people only enters without a reader, and the command says so. It never opens by itself : somebody chooses its
+    readers.
+  - The readers of a guide already here stay with `--replace`, and the command tells when they are not as in the folder.
+  - A folder that contradicts itself, roles with `restricted = false`, is refused.
+  - `AudienceRegister` gives `closed()`, `isRestricted()` and `roleNames()`, `HelpRegister::create()` takes `closed`, and
+    `documentNames()` returns the names of some documents by key.
+
+  It is in service when `HelpExporter` is given the `AudienceRegister` that `HelpRegister` has.
+
+  ⚠️ Without it, `help:export` leaves out a guide kept for some readers, and `help:import` refuses it where every guide is for everybody. A
+  folder exported before enters as it did.
 - **The icons among the words of a help guide are followed** (2026-12-31) — a text may show an icon of the media library in a sentence,
   `[Basket](#icon-100042)`, or in the title of a note, `[Delivery](#note-success-100042)`. Only the images were known : an icon went to
   the trash without a word, and a guide copied elsewhere kept a number that is another media there.

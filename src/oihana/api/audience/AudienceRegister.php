@@ -18,6 +18,7 @@ use org\schema\constants\Schema ;
 
 use Psr\Log\LoggerInterface ;
 
+use function oihana\api\helpers\arrays\documentNames ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\in ;
 use function oihana\core\strings\key ;
@@ -101,6 +102,16 @@ class AudienceRegister
     }
 
     /**
+     * Returns what is written of a thing nobody reads yet : its readers are to be chosen.
+     *
+     * @return array{roles: list<string>, users: list<string>, restricted: bool}
+     */
+    public function closed() :array
+    {
+        return [ AudienceField::ROLES => [] , AudienceField::USERS => [] , AudienceField::RESTRICTED => true ] ;
+    }
+
+    /**
      * Takes an account out of every list. Each thing stays closed, even without a reader, and the date it was changed stays too.
      *
      * @param string $userKey The key of the account.
@@ -118,6 +129,20 @@ class AudienceRegister
             Arango::TOUCH => false ,
             Arango::VALUE => $userKey ,
         ]) ;
+    }
+
+    /**
+     * Whether a thing is for some readers only, as {@see \oihana\api\helpers\audience\audienceCondition()} asks it to the base.
+     *
+     * @param object $thing The thing as it is stored.
+     *
+     * @return bool
+     */
+    public static function isRestricted( object $thing ) :bool
+    {
+        return ( $thing->{ AudienceField::RESTRICTED } ?? null ) === true
+            || ( $thing->{ AudienceField::ROLES } ?? [] ) !== []
+            || ( $thing->{ AudienceField::USERS } ?? [] ) !== [] ;
     }
 
     /**
@@ -166,6 +191,18 @@ class AudienceRegister
         $users->afterDelete?->connect( fn( Payload $payload ) => $this->onUserDeleted( $payload ) ) ;
 
         return $this ;
+    }
+
+    /**
+     * Returns the names of the roles : they are the same in every installation, their keys are not.
+     *
+     * @return array<array-key, string> The names, by key.
+     *
+     * @throws Throwable When the base cannot be read.
+     */
+    public function roleNames() :array
+    {
+        return documentNames( $this->roles->list( [ Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT ] ] ) ) ;
     }
 
     /**

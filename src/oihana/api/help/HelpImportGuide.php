@@ -17,9 +17,10 @@ final readonly class HelpImportGuide
      * @param list<string> $languages The languages it is written in, when it enters.
      * @param int          $images    How many images it shows, when it enters.
      * @param list<string> $different What belongs to the guide and is not as in the folder, when it receives a new draft : its
-     *                                subject, its color, its pages. The import does not change them.
+     *                                subject, its color, its pages, its readers. The import does not change them.
      * @param string|null  $reason    Why it is refused.
      * @param int          $icons     How many icons it shows among its words, when it enters.
+     * @param bool         $closed    Whether nobody reads it, when it enters : its readers are to be chosen.
      */
     public function __construct
     (
@@ -28,7 +29,8 @@ final readonly class HelpImportGuide
         public int     $images    = 0 ,
         public array   $different = [] ,
         public ?string $reason    = null ,
-        public int     $icons     = 0
+        public int     $icons     = 0 ,
+        public bool    $closed    = false
     )
     {
     }

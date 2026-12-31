@@ -59,6 +59,31 @@ final class AudienceRegisterTest extends TestCase
         $this->assertSame( [ 'roles' => []      , 'users' => []       , 'restricted' => false ] , $this->register->chosen( [] , [] ) ) ;
     }
 
+    public function testAThingWithoutAReaderMayStayClosed() :void
+    {
+        $this->assertSame( [ 'roles' => [] , 'users' => [] , 'restricted' => true ] , $this->register->closed() ) ;
+    }
+
+    public function testAThingIsRestrictedWhenItSaysSoOrHasAReader() :void
+    {
+        foreach( [ [ 'restricted' => true ] , [ 'roles' => [ '7' ] ] , [ 'users' => [ '42' ] , 'restricted' => false ] ] as $thing )
+        {
+            $this->assertTrue( AudienceRegister::isRestricted( (object) $thing ) ) ;
+        }
+
+        foreach( [ [] , [ 'restricted' => false , 'roles' => [] , 'users' => [] ] , [ 'restricted' => null , 'roles' => null , 'users' => null ] ] as $thing )
+        {
+            $this->assertFalse( AudienceRegister::isRestricted( (object) $thing ) ) ;
+        }
+    }
+
+    public function testTheRolesAreNamed() :void
+    {
+        $roles = new HelpModel( [ '7' => [ '_key' => '7' , 'name' => 'admin' ] , '8' => [ '_key' => '8' , 'name' => 'seller' ] ] ) ;
+
+        $this->assertSame( [ 7 => 'admin' , 8 => 'seller' ] , new AudienceRegister( $this->things , $roles , new HelpModel() )->roleNames() ) ;
+    }
+
     public function testAnUnknownReaderIsNamed() :void
     {
         try

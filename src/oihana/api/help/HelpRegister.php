@@ -227,15 +227,17 @@ class HelpRegister
      *                                         among {@see self::CONTENT_FIELDS}, which makes its first draft. The rest is left out.
      * @param string|null          $by         The key of the user who creates it.
      * @param list<string>|null    $catalogues The catalogues of the media library this user reads ; `null` for all.
+     * @param bool                 $closed     Whether nobody reads it when `$fields` names no reader, instead of everybody : its readers
+     *                                         are to be chosen.
      *
      * @return void
      *
      * @throws HelpMediaRefusedException When what it says names a media it cannot.
      * @throws HelpRefusedException      When a guide already has this name.
-     * @throws InvalidFieldsException    When the subject is missing, or when it or a reader is not known.
+     * @throws InvalidFieldsException    When the subject is missing, when it or a reader is not known, or when the guides have no reader.
      * @throws Throwable                 When the base cannot be read or written.
      */
-    public function create( string $name , array $fields , ?string $by , ?array $catalogues = null ) :void
+    public function create( string $name , array $fields , ?string $by , ?array $catalogues = null , bool $closed = false ) :void
     {
         $about = (string) ( $fields[ HelpGuide::ABOUT ] ?? Char::EMPTY ) ;
 
@@ -243,6 +245,11 @@ class HelpRegister
 
         $audience = $this->audienceOf( $fields ) ;
         $said     = self::only( $fields , self::CONTENT_FIELDS ) ;
+
+        if( $closed && ( $audience[ HelpGuide::RESTRICTED ] ?? false ) !== true )
+        {
+            $audience = $this->audience?->closed() ?? throw new InvalidFieldsException( [ HelpGuide::RESTRICTED => HelpGuide::RESTRICTED . ' is not expected here' ] ) ;
+        }
 
         $this->checkMedias( null , [ $said[ Schema::TEXT ] ?? null ] , [] , $catalogues ) ;
 

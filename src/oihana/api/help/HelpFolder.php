@@ -39,6 +39,9 @@ use function oihana\files\writeFileAtomic ;
  *         └── basket.png        shown by `![The basket](images/basket.png)`
  * ```
  *
+ * A guide kept for some readers says `restricted = true`, and names its roles : `roles = [ "admin" ]`. It cannot name people, who are
+ * others in another installation.
+ *
  * The texts are plain Markdown : any viewer opens them, with their images.
  *
  * ```php
@@ -79,6 +82,8 @@ final readonly class HelpFolder
         HelpGuide::COLOR       ,
         Schema::POSITION       ,
         HelpGuide::PLACES      ,
+        HelpGuide::RESTRICTED  ,
+        HelpGuide::ROLES       ,
         Schema::ALTERNATE_NAME ,
         Schema::DESCRIPTION    ,
         Schema::KEYWORDS       ,

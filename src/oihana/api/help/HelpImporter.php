@@ -6,6 +6,7 @@ use Closure ;
 use InvalidArgumentException ;
 use Throwable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\MarkdownPattern ;
 use oihana\api\exceptions\HelpMediaRefusedException ;
 use oihana\api\exceptions\HelpRefusedException ;
@@ -44,6 +45,9 @@ use function oihana\api\helpers\markdown\replaceMarkdownImages ;
  * images and the icons those of their catalogue ({@see MediaRecorder}) : every file of a guide is checked before the first one is
  * recorded, so that a guide refused leaves none behind. A file already in its catalogue is used again when the catalogue asks it.
  *
+ * A guide kept for some readers never opens by itself : it stays out when one of its roles is not here, and enters without a reader when
+ * it names none. The readers of a guide already here stay.
+ *
  * An import that stopped is run again : it takes what is missing.
  *
  * ```php
@@ -63,7 +67,7 @@ final readonly class HelpImporter
      *
      * @param Documents          $guides    The model of the guides : {@see HelpGuide}.
      * @param Documents          $subjects  The model of the subjects. Each one has a `name`, the same in every installation.
-     * @param HelpRegister       $register  What writes the guides.
+     * @param HelpRegister       $register  What writes the guides. Those kept for some readers stay out when it has no `audience`.
      * @param HelpInput          $input     The checks of what the guides say. It has to take the images, when they have some.
      * @param MediaRecorder|null $recorder  The way in of the images ; `null` when the guides have none. The register then needs its
      *                                      media too.
@@ -112,12 +116,15 @@ final readonly class HelpImporter
      */
     private const array GUIDE_FIELDS =
     [
-        HelpGuide::ABOUT  => Filter::DEFAULT ,
-        HelpGuide::COLOR  => Filter::DEFAULT ,
-        HelpGuide::DRAFT  => Filter::DEFAULT ,
-        HelpGuide::PLACES => Filter::DEFAULT ,
-        Schema::_KEY      => Filter::DEFAULT ,
-        Schema::TEXT      => Filter::DEFAULT ,
+        HelpGuide::ABOUT      => Filter::DEFAULT ,
+        HelpGuide::COLOR      => Filter::DEFAULT ,
+        HelpGuide::DRAFT      => Filter::DEFAULT ,
+        HelpGuide::PLACES     => Filter::DEFAULT ,
+        HelpGuide::RESTRICTED => Filter::DEFAULT ,
+        HelpGuide::ROLES      => Filter::DEFAULT ,
+        HelpGuide::USERS      => Filter::DEFAULT ,
+        Schema::_KEY          => Filter::DEFAULT ,
+        Schema::TEXT          => Filter::DEFAULT ,
     ] ;
 
     /**
@@ -146,6 +153,7 @@ final readonly class HelpImporter
 
         $here     = $this->here() ;
         $subjects = helpSubjectNames( $this->subjects ) ;
+        $roles    = $this->register->audience?->roleNames() ?? [] ;
         $outcomes = array_fill_keys( $names , null ) ; // they are written in the order of their subject, and told in this one
         $entering = [] ;
 
@@ -182,7 +190,7 @@ final readonly class HelpImporter
         {
             try
             {
-                $outcomes[ $guide->name ] = $this->enter( $folder , $guide , $here[ $guide->name ] ?? null , $subjects , $apply , $bytes ) ;
+                $outcomes[ $guide->name ] = $this->enter( $folder , $guide , $here[ $guide->name ] ?? null , $subjects , $roles , $apply , $bytes ) ;
             }
             catch( FileException | HelpMediaRefusedException | HelpRefusedException | InvalidFieldsException | MediaRejectedException $exception )
             {
@@ -302,18 +310,26 @@ final readonly class HelpImporter
      * @param object                   $here     The guide already here.
      * @param array<string, mixed>     $fields   What the folder tells.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
+     * @param array<array-key, string> $roles    The names of the roles, by key.
      *
      * @return list<string> The names of the fields.
      */
-    private static function different( object $here , array $fields , array $subjects ) :array
+    private static function different( object $here , array $fields , array $subjects , array $roles ) :array
     {
         $about = $here->{ HelpGuide::ABOUT } ?? null ;
+        $held  = array_values( array_intersect_key( $roles , array_flip( self::texts( $here->{ HelpGuide::ROLES } ?? null ) ) ) ) ;
+        $told  = array_values( array_unique( self::texts( $fields[ HelpGuide::ROLES ] ?? null ) ) ) ;
+
+        sort( $held ) ;
+        sort( $told ) ;
 
         $different =
         [
-            HelpGuide::ABOUT  => ( is_string( $about ) ? $subjects[ $about ] ?? null : null ) !== ( $fields[ HelpGuide::ABOUT ] ?? null ) ,
-            HelpGuide::COLOR  => ( $here->{ HelpGuide::COLOR } ?? null ) !== ( $fields[ HelpGuide::COLOR ] ?? null ) ,
-            HelpGuide::PLACES => (array) ( $here->{ HelpGuide::PLACES } ?? [] ) !== (array) ( $fields[ HelpGuide::PLACES ] ?? [] ) ,
+            HelpGuide::ABOUT      => ( is_string( $about ) ? $subjects[ $about ] ?? null : null ) !== ( $fields[ HelpGuide::ABOUT ] ?? null ) ,
+            HelpGuide::COLOR      => ( $here->{ HelpGuide::COLOR } ?? null ) !== ( $fields[ HelpGuide::COLOR ] ?? null ) ,
+            HelpGuide::PLACES     => (array) ( $here->{ HelpGuide::PLACES } ?? [] ) !== (array) ( $fields[ HelpGuide::PLACES ] ?? [] ) ,
+            HelpGuide::RESTRICTED => AudienceRegister::isRestricted( $here ) !== AudienceRegister::isRestricted( (object) $fields ) ,
+            HelpGuide::ROLES      => $held !== $told ,
         ] ;
 
         return array_keys( array_filter( $different ) ) ;
@@ -326,34 +342,45 @@ final readonly class HelpImporter
      * @param HelpFolderGuide          $guide    The guide.
      * @param object|null              $here     The guide already here, if any : it has no draft.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
+     * @param array<array-key, string> $roles    The names of the roles, by key.
      * @param bool                     $apply    Whether it is written.
      * @param array<string, array<string, int>> $bytes What the files that would enter weigh, by catalogue, then by their content : those
      *                                                 of this guide are added.
      *
      * @return HelpImportGuide
      *
-     * @throws FileException             When its subject is not here, or when an image or an icon cannot be read or is refused.
+     * @throws FileException             When its subject or one of its roles is not here, or when an image or an icon cannot be read or is refused.
      * @throws HelpMediaRefusedException When it cannot show an image or an icon.
      * @throws HelpRefusedException      When somebody wrote it meanwhile.
      * @throws InvalidFieldsException    When something it tells is refused.
      * @throws Throwable                 When the base or the storage cannot be read or written.
      */
-    private function enter( HelpFolder $folder , HelpFolderGuide $guide , ?object $here , array $subjects , bool $apply , array &$bytes ) :HelpImportGuide
+    private function enter( HelpFolder $folder , HelpFolderGuide $guide , ?object $here , array $subjects , array $roles , bool $apply , array &$bytes ) :HelpImportGuide
     {
+        $unread  = false ;
         $icons   = $guide->icons() ;
         $images  = $guide->images() ;
         $content = array_intersect_key( $guide->fields , array_flip( HelpRegister::CONTENT_FIELDS ) ) ;
         $pending = self::shows( $guide , array_fill_keys( $images , self::PENDING ) , array_fill_keys( $icons , self::PENDING_ICON ) ) ;
 
+        $closed  = $here === null && AudienceRegister::isRestricted( (object) $guide->fields ) ;
+
         if( $here === null )
         {
-            $fields = $this->input->creation( [ ...$guide->fields , ...$pending , Schema::NAME => $guide->name ] ) ;
+            $fields = $this->input->creation( [ ...self::withReaders( $guide->fields ) , ...$pending , Schema::NAME => $guide->name ] ) ;
             $name   = $fields[ HelpGuide::ABOUT ] ;
             $about  = array_search( $name , $subjects , true ) ;
 
             if( $about === false )
             {
                 throw new FileException( sprintf( 'The subject "%s" is not here.' , is_string( $name ) ? $name : Char::EMPTY ) ) ;
+            }
+
+            if( $closed )
+            {
+                $readers = $this->keysOf( self::texts( $fields[ HelpGuide::ROLES ] ?? null ) , $roles ) ;
+                $fields  = [ ...$fields , HelpGuide::ROLES => $readers , HelpGuide::USERS => [] ] ;
+                $unread  = $readers === [] ;
             }
 
             unset( $fields[ Schema::NAME ] , $fields[ Schema::POSITION ] ) ; // it comes after the guides that are here
@@ -376,7 +403,7 @@ final readonly class HelpImporter
 
             if( $here === null )
             {
-                $this->register->create( $guide->name , [ ...$fields , HelpGuide::ABOUT => (string) $about ] , null ) ;
+                $this->register->create( $guide->name , [ ...$fields , HelpGuide::ABOUT => (string) $about ] , null , closed : $closed ) ;
             }
             else
             {
@@ -393,8 +420,9 @@ final readonly class HelpImporter
             $here === null ? HelpImportOutcome::CREATED : HelpImportOutcome::REPLACED ,
             array_keys( $guide->texts() ) ,
             count( $images ) ,
-            $here === null ? [] : self::different( $here , $guide->fields , $subjects ) ,
-            icons : count( $icons )
+            $here === null ? [] : self::different( $here , $guide->fields , $subjects , $roles ) ,
+            icons  : count( $icons ) ,
+            closed : $unread
         ) ;
     }
 
@@ -432,6 +460,33 @@ final readonly class HelpImporter
         $key = is_object( $document ) ? $document->{ Schema::_KEY } ?? null : null ;
 
         return is_scalar( $key ) ? (string) $key : Char::EMPTY ;
+    }
+
+    /**
+     * Returns the keys of the roles that read a guide.
+     *
+     * @param list<string>             $names The names of the roles.
+     * @param array<array-key, string> $roles The names of the roles that are here, by key.
+     *
+     * @return list<string> Empty when it names none.
+     *
+     * @throws FileException When one of them is not here, or when every guide is for everybody here : it would open.
+     */
+    private function keysOf( array $names , array $roles ) :array
+    {
+        if( $this->register->audience === null )
+        {
+            throw new FileException( 'It is kept for some readers, and every guide is for everybody here.' ) ;
+        }
+
+        $missing = array_diff( $names , $roles ) ;
+
+        if( $missing !== [] )
+        {
+            throw new FileException( sprintf( 'It is kept for roles that are not here : "%s".' , implode( '", "' , $missing ) ) ) ;
+        }
+
+        return array_map( strval( ... ) , array_keys( array_intersect( $roles , $names ) ) ) ;
     }
 
     /**
@@ -518,5 +573,41 @@ final readonly class HelpImporter
         $texts = array_map( $shows , $guide->texts() ) ;
 
         return $texts === [] ? [] : [ Schema::TEXT => $texts ] ;
+    }
+
+    /**
+     * Returns the texts of a list, whatever else it holds.
+     *
+     * @param mixed $list The list.
+     *
+     * @return list<string>
+     */
+    private static function texts( mixed $list ) :array
+    {
+        return array_values( array_filter( (array) $list , is_string( ... ) ) ) ;
+    }
+
+    /**
+     * Returns what the folder tells of a guide, as the checks of a request take its readers.
+     *
+     * @param array<string, mixed> $fields What the folder tells.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws FileException When it does not tell clearly whether the guide is kept for some readers.
+     */
+    private static function withReaders( array $fields ) :array
+    {
+        $restricted = $fields[ HelpGuide::RESTRICTED ] ?? null ;
+        $roles      = $fields[ HelpGuide::ROLES      ] ?? [] ;
+
+        if( ( $restricted !== null && !is_bool( $restricted ) ) || ( $restricted === false && $roles !== [] ) )
+        {
+            throw new FileException( 'It must say "restricted = true" when it is kept for some readers, and name no role otherwise.' ) ;
+        }
+
+        unset( $fields[ HelpGuide::RESTRICTED ] , $fields[ HelpGuide::ROLES ] ) ; // the register alone writes the first one
+
+        return $roles === [] ? $fields : [ ...$fields , HelpGuide::ROLES => $roles , HelpGuide::USERS => [] ] ;
     }
 }

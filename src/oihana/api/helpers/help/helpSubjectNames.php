@@ -10,6 +10,8 @@ use oihana\arango\models\Documents ;
 
 use org\schema\constants\Schema ;
 
+use function oihana\api\helpers\arrays\documentNames ;
+
 /**
  * Returns the names of the subjects the help guides are sorted under. A name is the same in every installation, a key is not.
  *
@@ -30,21 +32,5 @@ use org\schema\constants\Schema ;
  */
 function helpSubjectNames( Documents $subjects ) :array
 {
-    $names = [] ;
-
-    /** @var list<object> $list */
-    $list = $subjects->list( [ Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT ] ] ) ;
-
-    foreach( $list as $subject )
-    {
-        $key  = $subject->{ Schema::_KEY } ?? null ;
-        $name = $subject->{ Schema::NAME } ?? null ;
-
-        if( is_string( $key ) && is_string( $name ) && $name !== '' )
-        {
-            $names[ $key ] = $name ;
-        }
-    }
-
-    return $names ;
+    return documentNames( $subjects->list( [ Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT , Schema::NAME => Filter::DEFAULT ] ] ) ) ;
 }

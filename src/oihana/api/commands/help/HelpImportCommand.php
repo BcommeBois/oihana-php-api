@@ -44,8 +44,8 @@ use function oihana\core\container\resolveDependency ;
  * there, what would be refused and why.
  *
  * A guide already there stays as it is. `--replace` gives it a new draft, unless somebody is correcting it : what is online stays
- * until the draft is published, and so do its subject, its color and its pages, that the command names when they are not as in the
- * folder.
+ * until the draft is published, and so do its subject, its color, its pages and its readers, that the command names when they are not as
+ * in the folder. A guide kept for some readers never opens by itself : when nobody reads it here, the command says so.
  *
  * An import that stopped is run again : it takes what is missing. A guide refused is named, the others enter, and the command ends
  * in error.
@@ -249,6 +249,8 @@ class HelpImportCommand extends Kernel
 
         $icons = $guide->icons === 0 ? Char::EMPTY : sprintf( ', %d icon(s)' , $guide->icons ) ;
         $line .= sprintf( ' (%s, %d image(s)%s)' , $guide->languages === [] ? 'no text' : implode( ', ' , $guide->languages ) , $guide->images , $icons ) ;
+
+        $line .= $guide->closed ? ' — nobody reads it : choose its readers' : Char::EMPTY ;
 
         return $guide->different === [] ? $line : $line . sprintf( ' — not as in the folder, and left as it is : %s' , implode( ', ' , $guide->different ) ) ;
     }

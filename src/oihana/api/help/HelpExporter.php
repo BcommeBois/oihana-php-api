@@ -6,6 +6,7 @@ use Generator ;
 use InvalidArgumentException ;
 use Throwable ;
 
+use oihana\api\audience\AudienceRegister ;
 use oihana\api\enums\MarkdownPattern ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -30,8 +31,11 @@ use function oihana\medias\helpers\mediaFileName ;
 /**
  * Writes the help guides in a folder ({@see HelpFolder}), to bring them in another installation.
  *
- * What changes from an installation to another is told otherwise : the subject by its name, the images and the icons among the words by
- * their files.
+ * What changes from an installation to another is told otherwise : the subject and the roles that read a guide by their names, the images
+ * and the icons among the words by their files.
+ *
+ * The people a guide is kept for are not written : they are others elsewhere. The guide says that it is restricted, so that it never opens
+ * by itself, and how many people stay behind is told.
  *
  * | The guide                | What is written                                              |
  * |--------------------------|--------------------------------------------------------------|
@@ -59,19 +63,21 @@ final readonly class HelpExporter
     /**
      * Creates the exporter.
      *
-     * @param Documents       $guides   The model of the guides : {@see HelpGuide}.
-     * @param Documents       $subjects The model of the subjects. Each one has a `name`, the same in every installation.
-     * @param HelpMedias|null $medias   The media the contents name ; `null` when they name none.
-     * @param Storages|null   $storages Where the files of the media are ; needed with `$medias`.
+     * @param Documents             $guides   The model of the guides : {@see HelpGuide}.
+     * @param Documents             $subjects The model of the subjects. Each one has a `name`, the same in every installation.
+     * @param HelpMedias|null       $medias   The media the contents name ; `null` when they name none.
+     * @param Storages|null         $storages Where the files of the media are ; needed with `$medias`.
+     * @param AudienceRegister|null $audience Who reads the guides ; `null` when each one is for everybody. One that is not is left out.
      *
      * @throws InvalidArgumentException When the media come without their storages.
      */
     public function __construct
     (
-        private Documents   $guides ,
-        private Documents   $subjects ,
-        private ?HelpMedias $medias   = null ,
-        private ?Storages   $storages = null
+        private Documents         $guides ,
+        private Documents         $subjects ,
+        private ?HelpMedias       $medias   = null ,
+        private ?Storages         $storages = null ,
+        private ?AudienceRegister $audience = null
     )
     {
         if( $medias !== null && $storages === null )
@@ -104,7 +110,10 @@ final readonly class HelpExporter
         HelpGuide::COLOR       => Filter::DEFAULT ,
         HelpGuide::DRAFT       => Filter::DEFAULT ,
         HelpGuide::PLACES      => Filter::DEFAULT ,
+        HelpGuide::RESTRICTED  => Filter::DEFAULT ,
+        HelpGuide::ROLES       => Filter::DEFAULT ,
         HelpGuide::STATUS      => Filter::DEFAULT ,
+        HelpGuide::USERS       => Filter::DEFAULT ,
         Schema::_KEY           => Filter::DEFAULT ,
         Schema::ALTERNATE_NAME => Filter::DEFAULT ,
         Schema::DESCRIPTION    => Filter::DEFAULT ,
@@ -137,11 +146,13 @@ final readonly class HelpExporter
 
         $guides   = $this->read( $names ) ;
         $subjects = helpSubjectNames( $this->subjects ) ;
+        $roles    = $this->audience?->roleNames() ?? [] ;
         $folder   = new HelpFolder( $directory ) ;
         $written  = [] ;
         $drafts   = [] ;
         $refused  = [] ;
         $counts   = [] ;
+        $people   = [] ;
 
         try
         {
@@ -152,7 +163,7 @@ final readonly class HelpExporter
 
                 try
                 {
-                    [ $fields , $images , $icons ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects ) ;
+                    [ $fields , $images , $icons ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects , $roles ) ;
                 }
                 catch( FileException $exception )
                 {
@@ -164,6 +175,7 @@ final readonly class HelpExporter
 
                 $written[ $name ] = count( $images ) ;
                 $counts [ $name ] = count( $icons  ) ;
+                $people [ $name ] = count( (array) ( $guide->{ HelpGuide::USERS } ?? [] ) ) ;
 
                 if( $online && $draft !== null )
                 {
@@ -181,7 +193,7 @@ final readonly class HelpExporter
             throw $exception ;
         }
 
-        return new HelpExport( $directory , $written , $drafts , $refused , $counts ) ;
+        return new HelpExport( $directory , $written , $drafts , $refused , $counts , array_filter( $people ) ) ;
     }
 
     /**
@@ -387,6 +399,7 @@ final readonly class HelpExporter
      * @param object                   $guide    The guide.
      * @param object                   $content  What it says : itself, or its draft.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
+     * @param array<array-key, string> $roles    The names of the roles, by key.
      *
      * @return array{array<string, mixed>, array<string, iterable<string>>, array<string, iterable<string>>} Its fields, then the
      *         contents of its images and those of its icons, by the names of their files.
@@ -394,7 +407,7 @@ final readonly class HelpExporter
      * @throws FileException When it cannot be written whole.
      * @throws Throwable     When the base or the storage cannot be read.
      */
-    private function told( object $guide , object $content , array $subjects ) :array
+    private function told( object $guide , object $content , array $subjects , array $roles ) :array
     {
         $subject = $subjects[ self::text( $guide , HelpGuide::ABOUT ) ] ?? Char::EMPTY ;
 
@@ -402,6 +415,18 @@ final readonly class HelpExporter
         {
             throw new FileException( 'Its subject is gone.' ) ;
         }
+
+        $restricted = AudienceRegister::isRestricted( $guide ) ;
+
+        if( $restricted && $this->audience === null )
+        {
+            throw new FileException( 'It is kept for some readers, and they cannot be told here : it would be for everybody elsewhere.' ) ;
+        }
+
+        // A role that is gone gives nothing to anybody : it is left out, and the guide stays restricted.
+        $readers = array_intersect_key( $roles , array_flip( array_filter( (array) ( $guide->{ HelpGuide::ROLES } ?? [] ) , is_string( ... ) ) ) ) ;
+
+        sort( $readers ) ;
 
         $texts = self::byLanguage( $content->{ Schema::TEXT } ?? null ) ;
 
@@ -435,6 +460,8 @@ final readonly class HelpExporter
             HelpGuide::COLOR       => $guide->{ HelpGuide::COLOR } ?? null ,
             Schema::POSITION       => $guide->{ Schema::POSITION } ?? null ,
             HelpGuide::PLACES      => array_values( (array) ( $guide->{ HelpGuide::PLACES } ?? [] ) ) ,
+            HelpGuide::RESTRICTED  => $restricted ? true : null ,
+            HelpGuide::ROLES       => $readers ,
             Schema::ALTERNATE_NAME => self::byLanguage( $content->{ Schema::ALTERNATE_NAME } ?? null ) ,
             Schema::DESCRIPTION    => self::byLanguage( $content->{ Schema::DESCRIPTION    } ?? null ) ,
             Schema::KEYWORDS       => self::byLanguage( $content->{ Schema::KEYWORDS       } ?? null ) ,

@@ -133,6 +133,26 @@ final class HelpRegisterTest extends TestCase
         $this->assertSame( [ '42' ] , $this->guides->rows[ self::GUIDE ][ 'users' ] ) ;
     }
 
+    public function testAGuideMayBeCreatedClosedUntilItsReadersAreChosen() :void
+    {
+        $register = $this->registerWithReaders() ;
+
+        $register->create( 'closed' , [ 'about' => 'selling' ] , 'marie' , closed : true ) ;
+        $register->create( 'empty'  , [ 'about' => 'selling' , 'roles' => []      , 'users' => [] ] , 'marie' , closed : true ) ;
+        $register->create( 'kept'   , [ 'about' => 'selling' , 'roles' => [ '7' ] , 'users' => [] ] , 'marie' , closed : true ) ;
+
+        foreach( [ 'closed' => [] , 'empty' => [] , 'kept' => [ '7' ] ] as $name => $roles )
+        {
+            $guide = $this->guides->rows[ $name ] ;
+
+            $this->assertSame( [ $roles , [] , true ] , [ $guide[ 'roles' ] , $guide[ 'users' ] , $guide[ 'restricted' ] ] , $name ) ;
+        }
+
+        $this->expectException( InvalidFieldsException::class ) ;
+
+        $this->register->create( 'open' , [ 'about' => 'selling' ] , 'marie' , closed : true ) ; // every guide is for everybody there
+    }
+
     public function testWithoutTheirRegisterTheReadersAreRefused() :void
     {
         $this->assertInvalid( [ 'roles' , 'users' ] , fn() => $this->register->create( self::GUIDE , [ 'about' => 'selling' , 'roles' => [] , 'users' => [] ] , 'marie' ) ) ;
