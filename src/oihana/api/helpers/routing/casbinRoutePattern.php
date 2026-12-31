@@ -19,16 +19,13 @@ use Slim\Routing\RouteContext ;
  * so a strict `r.obj == p.obj` comparison in Casbin (no `keyMatch2`)
  * matches the seeded permission unambiguously.
  *
- * The implementation walks the request path segment by segment and
- * substitutes any segment whose value was captured as a Slim route
- * argument with `:<argName>`. This sidesteps two Slim pattern subtleties
- * that bit the naive `preg_replace` approach:
+ * The template is read from the pattern of the route, as `AuthGeneratePermissionsCommand` reads it to write the permissions : the
+ * optional segments are expanded, the variant the request took is kept, and its placeholders are written `:name`. The two sides follow
+ * the same rule, so they always agree.
  *
- *  - `{id:[0-9]+}` — Slim regex constraint, must collapse to `:id`.
- *  - `[/{id:...}]` — Slim optional segment syntax. The brackets are part
- *    of the raw pattern returned by `Route::getPattern()` and must not
- *    leak into the Casbin object. With the segment walk we never look at
- *    the raw pattern, so the brackets are naturally invisible.
+ * 🚨 The values of the arguments are not compared with the segments of the path. A value may be equal to a word of the route, as in
+ * `/legal/retire/retire`, or to another value, as in `/roles/7/permissions/7` : the template would be wrong, and the request refused to
+ * everybody.
  *
  * Without this helper, the previous matcher relied on
  * `keyMatch2(r.obj, p.obj)` to bridge the resolved path
@@ -39,7 +36,9 @@ use Slim\Routing\RouteContext ;
  * its route template removes the need for any wildcard matcher.
  *
  * Falls back to the raw request path when no Slim route is attached
- * (e.g. 404, or invocation outside the regular middleware stack).
+ * (e.g. 404, or invocation outside the regular middleware stack), and to
+ * {@see casbinCanonicalisePath()} when the pattern of the route does not
+ * match the path, as behind a base path, which no pattern holds.
  *
  * @example
  * ```php
@@ -51,6 +50,9 @@ use Slim\Routing\RouteContext ;
  *
  * // GET /customers/count (Slim pattern: /customers/count, no args)
  * casbinRoutePattern( $request ) ; // '/customers/count'
+ *
+ * // POST /legal/retire/retire (Slim pattern: /legal/{id}/retire)
+ * casbinRoutePattern( $request ) ; // '/legal/:id/retire'
  * ```
  *
  * @author  Marc Alcaraz
@@ -72,6 +74,16 @@ function casbinRoutePattern( Request $request ) :string
     if( $route === null )
     {
         return $path ;
+    }
+
+    $asked = rawurldecode( $path ) ;
+
+    foreach( expandOptionalSegments( $route->getPattern() ) as $variant )
+    {
+        if( matchSlimPattern( $variant , $asked ) !== null )
+        {
+            return slimToCasbinPattern( $variant ) ;
+        }
     }
 
     return casbinCanonicalisePath( $path , $route->getArguments() ) ;

@@ -9,12 +9,8 @@ use function oihana\api\helpers\routing\casbinCanonicalisePath;
 /**
  * Unit coverage for {@see \oihana\api\helpers\routing\casbinCanonicalisePath()}.
  *
- * Exercises the pure substitution function extracted from
- * {@see \oihana\api\helpers\routing\casbinRoutePattern()}. Standing up a real
- * Slim Route + RouteContext to test the wrapper would dominate the
- * value of the test ; the substitution is where the logic actually
- * lives, and where the regressions on `{id:regex}` and `[/{id:...}]`
- * silently bit production.
+ * Exercises the substitution {@see \oihana\api\helpers\routing\casbinRoutePattern()} falls back to when the pattern of the
+ * route does not match the path.
  */
 class CasbinCanonicalisePathTest extends TestCase
 {
@@ -59,25 +55,13 @@ class CasbinCanonicalisePathTest extends TestCase
         ) ;
     }
 
-    public function testLiteralSegmentMatchingArgumentValueIsSafe() :void
+    /**
+     * 🚨 The walk only knows the values : a word of the route that is equal to one is replaced too. This is why
+     * {@see \oihana\api\helpers\routing\casbinRoutePattern()} reads the pattern of the route first.
+     */
+    public function testAWordEqualToAValueIsReplacedToo() :void
     {
-        // A literal segment that happens to equal another argument's
-        // value is replaced — by design, since the walk only matches by
-        // value. In practice the names + values come from Slim's actual
-        // routing result, so this collision can only happen if the same
-        // string genuinely appears as both a literal and an argument
-        // (which would mean the route was authored ambiguously). The
-        // test pins the current behaviour so a future refactor doesn't
-        // silently change it.
-        $this->assertSame
-        (
-            '/policies/:id/permissions' ,
-            casbinCanonicalisePath
-            (
-                '/policies/42/permissions' ,
-                [ 'id' => '42' ] ,
-            ) ,
-        ) ;
+        $this->assertSame( '/legal/:id/:id' , casbinCanonicalisePath( '/legal/retire/retire' , [ 'id' => 'retire' ] ) ) ;
     }
 
     public function testEmptySegmentsAreNotMatched() :void

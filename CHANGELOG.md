@@ -2852,6 +2852,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A request is no longer refused because of the value it holds** (2026-12-31) — `casbinRoutePattern()` found the permission of a
+  request by looking for the values of its arguments in the path. A value equal to a word of the route, or to another value, was
+  replaced at both places : `/legal/retire/retire` became `/legal/:id/:id`, and `/roles/7/permissions/7` became
+  `/roles/:id/permissions/:id`. No permission has this object, and everybody was refused (`403`), the superadmin too.
+  - The template is now read from the pattern of the route, as `auth:generate:permissions` reads it to write the permissions.
+  - `casbinCanonicalisePath()` does not change. It is used only when the pattern does not match the path, as behind a base path.
 - **An account enabled again is no longer removed by the purge that was running** (2026-12-31) — `auth:users:purge` reads the
   accounts disabled for long, then removes them one by one. One that somebody enabled in between was removed all the same, here and
   on Zitadel, after the answer had said it was enabled.
