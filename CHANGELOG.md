@@ -2756,6 +2756,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An account enabled again is no longer removed by the purge that was running** (2026-12-31) — `auth:users:purge` reads the
+  accounts disabled for long, then removes them one by one. One that somebody enabled in between was removed all the same, here and
+  on Zitadel, after the answer had said it was enabled.
+  - The base now removes an account only while it is still disabled, since the same date, and not protected. Otherwise nothing of it
+    is touched : the report says it is kept, and its trace in the audit is corrected.
+  - The account goes first, then the account of Zitadel, the invitations and the sessions. Zitadel went first until now. When a
+    listener of the removal fails, the rest goes all the same, and the command ends on a failure as before.
+  - `PATCH /users/{id}/status` answers `404` when the account was removed since it was read. It answered as if the status had been
+    written.
+
+  ⚠️ A purge cut short between the two removals leaves the account of Zitadel, which no later run removes. Nobody enters with it : the
+  API no longer knows the account.
 - **Renewing the key of a service answers its new `clientId`** (2026-12-31) — the answer carried the new `keyId` beside the
   `clientId` read before the renewal, whereas the row holds the same value in both. It now says what the row says.
 - **Giving up the draft of a help guide no longer erases what somebody else has just written** (2026-12-30) — `DELETE /help/{id}/draft`

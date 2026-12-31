@@ -275,12 +275,24 @@ class UserStatusController extends AddressedPropertyController
 
             $shouldRevoke = $status === UserStatus::DISABLED && ( $current->status ?? null ) === UserStatus::ACTIVE ;
 
-            $this->model->update
+            $updated = $this->model->update
             ([
                 Arango::KEY   => Schema::_KEY ,
                 Arango::VALUE => $id ,
                 Arango::DOC   => $this->statusPatch( $status , $current->{ User::STATUS } ?? null ) ,
             ]) ;
+
+            if( $updated === null )
+            {
+                // Removed since it was read : the daily purge may take it at the same moment.
+                return $this->fail
+                (
+                    request  : $request ,
+                    response : $response ,
+                    code     : HttpStatusCode::NOT_FOUND ,
+                    details  : 'User not found'
+                ) ;
+            }
 
             if( $shouldRevoke )
             {

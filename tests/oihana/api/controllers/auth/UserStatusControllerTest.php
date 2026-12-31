@@ -313,6 +313,27 @@ class UserStatusControllerTest extends TestCase
     }
 
     /**
+     * The daily purge removed the user between the reading and the writing : nothing was enabled, and nothing is revoked nor told.
+     */
+    public function testAUserRemovedSinceItWasReadAnswers404() :void
+    {
+        $sessions = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'list' ])->getMock() ;
+        $sessions->expects( $this->never() )->method( 'list' ) ;
+
+        $alerter = $this->getMockBuilder( OwnedServicesAlerter::class )->disableOriginalConstructor()->onlyMethods([ 'onAccountDisabled' ])->getMock() ;
+        $alerter->expects( $this->never() )->method( 'onAccountDisabled' ) ;
+
+        foreach( [ UserStatus::ACTIVE , UserStatus::DISABLED ] as $asked )
+        {
+            $model  = $this->usersModel( $this->bob() , served: $asked , written: $asked , removed: true ) ;
+            $result = $this->controller( $model , sessionsModel: $sessions , servicesAlerter: $alerter )
+                           ->patch( $this->request( $asked ) , new Response() , [ Arango::ID => 'bob-key' ] ) ;
+
+            $this->assertDetails( $result , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
+        }
+    }
+
+    /**
      * An unexpected failure is answered, never thrown out of the controller.
      */
     public function testAFailingWriteAnswers500() :void
@@ -498,7 +519,8 @@ class UserStatusControllerTest extends TestCase
 
     /**
      * A users model serving the given target, the caller and the property read,
-     * which writes the given status once — or never.
+     * which writes the given status once — or never. `$removed` : the target is
+     * gone when it is written.
      */
     private function usersModel
     (
@@ -507,6 +529,7 @@ class UserStatusControllerTest extends TestCase
         string  $served      = UserStatus::DISABLED ,
         ?string $written     = UserStatus::DISABLED ,
         bool    $writes      = true ,
+        bool    $removed     = false ,
     )
     :Documents
     {
@@ -518,7 +541,7 @@ class UserStatusControllerTest extends TestCase
         {
             $model->expects( $this->once() )
                   ->method( 'update' )
-                  ->willReturnCallback( function( array $init ) use ( $target , $written ) :null
+                  ->willReturnCallback( function( array $init ) use ( $target , $written , $removed ) :?object
                   {
                       $this->written = $init[ Arango::DOC ] ;
 
@@ -526,7 +549,7 @@ class UserStatusControllerTest extends TestCase
                       $this->assertSame( $target->{ Schema::_KEY } , $init[ Arango::VALUE ]        ) ;
                       $this->assertSame( $written                  , $this->written[ User::STATUS ] ) ;
 
-                      return null ;
+                      return $removed ? null : $target ;
                   }) ;
         }
         else

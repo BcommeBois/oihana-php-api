@@ -17,6 +17,7 @@ use oihana\api\middlewares\traits\AuditRetentionTrait ;
 
 use oihana\arango\auth\traits\models\AuditLogsModelTrait ;
 use oihana\arango\auth\traits\models\UsersModelTrait ;
+use oihana\arango\clients\exceptions\ConflictException ;
 use oihana\arango\db\enums\AQL ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\enums\Filter ;
@@ -24,6 +25,7 @@ use oihana\arango\enums\Filter ;
 use oihana\commands\enums\ExitCode ;
 use oihana\commands\Kernel ;
 
+use oihana\enums\Boolean ;
 use oihana\enums\Output ;
 
 use org\iso\Iso8601Format ;
@@ -63,9 +65,10 @@ use function oihana\core\strings\key ;
  *
  * 1. **The accounts disabled without a date** — disabled before `disabledAt` was written — receive the date of the day. The time
  *    they are kept starts then.
- * 2. **The accounts disabled for {@see self::PURGE_DISABLED_AFTER} days** are removed, as `DELETE /users/{id}` removes them : the
- *    account of Zitadel, the pending invitations, the sessions, then the account with its rights. A superadmin and a protected
- *    account are never removed : they are told as kept.
+ * 2. **The accounts disabled for {@see self::PURGE_DISABLED_AFTER} days** are removed, with what `DELETE /users/{id}` removes : the
+ *    account with its rights, then the account of Zitadel, the pending invitations and the sessions. A superadmin and a protected
+ *    account are never removed : they are told as kept. So is an account enabled, or protected, since the list was read : the base
+ *    removes it only while it is still disabled, since the same date. It goes first, so that nothing is touched otherwise.
  * 3. **A new email address never confirmed**, whose code has expired, is given up, as when the person cancels it : Zitadel takes
  *    the current address back, then the pending one is emptied.
  * 4. **An account that waits for an invitation the base has removed** becomes `expired` : see {@see AuthIndexesCommand::PURGE_AFTER}.
@@ -76,8 +79,8 @@ use function oihana\core\strings\key ;
  * - when the superadmin role cannot be found : nobody could tell who holds it ;
  * - when the trace cannot be written in the audit. It keeps the key of the account and the date, neither a name nor an email.
  *
- * When Zitadel refuses to remove an account, the account is removed from the base all the same — the API no longer knows it — and
- * the command ends on a failure, so that somebody looks at Zitadel.
+ * When Zitadel refuses to remove an account, the account is gone from the base already — the API no longer knows it — and the
+ * command ends on a failure, so that somebody looks at Zitadel.
  *
  * ```shell
  * # What would be done, nothing is written
@@ -163,7 +166,12 @@ class AuthUsersPurgeCommand extends Kernel
     private const string AUDIT_METHOD = 'CLI' ;
 
     /**
-     * The outcome of a removal that stopped halfway.
+     * Why an account of the list is kept : somebody changed it, or removed it, since the list was read.
+     */
+    private const string KEPT_CHANGED = 'it changed since it was read' ;
+
+    /**
+     * The outcome of a removal that stopped halfway, or that did not take place.
      */
     private const string OUTCOME_FAILURE = 'failure' ;
 
@@ -308,6 +316,30 @@ class AuthUsersPurgeCommand extends Kernel
     }
 
     /**
+     * Corrects the trace of an account that was not removed, or not wholly.
+     *
+     * @param string $trace  The key of the trace.
+     * @param string $reason What happened.
+     *
+     * @return void
+     *
+     * @throws Throwable When it cannot be written.
+     */
+    private function correctTrace( string $trace , string $reason ) :void
+    {
+        $this->auditLogsModel?->update
+        ([
+            Arango::KEY   => Schema::_KEY ,
+            Arango::VALUE => $trace ,
+            Arango::DOC   =>
+            [
+                self::AUDIT_FIELD_OUTCOME                              => self::OUTCOME_FAILURE ,
+                AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => $reason ,
+            ] ,
+        ]) ;
+    }
+
+    /**
      * Dates the accounts disabled before the date was written.
      *
      * @param SymfonyStyle $io Where the report is written.
@@ -342,7 +374,7 @@ class AuthUsersPurgeCommand extends Kernel
      * @param SymfonyStyle           $io       Where the report is written.
      * @param list<object>           $accounts The accounts.
      * @param string                 $done     What is done, in the report.
-     * @param callable(object):mixed $task     What to do ; not called by a dry run.
+     * @param callable(object):mixed $task     What to do ; not called by a dry run. A text it returns says why the account is kept.
      *
      * @return void
      */
@@ -357,9 +389,12 @@ class AuthUsersPurgeCommand extends Kernel
         {
             try
             {
-                if( !$this->dryRun )
+                $kept = $this->dryRun ? null : $task( $account ) ;
+
+                if( is_string( $kept ) )
                 {
-                    $task( $account ) ;
+                    $this->tellsKept( $io , $account , $kept ) ;
+                    continue ;
                 }
 
                 $io->writeln( sprintf( '  <info>✓</info> users/%s : %s.' , $account->_key , $done ) ) ;
@@ -490,7 +525,7 @@ class AuthUsersPurgeCommand extends Kernel
             }
             else
             {
-                $io->writeln( sprintf( '  <comment>·</comment> users/%s : kept, %s.' , $account->_key , $kept ) ) ;
+                $this->tellsKept( $io , $account , $kept ) ;
             }
         }
 
@@ -506,14 +541,17 @@ class AuthUsersPurgeCommand extends Kernel
     /**
      * Removes an account, once its trace is written.
      *
+     * The base goes first : it removes the account only when nothing changed since the list was read. The rest is found by the key of
+     * the account, and follows even when a listener of the removal fails : no later run would find this account again.
+     *
      * @param SymfonyStyle $io      Where the report is written.
      * @param object       $account The account.
      *
-     * @return void
+     * @return string|null Why the account is kept, `null` when it is removed.
      *
-     * @throws Throwable When the account stays : no trace, no Zitadel client, or the base refused.
+     * @throws Throwable When the account stays — no trace, no Zitadel client, the base refused — or when something of it stays.
      */
-    private function remove( SymfonyStyle $io , object $account ) :void
+    private function remove( SymfonyStyle $io , object $account ) :?string
     {
         $userKey    = $account->_key ;
         $identifier = (string) ( $account->{ Schema::IDENTIFIER } ?? '' ) ;
@@ -527,6 +565,32 @@ class AuthUsersPurgeCommand extends Kernel
 
         try
         {
+            $this->loadEagers( $this->container ) ;
+
+            $failure = null ;
+
+            try
+            {
+                $removed = $this->removeRow( $userKey , (string) $account->{ User::DISABLED_AT } ) ;
+            }
+            catch( Throwable $exception )
+            {
+                $removed = $this->usersModel?->exist([ Arango::KEY => Schema::_KEY , Arango::VALUE => $userKey ]) === false ;
+                $failure = $exception ;
+
+                if( !$removed && !$exception instanceof ConflictException )
+                {
+                    throw $exception ;
+                }
+            }
+
+            if( !$removed )
+            {
+                $this->correctTrace( $trace , 'kept, ' . self::KEPT_CHANGED ) ;
+
+                return self::KEPT_CHANGED ;
+            }
+
             if( $identifier !== '' && $this->zitadelClient?->deleteUser( $identifier ) === null )
             {
                 $this->fails( $io , sprintf( 'users/%s : Zitadel refused to remove its account, which may stay there (see the log).' , $userKey ) ) ;
@@ -535,25 +599,47 @@ class AuthUsersPurgeCommand extends Kernel
             $this->cancelPendingInvitations( $userKey ) ;
             $this->revokeActiveSessions( $userKey , reason : SessionRevocationReason::USER_DELETED , anonymize : true ) ;
 
-            $this->loadEagers( $this->container ) ;
+            if( $failure !== null )
+            {
+                throw $failure ;
+            }
 
-            $this->usersModel?->delete([ Arango::KEY => Schema::_KEY , Arango::VALUE => $userKey ]) ;
+            return null ;
         }
         catch( Throwable $exception )
         {
-            $this->auditLogsModel?->update
-            ([
-                Arango::KEY   => Schema::_KEY ,
-                Arango::VALUE => $trace ,
-                Arango::DOC   =>
-                [
-                    self::AUDIT_FIELD_OUTCOME                              => self::OUTCOME_FAILURE ,
-                    AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => $exception->getMessage() ,
-                ] ,
-            ]) ;
+            $this->correctTrace( $trace , $exception->getMessage() ) ;
 
             throw $exception ;
         }
+    }
+
+    /**
+     * Removes the row of an account, while it is still disabled since the same date and not protected.
+     *
+     * @param string $userKey    The key of the account.
+     * @param string $disabledAt When it was disabled, as it was read.
+     *
+     * @return bool `false` when the account is no longer so, or no longer there.
+     *
+     * @throws Throwable When the base refused, somebody writes the account at this moment, or a listener of the removal failed.
+     */
+    private function removeRow( string $userKey , string $disabledAt ) :bool
+    {
+        $binds = [] ;
+
+        return $this->usersModel?->delete
+        ([
+            Arango::KEY        => Schema::_KEY ,
+            Arango::VALUE      => $userKey ,
+            Arango::CONDITIONS =>
+            [
+                equal   ( key( User::STATUS      , AQL::DOC ) , aqlBind( UserStatus::DISABLED , $binds , 'disabled'   ) ) ,
+                equal   ( key( User::DISABLED_AT , AQL::DOC ) , aqlBind( $disabledAt          , $binds , 'disabledAt' ) ) ,
+                notEqual( key( Oihana::PROTECTED , AQL::DOC ) , Boolean::TRUE ) ,
+            ] ,
+            Arango::BINDS      => $binds ,
+        ]) !== null ;
     }
 
     /**
@@ -577,6 +663,20 @@ class AuthUsersPurgeCommand extends Kernel
         {
             $this->fails( $io , $exception->getMessage() ) ;
         }
+    }
+
+    /**
+     * Tells that an account is kept, and why.
+     *
+     * @param SymfonyStyle $io      Where the report is written.
+     * @param object       $account The account.
+     * @param string       $reason  What keeps it.
+     *
+     * @return void
+     */
+    private function tellsKept( SymfonyStyle $io , object $account , string $reason ) :void
+    {
+        $io->writeln( sprintf( '  <comment>·</comment> users/%s : kept, %s.' , $account->_key , $reason ) ) ;
     }
 
     /**

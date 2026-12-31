@@ -11,6 +11,7 @@ use oihana\api\commands\auth\AuthUsersPurgeCommand ;
 use oihana\api\enums\AuditResource ;
 use oihana\api\middlewares\AuditLog ;
 
+use oihana\arango\clients\exceptions\ConflictException ;
 use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
@@ -34,6 +35,8 @@ use RuntimeException ;
 use stdClass ;
 
 use Symfony\Component\Console\Tester\CommandTester ;
+
+use Throwable ;
 
 use xyz\oihana\schema\auth\User ;
 use xyz\oihana\schema\constants\InvitationStatus ;
@@ -77,6 +80,13 @@ final class AuthUsersPurgeCommandTest extends TestCase
     private array $asked = [] ;
 
     /**
+     * The accounts that changed since they were read : the base removes none of them.
+     *
+     * @var list<string>
+     */
+    private array $changed = [] ;
+
+    /**
      * What was done, in order.
      *
      * @var list<string>
@@ -84,9 +94,9 @@ final class AuthUsersPurgeCommandTest extends TestCase
     private array $calls = [] ;
 
     /**
-     * What fails, by the name of its call.
+     * What fails, by the name of its call : a message, or what is thrown.
      *
-     * @var array<string, string>
+     * @var array<string, string|Throwable>
      */
     private array $failing = [] ;
 
@@ -96,6 +106,13 @@ final class AuthUsersPurgeCommandTest extends TestCase
      * @var array<string, list<object>>
      */
     private array $found = [] ;
+
+    /**
+     * The accounts the base no longer has.
+     *
+     * @var list<string>
+     */
+    private array $gone = [] ;
 
     /**
      * The accounts that still have an invitation.
@@ -115,6 +132,13 @@ final class AuthUsersPurgeCommandTest extends TestCase
      * @var array<string, mixed>
      */
     private array $rollback = [ ZitadelOutput::SUCCESS => true ] ;
+
+    /**
+     * What the base was asked to remove, by account.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $removals = [] ;
 
     /**
      * The superadmin role, or `null` when the base has none.
@@ -268,7 +292,7 @@ final class AuthUsersPurgeCommandTest extends TestCase
 
         $this->assertSame( ExitCode::FAILURE , $status ) ;
         $this->assertStringContainsString( 'users/bob : kept, the Zitadel client is not configured' , $output ) ;
-        $this->assertSame( [ 'trace local' , 'invitations of local' , 'sessions of local' , 'delete users/local' ] , $this->calls ) ;
+        $this->assertSame( [ 'trace local' , 'delete users/local' , 'invitations of local' , 'sessions of local' ] , $this->calls ) ;
     }
 
     // =========================================================================
@@ -276,7 +300,7 @@ final class AuthUsersPurgeCommandTest extends TestCase
     // =========================================================================
 
     /**
-     * The trace comes first, the account last ; the listeners of its removal are wired just before.
+     * The trace comes first, then the account, whose listeners are wired just before ; the rest follows.
      */
     public function testAnAccountDisabledForLongIsRemovedWithWhatItHas() :void
     {
@@ -291,7 +315,7 @@ final class AuthUsersPurgeCommandTest extends TestCase
         $this->assertSame( ExitCode::SUCCESS , $status ) ;
         $this->assertSame
         (
-            [ 'trace bob' , 'zitadel removes zid-bob' , 'invitations of bob' , 'sessions of bob' , 'listeners' , 'delete users/bob' ] ,
+            [ 'trace bob' , 'listeners' , 'delete users/bob' , 'zitadel removes zid-bob' , 'invitations of bob' , 'sessions of bob' ] ,
             $this->calls
         ) ;
 
@@ -307,6 +331,87 @@ final class AuthUsersPurgeCommandTest extends TestCase
         $this->assertArrayHasKey( AuditLog::PURGE_AT , $trace ) ;
         $this->assertStringNotContainsString( 'bob@example.com' , (string) json_encode( $trace ) ) ;
         $this->assertStringNotContainsString( 'zid-bob'         , (string) json_encode( $trace ) ) ;
+    }
+
+    /**
+     * The base removes the account only while it is still what the list said.
+     */
+    public function testAnAccountIsRemovedOnlyWhileItIsStillDisabledSinceTheSameDate() :void
+    {
+        $this->find( self::LONG_DISABLED , $this->old( 'bob' ) ) ;
+
+        $this->runPurge() ;
+
+        $this->assertSame
+        (
+            [ 'doc.status == @disabled' , 'doc.disabledAt == @disabledAt' , 'doc.protected != true' ] ,
+            $this->removals[ 'bob' ][ Arango::CONDITIONS ]
+        ) ;
+        $this->assertSame( [ 'disabled' => 'disabled' , 'disabledAt' => '2020-01-01T00:00:00Z' ] , $this->removals[ 'bob' ][ Arango::BINDS ] ) ;
+    }
+
+    /**
+     * Enabled while the purge was removing the others : nothing of it is touched, here nor on Zitadel.
+     */
+    public function testAnAccountEnabledSinceTheListWasReadIsKept() :void
+    {
+        $this->find( self::LONG_DISABLED , $this->old( 'bob' ) , $this->old( 'carol' ) ) ;
+
+        $this->changed = [ 'bob' ] ;
+
+        [ $status , $output ] = $this->runPurge() ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'users/bob : kept, it changed since it was read.' , $output ) ;
+        $this->assertStringNotContainsString( 'users/bob : disabled' , $output ) ;
+        $this->assertSame
+        (
+            [
+                'trace bob'   , 'delete users/bob'   , 'outcome of trace-bob' ,
+                'trace carol' , 'delete users/carol' , 'zitadel removes zid-carol' , 'invitations of carol' , 'sessions of carol' ,
+            ] ,
+            $this->calls
+        ) ;
+        $this->assertSame
+        (
+            [ 'outcome' => 'failure' , AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => 'kept, it changed since it was read' ] ,
+            $this->written[ 'outcome of trace-bob' ]
+        ) ;
+    }
+
+    public function testAnAccountSomebodyWritesAtTheSameMomentIsKept() :void
+    {
+        $this->find( self::LONG_DISABLED , $this->old( 'bob' ) ) ;
+
+        $this->failing[ 'delete users/bob' ] = new ConflictException() ;
+
+        [ $status , $output ] = $this->runPurge() ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( 'users/bob : kept, it changed since it was read.' , $output ) ;
+        $this->assertSame( [ 'trace bob' , 'delete users/bob' , 'outcome of trace-bob' ] , $this->calls ) ;
+    }
+
+    /**
+     * The row is gone, and a listener of its removal failed : no later run would find the account again, so the rest goes too.
+     */
+    public function testAListenerThatFailsDoesNotLeaveTheAccountOnZitadel() :void
+    {
+        $this->find( self::LONG_DISABLED , $this->old( 'bob' ) ) ;
+
+        $this->failing[ 'delete users/bob' ] = 'listener down' ;
+        $this->gone                          = [ 'bob' ] ;
+
+        [ $status , $output ] = $this->runPurge() ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'users/bob : listener down' , $output ) ;
+        $this->assertSame
+        (
+            [ 'trace bob' , 'delete users/bob' , 'zitadel removes zid-bob' , 'invitations of bob' , 'sessions of bob' , 'outcome of trace-bob' ] ,
+            $this->calls
+        ) ;
+        $this->assertSame( 'listener down' , $this->written[ 'outcome of trace-bob' ][ AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE ] ) ;
     }
 
     public function testAnAccountZitadelRefusesToRemoveIsRemovedAndTold() :void
@@ -337,6 +442,7 @@ final class AuthUsersPurgeCommandTest extends TestCase
             [ 'outcome' => 'failure' , AuthSuperadminDeleteCommand::AUDIT_FIELD_ERROR_MESSAGE => 'base down' ] ,
             $this->written[ 'outcome of trace-bob' ]
         ) ;
+        $this->assertNotContains( 'zitadel removes zid-bob' , $this->calls ) ;
         $this->assertContains( 'delete users/carol' , $this->calls ) ;
         $this->assertArrayNotHasKey( 'outcome of trace-carol' , $this->written ) ;
     }
@@ -468,9 +574,11 @@ final class AuthUsersPurgeCommandTest extends TestCase
         $this->calls[]          = $call ;
         $this->written[ $call ] = $document ;
 
-        if( ( $this->failing[ $call ] ?? '' ) !== '' )
+        $failure = $this->failing[ $call ] ?? '' ;
+
+        if( $failure !== '' )
         {
-            throw new RuntimeException( $this->failing[ $call ] ) ;
+            throw $failure instanceof Throwable ? $failure : new RuntimeException( $failure ) ;
         }
     }
 
@@ -625,11 +733,15 @@ final class AuthUsersPurgeCommandTest extends TestCase
     {
         return $this->documents
         ([
-            'delete' => function( array $init ) :null
+            'delete' => function( array $init ) :?object
             {
+                $this->removals[ $init[ Arango::VALUE ] ] = $init ;
+
                 $this->call( 'delete users/' . $init[ Arango::VALUE ] ) ;
-                return null ;
+
+                return in_array( $init[ Arango::VALUE ] , $this->changed , true ) ? null : (object) [ Schema::_KEY => $init[ Arango::VALUE ] ] ;
             } ,
+            'exist'  => fn( array $init ) :bool => !in_array( $init[ Arango::VALUE ] , $this->gone , true ) ,
             'get'    => function( array $init ) :?object
             {
                 foreach( array_merge( ...array_values( $this->found ) ) as $account )
