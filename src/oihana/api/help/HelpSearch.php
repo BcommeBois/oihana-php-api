@@ -47,8 +47,8 @@ use function oihana\medias\helpers\mediaFilterOperator ;
  * | `searchDraft`     | the draft                                                | those who write |
  *
  * **A draft never reaches a reader** : they do not search the same View as those who write, and theirs holds `searchOnline` alone. A
- * filter on what they do not see, the state of a guide for instance, is refused. They may ask whether a guide is for some readers only,
- * among those they read : it is not told to whom.
+ * filter on what they do not see, the state of a guide or its buttons for instance, is refused. They may ask whether a guide is for some
+ * readers only, among those they read : it is not told to whom.
  *
  * A reader searches one language. A guide that is not translated in it is searched in the first language of the application, the one
  * they will read. Who writes searches them all.
@@ -250,6 +250,7 @@ class HelpSearch
         return !$manage ? $facets :
         [
             ...$facets ,
+            HelpGuide::BUTTONS  => [ Facet::TYPE => Facet::IN    ] ,
             HelpGuide::PENDING  =>
             [
                 Facet::TYPE       => Facet::FIELD ,
@@ -311,6 +312,7 @@ class HelpSearch
         return !$manage ? $filters :
         [
             ...$filters ,
+            HelpGuide::BUTTONS     => FilterType::ARRAY  ,
             HelpGuide::MODIFIED_BY => FilterType::STRING ,
             HelpGuide::OUTDATED    => FilterType::ARRAY  ,
             HelpGuide::PENDING     => self::flagFilter( HelpGuide::PENDING , self::pending( ... ) ) ,

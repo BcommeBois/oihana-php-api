@@ -234,6 +234,7 @@ final class HelpRegisterTest extends TestCase
             [
                 '_key'       => self::GUIDE ,
                 'about'      => 'selling' ,
+                'buttons'    => [] ,
                 'modifiedBy' => 'marie' ,
                 'name'       => self::GUIDE ,
                 'places'     => [] ,
@@ -425,6 +426,50 @@ final class HelpRegisterTest extends TestCase
 
         $this->assertNull( $this->guides->rows[ self::GUIDE ][ 'keywords' ] ) ;
         $this->assertCount( 2 , $this->revisions->rows ) ;
+    }
+
+    /**
+     * 🔑 They are those of what is online : a draft changes nothing until it is published, and a former content does not hold them.
+     */
+    public function testTheButtonsAreThoseOfWhatIsOnline() :void
+    {
+        $buttons = fn() :array => $this->guides->rows[ self::GUIDE ][ 'buttons' ] ;
+
+        $this->register->create( self::GUIDE , [ 'about' => 'selling' , 'text' => [ 'fr' => '[Ajouter](#button-basket.add)' ] ] , 'marie' ) ;
+
+        $this->assertSame( [] , $buttons() ) ; // never published
+
+        // English is sent first, and French stays the first language of the application.
+        $both = array_map( static fn( array $text ) :array => [ 'en' => 'English' , ...$text ] , self::SAYS ) ;
+        $text =
+        [
+            'en' => '[Send](#button-quote.send), [Add](#button-basket.add)' ,
+            'fr' => '[Devis](#button-basket.quote), [Ajouter](#button-basket.add), [Devis](#button-basket.quote)' ,
+        ] ;
+
+        $this->publish( [ ...$both , 'text' => $text ] ) ;
+
+        $online = [ 'basket.quote' , 'basket.add' , 'quote.send' ] ;
+
+        $this->assertSame( $online , $buttons() ) ;
+        $this->assertArrayNotHasKey( 'buttons' , array_values( $this->revisions->rows )[ 0 ] ) ;
+
+        $this->register->write( self::GUIDE , [ 'text' => [ 'fr' => '[Partager](#button-basket.share)' , 'en' => 'None' ] ] , null , 'marie' ) ;
+
+        $this->assertSame( $online , $buttons() ) ;
+
+        $this->register->discard( self::GUIDE , $this->draftDate() , 'marie' ) ;
+        $this->register->unpublish( self::GUIDE , 'marie' ) ;
+
+        $this->assertSame( $online , $buttons() ) ;
+
+        $this->register->publish( self::GUIDE , null , 'marie' ) ; // put online again, as it was
+
+        $this->assertSame( $online , $buttons() ) ;
+
+        $this->publish() ;
+
+        $this->assertSame( [] , $buttons() ) ;
     }
 
     public function testATranslationIsWholeOrMissing() :void

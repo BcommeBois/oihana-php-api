@@ -31,6 +31,7 @@ use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 use xyz\oihana\schema\help\HelpGuide ;
 use xyz\oihana\schema\help\HelpGuideRevision ;
 
+use function oihana\api\helpers\markdown\getMarkdownButtons ;
 use function oihana\arango\db\binds\aqlBind ;
 use function oihana\arango\db\operators\equal ;
 use function oihana\core\strings\key ;
@@ -48,6 +49,8 @@ use function oihana\core\strings\key ;
  *   `modified` of the draft that was shown, and write nothing when it changed ;
  * - a translation that did not follow is told : when the first language is corrected and another one is not, publishing names the
  *   latter in `outdated`. It leaves it once it is corrected too, or when somebody tells that it is right ({@see self::change()}) ;
+ * - the buttons of the application that what is online shows are kept in `buttons`, in the same write : the application finds the guides
+ *   that show one it no longer has ;
  * - the last contents published are kept ({@see self::MAX_REVISIONS}), the one online among them ;
  * - what belongs to the guide, not to what it says — its subject, its place, its pages, its color, its readers — changes at once.
  *
@@ -255,7 +258,8 @@ class HelpRegister
 
         $guide =
         [
-            HelpGuide::PLACES => [] ,
+            HelpGuide::BUTTONS => [] ,
+            HelpGuide::PLACES  => [] ,
             ...self::settings( $fields ) ,
             ...$audience ,
             HelpGuide::DRAFT       => $said === [] ? null : [ ...$said , Schema::AUTHOR => $by , Schema::MODIFIED => $this->now() ] ,
@@ -397,6 +401,7 @@ class HelpRegister
         $patch =
         [
             ...$content ,
+            HelpGuide::BUTTONS     => $this->buttonsOf( $content ) ,
             HelpGuide::DRAFT       => null ,
             HelpGuide::MODIFIED_BY => $by ,
             HelpGuide::OUTDATED    => $this->outdatedBy( $guide , $content ) ,
@@ -551,6 +556,20 @@ class HelpRegister
         }
 
         return $this->audience->chosen( $told[ HelpGuide::ROLES ] ?? [] , $told[ HelpGuide::USERS ] ?? [] , $guide ) ;
+    }
+
+    /**
+     * Returns the buttons of the application a content that is published shows, in all its languages.
+     *
+     * @param array<string, mixed> $content What is published, by field then by language.
+     *
+     * @return list<string> Their names, each once, those of the first language of the application first.
+     */
+    private function buttonsOf( array $content ) :array
+    {
+        $texts = array_replace( array_fill_keys( $this->languages , null ) , (array) ( $content[ Schema::TEXT ] ?? [] ) ) ;
+
+        return getMarkdownButtons( implode( PHP_EOL , array_filter( $texts , is_string( ... ) ) ) ) ;
     }
 
     /**

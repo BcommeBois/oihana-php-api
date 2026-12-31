@@ -188,6 +188,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The buttons a help guide shows** (2026-12-31) — a text shows a button of the application, `[Add](#button-basket.add)`. When the
+  application lost this button, the guide sent its readers to nothing, and only its own page could tell : the list comes without the texts.
+  - `buttons`, the names of the buttons of what is online, each once, in all its languages. They are written with it when it is published :
+    a draft changes nothing before, and a guide never published has none. One taken offline keeps those of its last content.
+  - `?manage=true` gives them, in the list and with one guide. `filter={"key":"buttons","op":"any.in","val":["basket.old"]}` and
+    `facetCounts=buttons` read them too. A reader is told nothing of them, and their filter is refused.
+  - The API does not know which buttons exist : the application compares with its own.
+  - `getMarkdownButtons()` reads them in a text ; `MarkdownPattern::BUTTON` tells how they are written.
+
+  ⚠️ A guide written before has no `buttons` until it is published again, or until a migration writes them. Needs `HelpGuide::BUTTONS` of
+  `oihana/php-schema`.
 - **A legal text may be for some people, besides some roles** (2026-12-31) — a text could be for one or several roles, and not for
   somebody in particular. `users` names the accounts, as in a help guide.
   - Somebody a text names reads it, answers to it, is counted and is reminded as those who hold one of its roles. Who is named and holds

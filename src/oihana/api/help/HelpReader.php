@@ -141,6 +141,7 @@ class HelpReader
      */
     public const array MANAGED_FIELDS =
     [
+        HelpGuide::BUTTONS      => Filter::DEFAULT ,
         HelpGuide::MODIFIED_BY  => Filter::JOIN    ,
         HelpGuide::OUTDATED     => Filter::DEFAULT ,
         HelpGuide::PUBLISHED_BY => Filter::JOIN    ,

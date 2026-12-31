@@ -65,6 +65,7 @@
             "src/oihana/api/helpers/i18n/i18nLeaves.php" ,
             "src/oihana/api/helpers/legal/legalAccountJoins.php" ,
             "src/oihana/api/helpers/legal/legalFingerprint.php" ,
+            "src/oihana/api/helpers/markdown/getMarkdownButtons.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownIcons.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownMedias.php" ,
             "src/oihana/api/helpers/markdown/getMarkdownSteps.php" ,

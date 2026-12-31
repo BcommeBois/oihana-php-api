@@ -90,7 +90,7 @@ final class HelpReaderTest extends TestCase
 
         foreach( [ $guides[ 0 ] , $this->reader->guide( 'basket' ) ] as $guide )
         {
-            foreach( [ 'draft' , 'keywords' , 'modified' , 'modifiedBy' , 'pending' , 'publishedBy' , 'status' ] as $hidden )
+            foreach( [ 'buttons' , 'draft' , 'keywords' , 'modified' , 'modifiedBy' , 'pending' , 'publishedBy' , 'status' ] as $hidden )
             {
                 $this->assertObjectNotHasProperty( $hidden , $guide ) ;
             }
@@ -114,6 +114,8 @@ final class HelpReaderTest extends TestCase
         $this->assertSame( [ 'fr' => 'Le panier corrigé' ] , $guides[ 0 ]->draft[ 'alternateName' ] ) ;
         $this->assertArrayNotHasKey( 'text' , $guides[ 0 ]->draft ) ;
         $this->assertNull( $guides[ 1 ]->draft ) ;
+        $this->assertSame( [ 'basket.add' ] , $guides[ 0 ]->buttons ) ;
+        $this->assertSame( [ 'basket.add' ] , $this->reader->guide( 'basket' , manage : true )->buttons ) ;
         $this->assertSame( 'new' , $this->reader->guide( 'new' , manage : true )->name ) ;
         $this->assertSame( [ 'videos' , 'new' ] , array_column( $this->reader->guides( manage : true , about : 'media' ) , '_key' ) ) ;
     }
@@ -482,6 +484,7 @@ final class HelpReaderTest extends TestCase
             '_key'          => $name ,
             'about'         => $about ,
             'alternateName' => [ 'fr' => 'Titre ' . $name , 'en' => 'Title ' . $name ] ,
+            'buttons'       => [ $name . '.add' ] ,
             'draft'         => $draft ,
             'keywords'      => [ 'fr' => [ 'panier' ] , 'en' => [ 'cart' ] ] ,
             'name'          => $name ,

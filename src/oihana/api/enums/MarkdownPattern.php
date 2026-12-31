@@ -15,6 +15,12 @@ class MarkdownPattern
     use ConstantsTrait ;
 
     /**
+     * A button of the application : `[Add](#button-basket.add)`, and nothing else. The first group is the name the application gives it,
+     * without a space nor a parenthesis, and what is found is this name alone.
+     */
+    public const string BUTTON = '~\]\(#button-\K([^\s()]+)(?=\))~' ;
+
+    /**
      * An image that is a file beside the text : `![description](images/basket.png)`, and nothing else. The first group is the name of
      * the file, which does not start with a dot and names no other directory.
      *

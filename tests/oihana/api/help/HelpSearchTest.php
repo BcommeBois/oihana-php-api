@@ -116,8 +116,8 @@ final class HelpSearchTest extends TestCase
         $this->assertSame( [ 'about' , 'places' , 'restricted' ] , array_keys( $readers[ AQL::FILTERS ] ) ) ;
         $this->assertSame( [ 'about' , 'places' ] , array_keys( $readers[ AQL::FACETS  ] ) ) ;
 
-        $this->assertEqualsCanonicalizing( [ 'about' , 'places' , 'restricted' , 'modifiedBy' , 'outdated' , 'pending' , 'status' , 'inLanguage' , 'modified' ] , array_keys( $writers[ AQL::FILTERS ] ) ) ;
-        $this->assertEqualsCanonicalizing( [ 'about' , 'places' , 'outdated' , 'pending' , 'status' , 'inLanguage' ] , array_keys( $writers[ AQL::FACETS ] ) ) ;
+        $this->assertEqualsCanonicalizing( [ 'about' , 'buttons' , 'places' , 'restricted' , 'modifiedBy' , 'outdated' , 'pending' , 'status' , 'inLanguage' , 'modified' ] , array_keys( $writers[ AQL::FILTERS ] ) ) ;
+        $this->assertEqualsCanonicalizing( [ 'about' , 'buttons' , 'places' , 'outdated' , 'pending' , 'status' , 'inLanguage' ] , array_keys( $writers[ AQL::FACETS ] ) ) ;
     }
 
     public function testAGuideBeingCorrectedIsFilteredAndCounted() :void
