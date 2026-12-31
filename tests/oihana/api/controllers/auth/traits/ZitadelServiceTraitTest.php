@@ -305,6 +305,24 @@ final class ZitadelServiceTraitTest extends TestCase
     }
 
     /**
+     * `clientId` mirrors `keyId` on the row : the answer says the same, not the one that was read before.
+     */
+    public function testARotationAnswersTheClientIdOfTheNewKey() :void
+    {
+        $model = $this->documents( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturn( true ) ;
+
+        $result = $this->decoded( $this->rotate( $this->host( $model , $zitadel ) ) )[ Output::RESULT ] ?? [] ;
+
+        $this->assertSame( self::NEW_KEY_ID , $result[ Service::KEY_ID    ] ?? null ) ;
+        $this->assertSame( self::NEW_KEY_ID , $result[ Service::CLIENT_ID ] ?? null ) ;
+    }
+
+    /**
      * Two rotations cross : the second one runs whole while the first one waits for its new key.
      */
     public function testTwoRotationsThatCrossLeaveOneKeyTheOneOfTheRow() :void

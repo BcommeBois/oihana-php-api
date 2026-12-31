@@ -2756,6 +2756,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Renewing the key of a service answers its new `clientId`** (2026-12-31) — the answer carried the new `keyId` beside the
+  `clientId` read before the renewal, whereas the row holds the same value in both. It now says what the row says.
 - **Giving up the draft of a help guide no longer erases what somebody else has just written** (2026-12-30) — `DELETE /help/{id}/draft`
   erased the draft whatever it had become : a page opened before a colleague wrote erased their text. It now asks for the date of the
   draft that was shown, `?modified=…`, as writing and publishing do. Without it, or when the draft changed, the answer is `409`

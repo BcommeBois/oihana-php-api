@@ -682,7 +682,7 @@ trait ZitadelServiceTrait
             [
                 Schema::_KEY               => $this->serviceKey( $service ) ,
                 Schema::NAME               => $service->name     ?? null ,
-                Session::CLIENT_ID         => $service->clientId ?? null ,
+                Session::CLIENT_ID         => $rotated[ Oihana::KEY_ID             ] , // mirrors `keyId`, as on the row
                 Oihana::KEY_ID             => $rotated[ Oihana::KEY_ID             ] ,
                 Oihana::KEYFILE            => $rotated[ Oihana::KEYFILE            ] ,
                 self::PREVIOUS_KEY_REVOKED => $rotated[ self::PREVIOUS_KEY_REVOKED ] ,
