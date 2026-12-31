@@ -31,10 +31,12 @@ use Psr\Log\LoggerInterface ;
  * a complete model, then raises the version so that no worker keeps a stale
  * decision.
  *
- * 🚨 **Two guarantees the callers rely on.** A write updates the model in memory
+ * 🚨 **Three guarantees the callers rely on.** A write updates the model in memory
  * **and** the store in the same request (Casbin `autoSave`), so the caller that
- * just wrote reads right ; and the version is raised **after** the write
- * succeeded, never before.
+ * just wrote reads right ; the version is raised **after** the write succeeded,
+ * never before ; and a decision is kept only under the version its policy was
+ * loaded with. A request that is running when a right changes ends with the policy
+ * it read, and the next one reads the new policy.
  *
  * **Fail-open on the cache, never on the decision** : an unreachable Memcached
  * means every decision is computed, exactly as before.
@@ -93,9 +95,9 @@ class MemcachedEnforcer extends Enforcer
     protected const string VALUE = 'value' ;
 
     /**
-     * Whether the policy has been loaded from the adapter in this process.
+     * The version of the policy when this process loaded it, or `null` when it did not.
      */
-    protected bool $loaded = false ;
+    protected ?int $loadedVersion = null ;
 
     /**
      * @inheritDoc
@@ -148,8 +150,9 @@ class MemcachedEnforcer extends Enforcer
      */
     public function enforce( ...$rvals ) :bool
     {
-        $key = $this->key( self::DECISION , $rvals ) ;
-        $hit = $this->read( $key ) ;
+        $version = $this->version->current() ;
+        $key     = $this->key( self::DECISION , $rvals , $version ) ;
+        $hit     = $this->read( $key ) ;
 
         if ( is_bool( $hit ) )
         {
@@ -160,7 +163,7 @@ class MemcachedEnforcer extends Enforcer
 
         $allowed = parent::enforce( ...$rvals ) ;
 
-        $this->store( $key , $allowed ) ;
+        $this->store( $key , $allowed , $version ) ;
 
         return $allowed ;
     }
@@ -177,8 +180,9 @@ class MemcachedEnforcer extends Enforcer
      */
     public function getImplicitPermissionsForUser( string $user , string ...$domain ) :array
     {
-        $key = $this->key( self::PERMISSIONS , [ $user , ...$domain ] ) ;
-        $hit = $this->read( $key ) ;
+        $version = $this->version->current() ;
+        $key     = $this->key( self::PERMISSIONS , [ $user , ...$domain ] , $version ) ;
+        $hit     = $this->read( $key ) ;
 
         if ( is_array( $hit ) )
         {
@@ -189,7 +193,7 @@ class MemcachedEnforcer extends Enforcer
 
         $permissions = self::tuples( parent::getImplicitPermissionsForUser( $user , ...$domain ) ) ;
 
-        $this->store( $key , $permissions ) ;
+        $this->store( $key , $permissions , $version ) ;
 
         return $permissions ;
     }
@@ -197,14 +201,20 @@ class MemcachedEnforcer extends Enforcer
     /**
      * Loads the policy and remembers it : the next decision will not load it again.
      *
+     * The version is read before the policy : a write that lands while the policy is being read leaves the two apart, and
+     * no decision is kept.
+     *
      * @return void
      *
      * @throws CasbinException
      */
     public function loadPolicy() :void
     {
+        $version = $this->version->current() ;
+
         parent::loadPolicy() ;
-        $this->loaded = true ;
+
+        $this->loadedVersion = $version ;
     }
 
     /**
@@ -231,14 +241,15 @@ class MemcachedEnforcer extends Enforcer
      * Builds the cache key of a decision : the prefix, the policy version, the
      * kind, and a digest of the request values.
      *
-     * @param string                  $kind  The kind of decision.
-     * @param array<array-key, mixed> $parts The request values.
+     * @param string                  $kind    The kind of decision.
+     * @param array<array-key, mixed> $parts   The request values.
+     * @param int                     $version The policy version.
      *
      * @return string
      */
-    protected function key( string $kind , array $parts ) :string
+    protected function key( string $kind , array $parts , int $version ) :string
     {
-        return self::PREFIX . $this->version->current() . ':' . $kind . ':' . hash( 'xxh128' , (string) json_encode( $parts ) ) ;
+        return self::PREFIX . $version . ':' . $kind . ':' . hash( 'xxh128' , (string) json_encode( $parts ) ) ;
     }
 
     /**
@@ -250,7 +261,7 @@ class MemcachedEnforcer extends Enforcer
      */
     protected function load() :void
     {
-        if ( !$this->loaded )
+        if ( $this->loadedVersion === null )
         {
             $this->loadPolicy() ;
         }
@@ -282,13 +293,22 @@ class MemcachedEnforcer extends Enforcer
     /**
      * Writes a decision to the cache, wrapped so that a `false` is told from a miss.
      *
-     * @param string $key   The cache key.
-     * @param mixed  $value The decision.
+     * 🚨 A decision computed on a policy loaded under another version is not kept : the policy changed since, and the
+     * decision would be served to every request that follows, until its lifetime ends.
+     *
+     * @param string $key     The cache key.
+     * @param mixed  $value   The decision.
+     * @param int    $version The policy version the key carries.
      *
      * @return void
      */
-    protected function store( string $key , mixed $value ) :void
+    protected function store( string $key , mixed $value , int $version ) :void
     {
+        if ( $version !== $this->loadedVersion )
+        {
+            return ;
+        }
+
         try
         {
             $this->store->set( $key , [ self::VALUE => $value ] , $this->ttl ) ;

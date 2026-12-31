@@ -98,6 +98,94 @@ class MemcachedEnforcerTest extends TestCase
         $this->assertTrue( $this->enforcer( $adapter , $cache , $version )->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) , 'a fresh enforcer no longer sees the refusal' ) ;
     }
 
+    /**
+     * 🚨 The policy is read once per request. A right taken back in the middle of a request raises the version : the next
+     * decision of that request is computed on the former policy, and must not be kept under the new version.
+     */
+    public function testARightTakenBackDuringARequestIsRefusedToTheNextOne() :void
+    {
+        $adapter = $this->adapter() ;
+        $cache   = new InMemoryMemcached() ;
+        $running = $this->enforcer( $adapter , $cache ) ;
+
+        $this->assertFalse( $running->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) , 'the request reads the policy' ) ;
+        $this->assertTrue( $this->enforcer( $adapter , $cache )->removePolicy( 'admin' , self::DOMAIN , '/me' , 'GET' , 'allow' ) ) ;
+
+        $this->assertTrue( $running->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) , 'a request ends with the policy it read' ) ;
+        $this->assertCount( 1 , $running->getImplicitPermissionsForUser( 'user:1' , self::DOMAIN ) ) ;
+
+        $next = $this->enforcer( $adapter , $cache ) ;
+
+        $this->assertFalse( $next->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+        $this->assertSame( [] , $next->getImplicitPermissionsForUser( 'user:1' , self::DOMAIN ) ) ;
+    }
+
+    /**
+     * The other way round : a right just given is not refused for five minutes.
+     */
+    public function testARightGivenDuringARequestIsAllowedToTheNextOne() :void
+    {
+        $adapter = $this->adapter() ;
+        $cache   = new InMemoryMemcached() ;
+        $running = $this->enforcer( $adapter , $cache ) ;
+
+        $this->assertTrue( $running->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+        $this->assertTrue( $this->enforcer( $adapter , $cache )->addPolicy( 'admin' , self::DOMAIN , '/users' , 'DELETE' , 'allow' ) ) ;
+
+        $this->assertFalse( $running->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) ) ;
+        $this->assertTrue( $this->enforcer( $adapter , $cache )->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) ) ;
+    }
+
+    /**
+     * A right taken back while the policy is being read : what is read may be the former policy, so nothing is kept
+     * under the new version.
+     */
+    public function testARightTakenBackWhileThePolicyIsReadIsRefusedToTheNextRequest() :void
+    {
+        $cache   = new InMemoryMemcached() ;
+        $version = new PolicyVersion( $cache ) ;
+        $adapter = new class( $this->adapter()->lines , $version ) extends ArrayAdapter
+        {
+            public function __construct( array $lines , private readonly PolicyVersion $version ) { parent::__construct( $lines ) ; }
+
+            public function loadPolicy( Model $model ) :void
+            {
+                parent::loadPolicy( $model ) ;
+
+                if ( $this->loads === 1 )
+                {
+                    $this->lines = [] ;
+                    $this->version->invalidate() ;
+                }
+            }
+        } ;
+
+        $running = $this->enforcer( $adapter , $cache , $version ) ;
+
+        $this->assertFalse( $running->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) ) ;
+        $this->assertTrue( $running->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+        $this->assertFalse( $this->enforcer( $adapter , $cache , $version )->enforce( 'user:1' , self::DOMAIN , '/me' , 'GET' ) ) ;
+    }
+
+    /**
+     * The second decision of a request is kept as the first one, when the rights did not change.
+     */
+    public function testEveryDecisionOfARequestIsKeptWhileThePolicyDoesNotChange() :void
+    {
+        $adapter = $this->adapter() ;
+        $cache   = new InMemoryMemcached() ;
+        $running = $this->enforcer( $adapter , $cache ) ;
+
+        $running->enforce( 'user:1' , self::DOMAIN , '/me'    , 'GET'    ) ;
+        $running->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) ;
+
+        $next = $this->enforcer( $adapter , $cache ) ;
+
+        $this->assertTrue ( $next->enforce( 'user:1' , self::DOMAIN , '/me'    , 'GET'    ) ) ;
+        $this->assertFalse( $next->enforce( 'user:1' , self::DOMAIN , '/users' , 'DELETE' ) ) ;
+        $this->assertSame( 1 , $adapter->loads ) ;
+    }
+
     public function testAWriteThatChangesNothingKeepsTheVersion() :void
     {
         $adapter = $this->adapter() ;

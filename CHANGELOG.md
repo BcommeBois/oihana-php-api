@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A right taken back during a request is refused to the next one** (2026-12-31) — `MemcachedEnforcer` reads the policy once per
+  request, and keeps each decision under the version of the policy. When a right changed in the middle of a request, the
+  decisions that followed were computed on the former policy and kept under the new version : they were served for five minutes.
+  - A decision is kept only when its version is the one the policy was loaded with. The running request ends with the policy it
+    read, and the next one reads the new policy. A right just given is no longer refused either.
+  - A class that extends `MemcachedEnforcer` : `key()` and `store()`, protected, receive the version, and `$loadedVersion`
+    replaces `$loaded`.
 - **Slim 4.16.3 is required** (2026-12-31) — `slim/slim` `^4.16.3` closes a second memory exhaustion in the reading of an XML
   body, through the default attributes of a DTD (GHSA-h797-3cr3-pc3x). 4.16.2 closed the one of the entities only.
   `applicationMiddlewares()` adds `BodyParsingMiddleware`, so every route reads such a body. No code changes.
