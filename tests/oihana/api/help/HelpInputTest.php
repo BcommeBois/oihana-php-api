@@ -92,6 +92,11 @@ final class HelpInputTest extends TestCase
         yield 'a name with capitals'       => [ 'creation' , [ ...self::GUIDE , 'name' => 'Basket' ]            , 'name'            ] ;
         yield 'a name too long'            => [ 'creation' , [ ...self::GUIDE , 'name' => str_repeat( 'a' , 65 ) ] , 'name'         ] ;
         yield 'a name that is an address'  => [ 'creation' , [ ...self::GUIDE , 'name' => 'order' ]             , 'name'            ] ;
+        yield 'another one'                => [ 'creation' , [ ...self::GUIDE , 'name' => 'searches' ]          , 'name'            ] ;
+        yield 'a search without words'     => [ 'search'   , []                                                 , 'search'          ] ;
+        yield 'a search that is no text'   => [ 'search'   , [ 'search' => [ 'a' ] ]                            , 'search'          ] ;
+        yield 'a search too long'          => [ 'search'   , [ 'search' => str_repeat( 'é' , 101 ) ]            , 'search'          ] ;
+        yield 'who searches'               => [ 'search'   , [ 'search' => 'a' , 'author' => 'paul' ]           , 'author'          ] ;
         yield 'a state that is chosen'     => [ 'creation' , [ ...self::GUIDE , 'status' => 'published' ]       , 'status'          ] ;
         yield 'a new guide with HTML'      => [ 'creation' , [ ...self::GUIDE , 'text' => [ 'fr' => '<b>x</b>' ] ] , 'text.fr'      ] ;
         yield 'words that are not a list'  => [ 'creation' , [ ...self::GUIDE , 'keywords' => [ 'fr' => [ 'a' => 'b' ] ] ] , 'keywords.fr' ] ;

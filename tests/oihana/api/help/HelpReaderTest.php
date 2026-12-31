@@ -309,6 +309,28 @@ final class HelpReaderTest extends TestCase
         $this->assertSame( [ [] , false , [ null ] ] , [ $written->guides , $written->closest , $this->guides->words ] ) ;
     }
 
+    /**
+     * A guide with all the words answers, and the closest ones do not. What is read of it is its key alone.
+     */
+    public function testTheWordsThatNoGuideAnswersAreTold() :void
+    {
+        $this->online->closest = [ 1 => [ 'quotes' ] ] ;
+
+        $this->assertSame( [ 'imprimer' , 'devis' ] , $this->reader->unanswered( 'Comment imprimer un devis ?' , 'fr' ) ) ;
+        $this->assertSame( [ [ null ] , 'imprimer devis' , 'fr' ] , [ $this->online->words , $this->online->asked[ 'search' ] , $this->online->asked[ 'lang' ] ] ) ;
+        $this->assertSame( [ '_key' ] , array_keys( $this->online->asked[ 'queryFields' ] ) ) ;
+
+        $this->online->found = [ 'quotes' ] ;
+
+        $this->assertSame( [] , $this->reader->unanswered( 'Comment imprimer un devis ?' , 'fr' ) ) ;
+        $this->assertSame( [] , $this->reader->unanswered( 'comment ?' ) ) ;
+
+        $this->online->found = [ 'videos' ] ; // it is offline
+
+        $this->assertSame( [ 'imprimer' ] , $this->reader->unanswered( 'imprimer' ) ) ;
+        $this->assertSame( [] , new HelpReader( $this->guides , $this->guides , 'users.model' , 'fr' )->unanswered( 'imprimer' ) ) ;
+    }
+
     public function testWhoWritesSearchesTheDraftsInAnyLanguage() :void
     {
         $this->guides->found                              = [ 'new' , 'basket' ] ;

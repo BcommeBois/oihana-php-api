@@ -5,11 +5,13 @@ namespace oihana\api\help ;
 use oihana\api\exceptions\InvalidFieldsException ;
 use oihana\api\input\BodyInput ;
 use oihana\api\rules\MarkdownRule ;
+use oihana\api\search\SearchQuestion ;
 use oihana\enums\Char ;
 
 use org\schema\constants\Schema ;
 
 use xyz\oihana\schema\help\HelpGuide ;
+use xyz\oihana\schema\help\HelpUnansweredSearch ;
 
 /**
  * Checks what a request tells of a help guide, before {@see HelpRegister} writes it.
@@ -94,9 +96,9 @@ class HelpInput extends BodyInput
     public const string PLACE_PATTERN = '/^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*\z/' ;
 
     /**
-     * The names a guide cannot take : they are the address of something else, `/help/order`.
+     * The names a guide cannot take : they are the address of something else, `/help/order` and `/help/searches`.
      */
-    public const array RESERVED_NAMES = [ 'order' ] ;
+    public const array RESERVED_NAMES = [ 'order' , 'searches' ] ;
 
     /**
      * Checks what is told of a guide that exists, not what it says.
@@ -212,6 +214,20 @@ class HelpInput extends BodyInput
     public function publication( array $body ) :array
     {
         return $this->check( $body , [ Schema::MODIFIED => [ 'nullable' , 'string' ] ] ) ;
+    }
+
+    /**
+     * Checks what is told of a search that no guide answers.
+     *
+     * @param array<array-key, mixed> $body What the request tells.
+     *
+     * @return array<string, mixed> The fields taken : `search`, what somebody typed.
+     *
+     * @throws InvalidFieldsException When it is missing or too long.
+     */
+    public function search( array $body ) :array
+    {
+        return $this->check( $body , [ HelpUnansweredSearch::SEARCH => $this->text( SearchQuestion::MAX_LENGTH , required : true ) ] ) ;
     }
 
     /**

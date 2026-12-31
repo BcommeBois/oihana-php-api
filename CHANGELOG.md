@@ -150,6 +150,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The searches that no help guide answers** (2026-12-31) — somebody searched the help, found nothing, and nobody else knew : nothing told
+  which guide to write next. The API now counts these searches, for those who write the guides.
+  - `POST /help/searches`, with `{ "search" : "redo an invoice" }` : the application tells a search once the person stops typing. The
+    guides are searched again, and it counts when none has all the words. The answer is `204`, whether it counts or not.
+  - `GET /help/searches` : the words, how many times, and the last day, the most searched first. `DELETE /help/searches/{id}` removes one,
+    once its guide is written.
+  - The same words make one line, and nothing tells who searched, nor at what time. A line is shown from three searches on. A search with
+    an `@`, or with four digits or more, is not kept.
+  - A line is forgotten 90 days after its last search, and there are 1,000 at most : the least searched leaves first.
+  - No guide can be named `searches` any more.
+
+  An application declares `HelpUnansweredSearches` and `HelpSearchesController`, their collection with a TTL index on `expiresAt`, and
+  leaves `POST /help/searches` out of its log, which would tell who searched. It needs `HelpUnansweredSearch`, of `oihana/php-schema`.
 - **The closest help guides, when none has all the words** (2026-12-31) — « add a user » found nothing where the guide says « create an
   account » : every word is needed. `GET /help?search=` now offers the guides that have the most words, and the answer holds
   `closest: true`, for the application to say that they may be off the subject.

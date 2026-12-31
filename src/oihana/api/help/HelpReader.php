@@ -311,13 +311,7 @@ class HelpReader
 
         $model ??= $this->guides ;
 
-        $kept =
-        [
-            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
-            Arango::FILTER => $filter ,
-            Arango::LANG   => $manage ? null : $this->search?->languageOf( $language ) , // who writes searches them all
-            Arango::SEARCH => $question->isEmpty() ? null : implode( Char::SPACE , $question->words ) ,
-        ] ;
+        $kept = [ ...$this->searched( $question , $manage , $language ) , Arango::FILTER => $filter ] ;
 
         $guides  = $model->list( [ ...$kept , Arango::QUERY_FIELDS => $this->guideFields( $manage ) ] ) ;
         $offered = $guides === [] && !$manage ? $this->closest( $model , $kept , $question ) : [] ;
@@ -452,6 +446,36 @@ class HelpReader
         $revisions = $this->revisions->list( [ ...self::where( [ Schema::IS_PART_OF => $name ] ) , Arango::QUERY_FIELDS => self::TEXT_FIELDS ] ) ;
 
         return in_array( $media , HelpMedias::keysOf( ...array_column( $revisions , Schema::TEXT ) ) , true ) ;
+    }
+
+    /**
+     * Returns the words of a search that no guide online has all of. The closest guides do not count : they do not answer it.
+     *
+     * @param string      $search   What somebody typed.
+     * @param string|null $language The language asked ; `null` for the first one of the application.
+     *
+     * @return list<string> Empty when a guide has them all, when nothing is searched, or when the guides are not searched here.
+     *
+     * @throws Error400  When the search is too long.
+     * @throws Throwable When the base cannot be read.
+     */
+    public function unanswered( string $search , ?string $language = null ) :array
+    {
+        $question = $this->questionOf( $search , false , $language ) ;
+
+        if( $question->isEmpty() || $this->search === null || $this->online === null )
+        {
+            return [] ;
+        }
+
+        $found = $this->online->list
+        ([
+            ...$this->searched( $question , false , $language ) ,
+            Arango::LIMIT        => 1 ,
+            Arango::QUERY_FIELDS => [ Schema::_KEY => Filter::DEFAULT ] ,
+        ]) ;
+
+        return $found === [] ? $question->words : [] ;
     }
 
     /**
@@ -663,6 +687,25 @@ class HelpReader
         $languages = $manage && $language === null ? $this->search?->languages : null ;
 
         return SearchQuestion::of( $search , $languages ?? [ $this->search?->languageOf( $language ) ?? $this->defaultLanguage ] ) ;
+    }
+
+    /**
+     * Returns what is asked of the base to search the guides.
+     *
+     * @param SearchQuestion $question What is searched.
+     * @param bool           $manage   Whether it is for who writes : they search every guide, in any language.
+     * @param string|null    $language The language asked.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function searched( SearchQuestion $question , bool $manage , ?string $language ) :array
+    {
+        return
+        [
+            ...self::where( $manage ? [] : [ HelpGuide::STATUS => HelpGuideStatus::PUBLISHED ] ) ,
+            Arango::LANG   => $manage ? null : $this->search?->languageOf( $language ) ,
+            Arango::SEARCH => $question->isEmpty() ? null : implode( Char::SPACE , $question->words ) ,
+        ] ;
     }
 
     /**

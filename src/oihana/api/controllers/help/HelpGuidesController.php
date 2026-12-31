@@ -50,7 +50,7 @@ use xyz\oihana\schema\help\HelpGuide ;
  * | `POST /help/{id}/unpublish` | {@see self::unpublish()} |
  *
  * The application declares `/help/order` before `/help/{id}`, and refuses `order` as a name : see
- * {@see HelpInput::RESERVED_NAMES}.
+ * {@see HelpInput::RESERVED_NAMES}. {@see HelpSearchesController} has the routes of the searches without an answer.
  *
  * What a write answers is the guide as those who write see it. {@see HelpController} tells the refusals.
  *
