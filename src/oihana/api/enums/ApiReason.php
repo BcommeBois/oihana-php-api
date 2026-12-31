@@ -452,6 +452,12 @@ class ApiReason
     public const string SERVICE_IP_NOT_ALLOWED = 'service_ip_not_allowed' ;
 
     /**
+     * `409`. Someone else renewed the key of the service at the same moment :
+     * theirs is the one that works, and nothing was changed.
+     */
+    public const string SERVICE_KEY_CHANGED = 'service_key_changed' ;
+
+    /**
      * `403`. The caller owns as many services as allowed ; `limit` tells how
      * many. One is deleted before another is made.
      */

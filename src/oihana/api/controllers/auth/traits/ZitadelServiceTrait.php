@@ -5,8 +5,11 @@ namespace oihana\api\controllers\auth\traits;
 use DI\Container;
 
 use oihana\api\enums\ApiReason;
+use oihana\api\http\Refusal;
 use oihana\arango\auth\traits\edges\ServiceHasPoliciesTrait;
 use oihana\arango\auth\traits\models\PoliciesModelTrait;
+use oihana\arango\db\enums\AQL;
+use oihana\arango\db\options\UpdateOptions;
 use oihana\arango\enums\Arango;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
@@ -31,6 +34,10 @@ use Throwable;
 
 use xyz\oihana\schema\constants\Oihana;
 
+use function oihana\arango\db\binds\aqlBind;
+use function oihana\arango\db\operators\equal;
+use function oihana\core\strings\key;
+
 /**
  * Shared trait for service Zitadel synchronization.
  *
@@ -43,8 +50,9 @@ use xyz\oihana\schema\constants\Oihana;
  * tokens via `private_key_jwt` + RFC 7523), not an audience validator.
  * Creation is therefore a three-call sequence — create the Machine
  * User, grant it on the project audience-only, then mint its first
- * User Key. Rotation is composed of `createUserKey` + `deleteUserKey`
- * since Zitadel does not expose a single rotate endpoint for User Keys.
+ * User Key. Rotation is composed of `listUserKeys` + `createUserKey` +
+ * `deleteUserKey` since Zitadel does not expose a single rotate endpoint
+ * for User Keys.
  *
  * @package oihana\api\controllers\auth\traits
  * @author  Marc Alcaraz
@@ -61,6 +69,12 @@ trait ZitadelServiceTrait
      * `M2MApiClient` from it without any additional configuration.
      */
     public const string API_BASE_URL = 'apiBaseUrl' ;
+
+    /**
+     * The field of a rotation's answer that says whether every earlier key
+     * was deleted. `false` : at least one of them still works.
+     */
+    public const string PREVIOUS_KEY_REVOKED = 'previousKeyRevoked' ;
 
     /**
      * Initialization key for the Zitadel issuer URL — used to enrich
@@ -586,9 +600,14 @@ trait ZitadelServiceTrait
      * Each failure has its own status, so the code already says which
      * side to look at : `404` no such service, `503` the Zitadel client
      * is not configured, `409` the service has no Zitadel account (delete
-     * it and create it again), `502` Zitadel refused or the new key
-     * could not be recorded. In both `502` cases the previous key stays
-     * the valid one ; the cause is logged, never sent.
+     * it and create it again) or someone else renewed its key meanwhile,
+     * `502` Zitadel refused or the new key could not be recorded. In both
+     * `502` cases the previous key stays the valid one ; the cause is
+     * logged, never sent.
+     *
+     * A success tells in {@see self::PREVIOUS_KEY_REVOKED} whether the
+     * earlier keys stopped working : the person who renews a key that
+     * leaked has to know.
      *
      * @param Request|null  $request  The PSR-7 request.
      * @param Response|null $response The PSR-7 response.
@@ -632,6 +651,18 @@ trait ZitadelServiceTrait
 
         $rotated = $this->rotateServiceKey( $service ) ;
 
+        if( $rotated instanceof Refusal )
+        {
+            return $this->fail
+            (
+                request  : $request ,
+                response : $response ,
+                code     : HttpStatusCode::CONFLICT ,
+                details  : $rotated->details ,
+                options  : $rotated->options()
+            ) ;
+        }
+
         if( !$rotated )
         {
             return $this->fail
@@ -649,11 +680,12 @@ trait ZitadelServiceTrait
             $request ,
             $response ,
             [
-                Schema::_KEY       => $this->serviceKey( $service ) ,
-                Schema::NAME       => $service->name     ?? null ,
-                Session::CLIENT_ID => $service->clientId ?? null ,
-                Oihana::KEY_ID     => $rotated[ Oihana::KEY_ID  ] ,
-                Oihana::KEYFILE    => $rotated[ Oihana::KEYFILE ] ,
+                Schema::_KEY               => $this->serviceKey( $service ) ,
+                Schema::NAME               => $service->name     ?? null ,
+                Session::CLIENT_ID         => $service->clientId ?? null ,
+                Oihana::KEY_ID             => $rotated[ Oihana::KEY_ID             ] ,
+                Oihana::KEYFILE            => $rotated[ Oihana::KEYFILE            ] ,
+                self::PREVIOUS_KEY_REVOKED => $rotated[ self::PREVIOUS_KEY_REVOKED ] ,
             ]
         ) ;
     }
@@ -661,21 +693,27 @@ trait ZitadelServiceTrait
     /**
      * Rotates the keyfile of a Service Account : mints a fresh key on
      * the Machine User, records its `keyId` on the ArangoDB service
-     * document, then revokes the previous key.
+     * document, then deletes every earlier key.
      *
      * The order keeps one valid key at every step. When the new key
      * cannot be recorded — the write throws, or the row is gone — the
      * new key is deleted again and the previous one stays the valid
-     * one : revoking first would leave the service with no usable key
-     * at all, the previous one revoked and the new one never shown.
+     * one : deleting first would leave the service with no usable key
+     * at all, the previous one deleted and the new one never shown.
      *
-     * The previous key revoke is best-effort — a 404 (key already
-     * gone from a prior partial rotation) does not abort the flow,
-     * a warning is logged and the new keyfile is still returned. A
-     * successful create + failed delete leaves both keys temporarily
-     * valid on Zitadel until the old one expires ; this is preferred
-     * over rolling back a successful create which would leave the
-     * consumer service without a working credential.
+     * The new key is recorded only while the row still holds the key this
+     * rotation read. When two rotations cross, the first one recorded
+     * wins ; the other deletes the key it minted and is refused. Without
+     * it, both keys would work and the row would know only one.
+     *
+     * The earlier keys are the ones Zitadel lists before the new one is
+     * minted, not only the one the row holds : a key left behind by a
+     * former rotation goes too. Listed before, they never include the key
+     * of a rotation that starts once this one is recorded.
+     *
+     * Deleting them is best-effort : the new key is the valid one, and it
+     * is served whatever happens. What could not be deleted is logged and
+     * told to the caller, and the next rotation tries again.
      *
      * The caller checks beforehand that the client exists and that the
      * service is linked to Zitadel — see {@see self::performKeyRotation()}.
@@ -683,10 +721,11 @@ trait ZitadelServiceTrait
      *
      * @param object $service The service document.
      *
-     * @return array{keyId: string, keyfile: array<string, mixed>}|null
-     *         The freshly rotated key material, or `null` on failure.
+     * @return array{keyId: string, keyfile: array<string, mixed>|null, previousKeyRevoked: bool}|Refusal|null
+     *         The freshly rotated key material, the refusal when someone
+     *         else renewed the key meanwhile, or `null` on failure.
      */
-    protected function rotateServiceKey( object $service ) :?array
+    protected function rotateServiceKey( object $service ) :array|Refusal|null
     {
         $userId = $this->zitadelUserId( $service ) ;
 
@@ -696,10 +735,12 @@ trait ZitadelServiceTrait
         }
 
         $name     = $this->serviceName( $service ) ;
-        $oldKeyId = isset( $service->keyId ) && is_string( $service->keyId ) ? $service->keyId : null ;
+        $oldKeyId = $this->serviceKeyId( $service ) ;
 
         try
         {
+            $earlierKeyIds = $this->listKeyIds( $userId , $name , $oldKeyId ) ;
+
             $key = $this->zitadelClient->createUserKey( $userId ) ;
 
             if( !$key || empty( $key->{ Zitadel::KEY_ID } ) || empty( $key->{ Zitadel::KEYFILE } ) )
@@ -709,54 +750,39 @@ trait ZitadelServiceTrait
             }
 
             $newKeyId = (string) $key->{ Zitadel::KEY_ID } ;
+            $failure  = null ;
 
-            // Record the new keyId + clientId before revoking anything, so
-            // the next rotate can drop the now-old one. clientId mirrors
-            // keyId per the Service schema convention.
             try
             {
-                $recorded = $this->model->update
-                ([
-                    Arango::KEY   => Schema::_KEY ,
-                    Arango::VALUE => $this->serviceKey( $service ) ,
-                    Arango::DOC   =>
-                    [
-                        Oihana::CLIENT_ID => $newKeyId ,
-                        Oihana::KEY_ID    => $newKeyId ,
-                    ] ,
-                ]) ;
+                $recorded = $this->recordKey( $service , $oldKeyId , $newKeyId ) ;
             }
             catch( Throwable $e )
             {
-                $this->dropUnrecordedKey( $userId , $name , $newKeyId , $e->getMessage() ) ;
-                return null ;
+                $recorded = false ;
+                $failure  = $e->getMessage() ;
             }
 
-            if( !$recorded )
+            // Read again rather than guessed : a write whose answer was lost did record the key.
+            $heldKeyId = $recorded ? $newKeyId : $this->readKeyId( $service ) ;
+
+            if( $heldKeyId !== $newKeyId )
             {
-                $this->dropUnrecordedKey( $userId , $name , $newKeyId , 'the service row is gone' ) ;
-                return null ;
+                $renewed = $heldKeyId !== null && $heldKeyId !== $oldKeyId ;
+
+                $this->dropUnrecordedKey( $userId , $name , $newKeyId , $failure ?? ( $renewed ? 'another rotation recorded its key first' : 'the service row is gone' ) ) ;
+
+                return $renewed ? new Refusal( ApiReason::SERVICE_KEY_CHANGED , 'The key of this service has just been renewed' ) : null ;
             }
 
-            // Best-effort revoke of the previous key. A 404 means the
-            // key was already gone (e.g. a prior partial rotation) —
-            // no point aborting the flow, the new key is now active.
-            if( $oldKeyId !== null && $oldKeyId !== '' && $oldKeyId !== $newKeyId )
-            {
-                $revoked = $this->zitadelClient->deleteUserKey( $userId , $oldKeyId ) ;
-
-                if( !$revoked )
-                {
-                    $this->logger?->warning( "Zitadel previous key revoke failed for \"$name\" (oldKeyId: $oldKeyId) — both keys are temporarily active until expiry: " . $this->describeZitadelFailure() ) ;
-                }
-            }
+            $revoked = $this->revokeKeys( $userId , $name , array_diff( $earlierKeyIds , [ $newKeyId ] ) ) ;
 
             $this->logger?->info( "Zitadel keyfile rotated for service \"$name\" (new keyId: $newKeyId)" ) ;
 
             return
             [
-                Oihana::KEY_ID  => $newKeyId ,
-                Oihana::KEYFILE => $this->enrichKeyfile( $key->{ Zitadel::KEYFILE } ) ,
+                Oihana::KEY_ID             => $newKeyId ,
+                Oihana::KEYFILE            => $this->enrichKeyfile( $key->{ Zitadel::KEYFILE } ) ,
+                self::PREVIOUS_KEY_REVOKED => $revoked ,
             ] ;
         }
         catch( Throwable $e )
@@ -764,6 +790,21 @@ trait ZitadelServiceTrait
             $this->logger?->warning( "Zitadel keyfile rotation failed for \"$name\": " . $e->getMessage() ) ;
             return null ;
         }
+    }
+
+    /**
+     * Deletes a key on Zitadel. A key that is gone already counts as
+     * deleted : it works no more.
+     *
+     * @param string $userId The Machine User id of the service.
+     * @param string $keyId  The key to delete.
+     *
+     * @return bool `true` when the key works no more.
+     */
+    private function deleteKey( string $userId , string $keyId ) :bool
+    {
+        return $this->zitadelClient?->deleteUserKey( $userId , $keyId ) === true
+            || $this->zitadelClient?->getLastServiceErrorStatus() === HttpStatusCode::NOT_FOUND ;
     }
 
     /**
@@ -783,8 +824,8 @@ trait ZitadelServiceTrait
 
     /**
      * Deletes a key minted by a rotation that could not record it, so
-     * that no valid key exists that the service row does not know. The
-     * previous key was not revoked yet : it stays the valid one.
+     * that no valid key exists that the service row does not know. The key
+     * the row holds was not touched : it stays the valid one.
      *
      * @param string $userId   The Machine User id of the service.
      * @param string $name     The service display name, for the log.
@@ -797,7 +838,7 @@ trait ZitadelServiceTrait
 
         try
         {
-            $dropped = $this->zitadelClient?->deleteUserKey( $userId , $newKeyId ) ?? false ;
+            $dropped = $this->deleteKey( $userId , $newKeyId ) ;
         }
         catch( Throwable $e )
         {
@@ -808,8 +849,133 @@ trait ZitadelServiceTrait
         (
             "The new key of service \"$name\" could not be recorded ($reason) — "
             . ( $dropped ? "it was deleted on Zitadel" : "it could NOT be deleted on Zitadel (keyId: $newKeyId)" )
-            . ", the previous key stays valid"
+            . ", the key on the service row stays valid"
         ) ;
+    }
+
+    /**
+     * Lists the keys of a service that work on Zitadel, with the one its
+     * row holds.
+     *
+     * When Zitadel refuses the list, the key of the row is all there is to
+     * delete : the rotation goes on, and the failure is logged.
+     *
+     * @param string      $userId   The Machine User id of the service.
+     * @param string      $name     The service display name, for the log.
+     * @param string|null $rowKeyId The key the service row holds.
+     *
+     * @return list<string> The ids of the keys, each one once.
+     */
+    private function listKeyIds( string $userId , string $name , ?string $rowKeyId ) :array
+    {
+        $keyIds = [ $rowKeyId ] ;
+
+        try
+        {
+            foreach( $this->zitadelClient?->listUserKeys( $userId ) ?? [] as $key )
+            {
+                $keyIds[] = $key->{ Zitadel::ID } ?? null ;
+            }
+        }
+        catch( Throwable $e )
+        {
+            $this->logger?->warning( "The keys of service \"$name\" could not be listed, only the one on its row is deleted: " . $e->getMessage() ) ;
+        }
+
+        return array_values( array_unique( array_filter( $keyIds , static fn( mixed $keyId ) :bool => is_string( $keyId ) && $keyId !== '' ) ) ) ;
+    }
+
+    /**
+     * Reads again the key the row of a service holds.
+     *
+     * @param object $service The service document, as it was read first.
+     *
+     * @return string|null The key, `null` when the row is gone, holds none or cannot be read.
+     */
+    private function readKeyId( object $service ) :?string
+    {
+        try
+        {
+            $current = $this->model->get([ Arango::VALUE => $this->serviceKey( $service ) ]) ;
+
+            return is_object( $current ) ? $this->serviceKeyId( $current ) : null ;
+        }
+        catch( Throwable $e )
+        {
+            $this->logger?->warning( 'The service "' . $this->serviceName( $service ) . '" cannot be read again: ' . $e->getMessage() ) ;
+            return null ;
+        }
+    }
+
+    /**
+     * Records a new key on the row of a service, while the row still holds
+     * the key that was read. `clientId` mirrors `keyId`, per the Service
+     * schema convention.
+     *
+     * @param object      $service  The service document.
+     * @param string|null $oldKeyId The key the row has to hold.
+     * @param string      $newKeyId The key to record.
+     *
+     * @return bool `false` when the row is gone, or holds another key.
+     *
+     * @throws Throwable When the base cannot be written.
+     */
+    private function recordKey( object $service , ?string $oldKeyId , string $newKeyId ) :bool
+    {
+        $binds   = [] ;
+        $options = new UpdateOptions() ;
+
+        $options->exclusive = true ; // two rotations wait for one another
+
+        return $this->model->update
+        ([
+            Arango::KEY        => Schema::_KEY ,
+            Arango::VALUE      => $this->serviceKey( $service ) ,
+            Arango::CONDITIONS => [ equal( key( Oihana::KEY_ID , AQL::DOC ) , aqlBind( $oldKeyId , $binds , 'oldKeyId' ) ) ] ,
+            Arango::BINDS      => $binds ,
+            Arango::OPTIONS    => $options ,
+            Arango::DOC        =>
+            [
+                Oihana::CLIENT_ID => $newKeyId ,
+                Oihana::KEY_ID    => $newKeyId ,
+            ] ,
+        ]) !== null ;
+    }
+
+    /**
+     * Deletes the earlier keys of a service on Zitadel, each one whatever
+     * becomes of the others.
+     *
+     * @param string        $userId The Machine User id of the service.
+     * @param string        $name   The service display name, for the log.
+     * @param array<string> $keyIds The keys to delete.
+     *
+     * @return bool `true` when none of them works any more.
+     */
+    private function revokeKeys( string $userId , string $name , array $keyIds ) :bool
+    {
+        $revoked = true ;
+
+        foreach( $keyIds as $keyId )
+        {
+            try
+            {
+                $failure = $this->deleteKey( $userId , $keyId ) ? null : $this->describeZitadelFailure() ;
+            }
+            catch( Throwable $e )
+            {
+                $failure = $e->getMessage() ;
+            }
+
+            if( $failure !== null )
+            {
+                $revoked = false ;
+
+                $this->logger?->warning( "An earlier key of service \"$name\" could not be deleted on Zitadel (keyId: $keyId) — it stays active beside the new one: $failure" ) ;
+            }
+        }
+
+        return $revoked ;
     }
 
     /**
@@ -844,6 +1010,20 @@ trait ZitadelServiceTrait
         $key = $service->_key ?? null ;
 
         return is_string( $key ) ? $key : '' ;
+    }
+
+    /**
+     * The key a service document holds.
+     *
+     * @param object $service The service document.
+     *
+     * @return string|null The `keyId`, `null` when the document carries none.
+     */
+    private function serviceKeyId( object $service ) :?string
+    {
+        $keyId = $service->keyId ?? null ;
+
+        return is_string( $keyId ) ? $keyId : null ;
     }
 
     /**

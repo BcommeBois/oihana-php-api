@@ -55,14 +55,15 @@ final class ZitadelServiceTraitTest extends TestCase
 {
     use RefusalAssertionTrait ;
 
-    private const string SERVICE_KEY = '100001' ;
-    private const string USER_ID     = '200001' ;
-    private const string OLD_KEY_ID  = '300001' ;
-    private const string NEW_KEY_ID  = '300002' ;
-    private const string PROJECT_ID  = '400001' ;
-    private const string POLICY_KEY  = '700001' ;
-    private const string OTHER_KEY   = '700002' ;
-    private const string THIRD_KEY   = '700003' ;
+    private const string SERVICE_KEY      = '100001' ;
+    private const string USER_ID          = '200001' ;
+    private const string OLD_KEY_ID       = '300001' ;
+    private const string NEW_KEY_ID       = '300002' ;
+    private const string PROJECT_ID       = '400001' ;
+    private const string POLICY_KEY       = '700001' ;
+    private const string OTHER_KEY        = '700002' ;
+    private const string THIRD_KEY        = '700003' ;
+    private const string FORGOTTEN_KEY_ID = '300003' ;
 
     /**
      * The methods of the Zitadel client a test doubles.
@@ -76,6 +77,7 @@ final class ZitadelServiceTraitTest extends TestCase
         'getLastServiceErrorBody'   ,
         'getLastServiceErrorStatus' ,
         'grantUserOnProject'        ,
+        'listUserKeys'              ,
     ] ;
 
     /**
@@ -298,7 +300,213 @@ final class ZitadelServiceTraitTest extends TestCase
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
         $this->assertSame( self::NEW_KEY_ID , $this->decoded( $response )[ Output::RESULT ][ Service::KEY_ID ] ?? null ) ;
-        $this->assertLogged( LogLevel::WARNING , '(oldKeyId: ' . self::OLD_KEY_ID . ') — both keys are temporarily active until expiry: HTTP 500' ) ;
+        $this->assertFalse( $this->decoded( $response )[ Output::RESULT ][ ServicesController::PREVIOUS_KEY_REVOKED ] ?? null ) ;
+        $this->assertLogged( LogLevel::WARNING , '(keyId: ' . self::OLD_KEY_ID . ') — it stays active beside the new one: HTTP 500' ) ;
+    }
+
+    /**
+     * Two rotations cross : the second one runs whole while the first one waits for its new key.
+     */
+    public function testTwoRotationsThatCrossLeaveOneKeyTheOneOfTheRow() :void
+    {
+        $row     = $this->service() ;
+        $keys    = [ self::OLD_KEY_ID ] ;
+        $minted  = 0 ;
+        $crossed = null ;
+        $host    = null ;
+
+        $model = $this->documents() ;
+        $model->method( 'get'    )->willReturnCallback( static fn() :object => clone $row ) ;
+        $model->method( 'update' )->willReturnCallback( static function( array $init ) use ( $row ) :?object
+        {
+            if( $row->keyId !== $init[ Arango::BINDS ][ 'oldKeyId' ] )
+            {
+                return null ;
+            }
+
+            $row->keyId = $init[ Arango::DOC ][ Service::KEY_ID ] ;
+
+            return clone $row ;
+        }) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'listUserKeys'  )->willReturnCallback( static function() use ( &$keys ) :array { return array_map( static fn( string $id ) :object => (object) [ 'id' => $id ] , $keys ) ; } ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturnCallback( static function( string $userId , string $keyId ) use ( &$keys ) :bool { $keys = array_values( array_diff( $keys , [ $keyId ] ) ) ; return true ; } ) ;
+        $zitadel->method( 'createUserKey' )->willReturnCallback( function() use ( &$keys , &$minted , &$crossed , &$host ) :object
+        {
+            $id     = 'fictional-key-' . ++$minted ;
+            $keys[] = $id ;
+
+            if( $minted === 1 )
+            {
+                $crossed = $this->rotate( $host ) ;
+            }
+
+            return (object) [ Service::KEY_ID => $id , Service::KEYFILE => [ Keyfile::KEY_ID => $id ] ] ;
+        }) ;
+
+        $host  = $this->host( $model , $zitadel ) ;
+        $first = $this->rotate( $host ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $crossed?->getStatusCode() ) ;
+        $this->assertRefusal( $first , HttpStatusCode::CONFLICT , ApiReason::SERVICE_KEY_CHANGED ) ;
+        $this->assertSame( 'fictional-key-2' , $row->keyId ) ;
+        $this->assertSame( [ 'fictional-key-2' ] , $keys ) ;
+    }
+
+    /**
+     * The row is written only while it holds the key that was read, one rotation at a time.
+     */
+    public function testANewKeyIsRecordedOnlyOverTheOneThatWasRead() :void
+    {
+        $model = $this->documentsMock( $this->service() ) ;
+        $model->expects( $this->once() )->method( 'update' )->willReturnCallback( function( array $init ) :object
+        {
+            $this->assertSame( [ 'doc.keyId == @oldKeyId' ]       , $init[ Arango::CONDITIONS ] ) ;
+            $this->assertSame( [ 'oldKeyId' => self::OLD_KEY_ID ] , $init[ Arango::BINDS ] ) ;
+            $this->assertTrue( $init[ Arango::OPTIONS ]->exclusive ) ;
+
+            return $this->service() ;
+        }) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturn( true ) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertTrue( $this->decoded( $response )[ Output::RESULT ][ ServicesController::PREVIOUS_KEY_REVOKED ] ?? null ) ;
+    }
+
+    /**
+     * A key left behind by a former rotation goes with the one of the row ; the list is read before the new key exists.
+     */
+    public function testEveryKeyListedBeforeTheNewOneIsDeleted() :void
+    {
+        $calls = [] ;
+        $model = $this->documents( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'listUserKeys' )->willReturnCallback( static function() use ( &$calls ) :array
+        {
+            $calls[] = 'list' ;
+
+            return [ (object) [ 'id' => self::FORGOTTEN_KEY_ID ] , (object) [ 'id' => self::OLD_KEY_ID ] , (object) [] ] ;
+        }) ;
+        $zitadel->method( 'createUserKey' )->willReturnCallback( function() use ( &$calls ) :object { $calls[] = 'create' ; return $this->mintedKey() ; } ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturnCallback( static function( string $userId , string $keyId ) use ( &$calls ) :bool { $calls[] = $keyId ; return true ; } ) ;
+
+        $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertSame( [ 'list' , 'create' , self::OLD_KEY_ID , self::FORGOTTEN_KEY_ID ] , $calls ) ;
+    }
+
+    /**
+     * One key that cannot be deleted stops neither the next one nor the answer.
+     */
+    public function testAKeyWhoseDeletionThrowsDoesNotStopTheNext() :void
+    {
+        $deleted = [] ;
+        $model   = $this->documents( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->method( 'listUserKeys'  )->willReturn( [ (object) [ 'id' => self::FORGOTTEN_KEY_ID ] ] ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturnCallback( static function( string $userId , string $keyId ) use ( &$deleted ) :bool
+        {
+            if( $keyId === self::OLD_KEY_ID )
+            {
+                throw new RuntimeException( 'fictional transport failure' ) ;
+            }
+
+            $deleted[] = $keyId ;
+
+            return true ;
+        }) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertFalse( $this->decoded( $response )[ Output::RESULT ][ ServicesController::PREVIOUS_KEY_REVOKED ] ?? null ) ;
+        $this->assertSame( [ self::FORGOTTEN_KEY_ID ] , $deleted ) ;
+        $this->assertLogged( LogLevel::WARNING , 'it stays active beside the new one: fictional transport failure' ) ;
+    }
+
+    public function testAnEarlierKeyThatIsGoneAlreadyCountsAsDeleted() :void
+    {
+        $model = $this->documents( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadel( status : HttpStatusCode::NOT_FOUND ) ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->method( 'deleteUserKey' )->willReturn( false ) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertTrue( $this->decoded( $response )[ Output::RESULT ][ ServicesController::PREVIOUS_KEY_REVOKED ] ?? null ) ;
+        $this->assertSame( [] , $this->messages( LogLevel::WARNING ) ) ;
+    }
+
+    public function testAListZitadelRefusesLeavesTheKeyOfTheRowToDelete() :void
+    {
+        $model = $this->documents( $this->service() ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $zitadel = $this->zitadelMock() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->method( 'listUserKeys'  )->willThrowException( new RuntimeException( 'fictional refusal' ) ) ;
+        $zitadel->expects( $this->once() )->method( 'deleteUserKey' )->with( self::USER_ID , self::OLD_KEY_ID )->willReturn( true ) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertLogged( LogLevel::WARNING , 'could not be listed, only the one on its row is deleted: fictional refusal' ) ;
+    }
+
+    /**
+     * The base wrote the key, and its answer was lost : the key is the one of the row, it is served.
+     */
+    public function testAKeyRecordedByAWriteWhoseAnswerWasLostIsServed() :void
+    {
+        $written = $this->service() ;
+
+        $written->keyId = self::NEW_KEY_ID ;
+
+        $model = $this->documents() ;
+        $model->method( 'get'    )->willReturnOnConsecutiveCalls( $this->service() , $written ) ;
+        $model->method( 'update' )->willThrowException( new RuntimeException( 'fictional lost answer' ) ) ;
+
+        $zitadel = $this->zitadelMock() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->expects( $this->once() )->method( 'deleteUserKey' )->with( self::USER_ID , self::OLD_KEY_ID )->willReturn( true ) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( self::NEW_KEY_ID , $this->decoded( $response )[ Output::RESULT ][ Service::KEY_ID ] ?? null ) ;
+    }
+
+    public function testARowThatCannotBeReadAgainAnswers502AndTheNewKeyIsDeleted() :void
+    {
+        $reads = 0 ;
+        $model = $this->documents() ;
+        $model->method( 'update' )->willReturn( null ) ;
+        $model->method( 'get'    )->willReturnCallback( function() use ( &$reads ) :object
+        {
+            return ++$reads === 1 ? $this->service() : throw new RuntimeException( 'fictional read failure' ) ;
+        }) ;
+
+        $zitadel = $this->zitadelMock() ;
+        $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+        $zitadel->expects( $this->once() )->method( 'deleteUserKey' )->with( self::USER_ID , self::NEW_KEY_ID )->willReturn( true ) ;
+
+        $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
+        $this->assertLogged( LogLevel::WARNING , 'cannot be read again: fictional read failure' ) ;
     }
 
     public function testARotationThatThrowsAnswers502() :void
@@ -425,7 +633,7 @@ final class ZitadelServiceTraitTest extends TestCase
     }
 
     /**
-     * The services model, `get()` answering the given document.
+     * The services model, `get()` answering the given document ; null when it is missing, or when the test says what it answers.
      */
     private function documents( ?object $service = null ) :Documents&Stub
     {
@@ -434,13 +642,16 @@ final class ZitadelServiceTraitTest extends TestCase
             ->onlyMethods( [ 'delete' , 'get' , 'update' ] )
             ->getStub() ;
 
-        $model->method( 'get' )->willReturn( $service ) ;
+        if( $service !== null )
+        {
+            $model->method( 'get' )->willReturn( $service ) ;
+        }
 
         return $model ;
     }
 
     /**
-     * The services model, `get()` answering the given document, its calls counted by the test.
+     * The services model, `get()` answering the given document, its calls counted by the test ; null as in {@see self::documents()}.
      */
     private function documentsMock( ?object $service = null ) :Documents&MockObject
     {
@@ -449,7 +660,10 @@ final class ZitadelServiceTraitTest extends TestCase
             ->onlyMethods( [ 'delete' , 'get' , 'update' ] )
             ->getMock() ;
 
-        $model->method( 'get' )->willReturn( $service ) ;
+        if( $service !== null )
+        {
+            $model->method( 'get' )->willReturn( $service ) ;
+        }
 
         return $model ;
     }

@@ -54,7 +54,7 @@ use xyz\oihana\schema\auth\Service;
  *   {@see ApiResolverTrait}
  * - DELETE removes the Service Account from Zitadel (cascades User Keys
  *   and project grants on the IdP side)
- * - rotateKey() mints a fresh User Key and revokes the previous one
+ * - rotateKey() mints a fresh User Key and deletes the earlier ones
  *   (best-effort)
  * - If body contains `policies`, they are attached after creation
  * - A service read says the state of the account that owns it
@@ -519,11 +519,12 @@ class ServicesController extends DocumentsController
     /**
      * Rotates the keyfile for a service.
      *
-     * Mints a fresh User Key on the underlying Machine User and revokes
-     * the previous one (best-effort — a 404 on revoke logs a warning
-     * and the new key is still surfaced). Service Accounts rotate a
-     * JSON keyfile, not a `client_secret`. The failure statuses (404,
-     * 503, 409, 502) are those of {@see ZitadelServiceTrait::performKeyRotation()}.
+     * Mints a fresh User Key on the underlying Machine User and deletes
+     * the earlier ones (best-effort — the new key is served even when one
+     * of them could not be deleted, and the answer tells it). Service
+     * Accounts rotate a JSON keyfile, not a `client_secret`. The failure
+     * statuses (404, 503, 409, 502) are those of
+     * {@see ZitadelServiceTrait::performKeyRotation()}.
      *
      * @param Request|null  $request  The PSR-7 request object.
      * @param Response|null $response The PSR-7 response object.

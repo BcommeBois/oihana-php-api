@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Renewing the key of a service leaves one key that works** (2026-12-31) — a key of Zitadel has no end date, and two cases left
+  one behind, that no later renewal removed. Two renewals at the same moment made two keys, and the row of the service knew only
+  the second. A former key that Zitadel failed to delete was only told in the log.
+  - The new key is recorded only while the row still holds the key that was read. Otherwise it is deleted, and the answer is
+    `409` `service_key_changed` (`ApiReason::SERVICE_KEY_CHANGED`) : the key of the other renewal is the one that works.
+  - Every key Zitadel listed before the new one is deleted, not only the one of the row : a key left behind goes at the next
+    renewal. When the list cannot be read, the key of the row is deleted, as before.
+  - The answer tells it : `previousKeyRevoked` is `false` when a former key still works.
+  - A write whose answer was lost is read again : the key is served when the row holds it. It was deleted, and the row kept a key
+    that no longer existed.
+
+  ⚠️ A key made by hand, in the console of Zitadel, for the account of a service is deleted too at the next renewal. Needs
+  `ZitadelClient::listUserKeys()` of `oihana/php-zitadel`.
 - **An ended invitation or password reset can be removed** (2026-12-29) — both hold an email address, and were kept for ever.
   `AuthIndexesCommand::PURGE_AFTER` gives the days each one is kept once it has ended (`endTime`), and ArangoDB removes it, by a
   TTL index `auth:indexes` creates.
