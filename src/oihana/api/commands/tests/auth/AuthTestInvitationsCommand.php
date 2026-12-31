@@ -12,10 +12,12 @@ use GuzzleHttp\Client;
 use oihana\api\commands\tests\auth\traits\ApiClientTrait;
 use oihana\api\commands\tests\auth\traits\ApiAssertionsTrait;
 use oihana\api\controllers\auth\enums\InvitationValidateReason;
+use oihana\api\enums\ApiReason;
 
 use oihana\commands\enums\ExitCode;
 use oihana\api\commands\tests\traits\ApiTestStepsTrait;
 use oihana\commands\Kernel;
+use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -40,7 +42,7 @@ use xyz\oihana\schema\constants\Oihana;
  *
  * - GET    /users/{id}/invite            — status lookup
  * - POST   /users/{id}/invite            — initial send
- * - POST   /users/{id}/invite            — resend (existing pending)
+ * - POST   /users/{id}/invite            — resend at once (refused for a minute)
  * - GET    /invitations/{id}             — detail
  * - DELETE /users/{id}/invite            — silent cancel
  * - GET    /users/{id}/invite            — status after cancel
@@ -332,18 +334,30 @@ class AuthTestInvitationsCommand extends Kernel
     }
 
     /**
-     * Step 3 — Resend (POST /users/{id}/invite again — reuses the pending row).
+     * Step 3 — Resend at once (POST /users/{id}/invite again — refused for a minute).
+     *
+     * Requires `$state['invitationKey']` populated by Step 2 — silently
+     * skips with a warning when run in isolation (`--step 3`).
      *
      * @return array{0: int, 1: int, 2: array<string,mixed>}
      */
     protected function runStep3( SymfonyStyle $io , Client $client , array $state , int $passed , int $errors ) :array
     {
-        $io->section( 'Step 3 — Resend (POST /users/{id}/invite again)' ) ;
+        $io->section( 'Step 3 — Resend at once (POST /users/{id}/invite again)' ) ;
+
+        if( !( $state[ self::STATE_INVITATION_KEY ] ?? null ) )
+        {
+            $io->writeln( '  <comment>· skipped — no invitation _key in state (run step 2 first)</comment>' ) ;
+            return [ $passed , $errors , $state ] ;
+        }
 
         $userKey = $state[ self::STATE_USER_KEY ] ;
-        $second  = $this->apiPost( $client , "/users/$userKey/invite" , [] ) ;
 
-        [ $passed , $errors ] = $this->check( $io , $second !== null , 'Second POST reuses the pending invitation' , $passed , $errors ) ;
+        [ , $status , $raw ] = $this->apiPostVerbose( $client , "/users/$userKey/invite" , [] ) ;
+
+        $refused = $status === HttpStatusCode::CONFLICT && str_contains( $raw , ApiReason::INVITATION_JUST_SENT ) ;
+
+        [ $passed , $errors ] = $this->check( $io , $refused , 'Second POST within a minute → 409 ' . ApiReason::INVITATION_JUST_SENT , $passed , $errors ) ;
 
         return [ $passed , $errors , $state ] ;
     }

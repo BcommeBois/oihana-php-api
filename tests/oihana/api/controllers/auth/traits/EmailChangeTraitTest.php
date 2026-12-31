@@ -20,6 +20,7 @@ use oihana\controllers\enums\Skin;
 use oihana\enums\HashAlgorithm;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\Output;
+use oihana\middleware\idempotency\InMemoryIdempotencyStore;
 use oihana\zitadel\enums\ZitadelError;
 use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\schema\constants\Zitadel;
@@ -913,6 +914,96 @@ final class EmailChangeTraitTest extends TestCase
     }
 
     // =========================================================================
+    // One request at a time on an account
+    // =========================================================================
+
+    /**
+     * Two changes asked at the same moment : the second comes while Zitadel answers the
+     * first. It is refused, and the code stored is the one of the only mail sent.
+     */
+    public function testASecondChangeAtTheSameMomentIsRefused() :void
+    {
+        $init    = [ EmailChangeFixture::ACCOUNT_RESERVATIONS => new InMemoryIdempotencyStore() ] ;
+        $users   = $this->users( $this->alice() ) ;
+        $mailer  = $this->mailer() ;
+        $zitadel = $this->zitadel() ;
+        $second  = null ;
+
+        $zitadel->expects( $this->once() )->method( 'setEmail' )->willReturnCallback( function() use ( &$second , $users , $zitadel , $mailer , $init ) :array
+        {
+            $second = $this->fixture( $users , $zitadel , $mailer , init: $init )->apply( self::KEY , 'carol@example.com' ) ;
+
+            return ZitadelOutput::success( HttpStatusCode::OK , [ 'verificationCode' => self::CODE ] ) ;
+        }) ;
+
+        $first = $this->fixture( $users , $zitadel , $mailer , init: $init )->apply( self::KEY , self::NEW_EMAIL ) ;
+
+        $this->assertTrue( $first[ EmailChangeResult::OK ] ) ;
+        $this->assertRefused( $second , HttpStatusCode::CONFLICT , ApiReason::ACCOUNT_BUSY ) ;
+        $this->assertCount( 1 , $this->written ) ;
+        $this->assertSame( self::NEW_EMAIL , $this->written[ 0 ][ User::PENDING_EMAIL ] ) ;
+    }
+
+    public function testACancellationWaitsForNoOneAndIsRefusedOnABusyAccount() :void
+    {
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $this->untouchedZitadel() , init: $this->busy() )->cancel( self::KEY ) ;
+
+        $this->assertRefused( $result , HttpStatusCode::CONFLICT , ApiReason::ACCOUNT_BUSY ) ;
+        $this->assertSame( [] , $this->written ) ;
+    }
+
+    public function testAConfirmationIsRefusedOnABusyAccount() :void
+    {
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $this->untouchedZitadel() , init: $this->busy() )->confirm( self::IDENTIFIER , self::CODE ) ;
+
+        $this->assertRefused( $result , HttpStatusCode::CONFLICT , ApiReason::ACCOUNT_BUSY ) ;
+        $this->assertSame( [] , $this->written ) ;
+    }
+
+    /**
+     * The confirmation is public : who does not hold the code learns nothing of the account.
+     */
+    public function testABusyAccountIsNotToldToWhoDoesNotHoldTheCode() :void
+    {
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $this->untouchedZitadel() , init: $this->busy() )->confirm( self::IDENTIFIER , 'WRONG' ) ;
+
+        $this->assertRefused( $result , HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE ) ;
+    }
+
+    /**
+     * A new change was stored between the first reading and the claim : the former code is refused.
+     */
+    public function testAConfirmationReadsTheAccountAgainOnceReserved() :void
+    {
+        $users = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'get' , 'update' ] )->getMock() ;
+
+        $users->method( 'get' )->willReturnOnConsecutiveCalls
+        (
+            $this->pendingAlice() ,
+            $this->pendingAlice( fields: [ User::PENDING_EMAIL_CODE_HASH => hash( HashAlgorithm::SHA256 , 'ANOTHER' ) ] )
+        ) ;
+        $users->expects( $this->never() )->method( 'update' ) ;
+
+        $store  = new InMemoryIdempotencyStore() ;
+        $result = $this->fixture( $users , $this->untouchedZitadel() , init: [ EmailChangeFixture::ACCOUNT_RESERVATIONS => $store ] )->confirm( self::IDENTIFIER , self::CODE ) ;
+
+        $this->assertRefused( $result , HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE ) ;
+        $this->assertNull( $store->find( EmailChangeFixture::RESERVATION_PREFIX . self::KEY ) ) ;
+    }
+
+    /**
+     * Giving the current address cancels the pending change, within the same reservation.
+     */
+    public function testTheCurrentAddressCancelsAPendingChangeUnderOneReservation() :void
+    {
+        $init   = [ EmailChangeFixture::ACCOUNT_RESERVATIONS => new InMemoryIdempotencyStore() ] ;
+        $result = $this->fixture( $this->users( $this->pendingAlice() ) , $this->zitadelIssuing( [] ) , init: $init )->apply( self::KEY , self::OLD_EMAIL ) ;
+
+        $this->assertTrue( $result[ EmailChangeResult::OK ] ) ;
+        $this->assertNull( $this->written[ 0 ][ User::PENDING_EMAIL ] ) ;
+    }
+
+    // =========================================================================
     // Response helpers, initialization, formatting
     // =========================================================================
 
@@ -1059,6 +1150,19 @@ final class EmailChangeTraitTest extends TestCase
     }
 
     /**
+     * The initialization of a consumer whose account is held by another request.
+     *
+     * @return array<string,mixed>
+     */
+    private function busy() :array
+    {
+        $store = new InMemoryIdempotencyStore() ;
+        $store->begin( EmailChangeFixture::RESERVATION_PREFIX . self::KEY , 'another request' , EmailChangeFixture::RESERVATION_LEASE ) ;
+
+        return [ EmailChangeFixture::ACCOUNT_RESERVATIONS => $store ] ;
+    }
+
+    /**
      * Builds the consumer from its real initialization keys.
      *
      * @param array<string,mixed> $init The other keys.
@@ -1127,6 +1231,18 @@ final class EmailChangeTraitTest extends TestCase
                 User::PENDING_EMAIL_CODE_EXPIRES_AT => gmdate( Iso8601Format::DATE_TIME_ZULU , (int) strtotime( $expiresIn ) ) ,
             ]
         ) ;
+    }
+
+    /**
+     * A Zitadel client no email call may reach.
+     */
+    private function untouchedZitadel() :ZitadelClient&MockObject
+    {
+        $zitadel = $this->zitadel() ;
+        $zitadel->expects( $this->never() )->method( 'setEmail'    ) ;
+        $zitadel->expects( $this->never() )->method( 'verifyEmail' ) ;
+
+        return $zitadel ;
     }
 
     /**

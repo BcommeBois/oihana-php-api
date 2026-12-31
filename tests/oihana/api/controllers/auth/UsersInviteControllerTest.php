@@ -32,6 +32,7 @@ use oihana\enums\http\HttpHeader;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
+use oihana\middleware\idempotency\InMemoryIdempotencyStore;
 use oihana\models\enums\ModelParam;
 use oihana\models\interfaces\DocumentsModel;
 use oihana\zitadel\ZitadelClient;
@@ -459,6 +460,74 @@ final class UsersInviteControllerTest extends TestCase
         $this->assertSame( 'invitation-0' , $this->invitationWrites[ 0 ][ Arango::VALUE ] ?? null ) ;
         $this->assertSame( Invitation::ACTION_STATUS_EXPIRED , $this->invitationWrites[ 0 ][ Arango::DOC ][ Schema::ACTION_STATUS ] ?? null ) ;
         $this->assertCount( 1 , $this->inserted ) ;
+    }
+
+    /**
+     * Two administrators invite Alice at the same moment : the second request comes while
+     * Zitadel answers the first. It is refused, and the only code asked is the one mailed.
+     */
+    public function testASecondInvitationAtTheSameMomentIsRefused() :void
+    {
+        $store   = new InMemoryIdempotencyStore() ;
+        $asked   = 0 ;
+        $second  = null ;
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $build   = fn() :UsersInviteController => $this->controller( $this->invitations() , $this->users( $this->user() ) , $zitadel , init: [ UsersInviteController::ACCOUNT_RESERVATIONS => $store ] ) ;
+
+        $zitadel->method( 'requestPasswordResetCode' )->willReturnCallback( function() use ( &$asked , &$second , $build ) :string
+        {
+            $asked++ ;
+            $second ??= $build()->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+            return self::CODE ;
+        }) ;
+
+        $first = $build()->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+        $this->assertSame( HttpStatusCode::CREATED , $this->statusOf( $first ) ) ;
+        $this->assertRefusal( $second , HttpStatusCode::CONFLICT , ApiReason::ACCOUNT_BUSY ) ;
+        $this->assertSame( 1 , $asked , 'Zitadel gave one code.' ) ;
+        $this->assertCount( 1 , $this->inserted , 'One invitation is stored.' ) ;
+        $this->assertNull( $store->find( UsersInviteController::RESERVATION_PREFIX . self::USER_KEY ) , 'The account is free again.' ) ;
+    }
+
+    /**
+     * A second administrator invites Alice some seconds later : her link must keep working.
+     */
+    public function testAnInvitationJustSentIsNotSentAgain() :void
+    {
+        $zitadel = $this->createMock( ZitadelClient::class ) ;
+        $zitadel->expects( $this->never() )->method( 'requestPasswordResetCode' ) ;
+
+        $controller = $this->controller( $this->invitations( [ $this->sent( 10 ) ] ) , $this->users( $this->user() ) , $zitadel ) ;
+
+        $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::CONFLICT , ApiReason::INVITATION_JUST_SENT ) ;
+        $this->assertSame( [] , $this->invitationWrites ) ;
+        $this->assertNull( $this->mail ) ;
+    }
+
+    public function testAnInvitationIsSentAgainAfterAMinute() :void
+    {
+        $controller = $this->controller( $this->invitations( [ $this->sent( UsersInviteController::RESEND_DELAY ) ] ) , $this->users( $this->user() ) ) ;
+
+        $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $this->statusOf( $response ) ) ;
+        $this->assertSame( self::EMAIL , $this->mail[ 'to' ] ?? null ) ;
+    }
+
+    /**
+     * The mail did not leave : nothing was sent, so the next try does not wait.
+     */
+    public function testAnInvitationWhoseMailDidNotLeaveIsSentAgainAtOnce() :void
+    {
+        $controller = $this->controller( $this->invitations( [ $this->invitation() ] ) , $this->users( $this->user() ) ) ;
+
+        $response = $controller->post( $this->request() , new Response() , [ Arango::ID => self::USER_KEY ] ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $this->statusOf( $response ) ) ;
     }
 
     /**
@@ -940,6 +1009,18 @@ final class UsersInviteControllerTest extends TestCase
         }
 
         return $request->withParsedBody( $body ) ;
+    }
+
+    /**
+     * A pending invitation that left the given seconds ago.
+     */
+    private function sent( int $seconds ) :object
+    {
+        $invitation = $this->invitation( sentCount: 1 ) ;
+
+        $invitation->{ Invitation::SENT_AT } = gmdate( 'Y-m-d\\TH:i:s\\Z' , time() - $seconds ) ;
+
+        return $invitation ;
     }
 
     /**

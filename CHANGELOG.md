@@ -2876,6 +2876,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two requests at the same moment on an account no longer leave links that do not work** (2026-12-31) — Zitadel keeps one code of
+  each kind per account, and a new code replaces the former. When two administrators invited the same person at the same moment, or
+  when somebody asked twice for a change of address, two emails left, and sometimes none of the two links worked.
+  - Sending an invitation, and asking for a change of address, cancelling it or confirming it, claim the account first. A second
+    request is refused at once : `409` `account_busy` (`ApiReason::ACCOUNT_BUSY`). The account is given back at the end, even on an
+    error, and after a minute when the process died.
+  - An invitation that left is not sent again for a minute : `409` `invitation_just_sent` (`ApiReason::INVITATION_JUST_SENT`). When
+    the email did not leave, it can be sent again at once.
+  - Confirming a change of address answers `account_busy` only to who holds the code. Anybody else is told
+    `invalid_or_expired_code`, as before.
+  - `AccountReservationTrait` holds the claim, in the store of the `Idempotency-Key` header.
+
+  ⚠️ The definitions of `UsersInviteController`, `MeEmailController` and `UsersEmailController` have to give `ACCOUNT_RESERVATIONS`,
+  an `IdempotencyStore`. Without it, the account is not claimed, as before. The minute between two invitations needs nothing.
 - **The draft of a legal text is no longer overwritten by who read it before** (2026-12-31) — two people opened the same draft, and
   each one corrected a language. A language is sent with the others, so the second save put back the text the first one had just
   corrected, and both were told it was saved. In the same way, a page left open gave up the work of somebody else, and saving while

@@ -7,6 +7,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use oihana\api\controllers\auth\enums\AuthResponse;
+use oihana\api\controllers\auth\traits\AccountReservationTrait;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\AddressedTokenTrait;
 use oihana\api\controllers\auth\traits\InvitationLifecycleTrait;
@@ -70,6 +71,10 @@ use function oihana\masking\maskEmailsIn;
  *
  * - 409 Conflict if the user is already activated (password-reset flow
  *   should be used instead).
+ * - 409 Conflict if another request is running on the account : two codes
+ *   asked at the same moment leave two links, and none may work.
+ * - 409 Conflict if the invitation left less than {@see self::RESEND_DELAY}
+ *   seconds ago : a new code would make the link already received useless.
  * - 429 Too Many Requests if `sentCount` has reached `maxResend`.
  * - 502 Bad Gateway if Zitadel is unreachable or SMTP dispatch fails.
  *
@@ -78,7 +83,8 @@ use function oihana\masking\maskEmailsIn;
  */
 class UsersInviteController extends DocumentsController
 {
-    use AddressedTokenTrait      ,
+    use AccountReservationTrait  ,
+        AddressedTokenTrait      ,
         CurrentUserTrait         ,
         InvitationLifecycleTrait ,
         MailerTrait              ,
@@ -89,6 +95,7 @@ class UsersInviteController extends DocumentsController
      *
      * @param Container $container
      * @param array     $init      Supports:
+     *                             - {@see self::ACCOUNT_RESERVATIONS}
      *                             - {@see self::ZITADEL_CLIENT}
      *                             - {@see self::MAILER}
      *                             - {@see self::USERS_MODEL}
@@ -105,9 +112,10 @@ class UsersInviteController extends DocumentsController
     {
         parent::__construct( $container , $init ) ;
 
-        $this->initializeMailer       ( $init , $container ) ;
-        $this->initializeUsersModel   ( $init , $container ) ;
-        $this->initializeZitadelClient( $init , $container ) ;
+        $this->initializeAccountReservations( $init , $container ) ;
+        $this->initializeMailer             ( $init , $container ) ;
+        $this->initializeUsersModel         ( $init , $container ) ;
+        $this->initializeZitadelClient      ( $init , $container ) ;
 
         $invitationConfig     = $init[ self::INVITATION_CONFIG ] ?? [] ;
         $this->expirationHours = (int)    ( $invitationConfig[ Config::EXPIRATION   ] ?? 72 ) ;
@@ -133,6 +141,11 @@ class UsersInviteController extends DocumentsController
      */
     public const string EMAIL_SUBJECT   = 'Votre invitation' ;
     public const string EMAIL_TEMPLATE  = 'invitation' ;
+
+    /**
+     * The seconds to wait before an invitation that left can be sent again.
+     */
+    public const int RESEND_DELAY = 60 ;
 
     /**
      * The status `GET /users/{id}/invite` answers once the user has activated the account : no
@@ -287,161 +300,18 @@ class UsersInviteController extends DocumentsController
 
         try
         {
-            $user = $this->usersModel?->get([ Arango::VALUE => $userKey ]) ;
-
-            if( !$user )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
-            }
-
-            if( ( $user->activated ?? false ) === true )
-            {
-                return $this->fail
+            return $this->whileAccountReserved
+            (
+                $userKey ,
+                fn() :mixed => $this->sendInvitation( $request , $response , $userKey ) ,
+                fn() :mixed => $this->fail
                 (
                     $request ,
                     $response ,
                     HttpStatusCode::CONFLICT ,
-                    'User is already activated. Use the password-reset flow instead.' ,
-                    [ Output::REASON => ApiReason::USER_ALREADY_ACTIVATED ]
-                ) ;
-            }
-
-            $identifier = $user->identifier ?? null ;
-
-            if( !is_string( $identifier ) || $identifier === '' )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no Zitadel identifier' , [ Output::REASON => ApiReason::USER_WITHOUT_ACCOUNT ] ) ;
-            }
-
-            $email = $user->email ?? null ;
-
-            if( !is_string( $email ) || $email === '' )
-            {
-                return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no email address' , [ Output::REASON => ApiReason::USER_WITHOUT_EMAIL ] ) ;
-            }
-
-            // ---- Resolve or create the invitation doc
-            $body             = $request?->getParsedBody() ?? [] ;
-            $customRedirect   = is_array( $body ) ? ( $body[ Invitation::REDIRECT_URL ] ?? null ) : null ;
-            $invitation       = $this->findPendingInvitation( $userKey ) ;
-            $invitationIsNew  = false ;
-
-            if( $invitation && $this->isExpired( $invitation ) )
-            {
-                // The expiry is a precondition here, not housekeeping : the next
-                // block creates a new invitation, and a write that did not land
-                // would leave this one `pending` beside it.
-                if( !$this->markExpired( $invitation->_key ) )
-                {
-                    return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Failed to expire the previous invitation' ) ;
-                }
-
-                $invitation = null ;
-            }
-
-            if( $invitation )
-            {
-                if( (int) ( $invitation->sentCount ?? 0 ) >= $this->maxResend )
-                {
-                    return $this->tooManyResends( $request , $response , $invitation ) ;
-                }
-            }
-            else
-            {
-                $invitation = $this->createPendingInvitation
-                (
-                    $userKey ,
-                    $email ,
-                    $customRedirect ?: ( $this->redirectUrl ?: null ) ,
-                    $request
-                ) ;
-
-                if( $invitation === null )
-                {
-                    $this->logger?->error( 'UsersInviteController: the invitation of the user ' . $userKey . ' could not be stored.' ) ;
-
-                    return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Failed to create the invitation' ) ;
-                }
-
-                $invitationIsNew = true ;
-            }
-
-            // ---- Request a fresh verification code from Zitadel
-            $code = $this->zitadelClient->requestPasswordResetCode( $identifier ) ;
-
-            if( !$code )
-            {
-                if( $invitationIsNew && isset( $invitation->_key ) )
-                {
-                    $this->hardDelete( $invitation->_key ) ;
-                }
-
-                return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'Failed to obtain verification code from Zitadel' , [ Output::REASON => ApiReason::ZITADEL_REFUSED ] ) ;
-            }
-
-            // ---- Persist the code hash before attempting to email it
-            $invitation = $this->persistToken( $invitation->_key , $code ) ?? $invitation ;
-
-            // ---- Dispatch the email
-            $confirmUrl  = $this->buildActivationUrl( $code ) ;
-            $inviterName = $this->resolveInviterName( $request ) ;
-
-            try
-            {
-                $this->mailer->sendTemplate
-                (
-                    to        : $email ,
-                    subject   : self::EMAIL_SUBJECT ,
-                    template  : self::EMAIL_TEMPLATE ,
-                    variables :
-                    [
-                        MailVariable::FIRST_NAME       => $user->givenName  ?? '' ,
-                        MailVariable::LAST_NAME        => $user->familyName ?? '' ,
-                        MailVariable::EMAIL            => $email ,
-                        MailVariable::INVITER_NAME     => $inviterName ,
-                        MailVariable::CONFIRM_URL      => $confirmUrl ,
-                        MailVariable::EXPIRATION_HOURS => $this->expirationHours ,
-                        MailVariable::LOGO_URL         => $this->logoUrl ,
-                        MailVariable::COMPANY_NAME     => $this->companyName ,
-                        MailVariable::SUPPORT_EMAIL    => $this->supportEmail ,
-                    ] ,
-                    toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
-                ) ;
-            }
-            catch( TransportExceptionInterface $e )
-            {
-                $this->logger?->warning( "Invitation email dispatch failed: " . maskEmailsIn( $e->getMessage() ) ) ;
-
-                return $this->fail
-                (
-                    $request ,
-                    $response ,
-                    HttpStatusCode::BAD_GATEWAY ,
-                    'Email dispatch failed, invitation saved for retry.' ,
-                    [ Output::REASON => ApiReason::EMAIL_NOT_SENT ]
-                ) ;
-            }
-
-            // ---- Mark the email as successfully sent
-            $invitation = $this->markSent( $invitation->_key , (int) ( $invitation->sentCount ?? 0 ) + 1 ) ?? $invitation ;
-
-            // ---- Mirror the pending state on the user document
-            $this->setUserInvitationStatus( $userKey , InvitationStatus::PENDING ) ;
-
-            return $this->success
-            (
-                $request ,
-                $response ,
-                [
-                    Schema::_KEY           => $invitation->_key ?? null ,
-                    Schema::STATUS         => Invitation::ACTION_STATUS_PENDING ,
-                    Invitation::SENT_AT    => $invitation->sentAt    ?? null ,
-                    Invitation::SENT_COUNT => (int) ( $invitation->sentCount ?? 0 ) ,
-                    Schema::START_TIME     => $invitation->startTime ?? null ,
-                    Schema::END_TIME       => $invitation->endTime   ?? null ,
-                    Schema::EMAIL          => $email ,
-                ] ,
-                init : [ Output::STATUS => $invitationIsNew ? HttpStatusCode::CREATED : HttpStatusCode::OK ]
+                    'Another request is running on this account.' ,
+                    [ Output::REASON => ApiReason::ACCOUNT_BUSY ]
+                )
             ) ;
         }
         catch( Throwable $e )
@@ -768,5 +638,202 @@ class UsersInviteController extends DocumentsController
         }
 
         return $this->companyName !== '' ? $this->companyName : 'L\'équipe' ;
+    }
+
+    /**
+     * Sends the invitation of an account, new or again. Runs while the account is reserved.
+     *
+     * @param Request|null  $request
+     * @param Response|null $response
+     * @param string        $userKey  The `_key` of the invited user.
+     *
+     * @return mixed
+     *
+     * @throws Throwable
+     */
+    protected function sendInvitation( ?Request $request , ?Response $response , string $userKey ) :mixed
+    {
+        $user = $this->usersModel?->get([ Arango::VALUE => $userKey ]) ;
+
+        if( !$user )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::NOT_FOUND , 'User not found' ) ;
+        }
+
+        if( ( $user->activated ?? false ) === true )
+        {
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::CONFLICT ,
+                'User is already activated. Use the password-reset flow instead.' ,
+                [ Output::REASON => ApiReason::USER_ALREADY_ACTIVATED ]
+            ) ;
+        }
+
+        $identifier = $user->identifier ?? null ;
+
+        if( !is_string( $identifier ) || $identifier === '' )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no Zitadel identifier' , [ Output::REASON => ApiReason::USER_WITHOUT_ACCOUNT ] ) ;
+        }
+
+        $email = $user->email ?? null ;
+
+        if( !is_string( $email ) || $email === '' )
+        {
+            return $this->fail( $request , $response , HttpStatusCode::UNPROCESSABLE_ENTITY , 'User has no email address' , [ Output::REASON => ApiReason::USER_WITHOUT_EMAIL ] ) ;
+        }
+
+        // ---- Resolve or create the invitation doc
+        $body             = $request?->getParsedBody() ?? [] ;
+        $customRedirect   = is_array( $body ) ? ( $body[ Invitation::REDIRECT_URL ] ?? null ) : null ;
+        $invitation       = $this->findPendingInvitation( $userKey ) ;
+        $invitationIsNew  = false ;
+
+        if( $invitation && $this->isExpired( $invitation ) )
+        {
+            // The expiry is a precondition here, not housekeeping : the next
+            // block creates a new invitation, and a write that did not land
+            // would leave this one `pending` beside it.
+            if( !$this->markExpired( $invitation->_key ) )
+            {
+                return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Failed to expire the previous invitation' ) ;
+            }
+
+            $invitation = null ;
+        }
+
+        if( $invitation )
+        {
+            if( (int) ( $invitation->sentCount ?? 0 ) >= $this->maxResend )
+            {
+                return $this->tooManyResends( $request , $response , $invitation ) ;
+            }
+
+            if( $this->wasJustSent( $invitation ) )
+            {
+                return $this->fail
+                (
+                    $request ,
+                    $response ,
+                    HttpStatusCode::CONFLICT ,
+                    'The invitation has just been sent. Wait a minute before sending it again.' ,
+                    [ Output::REASON => ApiReason::INVITATION_JUST_SENT ]
+                ) ;
+            }
+        }
+        else
+        {
+            $invitation = $this->createPendingInvitation
+            (
+                $userKey ,
+                $email ,
+                $customRedirect ?: ( $this->redirectUrl ?: null ) ,
+                $request
+            ) ;
+
+            if( $invitation === null )
+            {
+                $this->logger?->error( 'UsersInviteController: the invitation of the user ' . $userKey . ' could not be stored.' ) ;
+
+                return $this->fail( $request , $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'Failed to create the invitation' ) ;
+            }
+
+            $invitationIsNew = true ;
+        }
+
+        // ---- Request a fresh verification code from Zitadel
+        $code = $this->zitadelClient->requestPasswordResetCode( $identifier ) ;
+
+        if( !$code )
+        {
+            if( $invitationIsNew && isset( $invitation->_key ) )
+            {
+                $this->hardDelete( $invitation->_key ) ;
+            }
+
+            return $this->fail( $request , $response , HttpStatusCode::BAD_GATEWAY , 'Failed to obtain verification code from Zitadel' , [ Output::REASON => ApiReason::ZITADEL_REFUSED ] ) ;
+        }
+
+        // ---- Persist the code hash before attempting to email it
+        $invitation = $this->persistToken( $invitation->_key , $code ) ?? $invitation ;
+
+        // ---- Dispatch the email
+        $confirmUrl  = $this->buildActivationUrl( $code ) ;
+        $inviterName = $this->resolveInviterName( $request ) ;
+
+        try
+        {
+            $this->mailer->sendTemplate
+            (
+                to        : $email ,
+                subject   : self::EMAIL_SUBJECT ,
+                template  : self::EMAIL_TEMPLATE ,
+                variables :
+                [
+                    MailVariable::FIRST_NAME       => $user->givenName  ?? '' ,
+                    MailVariable::LAST_NAME        => $user->familyName ?? '' ,
+                    MailVariable::EMAIL            => $email ,
+                    MailVariable::INVITER_NAME     => $inviterName ,
+                    MailVariable::CONFIRM_URL      => $confirmUrl ,
+                    MailVariable::EXPIRATION_HOURS => $this->expirationHours ,
+                    MailVariable::LOGO_URL         => $this->logoUrl ,
+                    MailVariable::COMPANY_NAME     => $this->companyName ,
+                    MailVariable::SUPPORT_EMAIL    => $this->supportEmail ,
+                ] ,
+                toName : trim( ( $user->givenName ?? '' ) . ' ' . ( $user->familyName ?? '' ) ) ?: null
+            ) ;
+        }
+        catch( TransportExceptionInterface $e )
+        {
+            $this->logger?->warning( "Invitation email dispatch failed: " . maskEmailsIn( $e->getMessage() ) ) ;
+
+            return $this->fail
+            (
+                $request ,
+                $response ,
+                HttpStatusCode::BAD_GATEWAY ,
+                'Email dispatch failed, invitation saved for retry.' ,
+                [ Output::REASON => ApiReason::EMAIL_NOT_SENT ]
+            ) ;
+        }
+
+        // ---- Mark the email as successfully sent
+        $invitation = $this->markSent( $invitation->_key , (int) ( $invitation->sentCount ?? 0 ) + 1 ) ?? $invitation ;
+
+        // ---- Mirror the pending state on the user document
+        $this->setUserInvitationStatus( $userKey , InvitationStatus::PENDING ) ;
+
+        return $this->success
+        (
+            $request ,
+            $response ,
+            [
+                Schema::_KEY           => $invitation->_key ?? null ,
+                Schema::STATUS         => Invitation::ACTION_STATUS_PENDING ,
+                Invitation::SENT_AT    => $invitation->sentAt    ?? null ,
+                Invitation::SENT_COUNT => (int) ( $invitation->sentCount ?? 0 ) ,
+                Schema::START_TIME     => $invitation->startTime ?? null ,
+                Schema::END_TIME       => $invitation->endTime   ?? null ,
+                Schema::EMAIL          => $email ,
+            ] ,
+            init : [ Output::STATUS => $invitationIsNew ? HttpStatusCode::CREATED : HttpStatusCode::OK ]
+        ) ;
+    }
+
+    /**
+     * Tells whether the invitation left less than {@see self::RESEND_DELAY} seconds ago.
+     *
+     * @param object $invitation
+     *
+     * @return bool
+     */
+    protected function wasJustSent( object $invitation ) :bool
+    {
+        $sentAt = strtotime( (string) ( $invitation->sentAt ?? '' ) ) ;
+
+        return $sentAt !== false && time() - $sentAt < self::RESEND_DELAY ;
     }
 }

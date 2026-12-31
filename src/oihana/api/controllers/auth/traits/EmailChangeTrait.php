@@ -81,6 +81,10 @@ use function oihana\masking\maskEmailsIn;
  *    current value with `isVerified=true`, then clears the
  *    `pendingEmail*` columns.
  *
+ * One phase at a time runs on an account ({@see AccountReservationTrait}) :
+ * two requests that cross would leave two links, and none would work. The
+ * second one is refused with {@see ApiReason::ACCOUNT_BUSY}.
+ *
  * Each public flow method returns a uniform array shape that the
  * calling controller converts into an HTTP response via the two
  * helpers exposed by this trait:
@@ -101,9 +105,10 @@ use function oihana\masking\maskEmailsIn;
  */
 trait EmailChangeTrait
 {
-    use InvitationsModelTrait ,
-        MailerTrait           ,
-        ZitadelClientTrait    ;
+    use AccountReservationTrait ,
+        InvitationsModelTrait   ,
+        MailerTrait             ,
+        ZitadelClientTrait      ;
 
     /**
      * Initialization keys (also re-exposed as public constants on each
@@ -171,7 +176,7 @@ trait EmailChangeTrait
      * Current address: if `$newEmail` equals `$user->email`, nothing
      * is requested. Without a pending change the call succeeds without
      * touching Zitadel or Arango ; with one, the pending change is
-     * cancelled through {@see cancelEmailChange()} — the person keeps
+     * cancelled through {@see rollBackEmailChange()} — the person keeps
      * the address, so the code sent to the other one must die with it.
      *
      * Re-request: if the user already has a `pendingEmail`, this call
@@ -205,99 +210,7 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::UNPROCESSABLE_ENTITY , null , 'The email format is invalid.' ) ;
         }
 
-        $user = $this->resolveUserByKey( $userKey ) ;
-
-        if( !$user )
-        {
-            return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
-        }
-
-        if( strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) === $newEmail )
-        {
-            return empty( $user->{ User::PENDING_EMAIL } ?? null )
-                 ? [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ]
-                 : $this->cancelEmailChange( $userKey ) ;
-        }
-
-        // Uniqueness check across the whole user collection (active or
-        // pending). Reuses the same constraint enforced at creation by
-        // the unique sparse index on users.email.
-        if( $this->isEmailAlreadyUsed( $newEmail , (string) ( $user->{ Schema::_KEY } ?? '' ) ) )
-        {
-            return $this->emailChangeError( HttpStatusCode::CONFLICT , ApiReason::EMAIL_ALREADY_USED , 'This email address is already used by another account.' ) ;
-        }
-
-        $identifier = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
-
-        if( $identifier === '' )
-        {
-            // Legacy / synthetic users created before the Zitadel sync
-            // landed cannot be migrated through this flow — they have no
-            // counterpart on the OIDC side to drive the verification.
-            return $this->emailChangeError( HttpStatusCode::CONFLICT , null , 'User has no Zitadel identifier — email change cannot be initiated.' ) ;
-        }
-
-        // Branch on the user's lifecycle state. An inactive user (one
-        // that has never logged in) has no session, no password and no
-        // validated identity — there is nothing for the verification
-        // mail to protect against, and the « old » address is
-        // potentially a typo in the first place. Admins go through a
-        // direct change instead, with the new address marked verified
-        // immediately on Zitadel.
-        if( ( $user->{ User::ACTIVATED } ?? false ) !== true )
-        {
-            return $this->applyDirectEmailChange( $user , $userKey , $identifier , $newEmail ) ;
-        }
-
-        $zitadelResult = $this->zitadelClient?->setEmail( $identifier , $newEmail ) ?? [] ;
-
-        if( !( $zitadelResult[ ZitadelOutput::SUCCESS ] ?? false ) )
-        {
-            return $this->emailChangeError
-            (
-                HttpStatusCode::BAD_GATEWAY ,
-                ApiReason::ZITADEL_SYNC_FAILED ,
-                'Identity provider refused the email update' . $this->formatZitadelError( $zitadelResult )
-            ) ;
-        }
-
-        $code = $this->extractVerificationCode( $zitadelResult ) ;
-
-        if( $code === null )
-        {
-            return $this->emailChangeError( HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_SYNC_FAILED , 'Identity provider did not return a verification code' ) ;
-        }
-
-        $now       = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
-        $expiresAt = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->changeEmailExpirationHours * 3600 ) ) ;
-
-        $this->usersModel?->update
-        ([
-            Arango::KEY   => Schema::_KEY ,
-            Arango::VALUE => $userKey ,
-            Arango::DOC   =>
-            [
-                User::PENDING_EMAIL                 => $newEmail ,
-                User::PENDING_EMAIL_SINCE           => $now ,
-                User::PENDING_EMAIL_CODE_HASH       => $this->hashCode( $code ) ,
-                User::PENDING_EMAIL_CODE_EXPIRES_AT => $expiresAt ,
-                Schema::MODIFIED                    => $now ,
-            ] ,
-        ]) ;
-
-        $this->sendChangeRequestEmail( $user , $newEmail , $code , $expiresAt ) ;
-
-        // Security : also notify the OLD address that a change has been
-        // requested. Gives the legitimate user a window to spot a
-        // hijacked-session attack and cancel via DELETE /me/email/pending
-        // BEFORE the attacker can click the verification link. Standard
-        // pattern (GitHub, Stripe, Auth0). Best-effort — a failure here
-        // does not roll back the change request.
-        $this->sendChangeRequestedNoticeEmail( $user , $newEmail , $now , $expiresAt ) ;
-
-        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
-
-        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
+        return $this->reservedEmailChange( $userKey , fn() :array => $this->requestEmailChange( $userKey , $newEmail ) ) ;
     }
 
     /**
@@ -330,78 +243,14 @@ trait EmailChangeTrait
      */
     protected function cancelEmailChange( string $userKey ) :array
     {
-        $user = $this->resolveUserByKey( $userKey ) ;
-
-        if( !$user )
+        return $this->reservedEmailChange( $userKey , function() use( $userKey ) :array
         {
-            return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
-        }
+            $user = $this->resolveUserByKey( $userKey ) ;
 
-        if( empty( $user->{ User::PENDING_EMAIL } ?? null ) )
-        {
-            // Nothing to cancel — return success with the current state.
-            return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ] ;
-        }
-
-        $identifier  = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
-        $currentEmail = strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) ;
-
-        if( $identifier !== '' && $currentEmail !== '' && $this->zitadelClient === null )
-        {
-            return $this->emailChangeError
-            (
-                HttpStatusCode::SERVICE_UNAVAILABLE ,
-                ApiReason::ZITADEL_NOT_CONFIGURED ,
-                'Zitadel client is not configured'
-            ) ;
-        }
-
-        if( $identifier !== '' && $currentEmail !== '' && $this->zitadelClient !== null )
-        {
-            // Roll Zitadel back to the current address. We send a
-            // plain `email.email` payload without a `verification`
-            // discriminator — Zitadel keeps the existing verified
-            // state on the address since it has not changed, and the
-            // outstanding code is invalidated server-side.
-            try
-            {
-                $rollback = $this->zitadelClient->setEmail( $identifier , $currentEmail ) ;
-
-                if( !( $rollback[ ZitadelOutput::SUCCESS ] ?? false ) )
-                {
-                    return $this->emailChangeError
-                    (
-                        HttpStatusCode::BAD_GATEWAY ,
-                        ApiReason::ZITADEL_ROLLBACK_FAILED ,
-                        'Identity provider refused the rollback' . $this->formatZitadelError( $rollback )
-                    ) ;
-                }
-            }
-            catch( Throwable $e )
-            {
-                return $this->emailChangeError( HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_ROLLBACK_FAILED , $e->getMessage() ) ;
-            }
-        }
-
-        $now = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
-
-        $this->usersModel?->update
-        ([
-            Arango::KEY   => Schema::_KEY ,
-            Arango::VALUE => $userKey ,
-            Arango::DOC   =>
-            [
-                User::PENDING_EMAIL                 => null ,
-                User::PENDING_EMAIL_SINCE           => null ,
-                User::PENDING_EMAIL_CODE_HASH       => null ,
-                User::PENDING_EMAIL_CODE_EXPIRES_AT => null ,
-                Schema::MODIFIED                    => $now ,
-            ] ,
-        ]) ;
-
-        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
-
-        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
+            return $user === null
+                 ? $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' )
+                 : $this->rollBackEmailChange( $user , $userKey ) ;
+        }) ;
     }
 
     /**
@@ -440,112 +289,23 @@ trait EmailChangeTrait
             return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Missing userId or code' ) ;
         }
 
-        $user = $this->resolveUserByIdentifier( $userId ) ;
+        // The code is checked before the account is reserved : a busy account
+        // is told only to who holds the code, never to who tries identifiers.
+        $user = $this->findEmailChange( $userId , $code ) ;
 
-        if( !$user )
+        if( $user === null )
         {
-            // Opaque to caller — but log the real cause server-side
-            // for diagnostics. Same applies to every branch below.
-            $this->logger?->warning( "EmailChange/confirm rejected: no user resolved for identifier=$userId" ) ;
             return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
         }
 
-        $storedHash = (string) ( $user->{ User::PENDING_EMAIL_CODE_HASH       } ?? '' ) ;
-        $expiresAt  = (string) ( $user->{ User::PENDING_EMAIL_CODE_EXPIRES_AT } ?? '' ) ;
-        $newEmail   = (string) ( $user->{ User::PENDING_EMAIL                 } ?? '' ) ;
-        $oldEmail   = (string) ( $user->{ Schema::EMAIL                       } ?? '' ) ;
-        $userKey    = (string) ( $user->{ Schema::_KEY                        } ?? '' ) ;
-
-        if( $storedHash === '' || $expiresAt === '' || $newEmail === '' || $userKey === '' )
+        return $this->reservedEmailChange( (string) $user->{ Schema::_KEY } , function() use( $userId , $code ) :array
         {
-            $this->logger?->warning( "EmailChange/confirm rejected: missing pending state on user $userKey (hashLen=" . strlen( $storedHash ) . ", expiresAt='$expiresAt', pendingLen=" . strlen( $newEmail ) . ')' ) ;
-            return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
-        }
+            $user = $this->findEmailChange( $userId , $code ) ;
 
-        if( !hash_equals( $storedHash , $this->hashCode( $code ) ) )
-        {
-            $this->logger?->warning( "EmailChange/confirm rejected: hash mismatch on user $userKey" ) ;
-            return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
-        }
-
-        if( $this->isCodeExpired( $expiresAt ) )
-        {
-            $this->logger?->warning( "EmailChange/confirm rejected: code expired on user $userKey (expiresAt=$expiresAt)" ) ;
-            return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
-        }
-
-        $verifyResult = $this->zitadelClient?->verifyEmail( $userId , $code ) ?? [] ;
-
-        if( !( $verifyResult[ ZitadelOutput::SUCCESS ] ?? false ) )
-        {
-            // Discriminate "code rejected by Zitadel" (likely already
-            // handled by our own hash check, but Zitadel may have
-            // expired it server-side faster) from a transport / 5xx.
-            $status = (int) ( $verifyResult[ ZitadelOutput::STATUS ] ?? 0 ) ;
-
-            $this->logger?->warning( "EmailChange/confirm rejected: Zitadel verifyEmail failed for user $userKey" . $this->formatZitadelError( $verifyResult ) ) ;
-
-            if( $status >= 400 && $status < 500 )
-            {
-                return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
-            }
-
-            return $this->emailChangeError
-            (
-                HttpStatusCode::BAD_GATEWAY ,
-                ApiReason::ZITADEL_VERIFY_FAILED ,
-                'Identity provider could not verify the email' . $this->formatZitadelError( $verifyResult )
-            ) ;
-        }
-
-        // Best-effort username alignment — failure here would leave the
-        // login key pointing at the previous address, which is wrong but
-        // not catastrophic (Zitadel still routes the email correctly).
-        // We log a warning rather than fail the whole confirm, because
-        // the user's primary expectation is « my new email is active
-        // now ». setUsername() returns a structured result instead of
-        // throwing, so the outcome must be inspected explicitly — a
-        // bare try/catch here would silently swallow a rejected call.
-        try
-        {
-            $usernameResult = $this->zitadelClient?->setUsername( $userId , $newEmail ) ?? [] ;
-
-            if( !( $usernameResult[ ZitadelOutput::SUCCESS ] ?? false ) )
-            {
-                $this->logger?->warning
-                (
-                    "Username alignment failed after email confirm for user $userKey"
-                    . $this->formatZitadelError( $usernameResult )
-                ) ;
-            }
-        }
-        catch( Throwable $e )
-        {
-            $this->logger?->warning( "Username alignment failed after email confirm for user $userKey: " . $e->getMessage() ) ;
-        }
-
-        $now = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
-
-        $this->usersModel?->update
-        ([
-            Arango::KEY   => Schema::_KEY ,
-            Arango::VALUE => $userKey ,
-            Arango::DOC   =>
-            [
-                Schema::EMAIL                         => $newEmail ,
-                User::PENDING_EMAIL                 => null ,
-                User::PENDING_EMAIL_SINCE           => null ,
-                User::PENDING_EMAIL_CODE_HASH       => null ,
-                User::PENDING_EMAIL_CODE_EXPIRES_AT => null ,
-                Schema::MODIFIED                    => $now ,
-            ] ,
-        ]) ;
-
-        $this->sendChangeConfirmedEmail( $user , $oldEmail , $newEmail ) ;
-
-        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
-
-        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
+            return $user === null
+                 ? $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' )
+                 : $this->completeEmailChange( $user , $userId , $code ) ;
+        }) ;
     }
 
     /**
@@ -590,6 +350,7 @@ trait EmailChangeTrait
      * consumer's constructor, right after the parent constructor.
      *
      * @param array          $init      Accepts:
+     *                                  - {@see self::ACCOUNT_RESERVATIONS} (service id or instance)
      *                                  - {@see self::ZITADEL_CLIENT}      (service id or instance)
      *                                  - {@see self::MAILER}              (service id or instance)
      *                                  - {@see self::EMAIL_CONFIG}        (logoUrl / companyName / supportEmail / from)
@@ -601,9 +362,10 @@ trait EmailChangeTrait
      */
     protected function initializeEmailChange( array $init , ?Container $container ) :void
     {
-        $this->initializeInvitationsModel( $init , $container ) ;
-        $this->initializeMailer          ( $init , $container ) ;
-        $this->initializeZitadelClient   ( $init , $container ) ;
+        $this->initializeAccountReservations( $init , $container ) ;
+        $this->initializeInvitationsModel   ( $init , $container ) ;
+        $this->initializeMailer             ( $init , $container ) ;
+        $this->initializeZitadelClient      ( $init , $container ) ;
 
         $emailConfig = $init[ self::EMAIL_CONFIG ] ?? [] ;
 
@@ -860,6 +622,97 @@ trait EmailChangeTrait
     }
 
     /**
+     * Has Zitadel verify the code, then swaps the address of the account. Runs while the account is reserved.
+     *
+     * @param object $user   The account, as {@see findEmailChange()} read it.
+     * @param string $userId The Zitadel identifier.
+     * @param string $code   The code of the link.
+     *
+     * @return array<string,mixed>
+     *
+     * @throws Throwable
+     */
+    private function completeEmailChange( object $user , string $userId , string $code ) :array
+    {
+        $newEmail = (string) ( $user->{ User::PENDING_EMAIL } ?? '' ) ;
+        $oldEmail = (string) ( $user->{ Schema::EMAIL       } ?? '' ) ;
+        $userKey  = (string) ( $user->{ Schema::_KEY        } ?? '' ) ;
+
+        $verifyResult = $this->zitadelClient?->verifyEmail( $userId , $code ) ?? [] ;
+
+        if( !( $verifyResult[ ZitadelOutput::SUCCESS ] ?? false ) )
+        {
+            // Discriminate "code rejected by Zitadel" (likely already
+            // handled by our own hash check, but Zitadel may have
+            // expired it server-side faster) from a transport / 5xx.
+            $status = (int) ( $verifyResult[ ZitadelOutput::STATUS ] ?? 0 ) ;
+
+            $this->logger?->warning( "EmailChange/confirm rejected: Zitadel verifyEmail failed for user $userKey" . $this->formatZitadelError( $verifyResult ) ) ;
+
+            if( $status >= 400 && $status < 500 )
+            {
+                return $this->emailChangeError( HttpStatusCode::BAD_REQUEST , ApiReason::INVALID_OR_EXPIRED_CODE , 'Invalid or expired code' ) ;
+            }
+
+            return $this->emailChangeError
+            (
+                HttpStatusCode::BAD_GATEWAY ,
+                ApiReason::ZITADEL_VERIFY_FAILED ,
+                'Identity provider could not verify the email' . $this->formatZitadelError( $verifyResult )
+            ) ;
+        }
+
+        // Best-effort username alignment — failure here would leave the
+        // login key pointing at the previous address, which is wrong but
+        // not catastrophic (Zitadel still routes the email correctly).
+        // We log a warning rather than fail the whole confirm, because
+        // the user's primary expectation is « my new email is active
+        // now ». setUsername() returns a structured result instead of
+        // throwing, so the outcome must be inspected explicitly — a
+        // bare try/catch here would silently swallow a rejected call.
+        try
+        {
+            $usernameResult = $this->zitadelClient?->setUsername( $userId , $newEmail ) ?? [] ;
+
+            if( !( $usernameResult[ ZitadelOutput::SUCCESS ] ?? false ) )
+            {
+                $this->logger?->warning
+                (
+                    "Username alignment failed after email confirm for user $userKey"
+                    . $this->formatZitadelError( $usernameResult )
+                ) ;
+            }
+        }
+        catch( Throwable $e )
+        {
+            $this->logger?->warning( "Username alignment failed after email confirm for user $userKey: " . $e->getMessage() ) ;
+        }
+
+        $now = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
+
+        $this->usersModel?->update
+        ([
+            Arango::KEY   => Schema::_KEY ,
+            Arango::VALUE => $userKey ,
+            Arango::DOC   =>
+            [
+                Schema::EMAIL                         => $newEmail ,
+                User::PENDING_EMAIL                 => null ,
+                User::PENDING_EMAIL_SINCE           => null ,
+                User::PENDING_EMAIL_CODE_HASH       => null ,
+                User::PENDING_EMAIL_CODE_EXPIRES_AT => null ,
+                Schema::MODIFIED                    => $now ,
+            ] ,
+        ]) ;
+
+        $this->sendChangeConfirmedEmail( $user , $oldEmail , $newEmail ) ;
+
+        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
+
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
+    }
+
+    /**
      * Builds the uniform error shape returned by every protected flow
      * method ({@see applyEmailChange()}, {@see confirmEmailChange()},
      * {@see cancelEmailChange()}). The shape is consumed by
@@ -901,6 +754,56 @@ trait EmailChangeTrait
         }
 
         return null ;
+    }
+
+    /**
+     * Finds the account whose pending change waits for this code, or `null`.
+     *
+     * The cause of a refusal goes to the log, never to the caller.
+     *
+     * @param string $userId The Zitadel identifier.
+     * @param string $code   The code of the link.
+     *
+     * @return object|null
+     *
+     * @throws Throwable
+     */
+    private function findEmailChange( string $userId , string $code ) :?object
+    {
+        $user = $this->resolveUserByIdentifier( $userId ) ;
+
+        if( !$user )
+        {
+            // Opaque to caller — but log the real cause server-side
+            // for diagnostics. Same applies to every branch below.
+            $this->logger?->warning( "EmailChange/confirm rejected: no user resolved for identifier=$userId" ) ;
+            return null ;
+        }
+
+        $storedHash = (string) ( $user->{ User::PENDING_EMAIL_CODE_HASH       } ?? '' ) ;
+        $expiresAt  = (string) ( $user->{ User::PENDING_EMAIL_CODE_EXPIRES_AT } ?? '' ) ;
+        $newEmail   = (string) ( $user->{ User::PENDING_EMAIL                 } ?? '' ) ;
+        $userKey    = (string) ( $user->{ Schema::_KEY                        } ?? '' ) ;
+
+        if( $storedHash === '' || $expiresAt === '' || $newEmail === '' || $userKey === '' )
+        {
+            $this->logger?->warning( "EmailChange/confirm rejected: missing pending state on user $userKey (hashLen=" . strlen( $storedHash ) . ", expiresAt='$expiresAt', pendingLen=" . strlen( $newEmail ) . ')' ) ;
+            return null ;
+        }
+
+        if( !hash_equals( $storedHash , $this->hashCode( $code ) ) )
+        {
+            $this->logger?->warning( "EmailChange/confirm rejected: hash mismatch on user $userKey" ) ;
+            return null ;
+        }
+
+        if( $this->isCodeExpired( $expiresAt ) )
+        {
+            $this->logger?->warning( "EmailChange/confirm rejected: code expired on user $userKey (expiresAt=$expiresAt)" ) ;
+            return null ;
+        }
+
+        return $user ;
     }
 
     /**
@@ -1029,6 +932,133 @@ trait EmailChangeTrait
     }
 
     /**
+     * Asks Zitadel for a code, keeps its hash and mails the link. Runs while the account is reserved.
+     *
+     * @param string $userKey
+     * @param string $newEmail The address, trimmed and in lowercase.
+     *
+     * @return array<string,mixed>
+     *
+     * @throws Throwable
+     */
+    private function requestEmailChange( string $userKey , string $newEmail ) :array
+    {
+        $user = $this->resolveUserByKey( $userKey ) ;
+
+        if( !$user )
+        {
+            return $this->emailChangeError( HttpStatusCode::NOT_FOUND , null , 'User not found' ) ;
+        }
+
+        if( strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) === $newEmail )
+        {
+            return empty( $user->{ User::PENDING_EMAIL } ?? null )
+                 ? [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ]
+                 : $this->rollBackEmailChange( $user , $userKey ) ;
+        }
+
+        // Uniqueness check across the whole user collection (active or
+        // pending). Reuses the same constraint enforced at creation by
+        // the unique sparse index on users.email.
+        if( $this->isEmailAlreadyUsed( $newEmail , (string) ( $user->{ Schema::_KEY } ?? '' ) ) )
+        {
+            return $this->emailChangeError( HttpStatusCode::CONFLICT , ApiReason::EMAIL_ALREADY_USED , 'This email address is already used by another account.' ) ;
+        }
+
+        $identifier = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
+
+        if( $identifier === '' )
+        {
+            // Legacy / synthetic users created before the Zitadel sync
+            // landed cannot be migrated through this flow — they have no
+            // counterpart on the OIDC side to drive the verification.
+            return $this->emailChangeError( HttpStatusCode::CONFLICT , null , 'User has no Zitadel identifier — email change cannot be initiated.' ) ;
+        }
+
+        // Branch on the user's lifecycle state. An inactive user (one
+        // that has never logged in) has no session, no password and no
+        // validated identity — there is nothing for the verification
+        // mail to protect against, and the « old » address is
+        // potentially a typo in the first place. Admins go through a
+        // direct change instead, with the new address marked verified
+        // immediately on Zitadel.
+        if( ( $user->{ User::ACTIVATED } ?? false ) !== true )
+        {
+            return $this->applyDirectEmailChange( $user , $userKey , $identifier , $newEmail ) ;
+        }
+
+        $zitadelResult = $this->zitadelClient?->setEmail( $identifier , $newEmail ) ?? [] ;
+
+        if( !( $zitadelResult[ ZitadelOutput::SUCCESS ] ?? false ) )
+        {
+            return $this->emailChangeError
+            (
+                HttpStatusCode::BAD_GATEWAY ,
+                ApiReason::ZITADEL_SYNC_FAILED ,
+                'Identity provider refused the email update' . $this->formatZitadelError( $zitadelResult )
+            ) ;
+        }
+
+        $code = $this->extractVerificationCode( $zitadelResult ) ;
+
+        if( $code === null )
+        {
+            return $this->emailChangeError( HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_SYNC_FAILED , 'Identity provider did not return a verification code' ) ;
+        }
+
+        $now       = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
+        $expiresAt = gmdate( Iso8601Format::DATE_TIME_ZULU , time() + ( $this->changeEmailExpirationHours * 3600 ) ) ;
+
+        $this->usersModel?->update
+        ([
+            Arango::KEY   => Schema::_KEY ,
+            Arango::VALUE => $userKey ,
+            Arango::DOC   =>
+            [
+                User::PENDING_EMAIL                 => $newEmail ,
+                User::PENDING_EMAIL_SINCE           => $now ,
+                User::PENDING_EMAIL_CODE_HASH       => $this->hashCode( $code ) ,
+                User::PENDING_EMAIL_CODE_EXPIRES_AT => $expiresAt ,
+                Schema::MODIFIED                    => $now ,
+            ] ,
+        ]) ;
+
+        $this->sendChangeRequestEmail( $user , $newEmail , $code , $expiresAt ) ;
+
+        // Security : also notify the OLD address that a change has been
+        // requested. Gives the legitimate user a window to spot a
+        // hijacked-session attack and cancel via DELETE /me/email/pending
+        // BEFORE the attacker can click the verification link. Standard
+        // pattern (GitHub, Stripe, Auth0). Best-effort — a failure here
+        // does not roll back the change request.
+        $this->sendChangeRequestedNoticeEmail( $user , $newEmail , $now , $expiresAt ) ;
+
+        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
+
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
+    }
+
+    /**
+     * Runs a phase of the flow alone on the account, or refuses it.
+     *
+     * @param string                          $userKey
+     * @param callable(): array<string,mixed> $phase
+     *
+     * @return array<string,mixed>
+     *
+     * @throws Throwable
+     */
+    private function reservedEmailChange( string $userKey , callable $phase ) :array
+    {
+        return $this->whileAccountReserved
+        (
+            $userKey ,
+            $phase ,
+            fn() :array => $this->emailChangeError( HttpStatusCode::CONFLICT , ApiReason::ACCOUNT_BUSY , 'Another request is running on this account.' )
+        ) ;
+    }
+
+    /**
      * @param string $identifier
      *
      * @return object|null
@@ -1082,6 +1112,85 @@ trait EmailChangeTrait
         ([
             Arango::VALUE => $userKey ,
         ]) ;
+    }
+
+    /**
+     * Gives Zitadel the current address back, then clears the pending change. Runs while the account is reserved.
+     *
+     * @param object $user
+     * @param string $userKey
+     *
+     * @return array<string,mixed>
+     *
+     * @throws Throwable
+     */
+    private function rollBackEmailChange( object $user , string $userKey ) :array
+    {
+        if( empty( $user->{ User::PENDING_EMAIL } ?? null ) )
+        {
+            // Nothing to cancel — return success with the current state.
+            return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $user ] ;
+        }
+
+        $identifier  = (string) ( $user->{ Schema::IDENTIFIER } ?? '' ) ;
+        $currentEmail = strtolower( (string) ( $user->{ Schema::EMAIL } ?? '' ) ) ;
+
+        if( $identifier !== '' && $currentEmail !== '' && $this->zitadelClient === null )
+        {
+            return $this->emailChangeError
+            (
+                HttpStatusCode::SERVICE_UNAVAILABLE ,
+                ApiReason::ZITADEL_NOT_CONFIGURED ,
+                'Zitadel client is not configured'
+            ) ;
+        }
+
+        if( $identifier !== '' && $currentEmail !== '' && $this->zitadelClient !== null )
+        {
+            // Roll Zitadel back to the current address. We send a
+            // plain `email.email` payload without a `verification`
+            // discriminator — Zitadel keeps the existing verified
+            // state on the address since it has not changed, and the
+            // outstanding code is invalidated server-side.
+            try
+            {
+                $rollback = $this->zitadelClient->setEmail( $identifier , $currentEmail ) ;
+
+                if( !( $rollback[ ZitadelOutput::SUCCESS ] ?? false ) )
+                {
+                    return $this->emailChangeError
+                    (
+                        HttpStatusCode::BAD_GATEWAY ,
+                        ApiReason::ZITADEL_ROLLBACK_FAILED ,
+                        'Identity provider refused the rollback' . $this->formatZitadelError( $rollback )
+                    ) ;
+                }
+            }
+            catch( Throwable $e )
+            {
+                return $this->emailChangeError( HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_ROLLBACK_FAILED , $e->getMessage() ) ;
+            }
+        }
+
+        $now = gmdate( Iso8601Format::DATE_TIME_ZULU ) ;
+
+        $this->usersModel?->update
+        ([
+            Arango::KEY   => Schema::_KEY ,
+            Arango::VALUE => $userKey ,
+            Arango::DOC   =>
+            [
+                User::PENDING_EMAIL                 => null ,
+                User::PENDING_EMAIL_SINCE           => null ,
+                User::PENDING_EMAIL_CODE_HASH       => null ,
+                User::PENDING_EMAIL_CODE_EXPIRES_AT => null ,
+                Schema::MODIFIED                    => $now ,
+            ] ,
+        ]) ;
+
+        $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
+
+        return [ EmailChangeResult::OK => true , EmailChangeResult::USER => $refetched ] ;
     }
 
     /**

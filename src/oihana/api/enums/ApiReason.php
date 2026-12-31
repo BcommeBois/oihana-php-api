@@ -22,6 +22,13 @@ class ApiReason
     use ConstantsTrait ;
 
     /**
+     * `409`. Another request is running on the same account : an invitation
+     * is being sent, or its email address is being changed. Nothing was
+     * done ; the person may try again once the other request has ended.
+     */
+    public const string ACCOUNT_BUSY = 'account_busy' ;
+
+    /**
      * `401`. The caller's account is disabled (`user.status='disabled'`)
      * or has been deleted. The UI should redirect to a dedicated
      * « account disabled » page rather than the generic re-login flow.
@@ -197,6 +204,13 @@ class ApiReason
      * log, not in the response.
      */
     public const string INVALID_OR_EXPIRED_CODE = 'invalid_or_expired_code' ;
+
+    /**
+     * `409`. The invitation of this person left less than a minute ago. A
+     * new one would make the link already received useless. It may be sent
+     * again after a minute.
+     */
+    public const string INVITATION_JUST_SENT = 'invitation_just_sent' ;
 
     /**
      * `429`. An invitation was sent as many times as allowed ; `limit` tells
