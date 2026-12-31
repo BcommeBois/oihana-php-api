@@ -468,6 +468,9 @@ final class ZitadelServiceTraitTest extends TestCase
         $this->assertSame( [] , $this->messages( LogLevel::WARNING ) ) ;
     }
 
+    /**
+     * Without the list, a key left behind by a former rotation may still work : the answer never tells the contrary.
+     */
     public function testAListZitadelRefusesLeavesTheKeyOfTheRowToDelete() :void
     {
         $model = $this->documents( $this->service() ) ;
@@ -481,6 +484,7 @@ final class ZitadelServiceTraitTest extends TestCase
         $response = $this->rotate( $this->host( $model , $zitadel ) ) ;
 
         $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertFalse( $this->decoded( $response )[ Output::RESULT ][ ServicesController::PREVIOUS_KEY_REVOKED ] ?? null ) ;
         $this->assertLogged( LogLevel::WARNING , 'could not be listed, only the one on its row is deleted: fictional refusal' ) ;
     }
 

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `409` `service_key_changed` (`ApiReason::SERVICE_KEY_CHANGED`) : the key of the other renewal is the one that works.
   - Every key Zitadel listed before the new one is deleted, not only the one of the row : a key left behind goes at the next
     renewal. When the list cannot be read, the key of the row is deleted, as before.
-  - The answer tells it : `previousKeyRevoked` is `false` when a former key still works.
+  - The answer tells it : `previousKeyRevoked` is `false` when a former key still works, or when Zitadel refused the list and one
+    may still work.
   - A write whose answer was lost is read again : the key is served when the row holds it. It was deleted, and the row kept a key
     that no longer existed.
 

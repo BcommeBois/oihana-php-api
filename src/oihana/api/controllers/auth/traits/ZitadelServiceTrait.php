@@ -72,7 +72,8 @@ trait ZitadelServiceTrait
 
     /**
      * The field of a rotation's answer that says whether every earlier key
-     * was deleted. `false` : at least one of them still works.
+     * was deleted. `false` : at least one of them still works, or may still
+     * work because Zitadel refused to list them.
      */
     public const string PREVIOUS_KEY_REVOKED = 'previousKeyRevoked' ;
 
@@ -712,8 +713,8 @@ trait ZitadelServiceTrait
      * of a rotation that starts once this one is recorded.
      *
      * Deleting them is best-effort : the new key is the valid one, and it
-     * is served whatever happens. What could not be deleted is logged and
-     * told to the caller, and the next rotation tries again.
+     * is served whatever happens. What could not be deleted, or listed, is
+     * logged and told to the caller, and the next rotation tries again.
      *
      * The caller checks beforehand that the client exists and that the
      * service is linked to Zitadel — see {@see self::performKeyRotation()}.
@@ -739,7 +740,8 @@ trait ZitadelServiceTrait
 
         try
         {
-            $earlierKeyIds = $this->listKeyIds( $userId , $name , $oldKeyId ) ;
+            $listedKeyIds  = $this->listKeyIds( $userId , $name ) ;
+            $earlierKeyIds = array_unique( array_filter( [ $oldKeyId , ...( $listedKeyIds ?? [] ) ] ) ) ;
 
             $key = $this->zitadelClient->createUserKey( $userId ) ;
 
@@ -782,7 +784,7 @@ trait ZitadelServiceTrait
             [
                 Oihana::KEY_ID             => $newKeyId ,
                 Oihana::KEYFILE            => $this->enrichKeyfile( $key->{ Zitadel::KEYFILE } ) ,
-                self::PREVIOUS_KEY_REVOKED => $revoked ,
+                self::PREVIOUS_KEY_REVOKED => $revoked && $listedKeyIds !== null , // unlisted, a forgotten key may still work
             ] ;
         }
         catch( Throwable $e )
@@ -854,21 +856,19 @@ trait ZitadelServiceTrait
     }
 
     /**
-     * Lists the keys of a service that work on Zitadel, with the one its
-     * row holds.
+     * Lists the keys of a service that work on Zitadel.
      *
      * When Zitadel refuses the list, the key of the row is all there is to
      * delete : the rotation goes on, and the failure is logged.
      *
-     * @param string      $userId   The Machine User id of the service.
-     * @param string      $name     The service display name, for the log.
-     * @param string|null $rowKeyId The key the service row holds.
+     * @param string $userId The Machine User id of the service.
+     * @param string $name   The service display name, for the log.
      *
-     * @return list<string> The ids of the keys, each one once.
+     * @return list<string>|null The ids of the keys, `null` when they could not be listed.
      */
-    private function listKeyIds( string $userId , string $name , ?string $rowKeyId ) :array
+    private function listKeyIds( string $userId , string $name ) :?array
     {
-        $keyIds = [ $rowKeyId ] ;
+        $keyIds = [] ;
 
         try
         {
@@ -880,9 +880,11 @@ trait ZitadelServiceTrait
         catch( Throwable $e )
         {
             $this->logger?->warning( "The keys of service \"$name\" could not be listed, only the one on its row is deleted: " . $e->getMessage() ) ;
+
+            return null ;
         }
 
-        return array_values( array_unique( array_filter( $keyIds , static fn( mixed $keyId ) :bool => is_string( $keyId ) && $keyId !== '' ) ) ) ;
+        return array_values( array_filter( $keyIds , static fn( mixed $keyId ) :bool => is_string( $keyId ) && $keyId !== '' ) ) ;
     }
 
     /**
