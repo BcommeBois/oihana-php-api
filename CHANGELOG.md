@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Slim 4.16.3 is required** (2026-12-31) — `slim/slim` `^4.16.3` closes a second memory exhaustion in the reading of an XML
+  body, through the default attributes of a DTD (GHSA-h797-3cr3-pc3x). 4.16.2 closed the one of the entities only.
+  `applicationMiddlewares()` adds `BodyParsingMiddleware`, so every route reads such a body. No code changes.
 - **The level of an account protects its roles and its services too** (2026-12-31) — a caller changes an account only when their
   level is above that of the account. What belongs to the account did not follow the rule everywhere.
   - Giving a role to an account, or taking one back (`AuthEdgesController`, mode `role_level`), compared the level of the role

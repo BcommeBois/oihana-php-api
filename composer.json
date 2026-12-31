@@ -129,7 +129,7 @@
         "slim/csrf"                  : "^1.5.2" ,
         "slim/http-cache"            : "^1.2.0" ,
         "slim/psr7"                  : "^1.9.0" ,
-        "slim/slim"                  : "^4.16.2" ,
+        "slim/slim"                  : "^4.16.3" ,
         "slim/twig-view"             : "^3.4" ,
         "somnambulist/validation"    : "^1.12" ,
         "symfony/console"            : "^8.0" ,
