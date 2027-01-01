@@ -14,10 +14,16 @@ use oihana\enums\Output;
 use oihana\files\enums\FileMimeType;
 
 use Psr\Http\Message\ResponseInterface;
+
+use RuntimeException;
+use SensitiveParameter;
+
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Style\SymfonyStyle;
+
+use function oihana\commands\helpers\askSecret;
 
 /**
  * Shared HTTP wiring for integration test commands.
@@ -219,6 +225,11 @@ trait ApiClientTrait
     /**
      * Builds the Guzzle client used by every HTTP helper of this trait.
      *
+     * A token that is not given is asked for, without showing it
+     * ({@see askTokens()}) : `--token`, then `--target-token` on a command
+     * that has it. The base URL is resolved and written first, so that the
+     * question tells which server the token is for.
+     *
      * Resolves the base URL with the following priority via
      * {@see resolveBaseUrl()} :
      *
@@ -227,7 +238,7 @@ trait ApiClientTrait
      *   3. otherwise the consumer is told to pass `--url` and `null` is
      *      returned — no silent hardcoded fallback.
      *
-     * Returns `null` when no token was provided OR when no base URL could
+     * Returns `null` when no token is given OR when no base URL could
      * be resolved. The caller checks the return value and exits cleanly
      * (the trait writes an explanatory error on `$io` in both cases).
      *
@@ -244,14 +255,6 @@ trait ApiClientTrait
      */
     public function buildApiClient( InputInterface $input , SymfonyStyle $io ) :?Client
     {
-        $token = $input->getOption( self::OPTION_TOKEN ) ;
-
-        if( !is_string( $token ) || $token === '' )
-        {
-            $io->error( 'Please provide a PKCE access token with --token' ) ;
-            return null ;
-        }
-
         $baseUrl = $this->resolveBaseUrl( $input , $io ) ;
 
         if( $baseUrl === null )
@@ -259,10 +262,17 @@ trait ApiClientTrait
             return null ;
         }
 
-        $this->resolvedToken = $token ;
-
         $io->writeln( "  API: <comment>$baseUrl</comment>" ) ;
         $io->writeln( '' ) ;
+
+        $token = $this->askTokens( $input , $io ) ;
+
+        if( $token === null )
+        {
+            return null ;
+        }
+
+        $this->resolvedToken = $token ;
 
         return $this->buildBearerClient( $baseUrl , $token ) ;
     }
@@ -295,7 +305,7 @@ trait ApiClientTrait
      *
      * @return Client The configured Guzzle client.
      */
-    public function buildBearerClient( string $baseUrl , string $token , int $timeout = self::DEFAULT_TIMEOUT ) :Client
+    public function buildBearerClient( string $baseUrl , #[SensitiveParameter] string $token , int $timeout = self::DEFAULT_TIMEOUT ) :Client
     {
         return new Client
         ([
@@ -365,7 +375,8 @@ trait ApiClientTrait
      *
      * Neither option carries a default value — the base URL falls back on
      * `$this->baseUrl` resolved at construction time (see
-     * {@see initializeApiClient()}), and the token is required.
+     * {@see initializeApiClient()}), and {@see buildApiClient()} asks for a
+     * token that is not given.
      *
      * Consumers that also need a secondary identity should additionally
      * call {@see configureTargetTokenOption()}.
@@ -374,7 +385,7 @@ trait ApiClientTrait
      */
     public function configureApiClientOptions() :void
     {
-        $this->addOption( self::OPTION_TOKEN , 't' , InputOption::VALUE_REQUIRED , 'PKCE access token for API authentication' ) ;
+        $this->addOption( self::OPTION_TOKEN , 't' , InputOption::VALUE_REQUIRED , 'PKCE access token for API authentication. Leave it out to be asked for it, without showing it.' ) ;
         $this->addOption( self::OPTION_URL   , 'u' , InputOption::VALUE_OPTIONAL , 'API base URL (overrides the configured baseUrl)' ) ;
     }
 
@@ -394,7 +405,7 @@ trait ApiClientTrait
             self::OPTION_TARGET_TOKEN ,
             'g' ,
             InputOption::VALUE_OPTIONAL ,
-            'Secondary PKCE access token used for negative-assertion HTTP calls'
+            'Secondary PKCE access token used for negative-assertion HTTP calls. Leave it out to be asked for it, Enter to go without.'
         ) ;
     }
 
@@ -702,6 +713,72 @@ trait ApiClientTrait
     // =========================================================================
     // Private — Internal engines
     // =========================================================================
+
+    /**
+     * Asks for the tokens that are not given, without showing them, and writes each one in its option : whoever
+     * reads the option later finds it.
+     *
+     * The second token is asked for on a command that has `--target-token`, and may be left out. Without
+     * interaction (`-n`), nothing is asked.
+     *
+     * A token given on the command line is used, with a reminder : the terminal has already shown it.
+     *
+     * @param InputInterface $input The command input carrying the tokens.
+     * @param SymfonyStyle   $io    The IO style the questions are asked with.
+     *
+     * @return string|null The first token, or `null` when there is none — the error is then written on `$io`.
+     */
+    private function askTokens( InputInterface $input , SymfonyStyle $io ) :?string
+    {
+        $questions = [ self::OPTION_TOKEN => 'Access token (hidden) : ' ] ;
+
+        if( $input->hasOption( self::OPTION_TARGET_TOKEN ) )
+        {
+            $questions[ self::OPTION_TARGET_TOKEN ] = 'Second token, --target-token (hidden, Enter to go without) : ' ;
+        }
+
+        $missing = array_filter( $questions , fn( string $option ) :bool => in_array( $input->getOption( $option ) , [ null , '' ] , true ) , ARRAY_FILTER_USE_KEY ) ;
+
+        if( count( $missing ) < count( $questions ) )
+        {
+            $io->writeln( '  <comment>⚠ A token on the command line is shown by the terminal and kept in its history. Leave it out to be asked for it.</comment>' ) ;
+        }
+
+        foreach( $missing as $option => $question )
+        {
+            try
+            {
+                $token = askSecret( "  $question" , $input , $io->getErrorStyle() ) ;
+            }
+            catch( RuntimeException $e )
+            {
+                $io->error( $e->getMessage() ) ;
+
+                return null ;
+            }
+
+            if( $token !== null )
+            {
+                $input->setOption( $option , $token ) ;
+
+                $io->writeln( sprintf( '  <info>✓</info> token received (%d characters)' , strlen( $token ) ) ) ;
+            }
+            elseif( $option === self::OPTION_TOKEN )
+            {
+                $io->error( 'No access token given : answer the question, or pass --token.' ) ;
+
+                return null ;
+            }
+            else
+            {
+                $io->writeln( '  <comment>·</comment> no second token' ) ;
+            }
+        }
+
+        $io->writeln( '' ) ;
+
+        return (string) $input->getOption( self::OPTION_TOKEN ) ;
+    }
 
     /**
      * Executes an HTTP request and returns only its status code, swallowing

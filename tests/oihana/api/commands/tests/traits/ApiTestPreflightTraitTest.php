@@ -111,7 +111,7 @@ final class ApiTestPreflightTraitTest extends TestCase
         $written = $output->fetch() ;
 
         $this->assertStringContainsString( '401' , $written ) ;
-        $this->assertStringContainsString( '--token' , $written ) ;
+        $this->assertStringContainsString( 'fresh PKCE token' , $written ) ;
     }
 
     public function testACommandCanAddItsOwnWordToTheDeadTokenCase() :void

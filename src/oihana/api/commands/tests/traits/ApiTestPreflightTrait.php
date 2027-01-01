@@ -85,7 +85,7 @@ trait ApiTestPreflightTrait
         {
             $io->error( array_merge
             (
-                [ 'Authentication failed (HTTP 401) — generate a fresh PKCE token and re-run with --token <new_token>.' ] ,
+                [ 'Authentication failed (HTTP 401) — generate a fresh PKCE token and run the command again.' ] ,
                 $andAlso
             )) ;
 

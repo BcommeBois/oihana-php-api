@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The live test commands ask for their tokens, without showing them** (2027-01-01) — a token had to be written on the command line,
+  where the terminal shows it, its history keeps it, and a copy of the output carries it away. Leave `--token` out : the command asks.
+  - `ApiClientTrait::buildApiClient()` asks for the access token, then for the second one on a command that has `--target-token`.
+    Enter goes without the second. The address of the API is written first : the question tells which server the token is for.
+  - `--token` and `--target-token` still work, with a line that reminds what the terminal has shown.
+  - The token of `buildBearerClient()` is a `#[SensitiveParameter]` : the traces of PHP leave it out.
+  - After a `401`, the message says to run the command again, no longer to write the token after `--token`.
+
+  ⚠️ A command launched with nobody at the keyboard needs `-n` : without a token it then stops, as before, instead of asking. Needs
+  `askSecret()` of `oihana/php-commands`.
 - **The sessions of everyone can be closed by a route** (2027-01-01) — after an incident, `command:auth:sessions:revoke:all` asked
   for an access to the server. `SessionsController::deleteAll()`, for `DELETE /sessions`, does it from an application.
   - Every session is closed, those of the highest accounts included, and the access tokens issued until now are refused. The
