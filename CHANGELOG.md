@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The level of an account protects its permissions, its identities and what its services hold** (2026-12-31) — the rule already
+  held the roles of an account and its services. It holds what is given to them too.
+  - `AuthEdgesController::SOURCE` tells what an edge starts from, whose level is compared before the edge is written or removed :
+    `SOURCE_ACCOUNT` (the account), `SOURCE_SERVICE` (its owner) or `SOURCE_ROLE` (the role itself). The first two answer `403`
+    `level_hierarchy_violation`, the last one `403` `role_level_too_high`, as the change of the role does : the same level stays
+    allowed.
+  - `UserIdentitiesController` compares the level of the account, without an option. The accounts are read in the model of the
+    source, or in `USERS_MODEL`.
+  - Everyone keeps what is their own in hand. A service without an owner, or whose owner is gone, is not judged.
+  - An unknown source, or a source without the models its comparison needs, throws an `InvalidArgumentException` when the
+    controller is built.
+
+  ⚠️ An application sets `SOURCE` in the definitions of its edges : without it, nothing changes for them, except in the mode
+  `role_level`, whose source was already compared. Two people of the same level no longer change the identities of each other.
 - **A right taken back during a request is refused to the next one** (2026-12-31) — `MemcachedEnforcer` reads the policy once per
   request, and keeps each decision under the version of the policy. When a right changed in the middle of a request, the
   decisions that followed were computed on the former policy and kept under the new version : they were served for five minutes.

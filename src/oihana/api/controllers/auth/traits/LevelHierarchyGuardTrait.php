@@ -36,7 +36,7 @@ use xyz\oihana\schema\auth\User;
  * orthogonal and remains gated by the existing self-* guards
  * (`CANNOT_DELETE_SELF`, `CANNOT_DISABLE_SELF`).
  *
- * The rule also holds what belongs to a user — their roles, their services :
+ * The rule also holds what belongs to a user — their roles, permissions, identities and services :
  * {@see self::ensureAccountHierarchy()} compares the owner, and leaves to
  * everyone what is their own.
  *
@@ -106,7 +106,7 @@ trait LevelHierarchyGuardTrait
     }
 
     /**
-     * Enforces the level hierarchy rule on what belongs to an account : its roles, its services.
+     * Enforces the level hierarchy rule on what belongs to an account : its roles, permissions, identities and services.
      *
      * The caller must be above the account, unless the account is their own : nobody is above their own level.
      * An account that does not exist is not judged.

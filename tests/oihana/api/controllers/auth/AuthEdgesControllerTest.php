@@ -4,6 +4,8 @@ namespace tests\oihana\api\controllers\auth;
 
 use Casbin\Enforcer;
 
+use InvalidArgumentException;
+
 use oihana\api\controllers\auth\AuthEdgesController;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
@@ -62,6 +64,11 @@ class AuthEdgesControllerTest extends TestCase
      * The `_key` of the source vertex of the route.
      */
     private const string ROLE_KEY = '300001' ;
+
+    /**
+     * The `_key` of the owner of a service.
+     */
+    private const string OWNER_KEY = '500001' ;
 
     /**
      * The `_key` of the target vertex of the route.
@@ -981,17 +988,201 @@ class AuthEdgesControllerTest extends TestCase
         $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
     }
 
-    /**
-     * The other edges start from a role, a policy or a service : their source has no level to compare.
-     */
-    public function testTheSourceOfAnotherEdgeIsNotAnAccount() :void
-    {
-        $edges = $this->edgesModel() ;
-        $edges->expects( $this->once() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+    // =========================================================================
+    // SOURCE : the level of what the edge starts from
+    // =========================================================================
 
-        $response = $this->edgesController( edges : $edges , usersModel : $this->usersModelOfLevel( 10 , accountLevel : 1000 ) , withTo : false )->post( $this->callerRequest( 'POST' ) , new Response() , $this->routeArgs() ) ;
+    /**
+     * The two writes of an edge, for an account and for a service, whose owner is compared.
+     *
+     * @return array<string, array{0:string,1:string}>
+     */
+    public static function accountSourceWrites() :array
+    {
+        return
+        [
+            'given to an account'   => [ 'post'   , AuthEdgesController::SOURCE_ACCOUNT ] ,
+            'taken from an account' => [ 'delete' , AuthEdgesController::SOURCE_ACCOUNT ] ,
+            'given to a service'    => [ 'post'   , AuthEdgesController::SOURCE_SERVICE ] ,
+            'taken from a service'  => [ 'delete' , AuthEdgesController::SOURCE_SERVICE ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'accountSourceWrites' )]
+    public function testWhatAnAccountThatIsNotBelowTheCallerHoldsDoesNotChange( string $write , string $source ) :void
+    {
+        foreach( [ 100 , 1000 ] as $accountLevel )
+        {
+            $response = $this->edgeWrittenBy( $write , $source , $this->serviceOf( self::OWNER_KEY ) , $this->usersModelOfLevel( 100 , accountLevel : $accountLevel ) , written : false ) ;
+
+            $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::TARGET_LEVEL => $accountLevel ] ) ;
+        }
+    }
+
+    #[DataProvider( 'accountSourceWrites' )]
+    public function testWhatAnAccountBelowTheCallerHoldsChanges( string $write , string $source ) :void
+    {
+        $response = $this->edgeWrittenBy( $write , $source , $this->serviceOf( self::OWNER_KEY ) , $this->usersModelOfLevel( 100 , accountLevel : 50 ) ) ;
+
+        $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * Nobody is above their own level : a caller still changes what their own account and their own services hold.
+     */
+    #[DataProvider( 'accountSourceWrites' )]
+    public function testTheCallerChangesWhatIsTheirOwn( string $write , string $source ) :void
+    {
+        $response = $this->edgeWrittenBy( $write , $source , $this->serviceOf( self::OWNER_KEY ) , $this->usersModelOfLevel( 100 , accountLevel : 100 , account : self::USER_ID ) ) ;
+
+        $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * The account that is compared is the owner of the service, never the service itself.
+     */
+    public function testTheOwnerOfTheServiceIsTheAccountThatIsRead() :void
+    {
+        $read  = [] ;
+        $users = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getMock() ;
+
+        $users->method( 'get' )->willReturnCallback( function( array $init ) use ( &$read ) :?object
+        {
+            $read[] = $init[ Arango::VALUE ] ;
+
+            return null ;
+        }) ;
+
+        $this->edgeWrittenBy( 'post' , AuthEdgesController::SOURCE_SERVICE , $this->serviceOf( self::OWNER_KEY ) , $users ) ;
+
+        $this->assertSame( [ self::OWNER_KEY ] , $read ) ;
+    }
+
+    /**
+     * A service without an owner is compared to nobody : an administrator still puts it in order.
+     */
+    public function testAServiceWithoutAnOwnerIsNotJudged() :void
+    {
+        foreach( [ null , '' , 42 ] as $owner )
+        {
+            $response = $this->edgeWrittenBy( 'delete' , AuthEdgesController::SOURCE_SERVICE , $this->serviceOf( $owner ) , $this->usersModelOfLevel( 10 , accountLevel : 1000 ) ) ;
+
+            $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        }
+    }
+
+    #[DataProvider( 'roleWrites' )]
+    public function testWhatARoleAboveTheCallerHoldsDoesNotChange( string $write ) :void
+    {
+        $response = $this->edgeWrittenBy( $write , AuthEdgesController::SOURCE_ROLE , $this->roleOfLevel( 1000 ) , $this->usersModelOfLevel( 100 ) , written : false ) ;
+
+        $this->assertFailure( $response , HttpStatusCode::FORBIDDEN , 'Cannot change what is given to the role "director" (level 1000 exceeds your maximum 100)' ) ;
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::ROLE_LEVEL_TOO_HIGH , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::ROLE => 'director' , ApiRefusalField::ROLE_LEVEL => 1000 ] ) ;
+    }
+
+    /**
+     * The rule is the one of the role itself : up to the level of the caller, the same level included.
+     */
+    #[DataProvider( 'roleWrites' )]
+    public function testWhatARoleUpToTheLevelOfTheCallerHoldsChanges( string $write ) :void
+    {
+        foreach( [ 100 , 10 ] as $roleLevel )
+        {
+            $response = $this->edgeWrittenBy( $write , AuthEdgesController::SOURCE_ROLE , $this->roleOfLevel( $roleLevel ) , $this->usersModelOfLevel( 100 ) ) ;
+
+            $this->assertSame( $write === 'post' ? HttpStatusCode::CREATED : HttpStatusCode::OK , $response->getStatusCode() ) ;
+        }
+    }
+
+    /**
+     * A role or a service that does not exist is left to the generic write, which answers 404.
+     */
+    #[DataProvider( 'roleWrites' )]
+    public function testAnUnknownSourceIsLeftToTheGenericWrite( string $write ) :void
+    {
+        foreach( [ AuthEdgesController::SOURCE_ROLE , AuthEdgesController::SOURCE_SERVICE ] as $source )
+        {
+            $response = $this->edgeWrittenBy( $write , $source , null , $this->usersModelOfLevel( 100 , accountLevel : 1000 ) , written : false ) ;
+
+            $this->assertFailure( $response , HttpStatusCode::NOT_FOUND , 'Source document "' . self::ROLE_KEY . '" does not exist' ) ;
+        }
+    }
+
+    /**
+     * 🚨 A source that cannot be read is not a source within reach : nothing is written.
+     */
+    #[DataProvider( 'roleWrites' )]
+    public function testASourceThatCannotBeReadChangesNothing( string $write ) :void
+    {
+        $from = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' , 'exist' ])->getStub() ;
+        $from->method( 'exist' )->willReturn( true ) ;
+        $from->method( 'get'   )->willThrowException( new RuntimeException( 'the base is down' ) ) ;
+
+        foreach( [ AuthEdgesController::SOURCE_ROLE , AuthEdgesController::SOURCE_SERVICE ] as $source )
+        {
+            $response = $this->edgeWrittenBy( $write , $source , $from , $this->usersModelOfLevel( 100 ) , written : false ) ;
+
+            $this->assertFailure( $response , HttpStatusCode::INTERNAL_SERVER_ERROR , 'the base is down' ) ;
+        }
+    }
+
+    /**
+     * Without the option, nothing is compared : a policy belongs to nobody.
+     */
+    public function testASourceThatIsNotToldIsNotCompared() :void
+    {
+        $response = $this->edgeWrittenBy( 'post' , null , $this->roleOfLevel( 1000 ) , $this->usersModelOfLevel( 10 , accountLevel : 1000 ) ) ;
 
         $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+    }
+
+    /**
+     * 🚨 A definition that would compare nothing without a word is refused when the controller is built.
+     *
+     * @return array<string, array{0:mixed,1:bool,2:bool,3:string}>
+     */
+    public static function sourcesThatCompareNothing() :array
+    {
+        return
+        [
+            'an unknown source'            => [ 'accounts'                          , true  , true  , 'does not know this source' ] ,
+            'a source that is not a word'  => [ true                                , true  , true  , 'does not know this source' ] ,
+            'an account without the users' => [ AuthEdgesController::SOURCE_ACCOUNT , false , true  , 'the level of the account'  ] ,
+            'a service without the users'  => [ AuthEdgesController::SOURCE_SERVICE , false , true  , 'the level of the service'  ] ,
+            'a service without its model'  => [ AuthEdgesController::SOURCE_SERVICE , true  , false , 'the level of the service'  ] ,
+            'a role without its model'     => [ AuthEdgesController::SOURCE_ROLE    , true  , false , 'the level of the role'     ] ,
+        ] ;
+    }
+
+    #[DataProvider( 'sourcesThatCompareNothing' )]
+    public function testASourceThatWouldCompareNothingIsRefused( mixed $source , bool $withUsers , bool $withFrom , string $message ) :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+        $this->expectExceptionMessage( $message ) ;
+
+        new AuthEdgesController
+        (
+            ControllerContainer::create([ 'users' => $this->usersModelOfLevel( 100 ) , 'from' => $this->targetModel( null ) ]) ,
+            [
+                AuthEdgesController::FROM        => $withFrom  ? 'from'  : null ,
+                AuthEdgesController::USERS_MODEL => $withUsers ? 'users' : null ,
+                AuthEdgesController::SOURCE      => $source ,
+            ]
+        ) ;
+    }
+
+    /**
+     * An account needs no model of its own : it is read in the one of the users.
+     */
+    public function testAnAccountIsComparedWithoutTheModelOfTheSource() :void
+    {
+        $controller = new AuthEdgesController
+        (
+            ControllerContainer::create([ 'users' => $this->usersModelOfLevel( 100 ) ]) ,
+            [ AuthEdgesController::USERS_MODEL => 'users' , AuthEdgesController::SOURCE => AuthEdgesController::SOURCE_ACCOUNT ]
+        ) ;
+
+        $this->assertSame( AuthEdgesController::SOURCE_ACCOUNT , new ReflectionClass( $controller )->getProperty( 'source' )->getValue( $controller ) ) ;
     }
 
     // =========================================================================
@@ -1026,6 +1217,8 @@ class AuthEdgesControllerTest extends TestCase
      * @param Enforcer|null  $enforcer   The Casbin enforcer.
      * @param Documents|null $usersModel The users model.
      * @param bool           $withTo     Whether the target vertices are wired at all.
+     * @param Documents|null $from       The source vertices.
+     * @param string|null    $source     What the edge starts from.
      */
     private function edgesController
     (
@@ -1035,12 +1228,15 @@ class AuthEdgesControllerTest extends TestCase
         ?Enforcer  $enforcer   = null ,
         ?Documents $usersModel = null ,
         bool       $withTo     = true ,
+        ?Documents $from       = null ,
+        ?string    $source     = null ,
     )
     :AuthEdgesController
     {
         $entries =
         [
             Edges::class => $edges ?? $this->edgesModel() ,
+            'from'       => $from ,
             'to'         => $to    ?? $this->targetModel( null ) ,
             'users'      => $usersModel ,
             'enforcer'   => $enforcer ,
@@ -1051,6 +1247,8 @@ class AuthEdgesControllerTest extends TestCase
             ControllerContainer::create( array_filter( $entries ) ) ,
             [
                 AuthEdgesController::EDGES           => Edges::class ,
+                AuthEdgesController::FROM            => $from !== null ? 'from' : null ,
+                AuthEdgesController::SOURCE          => $source ,
                 AuthEdgesController::TO              => $withTo ? 'to' : null ,
                 AuthEdgesController::ENFORCER        => 'enforcer' ,
                 AuthEdgesController::USERS_MODEL     => 'users' ,
@@ -1061,11 +1259,51 @@ class AuthEdgesControllerTest extends TestCase
     }
 
     /**
+     * Gives a permission the caller holds, or takes it back, and holds the request to what must be written.
+     *
+     * @param string         $write      The method of the controller.
+     * @param string|null    $source     What the edge starts from.
+     * @param Documents|null $from       The source vertices ; none known by default.
+     * @param Documents      $usersModel The users model.
+     * @param bool           $written    Whether the edge must be written.
+     */
+    private function edgeWrittenBy( string $write , ?string $source , ?Documents $from , Documents $usersModel , bool $written = true ) :ResponseInterface
+    {
+        $controller = $this->edgesController
+        (
+            edges      : $this->edgesModelWritten( $write , $written ) ,
+            to         : $this->targetModel( $this->permission( 'users' , 'GET' ) ) ,
+            enforcer   : $this->enforcerHolding([ [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ]) ,
+            usersModel : $usersModel ,
+            from       : $from ?? $this->targetModel( null ) ,
+            source     : $source ,
+        ) ;
+
+        return $controller->{ $write }( $this->callerRequest( strtoupper( $write ) ) , new Response() , $this->routeArgs() ) ;
+    }
+
+    /**
      * An edges model double.
      */
     private function edgesModel() :Edges
     {
         return $this->getMockBuilder( Edges::class )->disableOriginalConstructor()->onlyMethods([ 'insertEdge' , 'existEdge' , 'deleteEdge' ])->getMock() ;
+    }
+
+    /**
+     * An edges model double, held to what must be written.
+     *
+     * @param string $write   The method of the controller.
+     * @param bool   $written Whether the edge must be written.
+     */
+    private function edgesModelWritten( string $write , bool $written ) :Edges
+    {
+        $edges = $this->edgesModel() ;
+        $edges->method( 'existEdge' )->willReturn( $write === 'delete' ) ;
+        $edges->expects( $written && $write === 'post'   ? $this->once() : $this->never() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
+        $edges->expects( $written && $write === 'delete' ? $this->once() : $this->never() )->method( 'deleteEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
+
+        return $edges ;
     }
 
     /**
@@ -1090,20 +1328,23 @@ class AuthEdgesControllerTest extends TestCase
      */
     private function roleWrittenBy( string $write , Documents $usersModel , bool $written = true ) :ResponseInterface
     {
-        $edges = $this->edgesModel() ;
-        $edges->method( 'existEdge' )->willReturn( $write === 'delete' ) ;
-        $edges->expects( $written && $write === 'post'   ? $this->once() : $this->never() )->method( 'insertEdge' )->willReturn( (object) [] ) ;
-        $edges->expects( $written && $write === 'delete' ? $this->once() : $this->never() )->method( 'deleteEdge' )->willReturn( (object) [ Schema::_KEY => 'edge-1' ] ) ;
-
         $controller = $this->edgesController
         (
             mode       : AuthEdgesController::MODE_ROLE_LEVEL ,
-            edges      : $edges ,
+            edges      : $this->edgesModelWritten( $write , $written ) ,
             to         : $this->targetModel( (object) [ Schema::_KEY => self::TARGET_KEY , Schema::NAME => 'reader' , Role::LEVEL => 10 ] ) ,
             usersModel : $usersModel ,
         ) ;
 
         return $controller->{ $write }( $this->callerRequest( strtoupper( $write ) ) , new Response() , $this->routeArgs() ) ;
+    }
+
+    /**
+     * The roles, whose only one has the given level.
+     */
+    private function roleOfLevel( int $level ) :Documents
+    {
+        return $this->targetModel( (object) [ Schema::_KEY => self::ROLE_KEY , Schema::NAME => 'director' , Role::LEVEL => $level ] ) ;
     }
 
     /**
@@ -1114,6 +1355,14 @@ class AuthEdgesControllerTest extends TestCase
     private function routeArgs() :array
     {
         return [ Schema::ID => self::ROLE_KEY , AuthEdgesController::TARGET_ID => self::TARGET_KEY ] ;
+    }
+
+    /**
+     * The services, whose only one has the given owner.
+     */
+    private function serviceOf( mixed $owner ) :Documents
+    {
+        return $this->targetModel( (object) [ Schema::_KEY => self::ROLE_KEY , Schema::OWNER => $owner ] ) ;
     }
 
     /**

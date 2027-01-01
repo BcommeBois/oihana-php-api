@@ -271,8 +271,9 @@ class ApiReason
      * `403`. The caller tried to mutate a target whose maximum role
      * level is greater than or equal to their own (strict hierarchy
      * rule). Emitted by `LevelHierarchyGuardTrait` on DELETE / PATCH
-     * `/users/{id}`, on the roles of a user, and on what is written on
-     * a service, whose owner is compared.
+     * `/users/{id}`, on the roles, the permissions and the identities of
+     * a user, and on what is written on a service or given to it, whose
+     * owner is compared.
      *
      * Body envelope additionally exposes `actor_level` and
      * `target_level` so the UI can display a contextualised message
@@ -415,9 +416,9 @@ class ApiReason
     /**
      * `403`. The level of the role is out of reach of the caller. `actor_level`
      * tells the level of the caller, `role_level` that of the role, or the one
-     * asked for it. A caller gives and changes a role up to their own level,
-     * and deletes a role below it only. The highest level of all is reserved
-     * to who holds it.
+     * asked for it. A caller gives a role, changes it and changes what is
+     * given to it up to their own level, and deletes a role below it only.
+     * The highest level of all is reserved to who holds it.
      */
     public const string ROLE_LEVEL_TOO_HIGH = 'role_level_too_high' ;
 

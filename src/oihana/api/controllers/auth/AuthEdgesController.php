@@ -9,6 +9,7 @@ use DI\DependencyException;
 use DI\NotFoundException;
 
 use Exception;
+use InvalidArgumentException;
 use oihana\exceptions\ValidationException;
 use oihana\reflect\exceptions\ConstantException;
 use ReflectionException;
@@ -60,6 +61,9 @@ use function oihana\core\container\resolveDependency;
  *   role is given to, or taken from, is below the current user — unless it is
  *   their own.
  *
+ * The level of who the edge starts from is compared too, once {@see self::SOURCE} says what it is : an account, a service —
+ * its owner is compared — or a role. What a caller cannot change, they cannot give rights to, nor take rights from.
+ *
  * The `'policy'` mode prevents privilege escalation through indirect channels:
  * a user with permission to manage roles or policies must still own every
  * underlying permission being granted.
@@ -88,9 +92,11 @@ class AuthEdgesController extends EdgesController
      *                             - {@see self::VALIDATION_MODE}: 'permission', 'policy' or 'role_level'
      *                             - {@see self::POLICY_PERMISSIONS_EDGES}: POLICY_HAS_PERMISSIONS Edges service (required for MODE_POLICY)
      *                             - {@see self::PROTECT_SUPERADMIN_ROLE}: `true` to refuse the removal of an edge whose source is the `superadmin` role
+     *                             - {@see self::SOURCE}: what the edge starts from, whose level is compared : 'account', 'role' or 'service'
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
+     * @throws InvalidArgumentException If the source is unknown, or if its level could not be compared without a model.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -108,6 +114,8 @@ class AuthEdgesController extends EdgesController
              ->initializeUsersModel ( $init , $container ) ;
 
         $this->policyPermissionsEdges = resolveDependency( $init[ self::POLICY_PERMISSIONS_EDGES ] ?? null , $container ) ;
+
+        $this->source = $this->sourceOf( $init[ self::SOURCE ] ?? null ) ;
     }
 
     /**
@@ -150,6 +158,29 @@ class AuthEdgesController extends EdgesController
     public const string MODE_ROLE_LEVEL = 'role_level' ;
 
     /**
+     * Initialization key : what the edge starts from, whose level is compared before the edge is written or removed. One of
+     * {@see self::SOURCE_ACCOUNT}, {@see self::SOURCE_ROLE} and {@see self::SOURCE_SERVICE}.
+     *
+     * Without it, nothing is compared — a policy belongs to nobody —, except in the mode `role_level`, whose source is an account.
+     */
+    public const string SOURCE = 'source' ;
+
+    /**
+     * The edge starts from an account : it must be below the caller, unless it is their own.
+     */
+    public const string SOURCE_ACCOUNT = 'account' ;
+
+    /**
+     * The edge starts from a role : its level must not be above that of the caller.
+     */
+    public const string SOURCE_ROLE = 'role' ;
+
+    /**
+     * The edge starts from a service : its owner must be below the caller, unless it is the caller.
+     */
+    public const string SOURCE_SERVICE = 'service' ;
+
+    /**
      * The API domain identifier for Casbin queries.
      */
     protected string $domain = '' ;
@@ -163,6 +194,11 @@ class AuthEdgesController extends EdgesController
      * Whether the removal of an edge whose source is the `superadmin` role is refused ({@see self::PROTECT_SUPERADMIN_ROLE}).
      */
     protected bool $protectSuperadminRole = false ;
+
+    /**
+     * What the edge starts from, whose level is compared ({@see self::SOURCE}), or null when nothing is.
+     */
+    protected ?string $source = null ;
 
     /**
      * The validation mode ('permission', 'policy' or 'role_level').
@@ -257,7 +293,7 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            return $this->refuseAccountOutOfReach( $request , $response , $args )
+            return $this->refuseSourceOutOfReach( $request , $response , $args )
                 ?? parent::delete( $request , $response , $args , $init ) ;
         }
         catch( Exception $e )
@@ -362,7 +398,7 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            return $this->refuseAccountOutOfReach( $request , $response , $args )
+            return $this->refuseSourceOutOfReach( $request , $response , $args )
                 ?? parent::post( $request , $response , $args , $init ) ;
         }
         catch( Exception $e )
@@ -382,15 +418,15 @@ class AuthEdgesController extends EdgesController
     // =========================================================================
 
     /**
-     * The 403 answered when the account whose role changes is not below the caller ({@see self::MODE_ROLE_LEVEL} only).
+     * The 403 answered when the level of a role is above that of the caller.
      *
-     * The callers still change their own roles, up to their level. An account that does not exist is left to the parent.
+     * A role of the same level stays within reach, as it is to change the role itself. A role that does not exist is left to the parent.
      *
-     * @param Request|null            $request  The PSR-7 request object.
-     * @param Response|null           $response The PSR-7 response object.
-     * @param array<array-key, mixed> $args     Route placeholders.
+     * @param Request|null  $request  The PSR-7 request object.
+     * @param Response|null $response The PSR-7 response object.
+     * @param string        $roleKey  The key of the role.
      *
-     * @return Response|null The refusal, or null when the account is within reach.
+     * @return Response|null The refusal, or null when the role is within reach.
      *
      * @throws ArangoException
      * @throws BindException
@@ -398,16 +434,146 @@ class AuthEdgesController extends EdgesController
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
      */
-    private function refuseAccountOutOfReach( ?Request $request , ?Response $response , array $args ) :?Response
+    private function refuseRoleOutOfReach( ?Request $request , ?Response $response , string $roleKey ) :?Response
     {
-        $accountKey = $args[ Arango::ID ] ?? null ;
+        $role = $this->from?->get([ Arango::VALUE => $roleKey ]) ;
 
-        if( $this->validationMode !== self::MODE_ROLE_LEVEL || !is_string( $accountKey ) || $accountKey === '' )
+        if( !is_object( $role ) )
         {
             return null ;
         }
 
-        return $this->ensureAccountHierarchy( $request , $response , $accountKey ) ;
+        $refusal = $this->roleLevelRefusal( $request , $role , 'change what is given to the' ) ;
+
+        return $refusal === null ? null : $this->fail
+        (
+            request  : $request ,
+            response : $response ,
+            code     : HttpStatusCode::FORBIDDEN ,
+            details  : $refusal->details ,
+            options  : $refusal->options()
+        ) ;
+    }
+
+    /**
+     * The 403 answered when the owner of a service is not below the caller.
+     *
+     * The callers still change their own services. A service that does not exist is left to the parent ; one without an owner,
+     * or whose owner is gone, is not judged.
+     *
+     * @param Request|null  $request    The PSR-7 request object.
+     * @param Response|null $response   The PSR-7 response object.
+     * @param string        $serviceKey The key of the service.
+     *
+     * @return Response|null The refusal, or null when the owner is within reach.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    private function refuseServiceOutOfReach( ?Request $request , ?Response $response , string $serviceKey ) :?Response
+    {
+        $service = $this->from?->get([ Arango::VALUE => $serviceKey ]) ;
+        $owner   = is_object( $service ) ? ( $service->{ Schema::OWNER } ?? null ) : null ;
+
+        return is_string( $owner ) && $owner !== '' ? $this->ensureAccountHierarchy( $request , $response , $owner ) : null ;
+    }
+
+    /**
+     * The 403 answered when what the edge starts from is out of reach of the caller ({@see self::SOURCE}).
+     *
+     * @param Request|null            $request  The PSR-7 request object.
+     * @param Response|null           $response The PSR-7 response object.
+     * @param array<array-key, mixed> $args     Route placeholders.
+     *
+     * @return Response|null The refusal, or null when nothing is compared, or when the source is within reach.
+     *
+     * @throws ArangoException
+     * @throws BindException
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    private function refuseSourceOutOfReach( ?Request $request , ?Response $response , array $args ) :?Response
+    {
+        $sourceKey = $args[ Arango::ID ] ?? null ;
+
+        if( !is_string( $sourceKey ) || $sourceKey === '' )
+        {
+            return null ;
+        }
+
+        return match( $this->source )
+        {
+            self::SOURCE_ACCOUNT => $this->ensureAccountHierarchy ( $request , $response , $sourceKey ) ,
+            self::SOURCE_ROLE    => $this->refuseRoleOutOfReach   ( $request , $response , $sourceKey ) ,
+            self::SOURCE_SERVICE => $this->refuseServiceOutOfReach( $request , $response , $sourceKey ) ,
+            default              => null ,
+        } ;
+    }
+
+    /**
+     * Why a role is out of reach : its level is above that of the caller.
+     *
+     * @param Request|null $request The current request.
+     * @param object       $role    The role.
+     * @param string       $action  What the caller asked to do, for the sentence.
+     *
+     * @return Refusal|null Null when the level is within reach.
+     */
+    private function roleLevelRefusal( ?Request $request , object $role , string $action ) :?Refusal
+    {
+        $maxLevel  = $this->getCurrentUserMaxLevel( $request ) ;
+        $roleLevel = (int) ( $role->level ?? 0 ) ;
+
+        if( $roleLevel <= $maxLevel )
+        {
+            return null ;
+        }
+
+        $name = $this->readField( $role , Schema::NAME ) ;
+
+        return new Refusal
+        (
+            ApiReason::ROLE_LEVEL_TOO_HIGH ,
+            "Cannot $action role \"$name\" (level $roleLevel exceeds your maximum $maxLevel)" ,
+            [
+                ApiRefusalField::ACTOR_LEVEL => $maxLevel ,
+                ApiRefusalField::ROLE        => $name ,
+                ApiRefusalField::ROLE_LEVEL  => $roleLevel ,
+            ]
+        ) ;
+    }
+
+    /**
+     * Reads what the edge starts from, and refuses a definition that would compare nothing without a word.
+     *
+     * @param mixed $source The option {@see self::SOURCE}, or null.
+     *
+     * @return string|null
+     *
+     * @throws InvalidArgumentException If the source is unknown, or if its level could not be compared without a model.
+     */
+    private function sourceOf( mixed $source ) :?string
+    {
+        if( $source === null )
+        {
+            return $this->validationMode === self::MODE_ROLE_LEVEL ? self::SOURCE_ACCOUNT : null ;
+        }
+
+        if( !in_array( $source , [ self::SOURCE_ACCOUNT , self::SOURCE_ROLE , self::SOURCE_SERVICE ] , true ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s does not know this source : "account", "role" and "service" are the ones it compares.' , static::class ) ) ;
+        }
+
+        if( $this->usersModel === null || ( $source !== self::SOURCE_ACCOUNT && $this->from === null ) )
+        {
+            throw new InvalidArgumentException( sprintf( 'The controller %s compares the level of the %s an edge starts from : it needs the model of the users, and the one of the source.' , static::class , $source ) ) ;
+        }
+
+        return $source ;
     }
 
     /**
@@ -687,23 +853,6 @@ class AuthEdgesController extends EdgesController
             return null ; // Will be caught by parent's exist check
         }
 
-        $maxLevel  = $this->getCurrentUserMaxLevel( $request ) ;
-        $roleLevel = (int) ( $role->level ?? 0 ) ;
-
-        if( $roleLevel > $maxLevel )
-        {
-            return new Refusal
-            (
-                ApiReason::ROLE_LEVEL_TOO_HIGH ,
-                "Cannot assign role \"$role->name\" (level $roleLevel exceeds your maximum $maxLevel)" ,
-                [
-                    ApiRefusalField::ACTOR_LEVEL => $maxLevel ,
-                    ApiRefusalField::ROLE        => $role->name ,
-                    ApiRefusalField::ROLE_LEVEL  => $roleLevel ,
-                ]
-            ) ;
-        }
-
-        return null ;
+        return $this->roleLevelRefusal( $request , $role , 'assign' ) ;
     }
 }

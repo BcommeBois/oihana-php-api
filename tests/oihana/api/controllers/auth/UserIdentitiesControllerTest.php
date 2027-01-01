@@ -15,12 +15,14 @@ use oihana\arango\enums\Arango ;
 use oihana\arango\models\Documents ;
 use oihana\arango\models\Edges ;
 use oihana\enums\http\HttpStatusCode ;
+use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\exceptions\http\Error409 ;
 
 use org\schema\constants\Schema ;
 
 use PHPUnit\Framework\Attributes\CoversClass ;
+use PHPUnit\Framework\Attributes\DataProvider ;
 use PHPUnit\Framework\Attributes\TestWith ;
 use PHPUnit\Framework\TestCase ;
 
@@ -33,8 +35,12 @@ use Slim\Psr7\Response ;
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\http\RefusalAssertionTrait ;
 
+use xyz\oihana\schema\auth\Role ;
+use xyz\oihana\schema\auth\User ;
+
 /**
- * Tests the two rules an account and its business identities keep : one identity of each type, one account for each person.
+ * Tests the rules an account and its business identities keep : an account below the caller, one identity of each type, one account
+ * for each person.
  *
  * The links are held in memory, so that a request sees what the ones before it wrote — and what another one writes meanwhile.
  */
@@ -69,6 +75,13 @@ class UserIdentitiesControllerTest extends TestCase
     private const string UNTYPED      = '30' ;
     private const string UNTYPED_TWO  = '31' ;
     private const string BOTH         = '40' ;
+
+    /**
+     * The level of the accounts.
+     *
+     * @var array<string, int>
+     */
+    private array $levels = [ self::PAUL => 10 , self::LEA => 100 ] ;
 
     /**
      * The links, as `[ account , person ]`.
@@ -204,6 +217,95 @@ class UserIdentitiesControllerTest extends TestCase
     }
 
     // =========================================================================
+    // The level of the account
+    // =========================================================================
+
+    /**
+     * The levels a caller of level 100 does not reach.
+     *
+     * @return array<string, array{0: int}>
+     */
+    public static function levelsOutOfReach() :array
+    {
+        return [ 'the same' => [ 100 ] , 'above' => [ 1000 ] ] ;
+    }
+
+    #[DataProvider( 'levelsOutOfReach' )]
+    public function testAnAccountThatIsNotBelowTheCallerReceivesNoIdentity( int $level ) :void
+    {
+        $this->levels[ self::PAUL ] = $level ;
+
+        $response = $this->controller()->post( $this->request( self::LEA ) , new Response() , $this->route( self::PAUL , self::SELLER_PAUL ) ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::TARGET_LEVEL => $level ] ) ;
+        $this->assertSame( [] , $this->links ) ;
+    }
+
+    #[DataProvider( 'levelsOutOfReach' )]
+    public function testAnAccountThatIsNotBelowTheCallerKeepsItsIdentity( int $level ) :void
+    {
+        $this->levels[ self::PAUL ] = $level ;
+        $this->links                = [ [ self::PAUL , self::SELLER_PAUL ] ] ;
+
+        $response = $this->controller()->delete( $this->request( self::LEA ) , new Response() , $this->route( self::PAUL , self::SELLER_PAUL ) ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::TARGET_LEVEL => $level ] ) ;
+        $this->assertSame( [ [ self::PAUL , self::SELLER_PAUL ] ] , $this->links ) ;
+    }
+
+    /**
+     * The refusal of the level comes first : what the account already has is not told.
+     */
+    public function testTheLevelIsComparedBeforeTheOtherRules() :void
+    {
+        $this->levels[ self::PAUL ] = 1000 ;
+        $this->links                = [ [ self::PAUL , self::SELLER_PAUL ] ] ;
+
+        $response = $this->controller()->post( $this->request( self::LEA ) , new Response() , $this->route( self::PAUL , self::SELLER_KARIM ) ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::FORBIDDEN , ApiReason::LEVEL_HIERARCHY_VIOLATION , [ ApiRefusalField::ACTOR_LEVEL => 100 , ApiRefusalField::TARGET_LEVEL => 1000 ] ) ;
+    }
+
+    /**
+     * Below the caller, or their own : nobody is above their own level.
+     */
+    #[TestWith( [ self::PAUL ] )]
+    #[TestWith( [ self::LEA  ] )]
+    public function testAnAccountWithinReachReceivesAnIdentityAndGivesItBack( string $account ) :void
+    {
+        $created = $this->controller()->post( $this->request( self::LEA ) , new Response() , $this->route( $account , self::SELLER_PAUL ) ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $created ) ;
+        $this->assertSame( HttpStatusCode::CREATED , $created->getStatusCode() ) ;
+
+        $removed = $this->controller()->delete( $this->request( self::LEA ) , new Response() , $this->route( $account , self::SELLER_PAUL ) ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $removed ) ;
+        $this->assertSame( HttpStatusCode::OK , $removed->getStatusCode() ) ;
+        $this->assertSame( [] , $this->links ) ;
+    }
+
+    /**
+     * An account that cannot be read is not an account below the caller : nothing is written.
+     */
+    #[TestWith( [ 'post'   ] )]
+    #[TestWith( [ 'delete' ] )]
+    public function testAnAccountThatCannotBeReadChangesNothing( string $write ) :void
+    {
+        $users = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'get' ])->getStub() ;
+
+        $users->method( 'get' )->willThrowException( new ArangoException( 'The base is away' , httpStatus: 503 ) ) ;
+
+        $this->links = [ [ self::PAUL , self::SELLER_PAUL ] ] ;
+
+        $response = $this->controller( users : $users )->$write( $this->request( self::LEA ) , new Response() , $this->route( self::PAUL , self::SELLER_PAUL ) ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::SERVICE_UNAVAILABLE , $response->getStatusCode() ) ;
+        $this->assertSame( [ [ self::PAUL , self::SELLER_PAUL ] ] , $this->links ) ;
+    }
+
+    // =========================================================================
     // Two requests at the same moment
     // =========================================================================
 
@@ -281,6 +383,11 @@ class UserIdentitiesControllerTest extends TestCase
         $this->assertInstanceOf( ResponseInterface::class , $response ) ;
         $this->assertSame( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
         $this->assertSame( [] , $this->links ) ;
+
+        $response = $this->controller()->delete( $this->request() , new Response() , $args ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
     }
 
     public function testAFailureOfTheBaseIsAnswered() :void
@@ -313,14 +420,23 @@ class UserIdentitiesControllerTest extends TestCase
     }
 
     /**
-     * The controller, on the links held in memory unless others are given.
+     * An account as the model of the users answers it, or null when nobody has the value. The identifier of an account is its key.
      */
-    private function controller( ?Edges $edges = null ) :UserIdentitiesController
+    private function account( string $value ) :?object
     {
-        $users  = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'exist' ])->getStub() ;
-        $people = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'exist' , 'get' ])->getStub() ;
+        return isset( $this->levels[ $value ] )
+             ? (object) [ Schema::_KEY => $value , Schema::IDENTIFIER => $value , User::ROLES => [ (object) [ Role::LEVEL => $this->levels[ $value ] ] ] ]
+             : null ;
+    }
 
-        $users ->method( 'exist' )->willReturnCallback( fn( array $init ) :bool => in_array( $init[ Arango::VALUE ] , [ self::PAUL , self::LEA ] , true ) ) ;
+    /**
+     * The controller, on the links and the accounts held in memory unless others are given.
+     */
+    private function controller( ?Edges $edges = null , ?Documents $users = null ) :UserIdentitiesController
+    {
+        $users ??= $this->users() ;
+        $people  = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'exist' , 'get' ])->getStub() ;
+
         $people->method( 'exist' )->willReturnCallback( fn( array $init ) :bool => array_key_exists( $init[ Arango::VALUE ] , $this->types ) ) ;
         $people->method( 'get'   )->willReturnCallback( fn( array $init ) :?object => $this->person( $init[ Arango::VALUE ] ) ) ;
 
@@ -387,11 +503,11 @@ class UserIdentitiesControllerTest extends TestCase
     }
 
     /**
-     * A request to link a person.
+     * A request to change the persons of an account, from a caller when there is one.
      */
-    private function request() :ServerRequestInterface
+    private function request( ?string $caller = null ) :ServerRequestInterface
     {
-        return new ServerRequestFactory()->createServerRequest( 'POST' , '/' ) ;
+        return new ServerRequestFactory()->createServerRequest( 'POST' , '/' )->withAttribute( RequestAttribute::USER_ID , $caller ) ;
     }
 
     /**
@@ -402,5 +518,18 @@ class UserIdentitiesControllerTest extends TestCase
     private function route( string $account , string $person ) :array
     {
         return [ Schema::ID => $account , EdgesController::TARGET_ID => $person ] ;
+    }
+
+    /**
+     * The accounts held in memory.
+     */
+    private function users() :Documents
+    {
+        $users = static::getStubBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods([ 'exist' , 'get' ])->getStub() ;
+
+        $users->method( 'exist' )->willReturnCallback( fn( array $init ) :bool    => $this->account( $init[ Arango::VALUE ] ) !== null ) ;
+        $users->method( 'get'   )->willReturnCallback( fn( array $init ) :?object => $this->account( $init[ Arango::VALUE ] ) ) ;
+
+        return $users ;
     }
 }

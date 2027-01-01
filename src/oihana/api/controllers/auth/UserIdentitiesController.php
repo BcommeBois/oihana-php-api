@@ -6,9 +6,12 @@ use Exception ;
 use ReflectionException ;
 use Throwable ;
 
+use DI\Container ;
 use DI\DependencyException ;
 use DI\NotFoundException ;
 
+use oihana\api\controllers\auth\traits\CurrentUserTrait ;
+use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait ;
 use oihana\api\enums\ApiReason ;
 use oihana\api\enums\ApiRefusalField ;
 use oihana\api\http\Refusal ;
@@ -32,19 +35,21 @@ use function oihana\arango\db\functions\documents\keep ;
 use function oihana\core\arrays\toArray ;
 
 /**
- * Links an account to the persons it is in the business data, and keeps two rules :
+ * Links an account to the persons it is in the business data, and keeps three rules :
  *
+ * - the account is **below the caller**, unless it is their own : an identity opens the data of the person
+ *   — see {@see LevelHierarchyGuardTrait} ;
  * - an account has **one identity of each type** at most : a salesperson and a contact of a customer, never two salespersons ;
  * - a person is the identity of **one account** only.
  *
  * The link stays bare : the type is read from the `additionalType` of the person, never stored on the edge. A person without
- * a type is held by the second rule only.
+ * a type is not held by the rule of the types.
  *
- * An account that broke a rule before it was kept loses nothing : its identities are served as before, and any of them can be
- * removed. The rules look at what is added.
+ * An account that broke one of the last two rules before it was kept loses nothing : its identities are served as before, and any
+ * of them can be removed. These two look at what is added.
  *
  * ### Two requests at the same moment
- * A unique index on the `_to` of the edges holds the second rule, declared by the application. The first one cannot be an
+ * A unique index on the `_to` of the edges holds the rule of the person, declared by the application. The one of the types cannot be an
  * index, since the edge does not know the type : it is checked before the link is made, then once more after. A link made
  * meanwhile by another request is seen by one of the two at least, which takes its own link back and answers the refusal. Both
  * may be refused, never both accepted.
@@ -63,15 +68,86 @@ use function oihana\core\arrays\toArray ;
  */
 class UserIdentitiesController extends EdgesController
 {
+    use CurrentUserTrait         ,
+        LevelHierarchyGuardTrait ;
+
     /**
-     * Links a person to an account, when both rules allow it.
+     * Creates the controller.
+     *
+     * @param Container            $container The DI container.
+     * @param array<string, mixed> $init      The keys of the parent. The accounts are read in the model of the source
+     *                                        ({@see EdgesController::FROM}), unless {@see self::USERS_MODEL} gives another one.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws DependencyException
+     * @throws NotFoundException
+     * @throws NotFoundExceptionInterface
+     * @throws ReflectionException
+     */
+    public function __construct( Container $container , array $init = [] )
+    {
+        parent::__construct( $container , $init ) ;
+
+        $this->initializeUsersModel( [ self::USERS_MODEL => $init[ self::USERS_MODEL ] ?? $this->from ] , $container ) ;
+    }
+
+    /**
+     * Takes a person back from an account, when the account is within reach.
      *
      * @param Request|null         $request  The PSR-7 request.
      * @param Response|null        $response The PSR-7 response.
      * @param array<string, mixed> $args     The route placeholders : `Schema::ID`, the account, and `self::TARGET_ID`, the person.
      * @param array<string, mixed> $init     Optional settings.
      *
-     * @return mixed 201 with the link, 409 with a reason when a rule refuses it, otherwise what the parent answers.
+     * @return mixed 403 when the account is not below the caller, otherwise what the parent answers.
+     *
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws Throwable
+     */
+    public function delete
+    (
+        ?Request  $request  = null ,
+        ?Response $response = null ,
+        array     $args     = []   ,
+        array     $init     = []
+    )
+    :mixed
+    {
+        $userKey = $args[ Schema::ID ] ?? null ;
+
+        if( !is_string( $userKey ) || $userKey === Char::EMPTY )
+        {
+            return parent::delete( $request , $response , $args , $init ) ;
+        }
+
+        try
+        {
+            return $this->ensureAccountHierarchy( $request , $response , $userKey )
+                ?? parent::delete( $request , $response , $args , $init ) ;
+        }
+        catch( Exception $e )
+        {
+            return $this->fail
+            (
+                request  : $request ,
+                response : $this->withFreshBody( $response ) ,
+                code     : HttpStatusCode::fromException( $e ) ,
+                details  : $e->getMessage()
+            ) ;
+        }
+    }
+
+    /**
+     * Links a person to an account, when the rules allow it.
+     *
+     * @param Request|null         $request  The PSR-7 request.
+     * @param Response|null        $response The PSR-7 response.
+     * @param array<string, mixed> $args     The route placeholders : `Schema::ID`, the account, and `self::TARGET_ID`, the person.
+     * @param array<string, mixed> $init     Optional settings.
+     *
+     * @return mixed 201 with the link, 403 when the account is not below the caller, 409 with a reason when another rule refuses it,
+     *               otherwise what the parent answers.
      *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
@@ -96,6 +172,13 @@ class UserIdentitiesController extends EdgesController
 
         try
         {
+            $denied = $this->ensureAccountHierarchy( $request , $response , $userKey ) ;
+
+            if( $denied !== null )
+            {
+                return $denied ;
+            }
+
             $refusal = $this->refusal( $userKey , $personKey ) ;
 
             if( $refusal !== null )
