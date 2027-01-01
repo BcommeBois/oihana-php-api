@@ -111,9 +111,9 @@ class AuthTestPoliciesCommand extends Kernel
 
             $me = $this->apiGet( $client , '/me' ) ;
 
-            if( !$me )
+            if( !is_array( $me ) || empty( $me[ Schema::_KEY ] ) )
             {
-                $io->error( 'Authentication failed — check your access token' ) ;
+                $io->error( 'Authentication failed — /me did not return a user' ) ;
                 return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
             }
 

@@ -2926,6 +2926,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The live tests of the roles, the permissions and the policies stop on a token the API refuses** (2027-01-01) — the API answers
+  `401` with a body, which they took for an account : they wrote « Authenticated as » with no name, then ran every step for nothing,
+  with a warning of PHP. They now check that `/me` gives an account, as the other commands do.
 - **A session closed by `command:auth:sessions:reconcile` stays in the base** (2027-01-01) — it kept its date of expiration, at which
   the base removed it, and the reason of its closing, `orphaned`, with it. `expiresAt` is now emptied, as for any session closed.
 - **Two requests at the same moment on an account no longer leave links that do not work** (2026-12-31) — Zitadel keeps one code of
