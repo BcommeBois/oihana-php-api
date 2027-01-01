@@ -10,9 +10,11 @@ use oihana\controllers\enums\Skin;
 use oihana\enums\http\RequestAttribute;
 
 use org\schema\constants\Schema;
+use org\schema\Person;
 
 use xyz\oihana\schema\auth\Role;
 use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\business\BusinessIdentity;
 
 use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\TestCase;
@@ -20,6 +22,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
 use Slim\Psr7\Factory\ServerRequestFactory;
+
+use tests\oihana\api\help\HelpModel;
 
 /**
  * Named fixture composing {@see CurrentUserTrait} and exposing its members.
@@ -156,6 +160,41 @@ final class CurrentUserTraitTest extends TestCase
         $member = new CurrentUserFixture()->withUsersModel( $this->usersModel( $user ) )->getCurrentUserMember( $this->callerRequest() ) ;
 
         $this->assertSame( [ self::CALLER_KEY , [ '30' ] ] , [ $member->key , $member->roles ] ) ;
+    }
+
+    /**
+     * 🔑 The profiles are told by what the account holds now : its roles, and the persons it is linked to. Nothing is read of them when
+     * nobody asks for them.
+     */
+    public function testACallerReadsWithTheirProfilesWhereTheyAreAsked() :void
+    {
+        $profiles = new HelpModel
+        ([
+            '4' => [ '_key' => '4' , 'role' => '30' , 'expectedType' => 'Seller' ] ,
+            '5' => [ '_key' => '5' , 'role' => '30' , 'expectedType' => 'Buyer'  ] ,
+            '6' => [ '_key' => '6' , 'role' => '31' , 'expectedType' => 'Seller' ] ,
+            '7' => [ '_key' => '7' , 'role' => '30' , 'expectedType' => 'Driver' ] ,
+        ]) ;
+
+        $user = (object)
+        [
+            Schema::_KEY     => self::CALLER_KEY ,
+            User::ROLES      => [ (object) [ Schema::_KEY => '30' ] ] ,
+            User::IDENTITIES =>
+            [
+                new BusinessIdentity( [ BusinessIdentity::SUBJECT => new Person( [ Schema::ADDITIONAL_TYPE => 'Seller' ] ) ] ) ,
+                new BusinessIdentity( [ BusinessIdentity::SUBJECT => [ Schema::ADDITIONAL_TYPE => [ 'Other' , 'Driver' ] ] ] ) ,
+                new BusinessIdentity( [ BusinessIdentity::SUBJECT => '12' ] ) ,
+                (object) [] ,
+                'Buyer' ,
+            ] ,
+        ] ;
+
+        $fixture = new CurrentUserFixture()->withUsersModel( $this->usersModel( $user ) ) ;
+
+        $this->assertSame( [ '4' , '7' ] , $fixture->getCurrentUserMember( $this->callerRequest() , $profiles )->profiles ) ;
+        $this->assertSame( [] , $fixture->getCurrentUserMember( $this->callerRequest() )->profiles ) ;
+        $this->assertSame( [] , $fixture->getCurrentUserMember( $this->anonymousRequest() , $profiles )->profiles ) ;
     }
 
     public function testWhoIsNoAccountReadsWithNothing() :void

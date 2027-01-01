@@ -28,4 +28,13 @@ final class AudienceJoinsTest extends TestCase
         $this->assertSame( [ '_key' , 'name' , 'alternateName' , 'color' ] , array_keys( $joins[ 'roles' ][ AQL::FIELDS ] ) ) ;
         $this->assertSame( [ '_key' , 'givenName' , 'familyName' ] , array_keys( $joins[ 'users' ][ AQL::FIELDS ] ) ) ;
     }
+
+    public function testTheProfilesAreServedWhereAThingMayBeForThem() :void
+    {
+        $joins = audienceJoins( 'roles.model' , 'users.model' , 'profiles.model' ) ;
+
+        $this->assertEquals( audienceJoins( 'roles.model' , 'users.model' ) , array_diff_key( $joins , [ 'profiles' => 0 ] ) ) ;
+        $this->assertSame( [ '_key' , 'profiles.model' ] , [ $joins[ 'profiles' ][ AQL::KEY ] , $joins[ 'profiles' ][ AQL::MODEL ] ] ) ;
+        $this->assertSame( [ '_key' , 'name' , 'color' ] , array_keys( $joins[ 'profiles' ][ AQL::FIELDS ] ) ) ;
+    }
 }

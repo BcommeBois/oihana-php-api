@@ -4,6 +4,7 @@ namespace oihana\api\controllers\auth\traits;
 
 use oihana\exceptions\ValidationException;
 use ReflectionException;
+use Throwable;
 
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
@@ -19,8 +20,15 @@ use oihana\enums\http\RequestAttribute;
 
 use oihana\exceptions\BindException;
 use oihana\models\interfaces\GetModel;
+use oihana\models\interfaces\ListModel;
 
 use org\schema\constants\Schema;
+
+use xyz\oihana\schema\auth\User;
+use xyz\oihana\schema\business\BusinessIdentity;
+
+use function oihana\api\helpers\audience\audienceProfiles;
+use function oihana\core\accessors\getKeyValue;
 
 /**
  * Provides current user resolution and role level helpers for auth controllers.
@@ -98,17 +106,26 @@ trait CurrentUserTrait
     /**
      * Returns the currently authenticated user as one of the readers something is for : their account and its roles, read once.
      *
-     * @param Request|null $request The current PSR-7 request containing JWT attributes.
+     * @param Request|null   $request  The current PSR-7 request containing JWT attributes.
+     * @param ListModel|null $profiles The model of the profiles of accounts, for what may be for one of them. Without it, none is read.
      *
      * @return AudienceMember Without a key and without a role when no user asks : they read what is for everybody.
+     *
+     * @throws Throwable When the base cannot be read.
      */
-    protected function getCurrentUserMember( ?Request $request ) :AudienceMember
+    protected function getCurrentUserMember( ?Request $request , ?ListModel $profiles = null ) :AudienceMember
     {
         $user  = $this->readCurrentUser( $request ) ;
         $key   = $user->{ Schema::_KEY } ?? null ;
         $roles = $user->roles            ?? null ;
+        $roles = self::roleKeys( is_array( $roles ) ? $roles : [] ) ;
 
-        return new AudienceMember( is_string( $key ) ? $key : null , self::roleKeys( is_array( $roles ) ? $roles : [] ) ) ;
+        return new AudienceMember
+        (
+            is_string( $key ) ? $key : null ,
+            $roles ,
+            $profiles === null ? [] : audienceProfiles( $profiles , $roles , self::identityTypes( $user->{ User::IDENTITIES } ?? null ) )
+        ) ;
     }
 
     /**
@@ -176,6 +193,29 @@ trait CurrentUserTrait
         $key = is_object( $user ) ? ( $user->_key ?? null ) : null ;
 
         return is_string( $key ) ? $key : null ;
+    }
+
+    /**
+     * Returns the types of the persons an account is linked to, each once. A person may have several ; one that cannot be read is left
+     * out.
+     *
+     * @param mixed $identities The identities of the account, as they were read.
+     *
+     * @return list<string>
+     */
+    private static function identityTypes( mixed $identities ) :array
+    {
+        $types = [] ;
+
+        foreach( is_array( $identities ) ? $identities : [] as $identity )
+        {
+            $subject = is_object( $identity ) ? $identity->{ BusinessIdentity::SUBJECT } ?? null : null ;
+            $type    = is_array( $subject ) || is_object( $subject ) ? getKeyValue( $subject , Schema::ADDITIONAL_TYPE ) : null ;
+
+            array_push( $types , ...array_values( is_array( $type ) ? $type : [ $type ] ) ) ;
+        }
+
+        return array_values( array_unique( array_filter( $types , static fn( mixed $type ) :bool => is_string( $type ) && $type !== '' ) ) ) ;
     }
 
     /**

@@ -31,8 +31,8 @@ use function oihana\medias\helpers\mediaFileName ;
 /**
  * Writes the help guides in a folder ({@see HelpFolder}), to bring them in another installation.
  *
- * What changes from an installation to another is told otherwise : the subject and the roles that read a guide by their names, the images
- * and the icons among the words by their files.
+ * What changes from an installation to another is told otherwise : the subject, the profiles and the roles that read a guide by their
+ * names, the images and the icons among the words by their files.
  *
  * The people a guide is kept for are not written : they are others elsewhere. The guide says that it is restricted, so that it never opens
  * by itself, and how many people stay behind is told.
@@ -110,6 +110,7 @@ final readonly class HelpExporter
         HelpGuide::COLOR       => Filter::DEFAULT ,
         HelpGuide::DRAFT       => Filter::DEFAULT ,
         HelpGuide::PLACES      => Filter::DEFAULT ,
+        HelpGuide::PROFILES    => Filter::DEFAULT ,
         HelpGuide::RESTRICTED  => Filter::DEFAULT ,
         HelpGuide::ROLES       => Filter::DEFAULT ,
         HelpGuide::STATUS      => Filter::DEFAULT ,
@@ -146,6 +147,7 @@ final readonly class HelpExporter
 
         $guides   = $this->read( $names ) ;
         $subjects = helpSubjectNames( $this->subjects ) ;
+        $profiles = $this->audience?->profileNames() ?? [] ;
         $roles    = $this->audience?->roleNames() ?? [] ;
         $folder   = new HelpFolder( $directory ) ;
         $written  = [] ;
@@ -163,7 +165,7 @@ final readonly class HelpExporter
 
                 try
                 {
-                    [ $fields , $images , $icons ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects , $roles ) ;
+                    [ $fields , $images , $icons ] = $this->told( $guide , $online || $draft === null ? $guide : (object) $draft , $subjects , $profiles , $roles ) ;
                 }
                 catch( FileException $exception )
                 {
@@ -394,11 +396,31 @@ final readonly class HelpExporter
     }
 
     /**
+     * Returns the names of the profiles or of the roles a guide is for. One that is gone gives nothing to anybody : it is left out, and
+     * the guide stays restricted.
+     *
+     * @param object                   $guide The guide.
+     * @param string                   $field The field that holds their keys.
+     * @param array<array-key, string> $names Their names, by key.
+     *
+     * @return list<string> Sorted : two exports of a guide are the same.
+     */
+    private static function readersOf( object $guide , string $field , array $names ) :array
+    {
+        $readers = array_intersect_key( $names , array_flip( array_filter( (array) ( $guide->{ $field } ?? [] ) , is_string( ... ) ) ) ) ;
+
+        sort( $readers ) ;
+
+        return $readers ;
+    }
+
+    /**
      * Returns what the folder tells of a guide.
      *
      * @param object                   $guide    The guide.
      * @param object                   $content  What it says : itself, or its draft.
      * @param array<array-key, string> $subjects The names of the subjects, by key.
+     * @param array<array-key, string> $profiles The names of the profiles, by key.
      * @param array<array-key, string> $roles    The names of the roles, by key.
      *
      * @return array{array<string, mixed>, array<string, iterable<string>>, array<string, iterable<string>>} Its fields, then the
@@ -407,7 +429,7 @@ final readonly class HelpExporter
      * @throws FileException When it cannot be written whole.
      * @throws Throwable     When the base or the storage cannot be read.
      */
-    private function told( object $guide , object $content , array $subjects , array $roles ) :array
+    private function told( object $guide , object $content , array $subjects , array $profiles , array $roles ) :array
     {
         $subject = $subjects[ self::text( $guide , HelpGuide::ABOUT ) ] ?? Char::EMPTY ;
 
@@ -423,10 +445,13 @@ final readonly class HelpExporter
             throw new FileException( 'It is kept for some readers, and they cannot be told here : it would be for everybody elsewhere.' ) ;
         }
 
-        // A role that is gone gives nothing to anybody : it is left out, and the guide stays restricted.
-        $readers = array_intersect_key( $roles , array_flip( array_filter( (array) ( $guide->{ HelpGuide::ROLES } ?? [] ) , is_string( ... ) ) ) ) ;
+        $chosen = self::readersOf( $guide , HelpGuide::PROFILES , $profiles ) ;
+        $shared = array_intersect( $chosen , AudienceRegister::sharedNames( $profiles ) ) ;
 
-        sort( $readers ) ;
+        if( $shared !== [] )
+        {
+            throw new FileException( sprintf( 'It is kept for the profile "%s", and several have this name : nothing would tell which one.' , reset( $shared ) ) ) ;
+        }
 
         $texts = self::byLanguage( $content->{ Schema::TEXT } ?? null ) ;
 
@@ -461,7 +486,8 @@ final readonly class HelpExporter
             Schema::POSITION       => $guide->{ Schema::POSITION } ?? null ,
             HelpGuide::PLACES      => array_values( (array) ( $guide->{ HelpGuide::PLACES } ?? [] ) ) ,
             HelpGuide::RESTRICTED  => $restricted ? true : null ,
-            HelpGuide::ROLES       => $readers ,
+            HelpGuide::PROFILES    => $chosen ,
+            HelpGuide::ROLES       => self::readersOf( $guide , HelpGuide::ROLES , $roles ) ,
             Schema::ALTERNATE_NAME => self::byLanguage( $content->{ Schema::ALTERNATE_NAME } ?? null ) ,
             Schema::DESCRIPTION    => self::byLanguage( $content->{ Schema::DESCRIPTION    } ?? null ) ,
             Schema::KEYWORDS       => self::byLanguage( $content->{ Schema::KEYWORDS       } ?? null ) ,

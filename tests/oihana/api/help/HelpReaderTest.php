@@ -29,7 +29,7 @@ final class HelpReaderTest extends TestCase
     /**
      * What keeps the guides that are for everybody.
      */
-    private const string OPEN = '(doc.restricted != true && LENGTH(doc.roles) == 0 && LENGTH(doc.users) == 0)' ;
+    private const string OPEN = '(doc.restricted != true && LENGTH(doc.profiles) == 0 && LENGTH(doc.roles) == 0 && LENGTH(doc.users) == 0)' ;
 
     protected function setUp() :void
     {

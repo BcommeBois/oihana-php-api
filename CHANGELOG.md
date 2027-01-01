@@ -230,6 +230,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A help guide for some profiles of accounts** (2027-01-01) — a guide could be for some roles and some people. A guide for the sellers
+  asked for their role, and whoever had this role without being a seller read it too.
+  - `PATCH /help/{id}` and `POST /help` take `profiles`, a list of keys sent with `roles` and `users`, fifty at most. An account reads the
+    guide when it is of one of its profiles, holds one of its roles, or is named.
+  - An account is of a profile when it holds its `role`, and is linked to a person whose `additionalType` is its `expectedType`. This is told
+    by what the account holds when it asks : nothing is kept of the profile it was made from. A profile without a role or without a type is
+    the one of nobody.
+  - An application that does not know `profiles` yet keeps working : it may leave them out of a guide that has none. For a guide that has some,
+    the answer is `422`, rather than readers that change without a word.
+  - A guide whose profile is removed stays closed. Only who writes is told the profiles, each with its name and its color.
+  - `help:export` and `help:import` carry the profiles by their names. Two profiles may have the same name : a guide kept for one of them stays
+    out, as it does for a profile that is not there.
+  - `audienceProfiles()` tells the profiles of an account. `AudienceRegister::profileNames()` and `sharedNames()` are new.
+
+  Nothing changes until the application gives the model of the profiles to `AudienceRegister` (`profiles`), to the controllers
+  (`HelpController::PROFILES_MODEL`) and to `audienceJoins()`, `HelpReader::PROFILE_FIELDS` to the models of the guides, and `profiles` to
+  `HelpReader` : `profiles` is refused with `422`. Give them all at once : without the option of the controllers, a guide kept for a profile is
+  read by nobody. Needs `HelpGuide::PROFILES` of `oihana/php-schema`.
 - **The buttons a help guide shows** (2026-12-31) — a text shows a button of the application, `[Add](#button-basket.add)`. When the
   application lost this button, the guide sent its readers to nothing, and only its own page could tell : the list comes without the texts.
   - `buttons`, the names of the buttons of what is online, each once, in all its languages. They are written with it when it is published :

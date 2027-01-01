@@ -59,6 +59,53 @@ final class AudienceRegisterTest extends TestCase
         $this->assertSame( [ 'roles' => []      , 'users' => []       , 'restricted' => false ] , $this->register->chosen( [] , [] ) ) ;
     }
 
+    public function testAThingMayBeForProfiles() :void
+    {
+        $register = $this->register( profiles : true ) ;
+
+        $this->assertSame( [ 'profiles' => [ '4' ] , 'roles' => [] , 'users' => [] , 'restricted' => true  ] , $register->chosen( [] , [] , null , [ '4' ] ) ) ;
+        $this->assertSame( [ 'profiles' => []      , 'roles' => [] , 'users' => [] , 'restricted' => false ] , $register->chosen( [] , [] , (object) [ 'profiles' => [ '4' ] ] , [] ) ) ;
+        $this->assertTrue( AudienceRegister::isRestricted( (object) [ 'profiles' => [ '4' ] ] ) ) ;
+    }
+
+    /**
+     * 🔑 An application that does not know the profiles changes the readers of a thing that has none, and of no other.
+     */
+    public function testTheProfilesOfAThingAreNeverForgotten() :void
+    {
+        $register = $this->register( profiles : true ) ;
+
+        $this->assertSame( [ 'roles' => [ '7' ] , 'users' => [] , 'restricted' => true ] , $register->chosen( [ '7' ] , [] , (object) [ 'profiles' => [] ] ) ) ;
+        $this->assertSame( [ 'profiles' ] , self::refused( static fn() => $register->chosen( [] , [] , (object) [ 'profiles' => [ '4' ] ] ) ) ) ;
+    }
+
+    public function testAProfileIsRefusedWhenItIsUnknownOrWhenNothingIsForThem() :void
+    {
+        $register = $this->register( profiles : true ) ;
+
+        $this->assertSame( [ 'profiles' ] , self::refused( static fn() => $register->chosen( [ '7' ] , [] , null , [ '4' , '999' ] ) ) ) ;
+        $this->assertSame( [ 'profiles' ] , self::refused( fn() => $this->register->chosen( [ '7' ] , [] , null , [] ) ) ) ;
+        $this->assertSame( [ '999' ] , $register->chosen( [] , [] , (object) [ 'profiles' => [ '999' ] ] , [ '999' ] )[ 'profiles' ] ) ; // it has it already
+    }
+
+    public function testTheProfilesAreNamedAndANameMayBeShared() :void
+    {
+        $profiles = new HelpModel
+        ([
+            '4' => [ '_key' => '4' , 'name' => 'Seller' ] ,
+            '5' => [ '_key' => '5' , 'name' => 'Buyer'  ] ,
+            '6' => [ '_key' => '6' , 'name' => 'Seller' ] ,
+            '9' => [ '_key' => '9' , 'name' => 'Seller' ] ,
+        ]) ;
+
+        $names = new AudienceRegister( $this->things , new HelpModel() , new HelpModel() , profiles : $profiles )->profileNames() ;
+
+        $this->assertSame( [ 4 => 'Seller' , 5 => 'Buyer' , 6 => 'Seller' , 9 => 'Seller' ] , $names ) ;
+        $this->assertSame( [ 'Seller' ] , AudienceRegister::sharedNames( $names ) ) ;
+        $this->assertSame( [] , AudienceRegister::sharedNames( [ 4 => 'Seller' , 5 => 'Buyer' ] ) ) ;
+        $this->assertSame( [] , $this->register->profileNames() ) ;
+    }
+
     public function testAThingWithoutAReaderMayStayClosed() :void
     {
         $this->assertSame( [ 'roles' => [] , 'users' => [] , 'restricted' => true ] , $this->register->closed() ) ;
@@ -156,16 +203,38 @@ final class AudienceRegisterTest extends TestCase
     }
 
     /**
-     * Returns the register : the roles 7 and 8 exist, and the accounts 42 and 43.
+     * Returns the fields that are refused.
+     *
+     * @param callable():mixed $work
+     *
+     * @return list<string>
      */
-    private function register( ?LoggerInterface $logger = null ) :AudienceRegister
+    private static function refused( callable $work ) :array
+    {
+        try
+        {
+            $work() ;
+        }
+        catch( InvalidFieldsException $exception )
+        {
+            return array_keys( $exception->errors ) ;
+        }
+
+        return [] ;
+    }
+
+    /**
+     * Returns the register : the roles 7 and 8 exist, the accounts 42 and 43, and the profile 4 when a thing may be for one.
+     */
+    private function register( ?LoggerInterface $logger = null , bool $profiles = false ) :AudienceRegister
     {
         return new AudienceRegister
         (
             $this->things ,
             new HelpModel( [ '7' => [ '_key' => '7' ] , '8' => [ '_key' => '8' ] ] ) ,
             new HelpModel( [ '42' => [ '_key' => '42' ] , '43' => [ '_key' => '43' ] ] ) ,
-            $logger
+            $logger ,
+            $profiles ? new HelpModel( [ '4' => [ '_key' => '4' ] ] ) : null
         ) ;
     }
 

@@ -93,6 +93,7 @@ class HelpReader
      * @param Documents|null  $online          The model the readers search : the same collection, with the View of what is online.
      * @param bool            $audience        Whether who writes is shown who reads each guide ({@see self::AUDIENCE_FIELDS}). The model of
      *                                         the guides then joins the roles and the accounts.
+     * @param bool            $profiles        Whether the profiles are among them ({@see self::PROFILE_FIELDS}) : the model joins them too.
      */
     public function __construct
     (
@@ -103,7 +104,8 @@ class HelpReader
         public readonly ?HelpMedias  $medias = null ,
         private readonly ?HelpSearch $search = null ,
         private readonly ?Documents  $online = null ,
-        private readonly bool        $audience = false
+        private readonly bool        $audience = false ,
+        private readonly bool        $profiles = false
     )
     {
     }
@@ -118,6 +120,11 @@ class HelpReader
         HelpGuide::ROLES      => Filter::JOINS   ,
         HelpGuide::USERS      => Filter::JOINS   ,
     ] ;
+
+    /**
+     * The profiles that read a guide, for those who write, beside {@see self::AUDIENCE_FIELDS}.
+     */
+    public const array PROFILE_FIELDS = [ HelpGuide::PROFILES => Filter::JOINS ] ;
 
     /**
      * What everybody reads of a guide, what it says aside. A subject that is gone is given by its key.
@@ -591,7 +598,14 @@ class HelpReader
             return self::GUIDE_FIELDS ;
         }
 
-        return [ ...self::GUIDE_FIELDS , ...self::MANAGED_FIELDS , ...( $this->audience ? self::AUDIENCE_FIELDS : [] ) , ...$this->draftField() ] ;
+        return
+        [
+            ...self::GUIDE_FIELDS ,
+            ...self::MANAGED_FIELDS ,
+            ...( $this->audience ? self::AUDIENCE_FIELDS : [] ) ,
+            ...( $this->audience && $this->profiles ? self::PROFILE_FIELDS : [] ) ,
+            ...$this->draftField() ,
+        ] ;
     }
 
     /**
@@ -775,6 +789,11 @@ class HelpReader
                 $guide->{ HelpGuide::RESTRICTED } = ( $guide->{ HelpGuide::RESTRICTED } ?? false ) === true ;
                 $guide->{ HelpGuide::ROLES      } = array_map( $named , (array) ( $guide->{ HelpGuide::ROLES } ?? [] ) ) ;
                 $guide->{ HelpGuide::USERS      } ??= [] ;
+
+                if( $this->profiles )
+                {
+                    $guide->{ HelpGuide::PROFILES } ??= [] ;
+                }
             }
 
             $guide->{ HelpGuide::PENDING } = $draft !== null && $guide->{ HelpGuide::STATUS } === HelpGuideStatus::PUBLISHED ;

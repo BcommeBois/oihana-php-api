@@ -26,6 +26,7 @@ use oihana\enums\http\HttpStatusCode ;
 use oihana\enums\http\RequestAttribute ;
 use oihana\enums\Output ;
 use oihana\medias\enums\MediaLinkField ;
+use oihana\models\interfaces\ListModel ;
 
 use Psr\Container\ContainerExceptionInterface ;
 use Psr\Container\NotFoundExceptionInterface ;
@@ -41,8 +42,8 @@ use function oihana\medias\helpers\mediaReadableCatalogues ;
  * Every read answers the guides that are online. `?manage=true` shows the rest to those who write them : it needs the permission
  * {@see self::PERMISSION} names, else the answer is `403`. When nothing can tell whether the caller holds it, they do not.
  *
- * A guide may be for some roles and some people only : for anybody else, it does not exist. Whoever holds the permission reads as the
- * others do as long as they do not ask `?manage=true`.
+ * A guide may be for some profiles, some roles and some people only : for anybody else, it does not exist. Whoever holds the permission
+ * reads as the others do as long as they do not ask `?manage=true`.
  *
  * `?lang=en` gives each text in one language, the first one of the application when it is not translated. Without it, each text is
  * given in all of them.
@@ -50,7 +51,7 @@ use function oihana\medias\helpers\mediaReadableCatalogues ;
  * | Answer | When |
  * |---|---|
  * | `400` | a parameter of the address cannot be read, or is not one of this person : a filter on the state of a guide for its readers |
- * | `403` | `?manage=true` without the permission, or `roles` and `users` without the one to choose the readers |
+ * | `403` | `?manage=true` without the permission, or `profiles`, `roles` and `users` without the one to choose the readers |
  * | `404` | nothing the caller may see has this name |
  * | `409` | the state of the guide does not allow it : `reason` tells why ({@see \oihana\api\enums\ApiReason}) |
  * | `422` | the body is refused : `errors` tells what is wrong, by field |
@@ -66,12 +67,13 @@ abstract class HelpController extends Controller
      *
      * @param Container            $container The DI container.
      * @param array<string, mixed> $init      The options of a controller, with {@see self::INPUT}, {@see self::PERMISSION},
-     *                                        {@see self::READER}, {@see self::REGISTER}, `languages` and
-     *                                        {@see CurrentUserTrait::USERS_MODEL}.
+     *                                        {@see self::READER}, {@see self::REGISTER}, `languages`,
+     *                                        {@see CurrentUserTrait::USERS_MODEL} and, when a guide may be for a profile,
+     *                                        {@see self::PROFILES_MODEL}.
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
-     * @throws InvalidArgumentException When the checks, the reader or the register are missing.
+     * @throws InvalidArgumentException When the checks, the reader or the register are missing, or when the profiles are not a model.
      * @throws NotFoundException
      * @throws NotFoundExceptionInterface
      * @throws ReflectionException
@@ -84,17 +86,24 @@ abstract class HelpController extends Controller
              ->initializeLanguages  ( $init , $container )
              ->initializeUsersModel ( $init , $container ) ;
 
-        $input    = resolveDependency( $init[ self::INPUT    ] ?? null , $container ) ;
-        $reader   = resolveDependency( $init[ self::READER   ] ?? null , $container ) ;
-        $register = resolveDependency( $init[ self::REGISTER ] ?? null , $container ) ;
+        $input    = resolveDependency( $init[ self::INPUT          ] ?? null , $container ) ;
+        $profiles = resolveDependency( $init[ self::PROFILES_MODEL ] ?? null , $container ) ;
+        $reader   = resolveDependency( $init[ self::READER         ] ?? null , $container ) ;
+        $register = resolveDependency( $init[ self::REGISTER       ] ?? null , $container ) ;
 
         if( !$input instanceof HelpInput || !$reader instanceof HelpReader || !$register instanceof HelpRegister )
         {
             throw new InvalidArgumentException( static::class . ' needs the checks, the reader and the register of the guides.' ) ;
         }
 
+        if( $profiles !== null && !$profiles instanceof ListModel )
+        {
+            throw new InvalidArgumentException( static::class . ' needs a model of the profiles.' ) ;
+        }
+
         $this->input      = $input ;
         $this->permission = $init[ self::PERMISSION ] ?? null ;
+        $this->profiles   = $profiles ;
         $this->reader     = $reader ;
         $this->register   = $register ;
     }
@@ -111,6 +120,12 @@ abstract class HelpController extends Controller
     public const string INPUT = 'input' ;
 
     /**
+     * The option of the profiles of accounts : a model, or its service in the container. Without it, nobody reads a guide by their
+     * profile.
+     */
+    public const string PROFILES_MODEL = 'profilesModel' ;
+
+    /**
      * The option of the reader : a {@see HelpReader}, or its service in the container.
      */
     public const string READER = 'reader' ;
@@ -124,6 +139,11 @@ abstract class HelpController extends Controller
      * The checks of what a request tells.
      */
     protected readonly HelpInput $input ;
+
+    /**
+     * The profiles of accounts a guide may be for ; `null` when none is.
+     */
+    protected readonly ?ListModel $profiles ;
 
     /**
      * What reads the guides.
@@ -213,7 +233,7 @@ abstract class HelpController extends Controller
      */
     protected function memberOf( ?Request $request , bool $manage ) :?AudienceMember
     {
-        return $manage ? null : $this->getCurrentUserMember( $request ) ;
+        return $manage ? null : $this->getCurrentUserMember( $request , $this->profiles ) ;
     }
 
     /**

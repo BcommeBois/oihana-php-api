@@ -57,6 +57,10 @@ final class HelpInputTest extends TestCase
 
         $this->assertSame( [ 'roles' => [ '7' , '8' ] , 'users' => [ '42' ] ] , $told ) ;
         $this->assertSame( [ 'roles' => [] , 'users' => [] ] , new HelpInput( [ 'fr' ] )->change( [ 'roles' => [] , 'users' => [] ] ) ) ;
+
+        $told = new HelpInput( [ 'fr' ] )->change( [ 'profiles' => [ '4' , ' 5' , '4' ] , 'roles' => [] , 'users' => [] ] ) ;
+
+        $this->assertEquals( [ 'profiles' => [ '4' , '5' ] , 'roles' => [] , 'users' => [] ] , $told ) ;
     }
 
     public function testAnImageOfTheMediaLibraryIsTakenOnceTheApplicationSaysSo() :void
@@ -129,6 +133,11 @@ final class HelpInputTest extends TestCase
         yield 'too many roles'             => [ 'change'   , [ 'roles' => array_map( strval( ... ) , range( 1 , 51 ) ) , 'users' => [] ] , 'roles' ] ;
         yield 'too many people'            => [ 'change'   , [ 'roles' => [] , 'users' => array_map( strval( ... ) , range( 1 , 201 ) ) ] , 'users' ] ;
         yield 'a guide closed by hand'     => [ 'change'   , [ 'restricted' => false ]                          , 'restricted'      ] ;
+        yield 'profiles without the roles' => [ 'change'   , [ 'profiles' => [] , 'users' => [] ]               , 'roles'           ] ;
+        yield 'profiles without people'    => [ 'change'   , [ 'profiles' => [] , 'roles' => [] ]               , 'users'           ] ;
+        yield 'profiles that are nothing'  => [ 'change'   , [ 'profiles' => null , 'roles' => [] , 'users' => [] ] , 'profiles'      ] ;
+        yield 'a profile that is a number' => [ 'change'   , [ 'profiles' => [ 4 ] , 'roles' => [] , 'users' => [] ] , 'profiles.0'   ] ;
+        yield 'too many profiles'          => [ 'change'   , [ 'profiles' => array_map( strval( ... ) , range( 1 , 51 ) ) , 'roles' => [] , 'users' => [] ] , 'profiles' ] ;
         yield 'readers in a draft'         => [ 'draft'    , [ 'roles' => [] ]                                  , 'roles'           ] ;
         yield 'a new guide that is behind' => [ 'creation' , [ ...self::GUIDE , 'outdated' => [ 'en' ] ]        , 'outdated'        ] ;
         yield 'a draft that is behind'     => [ 'draft'    , [ 'outdated' => [ 'en' ] ]                         , 'outdated'        ] ;

@@ -27,8 +27,8 @@ use tests\oihana\api\controllers\ControllerContainer ;
 use function oihana\files\deleteDirectory ;
 
 /**
- * The readers of a guide, carried from an installation to another : its roles go by their names, its people stay behind, and it never
- * opens by itself.
+ * The readers of a guide, carried from an installation to another : its profiles and its roles go by their names, its people stay
+ * behind, and it never opens by itself.
  *
  * Here, the roles 7 and 8 are `admin` and `seller` ; there, 107 is `admin` and nothing is `seller`.
  *
@@ -86,10 +86,13 @@ final class HelpReadersCopyTest extends TestCase
 
     /**
      * Returns the exporter of the installation the guides leave.
+     *
+     * @param array<array-key, string>|null $profiles The names of its profiles, by key ; `null` when no guide is for one.
      */
-    private function exporter() :HelpExporter
+    private function exporter( ?array $profiles = null ) :HelpExporter
     {
-        $audience = new AudienceRegister( $this->guides , new HelpModel( [ '7' => self::ADMIN , '8' => self::SELLER ] ) , new HelpModel() ) ;
+        $roles    = new HelpModel( [ '7' => self::ADMIN , '8' => self::SELLER ] ) ;
+        $audience = new AudienceRegister( $this->guides , $roles , new HelpModel() , profiles : self::named( $profiles ) ) ;
 
         return new HelpExporter( $this->guides , self::subjects() , audience : $audience ) ;
     }
@@ -108,23 +111,38 @@ final class HelpReadersCopyTest extends TestCase
 
     /**
      * Imports the folder.
+     *
+     * @param array<array-key, string>|null $profiles The names of the profiles that are here, by key ; `null` when no guide is for one.
      */
-    private function import( bool $apply = true , bool $replace = false , bool $readers = true ) :HelpImport
+    private function import( bool $apply = true , bool $replace = false , bool $readers = true , ?array $profiles = null ) :HelpImport
     {
-        return $this->importer( $readers )->import( $this->folder->directory , $apply , $replace ) ;
+        return $this->importer( $readers , $profiles )->import( $this->folder->directory , $apply , $replace ) ;
     }
 
     /**
      * Returns the importer of the installation the guides enter.
      *
-     * @param bool $readers Whether its guides may have readers.
+     * @param bool                          $readers  Whether its guides may have readers.
+     * @param array<array-key, string>|null $profiles The names of the profiles that are here, by key ; `null` when no guide is for one.
      */
-    private function importer( bool $readers = true ) :HelpImporter
+    private function importer( bool $readers = true , ?array $profiles = null ) :HelpImporter
     {
-        $audience = $readers ? new AudienceRegister( $this->entered , new HelpModel( self::THERE ) , new HelpModel() ) : null ;
+        $audience = $readers ? new AudienceRegister( $this->entered , new HelpModel( self::THERE ) , new HelpModel() , profiles : self::named( $profiles ) ) : null ;
         $register = new HelpRegister( $this->entered , new HelpModel() , self::subjects() , [ 'fr' , 'en' ] , audience : $audience ) ;
 
         return new HelpImporter( $this->entered , self::subjects() , $register , new HelpInput( [ 'fr' , 'en' ] ) ) ;
+    }
+
+    /**
+     * Returns a model of the profiles.
+     *
+     * @param array<array-key, string>|null $names Their names, by key.
+     */
+    private static function named( ?array $names ) :?HelpModel
+    {
+        $row = static fn( int|string $key ) :array => [ '_key' => (string) $key , 'name' => $names[ $key ] ] ;
+
+        return $names === null ? null : new HelpModel( array_combine( array_keys( $names ) , array_map( $row , array_keys( $names ) ) ) ) ;
     }
 
     /**
@@ -248,6 +266,8 @@ final class HelpReadersCopyTest extends TestCase
     public static function mistakes() :iterable
     {
         yield 'roles that would open'     => [ [ 'restricted' => false , 'roles' => [ 'admin' ] ] , 'restricted = true' ] ;
+        yield 'profiles that would open'  => [ [ 'restricted' => false , 'profiles' => [ 'Seller' ] ] , 'restricted = true' ] ;
+        yield 'a profile not in a list'   => [ [ 'profiles' => 'Seller' ]                         , 'profiles' ] ;
         yield 'a word instead of a yes'   => [ [ 'restricted' => 'yes' ]                          , 'restricted = true' ] ;
         yield 'a role that is not a list' => [ [ 'roles' => 'admin' ]                             , 'roles' ] ;
         yield 'a role that is not a name' => [ [ 'roles' => [ 7 ] ]                               , 'roles' ] ;
@@ -263,6 +283,71 @@ final class HelpReadersCopyTest extends TestCase
 
         $this->assertStringContainsString( $reason , (string) $this->import()->guides[ 'hand' ]->reason ) ;
         $this->assertSame( [] , $this->entered->rows ) ;
+    }
+
+    public function testTheProfilesGoByTheirNamesToo() :void
+    {
+        $this->guides->rows =
+        [
+            'gone'   => self::guide( 'gone'   , [ 'profiles' => [ '999' ]     , 'roles' => []      , 'users' => [] , 'restricted' => true ] ) ,
+            'seller' => self::guide( 'seller' , [ 'profiles' => [ '5' , '4' ] , 'roles' => [ '7' ] , 'users' => [] , 'restricted' => true ] ) ,
+            'twins'  => self::guide( 'twins'  , [ 'profiles' => [ '6' ]       , 'roles' => []      , 'users' => [] , 'restricted' => true ] ) ,
+        ] ;
+
+        $export = $this->exporter( [ '4' => 'Seller' , '5' => 'Buyer' , '6' => 'Driver' , '7' => 'Driver' ] )->export( $this->folder->directory ) ;
+
+        $this->assertSame( [ 'twins' ] , array_keys( $export->refused ) ) ;
+        $this->assertStringContainsString( 'the profile "Driver", and several have this name' , $export->refused[ 'twins' ] ) ;
+        $this->assertSame( [ 'Buyer' , 'Seller' ] , $this->folder->read( 'seller' )->fields[ 'profiles' ] ) ;
+        $this->assertArrayNotHasKey( 'profiles' , $this->folder->read( 'gone' )->fields ) ;
+        $this->assertTrue( $this->folder->read( 'gone' )->fields[ 'restricted' ] ) ;
+
+        $import = $this->import( profiles : [ '104' => 'Seller' , '105' => 'Buyer' ] ) ;
+
+        $this->assertSame( [ 'gone' , 'seller' ] , $import->named( HelpImportOutcome::CREATED ) ) ;
+        $this->assertSame( [ true , false ] , [ $import->guides[ 'gone' ]->closed , $import->guides[ 'seller' ]->closed ] ) ;
+        $this->assertSame( [ [ '107' ] , [] , true ] , $this->readers( 'seller' ) ) ;
+        $this->assertEqualsCanonicalizing( [ '104' , '105' ] , $this->entered->rows[ 'seller' ][ 'profiles' ] ) ;
+    }
+
+    /**
+     * @return iterable<string, array{array<int, string>|null, string}>
+     */
+    public static function otherProfiles() :iterable
+    {
+        yield 'one that is not here'        => [ [ 105 => 'Buyer' ]                    , 'It is kept for profiles that are not here : "Seller".'               ] ;
+        yield 'several of the same name'    => [ [ 104 => 'Seller' , 106 => 'Seller' ] , 'It is kept for profiles whose name several have here : "Seller".'    ] ;
+        yield 'nothing is for a profile'    => [ null                                  , 'It is kept for profiles that are not here : "Seller".'               ] ;
+    }
+
+    /**
+     * 🔑 A name that tells nobody, or several profiles, never lets the guide in.
+     *
+     * @param array<int, string>|null $profiles
+     */
+    #[DataProvider( 'otherProfiles' )]
+    public function testAGuideStaysOutWhenItsProfileIsNotToldClearly( ?array $profiles , string $reason ) :void
+    {
+        $this->folder->write( new HelpFolderGuide( 'hand' , [ 'about' => 'sales' , 'restricted' => true , 'profiles' => [ 'Seller' ] ] ) ) ;
+
+        foreach( [ false , true ] as $apply )
+        {
+            $this->assertSame( $reason , $this->import( $apply , profiles : $profiles )->guides[ 'hand' ]->reason ) ;
+        }
+
+        $this->assertSame( [] , $this->entered->rows ) ;
+    }
+
+    public function testTheProfilesOfAGuideAlreadyHereStayAndTheDifferenceIsTold() :void
+    {
+        $this->entered->rows = [ 'hand' => self::guide( 'hand' , [ 'profiles' => [ '105' ] , 'restricted' => true ] ) ] ;
+
+        $this->folder->write( new HelpFolderGuide( 'hand' , [ 'about' => 'sales' , 'position' => 1 , 'restricted' => true , 'profiles' => [ 'Seller' ] ] ) ) ;
+
+        $import = $this->import( replace : true , profiles : [ '104' => 'Seller' , '105' => 'Buyer' ] ) ;
+
+        $this->assertSame( [ 'profiles' ] , $import->guides[ 'hand' ]->different ) ;
+        $this->assertSame( [ '105' ] , $this->entered->rows[ 'hand' ][ 'profiles' ] ) ;
     }
 
     public function testRolesAreEnoughToKeepAGuideWrittenByHand() :void

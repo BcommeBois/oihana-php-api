@@ -86,6 +86,11 @@ class HelpInput extends BodyInput
     public const int MAX_PLACES = 50 ;
 
     /**
+     * How many profiles a guide is for, at most.
+     */
+    public const int MAX_PROFILES = 50 ;
+
+    /**
      * How many roles a guide is for, at most.
      */
     public const int MAX_ROLES = 50 ;
@@ -96,7 +101,7 @@ class HelpInput extends BodyInput
     public const int MAX_TITLE = 200 ;
 
     /**
-     * How many people a guide is for, at most, besides its roles.
+     * How many people a guide is for, at most, besides its profiles and its roles.
      */
     public const int MAX_USERS = 200 ;
 
@@ -243,7 +248,8 @@ class HelpInput extends BodyInput
     /**
      * Refuses the readers that are not told whole : one list alone, or something else than a list.
      *
-     * Two people who each send one list could empty both, and open a guide nobody wanted to open.
+     * Two people who each send one list could empty both, and open a guide nobody wanted to open. The profiles may be left out : the
+     * register refuses it when the guide has some ({@see \oihana\api\audience\AudienceRegister::chosen()}).
      *
      * @param array<array-key, mixed> $body What the request tells.
      *
@@ -252,12 +258,18 @@ class HelpInput extends BodyInput
     private static function audienceErrors( array $body ) :array
     {
         $errors = [] ;
+        $told   = array_values( array_filter( HelpRegister::AUDIENCE_FIELDS , static fn( string $field ) :bool => array_key_exists( $field , $body ) ) ) ;
 
-        foreach( [ HelpGuide::ROLES => HelpGuide::USERS , HelpGuide::USERS => HelpGuide::ROLES ] as $field => $other )
+        if( $told === [] )
         {
-            if( !array_key_exists( $field , $body ) )
+            return [] ;
+        }
+
+        foreach( HelpRegister::AUDIENCE_FIELDS as $field )
+        {
+            if( !in_array( $field , $told , true ) )
             {
-                $errors += array_key_exists( $other , $body ) ? [ $field => sprintf( '%s must be sent with %s' , $field , $other ) ] : [] ;
+                $errors += $field === HelpGuide::PROFILES ? [] : [ $field => sprintf( '%s must be sent with %s' , $field , $told[ 0 ] ) ] ;
             }
             else if( !is_array( $body[ $field ] ) || !array_is_list( $body[ $field ] ) )
             {
@@ -327,15 +339,17 @@ class HelpInput extends BodyInput
     {
         return
         [
-            HelpGuide::ABOUT         => $this->text( self::MAX_NAME ) ,
-            HelpGuide::COLOR         => [ 'nullable' ] , // colorErrors() checks it
-            HelpGuide::PLACES        => [ 'nullable' , 'array' , 'max:' . self::MAX_PLACES ] ,
-            HelpGuide::PLACES . '.*' => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::PLACE_PATTERN ] ,
-            HelpGuide::ROLES         => [ 'nullable' , 'array' , 'max:' . self::MAX_ROLES ] , // audienceErrors() checks the rest
-            HelpGuide::ROLES . '.*'  => $this->text( self::MAX_NAME , required : true ) ,
-            HelpGuide::USERS         => [ 'nullable' , 'array' , 'max:' . self::MAX_USERS ] , // audienceErrors() checks the rest
-            HelpGuide::USERS . '.*'  => $this->text( self::MAX_NAME , required : true ) ,
-            Schema::POSITION         => [ 'nullable' ] , // settingsErrors() checks it
+            HelpGuide::ABOUT           => $this->text( self::MAX_NAME ) ,
+            HelpGuide::COLOR           => [ 'nullable' ] , // colorErrors() checks it
+            HelpGuide::PLACES          => [ 'nullable' , 'array' , 'max:' . self::MAX_PLACES ] ,
+            HelpGuide::PLACES . '.*'   => [ ...$this->text( self::MAX_NAME , required : true ) , 'regex:' . self::PLACE_PATTERN ] ,
+            HelpGuide::PROFILES        => [ 'nullable' , 'array' , 'max:' . self::MAX_PROFILES ] , // audienceErrors() checks the rest
+            HelpGuide::PROFILES . '.*' => $this->text( self::MAX_NAME , required : true ) ,
+            HelpGuide::ROLES           => [ 'nullable' , 'array' , 'max:' . self::MAX_ROLES ] , // audienceErrors() checks the rest
+            HelpGuide::ROLES . '.*'    => $this->text( self::MAX_NAME , required : true ) ,
+            HelpGuide::USERS           => [ 'nullable' , 'array' , 'max:' . self::MAX_USERS ] , // audienceErrors() checks the rest
+            HelpGuide::USERS . '.*'    => $this->text( self::MAX_NAME , required : true ) ,
+            Schema::POSITION           => [ 'nullable' ] , // settingsErrors() checks it
         ] ;
     }
 
@@ -375,7 +389,7 @@ class HelpInput extends BodyInput
     {
         $once = static fn( array $words ) :array => array_values( array_unique( array_map( trim( ... ) , $words ) ) ) ;
 
-        foreach( [ HelpGuide::PLACES , HelpGuide::ROLES , HelpGuide::USERS ] as $field )
+        foreach( [ HelpGuide::PLACES , ...HelpRegister::AUDIENCE_FIELDS ] as $field )
         {
             if( isset( $fields[ $field ] ) )
             {

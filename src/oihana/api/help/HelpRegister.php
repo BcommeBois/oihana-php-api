@@ -59,8 +59,8 @@ use function oihana\core\strings\key ;
  *
  * With {@see HelpSearch}, a guide keeps the text to search beside what it says. Both are written at once.
  *
- * With an {@see AudienceRegister}, a guide may be for some roles and some people only. Without it, a guide that is given readers is
- * refused.
+ * With an {@see AudienceRegister}, a guide may be for some profiles, some roles and some people only. Without it, a guide that is given
+ * readers is refused.
  *
  * It does not look at the shape of what it receives : {@see HelpInput} does. It checks what a guide needs to be published, which a
  * draft may still lack.
@@ -117,9 +117,9 @@ class HelpRegister
     ] ;
 
     /**
-     * Who reads a guide : both are told together.
+     * Who reads a guide : they are told together.
      */
-    public const array AUDIENCE_FIELDS = [ HelpGuide::ROLES , HelpGuide::USERS ] ;
+    public const array AUDIENCE_FIELDS = [ HelpGuide::PROFILES , HelpGuide::ROLES , HelpGuide::USERS ] ;
 
     /**
      * How many contents published are kept for each guide, the one online among them.
@@ -155,6 +155,7 @@ class HelpRegister
         HelpGuide::ABOUT       => Filter::DEFAULT ,
         HelpGuide::DRAFT       => Filter::DEFAULT ,
         HelpGuide::OUTDATED    => Filter::DEFAULT ,
+        HelpGuide::PROFILES    => Filter::DEFAULT ,
         HelpGuide::ROLES       => Filter::DEFAULT ,
         HelpGuide::STATUS      => Filter::DEFAULT ,
         HelpGuide::USERS       => Filter::DEFAULT ,
@@ -555,7 +556,7 @@ class HelpRegister
             throw new InvalidFieldsException( $errors ) ;
         }
 
-        return $this->audience->chosen( $told[ HelpGuide::ROLES ] ?? [] , $told[ HelpGuide::USERS ] ?? [] , $guide ) ;
+        return $this->audience->chosen( $told[ HelpGuide::ROLES ] ?? [] , $told[ HelpGuide::USERS ] ?? [] , $guide , $told[ HelpGuide::PROFILES ] ?? null ) ;
     }
 
     /**

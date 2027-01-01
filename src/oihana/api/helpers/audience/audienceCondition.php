@@ -18,17 +18,18 @@ use function oihana\core\strings\betweenParentheses ;
 use function oihana\core\strings\key ;
 
 /**
- * Writes the condition that keeps what somebody reads : what is for everybody, for one of their roles, or for them.
+ * Writes the condition that keeps what somebody reads : what is for everybody, for one of their roles, for one of their profiles, or for
+ * them.
  *
- * What was never given readers has none of the fields : it is for everybody. What is `restricted` never is, even when both its lists
- * are empty.
+ * What was never given readers has none of the fields : it is for everybody. What is `restricted` never is, even when its lists are
+ * empty.
  *
  * ```php
  * $binds = [] ;
  *
  * audienceCondition( new AudienceMember( '73005' , [ '2101' ] ) , $binds ) ;
  *
- * // ( ( doc.restricted != true && LENGTH( doc.roles ) == 0 && LENGTH( doc.users ) == 0 )
+ * // ( ( doc.restricted != true && LENGTH( doc.profiles ) == 0 && LENGTH( doc.roles ) == 0 && LENGTH( doc.users ) == 0 )
  * //   || doc.roles ANY IN @audience_roles || @audience_users IN doc.users )
  * ```
  *
@@ -44,14 +45,20 @@ use function oihana\core\strings\key ;
  */
 function audienceCondition( AudienceMember $member , array &$binds , string $prefix = 'audience_' , string $doc = AQL::DOC ) :string
 {
-    $roles = key( AudienceField::ROLES , $doc ) ;
-    $users = key( AudienceField::USERS , $doc ) ;
+    $profiles = key( AudienceField::PROFILES , $doc ) ;
+    $roles    = key( AudienceField::ROLES    , $doc ) ;
+    $users    = key( AudienceField::USERS    , $doc ) ;
 
     $condition = betweenParentheses( logicalAnd
     (
-        logicalAnd( notEqual( key( AudienceField::RESTRICTED , $doc ) , 'true' ) , equal( length( $roles ) , 0 ) ) ,
-        equal( length( $users ) , 0 )
+        logicalAnd( notEqual( key( AudienceField::RESTRICTED , $doc ) , 'true' ) , equal( length( $profiles ) , 0 ) ) ,
+        logicalAnd( equal( length( $roles ) , 0 ) , equal( length( $users ) , 0 ) )
     )) ;
+
+    if( $member->profiles !== [] )
+    {
+        $condition = logicalOr( $condition , anyIn( $profiles , aqlBind( $member->profiles , $binds , $prefix . AudienceField::PROFILES ) ) ) ;
+    }
 
     if( $member->roles !== [] )
     {

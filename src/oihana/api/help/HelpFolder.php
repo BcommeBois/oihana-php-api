@@ -39,8 +39,8 @@ use function oihana\files\writeFileAtomic ;
  *         └── basket.png        shown by `![The basket](images/basket.png)`
  * ```
  *
- * A guide kept for some readers says `restricted = true`, and names its roles : `roles = [ "admin" ]`. It cannot name people, who are
- * others in another installation.
+ * A guide kept for some readers says `restricted = true`, and names its profiles and its roles : `profiles = [ "Seller" ]`,
+ * `roles = [ "admin" ]`. It cannot name people, who are others in another installation.
  *
  * The texts are plain Markdown : any viewer opens them, with their images.
  *
@@ -83,6 +83,7 @@ final readonly class HelpFolder
         Schema::POSITION       ,
         HelpGuide::PLACES      ,
         HelpGuide::RESTRICTED  ,
+        HelpGuide::PROFILES    ,
         HelpGuide::ROLES       ,
         Schema::ALTERNATE_NAME ,
         Schema::DESCRIPTION    ,

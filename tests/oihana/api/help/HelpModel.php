@@ -330,19 +330,21 @@ final class HelpModel extends Documents
      */
     private static function hasReader( array $row , string $condition , array $binds ) :bool
     {
-        $roles = $row[ 'roles' ] ?? [] ;
-        $users = $row[ 'users' ] ?? [] ;
+        $profiles = $row[ 'profiles' ] ?? [] ;
+        $roles    = $row[ 'roles'    ] ?? [] ;
+        $users    = $row[ 'users'    ] ?? [] ;
 
-        if( ( $row[ 'restricted' ] ?? null ) !== true && $roles === [] && $users === [] )
+        if( ( $row[ 'restricted' ] ?? null ) !== true && $profiles === [] && $roles === [] && $users === [] )
         {
             return true ;
         }
 
-        $asked = static fn( string $pattern ) :mixed => preg_match( $pattern , $condition , $found ) === 1 ? $binds[ $found[ 1 ] ] : null ;
-        $role  = array_intersect( $roles , $asked( '/doc\.roles ANY IN @(\w+)/' ) ?? [] ) !== [] ;
-        $user  = in_array( $asked( '/@(\w+) IN doc\.users/' ) , $users , true ) ;
+        $asked   = static fn( string $pattern ) :mixed => preg_match( $pattern , $condition , $found ) === 1 ? $binds[ $found[ 1 ] ] : null ;
+        $profile = array_intersect( $profiles , $asked( '/doc\.profiles ANY IN @(\w+)/' ) ?? [] ) !== [] ;
+        $role    = array_intersect( $roles , $asked( '/doc\.roles ANY IN @(\w+)/' ) ?? [] ) !== [] ;
+        $user    = in_array( $asked( '/@(\w+) IN doc\.users/' ) , $users , true ) ;
 
-        return $role || $user ;
+        return $profile || $role || $user ;
     }
 
     /**

@@ -4,6 +4,8 @@ namespace tests\oihana\api\controllers\help ;
 
 use DI\Container ;
 
+use InvalidArgumentException ;
+
 use oihana\api\audience\AudienceRegister ;
 use oihana\api\controllers\help\HelpController ;
 use oihana\api\controllers\help\HelpGuidesController ;
@@ -25,6 +27,8 @@ use PHPUnit\Framework\Attributes\DataProvider ;
 
 use Psr\Http\Message\ResponseInterface as Response ;
 
+use stdClass ;
+
 use tests\oihana\api\controllers\ControllerContainer ;
 use tests\oihana\api\help\HelpMediasTestCase ;
 use tests\oihana\api\help\HelpModel ;
@@ -36,8 +40,8 @@ use xyz\oihana\schema\enumerations\HelpGuideStatus ;
 /**
  * A guide that is for some readers only, through every route that reads it.
  *
- * It is for the role 7 and for Lea. Nadia has the role 7, Paul the role 8, `service` is no account. Marie writes the guides and chooses
- * their readers, Luc writes them only ; neither is one of the readers.
+ * It is for the role 7 and for Lea. Nadia has the role 7, Omar and Paul the role 8, and Paul is a seller ; `service` is no account.
+ * Marie writes the guides and chooses their readers, Luc writes them only ; neither is one of the readers.
  *
  * @package tests\oihana\api\controllers\help
  * @author  Marc Alcaraz
@@ -51,7 +55,12 @@ final class HelpAudienceTest extends HelpMediasTestCase
     /**
      * The accounts and their roles.
      */
-    private const array ACCOUNTS = [ 'lea' => [] , 'luc' => [] , 'marie' => [] , 'nadia' => [ '7' ] , 'paul' => [ '8' ] ] ;
+    private const array ACCOUNTS = [ 'lea' => [] , 'luc' => [] , 'marie' => [] , 'nadia' => [ '7' ] , 'omar' => [ '8' ] , 'paul' => [ '8' ] ] ;
+
+    /**
+     * The types of the persons the accounts are linked to.
+     */
+    private const array PERSONS = [ 'nadia' => 'Seller' , 'paul' => 'Seller' ] ;
 
     protected function setUp() :void
     {
@@ -61,6 +70,7 @@ final class HelpAudienceTest extends HelpMediasTestCase
         $users = new HelpModel( array_map( static fn( string $key ) :array => [ '_key' => $key ] , array_combine( array_keys( self::ACCOUNTS ) , array_keys( self::ACCOUNTS ) ) ) ) ;
 
         $this->online   = new HelpModel() ;
+        $this->profiles = new HelpModel( [ '4' => [ '_key' => '4' , 'role' => '8' , 'expectedType' => 'Seller' ] ] ) ;
         $this->register = new HelpRegister
         (
             $this->guides ,
@@ -68,7 +78,7 @@ final class HelpAudienceTest extends HelpMediasTestCase
             new HelpModel( [ 'selling' => [ '_key' => 'selling' ] ] ) ,
             [ 'fr' , 'en' ] ,
             medias   : $this->medias ,
-            audience : new AudienceRegister( $this->guides , $roles , $users )
+            audience : new AudienceRegister( $this->guides , $roles , $users , profiles : $this->profiles )
         ) ;
         $this->reader = new HelpReader
         (
@@ -79,7 +89,8 @@ final class HelpAudienceTest extends HelpMediasTestCase
             $this->medias ,
             new HelpSearch( HelpSearchTest::ANALYZERS , 'parts' ) ,
             $this->online ,
-            audience : true
+            audience : true ,
+            profiles : true
         ) ;
 
         $this->register->create( self::GUIDE , [ 'about' => 'selling' , ...self::says( '1' ) ] , 'marie' ) ;
@@ -95,6 +106,11 @@ final class HelpAudienceTest extends HelpMediasTestCase
      * The guides the readers search, in memory.
      */
     private HelpModel $online ;
+
+    /**
+     * The profiles of accounts, in memory : the profile 4 is the one of a seller who has the role 8.
+     */
+    private HelpModel $profiles ;
 
     /**
      * @return array<string, array{ 0 : string , 1 : bool }>
@@ -188,6 +204,93 @@ final class HelpAudienceTest extends HelpMediasTestCase
     }
 
     // =========================================================================
+    // For a profile
+    // =========================================================================
+
+    /**
+     * 🔑 Omar has the role of the profile and is linked to nobody, Nadia is a seller and has another role : neither is of the profile.
+     */
+    public function testAGuideForAProfileIsReadByWhoHasItsRoleAndIsLinkedToItsPerson() :void
+    {
+        $this->assertSame( 200 , $this->choose( 'marie' , [] , [] , [ '4' ] )->getStatusCode() ) ;
+
+        $this->online->rows  = $this->guides->rows ;
+        $this->online->found = [ self::GUIDE ] ;
+
+        foreach( [ ...array_keys( self::ACCOUNTS ) , 'service' ] as $who )
+        {
+            $reads = $who === 'paul' ;
+
+            $this->assertSame( $reads ? 200 : 404 , $this->guides( 'get' , $who , [ 'id' => self::GUIDE ] )->getStatusCode() , $who ) ;
+            $this->assertSame( $reads ? 1 : 0 , self::json( $this->guides( 'list' , $who , query : [ 'search' => 'panier' ] ) )[ 'total' ] , $who ) ;
+        }
+
+        $this->assertArrayNotHasKey( 'profiles' , self::json( $this->guides( 'get' , 'paul' , [ 'id' => self::GUIDE ] ) )[ 'result' ] ) ;
+    }
+
+    public function testAGuideMayBeForAProfileARoleAndAPersonAtOnce() :void
+    {
+        $this->choose( 'marie' , [ '7' ] , [ 'lea' ] , [ '4' ] ) ;
+
+        $reads = array_filter( array_keys( self::ACCOUNTS ) , fn( string $who ) :bool => $this->guides( 'get' , $who , [ 'id' => self::GUIDE ] )->getStatusCode() === 200 ) ;
+
+        $this->assertSame( [ 'lea' , 'nadia' , 'paul' ] , array_values( $reads ) ) ;
+
+        $managed = self::json( $this->guides( 'get' , 'luc' , [ 'id' => self::GUIDE ] , query : [ 'manage' => 'true' ] ) )[ 'result' ] ;
+
+        $this->assertSame( [ '4' ] , array_column( $managed[ 'profiles' ] , '_key' ) ) ;
+        $this->assertSame( [ true , [ '7' ] , [ 'lea' ] ] , self::toldOf( $managed ) ) ;
+        $this->assertSame( [] , self::json( $this->guides( 'get' , 'luc' , [ 'id' => 'open' ] , query : [ 'manage' => 'true' ] ) )[ 'result' ][ 'profiles' ] ) ;
+    }
+
+    /**
+     * 🔑 The guide stays closed once its profile is removed, or no longer asks the same person.
+     */
+    public function testAProfileThatChangesOrGoesOpensNothing() :void
+    {
+        $this->choose( 'marie' , [] , [] , [ '4' ] ) ;
+
+        $this->profiles->rows[ '4' ][ 'expectedType' ] = 'Buyer' ;
+        $this->assertSame( 404 , $this->guides( 'get' , 'paul' , [ 'id' => self::GUIDE ] )->getStatusCode() ) ;
+
+        $this->profiles->rows = [] ;
+
+        foreach( [ ...array_keys( self::ACCOUNTS ) , 'service' ] as $who )
+        {
+            $this->assertSame( 404 , $this->guides( 'get' , $who , [ 'id' => self::GUIDE ] )->getStatusCode() , $who ) ;
+        }
+
+        $this->assertTrue( $this->guides->rows[ self::GUIDE ][ 'restricted' ] ) ;
+    }
+
+    public function testAnApplicationThatDoesNotKnowTheProfilesNeverForgetsThem() :void
+    {
+        $this->assertSame( 200 , $this->choose( 'marie' , [ '8' ] , [] )->getStatusCode() ) ; // the guide has no profile yet
+        $this->choose( 'marie' , [] , [] , [ '4' ] ) ;
+
+        $before  = $this->guides->rows ;
+        $refused = $this->choose( 'marie' , [] , [] ) ;
+
+        $this->assertSame( [ 422 , [ 'profiles' ] ] , [ $refused->getStatusCode() , array_keys( self::json( $refused )[ 'errors' ] ) ] ) ;
+        $this->assertSame( $before , $this->guides->rows ) ;
+
+        $this->assertSame( 403 , $this->choose( 'luc' , [] , [] , [] )->getStatusCode() ) ;
+        $this->assertSame( 403 , $this->guides( 'patch' , 'luc' , [ 'id' => self::GUIDE ] , [ 'profiles' => [] ] )->getStatusCode() ) ;
+        $this->assertSame( 422 , $this->choose( 'marie' , [] , [] , [ '999' ] )->getStatusCode() ) ;
+        $this->assertSame( $before , $this->guides->rows ) ;
+
+        $this->assertSame( 200 , $this->choose( 'marie' , [] , [] , [] )->getStatusCode() ) ;
+        $this->assertSame( 200 , $this->guides( 'get' , 'service' , [ 'id' => self::GUIDE ] )->getStatusCode() ) ;
+    }
+
+    public function testTheProfilesAreAModel() :void
+    {
+        $this->expectException( InvalidArgumentException::class ) ;
+
+        new HelpGuidesController( $this->container() , [ ...$this->options() , HelpController::PROFILES_MODEL => new stdClass() ] ) ;
+    }
+
+    // =========================================================================
     // Choosing the readers
     // =========================================================================
 
@@ -246,6 +349,7 @@ final class HelpAudienceTest extends HelpMediasTestCase
 
         $this->assertArrayNotHasKey( 'restricted' , $managed ) ;
         $this->assertArrayNotHasKey( 'roles'      , $managed ) ;
+        $this->assertArrayNotHasKey( 'profiles'   , $managed ) ;
     }
 
     // =========================================================================
@@ -270,12 +374,15 @@ final class HelpAudienceTest extends HelpMediasTestCase
     /**
      * Chooses the readers of the guide.
      *
-     * @param list<string> $roles
-     * @param list<string> $users
+     * @param list<string>      $roles
+     * @param list<string>      $users
+     * @param list<string>|null $profiles `null` to say nothing of them.
      */
-    private function choose( string $who , array $roles , array $users ) :Response
+    private function choose( string $who , array $roles , array $users , ?array $profiles = null ) :Response
     {
-        return $this->guides( 'patch' , $who , [ 'id' => self::GUIDE ] , [ 'roles' => $roles , 'users' => $users ] ) ;
+        $body = [ 'roles' => $roles , 'users' => $users , ...( $profiles === null ? [] : [ 'profiles' => $profiles ] ) ] ;
+
+        return $this->guides( 'patch' , $who , [ 'id' => self::GUIDE ] , $body ) ;
     }
 
     /**
@@ -317,8 +424,14 @@ final class HelpAudienceTest extends HelpMediasTestCase
         $users->method( 'get' )->willReturnCallback( static function( array $init ) :?object
         {
             $roles = self::ACCOUNTS[ $init[ 'value' ] ] ?? null ;
+            $type  = self::PERSONS[ $init[ 'value' ] ] ?? null ;
 
-            return $roles === null ? null : (object) [ '_key' => $init[ 'value' ] , 'roles' => array_map( static fn( string $key ) :object => (object) [ '_key' => $key ] , $roles ) ] ;
+            return $roles === null ? null : (object)
+            [
+                '_key'       => $init[ 'value' ] ,
+                'identities' => $type === null ? [] : [ (object) [ 'subject' => (object) [ 'additionalType' => $type ] ] ] ,
+                'roles'      => array_map( static fn( string $key ) :object => (object) [ '_key' => $key ] , $roles ) ,
+            ] ;
         }) ;
 
         return
@@ -331,6 +444,7 @@ final class HelpAudienceTest extends HelpMediasTestCase
             HelpController::INPUT          => new HelpInput( [ 'fr' , 'en' ] , medias : true ) ,
             HelpController::LANGUAGES      => [ 'fr' , 'en' ] ,
             HelpController::PERMISSION     => 'help.draft:get' ,
+            HelpController::PROFILES_MODEL => $this->profiles ,
             HelpController::READER         => $this->reader ,
             HelpController::REGISTER       => $this->register ,
             HelpController::USERS_MODEL    => $users ,

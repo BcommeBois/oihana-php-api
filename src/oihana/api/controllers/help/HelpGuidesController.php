@@ -67,13 +67,13 @@ use xyz\oihana\schema\help\HelpGuide ;
  * The media is checked first : when it is refused, nothing is written, not even the color. The answer tells the `reason`, and the
  * field under `property`. Without these options, `icon` is refused as any unknown field.
  *
- * A guide is for everybody, or for some readers once the register has its {@see \oihana\api\audience\AudienceRegister}. Both lists are
- * sent together, and two empty ones open the guide to everybody :
+ * A guide is for everybody, or for some readers once the register has its {@see \oihana\api\audience\AudienceRegister}. The lists are
+ * sent together, and empty ones open the guide to everybody. `profiles` may be left out of a guide that has none :
  *
  * ```http
  * PATCH /help/set-a-role
  *
- * { "roles" : [ "2101" ] , "users" : [ "73005" ] }
+ * { "profiles" : [ "4101" ] , "roles" : [ "2101" ] , "users" : [ "73005" ] }
  * ```
  *
  * The application says which permission they need, with the capabilities of the controller ({@see CapabilityFieldsTrait}). Without this
