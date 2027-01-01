@@ -235,6 +235,32 @@ class AuthSessionsReconcileCommandTest extends TestCase
         $this->assertArrayHasKey( 'revokedAt' , $capturedBinds ) ;
     }
 
+    /**
+     * The base removes a session at `expiresAt` : a closed one that kept it would disappear with the reason of its closing.
+     *
+     * @throws ReflectionException
+     */
+    public function testBulkFlipOrphansEmptiesTheDateOfExpiration() :void
+    {
+        $command = $this->commandWithMockedGetDocuments() ;
+
+        $sessionsModel = $this->makeDocumentsMock() ;
+        $sessionsModel->collection = 'sessions' ;
+        $this->setProtected( $command , 'sessionsModel' , $sessionsModel ) ;
+
+        $asked = '' ;
+
+        $command->method( 'getDocuments' )->willReturnCallback( function( string $query ) use ( &$asked ) :array
+        {
+            $asked = $query ;
+            return [ 1 ] ;
+        }) ;
+
+        $this->invokePrivate( $command , 'bulkFlipOrphans' , [ [ 'k1' ] ] ) ;
+
+        $this->assertMatchesRegularExpression( '/UPDATE s WITH \{[^}]*\bexpiresAt\s*:\s*null\b[^}]*\}/' , $asked ) ;
+    }
+
     // =========================================================================
     // classifyRowsWithoutSid — M2M vs user-bound split
     // =========================================================================

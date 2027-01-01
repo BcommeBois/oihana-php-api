@@ -347,6 +347,9 @@ class AuthSessionsReconcileCommand extends Kernel
      * Returns the number of rows actually flipped (counted on the
      * AQL side via `COLLECT WITH COUNT`).
      *
+     * `expiresAt` is emptied, as for any session closed : the base removes a session at that date, and the reason of its closing
+     * with it.
+     *
      * @param list<string> $orphanKeys
      *
      * @throws Throwable
@@ -370,6 +373,7 @@ class AuthSessionsReconcileCommand extends Kernel
                . ' UPDATE s WITH {'
                . '   active           : false ,'
                . '   revokedAt        : @revokedAt ,'
+               . '   expiresAt        : null ,'
                . '   revocationReason : @reason'
                . ' } IN @@sessions'
                . ' COLLECT WITH COUNT INTO total'

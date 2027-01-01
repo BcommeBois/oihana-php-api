@@ -2916,6 +2916,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A session closed by `command:auth:sessions:reconcile` stays in the base** (2027-01-01) — it kept its date of expiration, at which
+  the base removed it, and the reason of its closing, `orphaned`, with it. `expiresAt` is now emptied, as for any session closed.
 - **Two requests at the same moment on an account no longer leave links that do not work** (2026-12-31) — Zitadel keeps one code of
   each kind per account, and a new code replaces the former. When two administrators invited the same person at the same moment, or
   when somebody asked twice for a change of address, two emails left, and sometimes none of the two links worked.
