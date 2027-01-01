@@ -539,10 +539,10 @@ class AuthTestRolesCommand extends Kernel
             }
 
             // ========================================================
-            // Step 11 : Attach owned permission (happy path) + detach
+            // Step 11 : Attach owned permission (happy path) + list + detach
             // ========================================================
 
-            $io->section( 'Step 11 — Attach owned permission to role (happy path) + detach' ) ;
+            $io->section( 'Step 11 — Attach owned permission to role (happy path) + list + detach' ) ;
 
             $myPerms      = $this->apiGet( $client , '/me/permissions/effective' ) ;
 
@@ -563,6 +563,12 @@ class AuthTestRolesCommand extends Kernel
                 {
                     $cleanup[] = [ HttpMethod::DELETE , "/roles/$roleKey/permissions/$ownedPermKey" ] ;
 
+                    [ $heldPerms , $heldPermsStatus ] = $this->apiGetVerbose( $client , "/roles/$roleKey/permissions" ) ;
+
+                    $heldPermKeys = is_array( $heldPerms ) ? array_column( $heldPerms , Schema::_KEY ) : [] ;
+
+                    [ $passed , $errors ] = $this->check( $io , $heldPermsStatus === HttpStatusCode::OK && in_array( $ownedPermKey , $heldPermKeys , true ) , "GET /roles/$roleKey/permissions lists the attached permission (status=$heldPermsStatus)" , $passed , $errors ) ;
+
                     $detached = $this->apiDelete( $client , "/roles/$roleKey/permissions/$ownedPermKey" ) ;
                     [ $passed , $errors ] = $this->check( $io , $detached , "DELETE /roles/$roleKey/permissions/$ownedPermKey" , $passed , $errors ) ;
 
@@ -577,12 +583,16 @@ class AuthTestRolesCommand extends Kernel
             // The dedicated list endpoint mirrors the `permissions[]` array
             // exposed by skin=FULL. Both are sourced from the same
             // `role_has_permissions` edge, so their counts must match.
+            // The role no longer holds any permission here : the API answers
+            // `200` with a null result for an empty list.
 
             $io->section( 'Step 11b — GET /roles/{id}/permissions (direct list)' ) ;
 
             [ $rolePermsList , $rolePermsListStatus ] = $this->apiGetVerbose( $client , "/roles/$roleKey/permissions" ) ;
 
-            [ $passed , $errors ] = $this->check( $io , $rolePermsListStatus === HttpStatusCode::OK && is_array( $rolePermsList ) , "GET /roles/$roleKey/permissions → 200 + array (status=$rolePermsListStatus)" , $passed , $errors ) ;
+            $rolePermsList ??= [] ;
+
+            [ $passed , $errors ] = $this->check( $io , $rolePermsListStatus === HttpStatusCode::OK && is_array( $rolePermsList ) , "GET /roles/$roleKey/permissions → 200 + array, or null when empty (status=$rolePermsListStatus)" , $passed , $errors ) ;
 
             if( is_array( $rolePermsList ) )
             {

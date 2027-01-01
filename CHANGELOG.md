@@ -2929,6 +2929,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`command:auth:test:roles` no longer fails on a role without permissions** (2027-01-01) — a new role is born without any since it
+  inherits from the base role, and the API answers a null result for an empty list, where the step 11b waited for an array. The list
+  is now read while the role holds a permission too, which must be in it.
 - **The live tests of the roles, the permissions and the policies stop on a token the API refuses** (2027-01-01) — the API answers
   `401` with a body, which they took for an account : they wrote « Authenticated as » with no name, then ran every step for nothing,
   with a warning of PHP. They now check that `/me` gives an account, as the other commands do.
