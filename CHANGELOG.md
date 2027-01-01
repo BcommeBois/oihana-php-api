@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The sessions of everyone can be closed by a route** (2027-01-01) — after an incident, `command:auth:sessions:revoke:all` asked
+  for an access to the server. `SessionsController::deleteAll()`, for `DELETE /sessions`, does it from an application.
+  - Every session is closed, those of the highest accounts included, and the access tokens issued until now are refused. The
+    caller keeps the session they use, and loses their other ones.
+  - The body holds `{ "confirmation" : "REVOKE-ALL" }`. Without it, `400` `confirmation_required`, and nothing is closed.
+  - The base is written first, in one query, then Zitadel is told, session by session, for twenty seconds at most. The answer tells
+    how many sessions were closed (`revoked`), and how many are still open in Zitadel (`zitadelFailed`) : the API refuses these
+    too.
+  - `SessionsClosedAlerter` tells the team by email : who did it, when, and what to do when it was not expected.
+  - `SessionsCloser` holds the closing, for the route and for the command. The command still spares the superadmins. The sessions
+    it closes now stay in the base : they kept their date of expiration, at which the base removed them, and the reason of the
+    closing with them. A session already gone from Zitadel no longer counts as a failure.
+
+  ⚠️ Nothing changes without the options `CLOSER` and `ALERTER` of `SessionsController`, and a route. The route is for a permission
+  of its own, that few people hold.
 - **The level of an account protects its permissions, its identities and what its services hold** (2026-12-31) — the rule already
   held the roles of an account and its services. It holds what is given to them too.
   - `AuthEdgesController::SOURCE` tells what an edge starts from, whose level is compared before the edge is written or removed :

@@ -41,4 +41,9 @@ class AuthResponse
      * The key — or the number — of the sessions a route revoked.
      */
     public const string REVOKED = 'revoked' ;
+
+    /**
+     * The number of sessions revoked here that are still open in Zitadel.
+     */
+    public const string ZITADEL_FAILED = 'zitadelFailed' ;
 }

@@ -6,6 +6,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\auth\SessionsCloser;
 use oihana\api\enums\RoleName;
 use oihana\arango\auth\traits\models\RolesModelTrait;
 use oihana\arango\auth\traits\models\SessionsModelTrait;
@@ -13,13 +14,12 @@ use oihana\arango\auth\traits\edges\UserHasRolesTrait;
 use oihana\arango\auth\traits\models\UsersModelTrait;
 use oihana\arango\clients\exceptions\ArangoException;
 use oihana\arango\enums\Arango;
-use oihana\arango\models\traits\ArangoTrait;
+use oihana\arango\models\Documents;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\Kernel;
 use oihana\exceptions\BindException;
 use oihana\exceptions\UnsupportedOperationException;
 use oihana\reflect\exceptions\ConstantException;
-use oihana\zitadel\enums\ZitadelOutput;
 use oihana\zitadel\traits\ZitadelClientTrait;
 
 use Psr\Container\ContainerExceptionInterface;
@@ -33,10 +33,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
-use org\iso\Iso8601Format;
-
 use org\schema\constants\Schema;
-use xyz\oihana\schema\constants\SessionRevocationReason;
 
 use function oihana\arango\helpers\edgeEndKeys;
 
@@ -100,8 +97,7 @@ use function oihana\arango\helpers\edgeEndKeys;
  */
 class AuthSessionsRevokeAllCommand extends Kernel
 {
-    use ArangoTrait        ,
-        RolesModelTrait    ,
+    use RolesModelTrait    ,
         SessionsModelTrait ,
         UserHasRolesTrait  ,
         UsersModelTrait    ,
@@ -131,7 +127,7 @@ class AuthSessionsRevokeAllCommand extends Kernel
      * bypass-able through a flag — typing it is the last line of
      * defence between a slip of the finger and a flotte-wide logout.
      */
-    public const string CONFIRMATION_PHRASE = 'REVOKE-ALL' ;
+    public const string CONFIRMATION_PHRASE = SessionsCloser::CONFIRMATION_PHRASE ;
 
     /**
      * The keys of a session row the command reads : its Arango key and its Zitadel id.
@@ -161,8 +157,7 @@ class AuthSessionsRevokeAllCommand extends Kernel
     {
         parent::__construct( $name , $container , $init ) ;
 
-        $this->initializeDatabase      ( $init , $container )
-             ->initializeRolesModel    ( $init , $container )
+        $this->initializeRolesModel    ( $init , $container )
              ->initializeSessionsModel ( $init , $container )
              ->initializeUserHasRoles  ( $init , $container )
              ->initializeUsersModel    ( $init , $container )
@@ -242,17 +237,17 @@ class AuthSessionsRevokeAllCommand extends Kernel
 
             // ---- Apply --------------------------------------------------
 
-            $sessionsRevoked = $this->bulkRevokeSessions( $superadminKeys ) ;
-            $io->writeln( sprintf( '  <info>✓</info> %d active sessions revoked.' , $sessionsRevoked ) ) ;
+            $closer = $this->closer( $this->sessionsModel , $this->usersModel ) ;
+            $closed = $closer->close( $superadminKeys ) ;
 
-            $usersStamped = $this->bulkStampTokensInvalidBefore( $superadminKeys ) ;
-            $io->writeln( sprintf( '  <info>✓</info> %d users stamped with <comment>tokensInvalidBefore</comment>.' , $usersStamped ) ) ;
+            $io->writeln( sprintf( '  <info>✓</info> %d active sessions revoked.' , $closed->sessions ) ) ;
+            $io->writeln( sprintf( '  <info>✓</info> %d users stamped with <comment>tokensInvalidBefore</comment>.' , $closed->accounts ) ) ;
 
             [ $zitadelOk , $zitadelKo ] = $skipZitadel
                 ? [ 0 , 0 ]
-                : $this->propagateToZitadel( $output , $toPropagate ) ;
+                : $this->propagateToZitadel( $output , $closer , $closed->sids ) ;
 
-            $this->displayReport( $io , $sessionsRevoked , $usersStamped , $zitadelOk , $zitadelKo , $skipZitadel ) ;
+            $this->displayReport( $io , $closed->sessions , $closed->accounts , $zitadelOk , $zitadelKo , $skipZitadel ) ;
         }
         catch( Throwable $e )
         {
@@ -264,93 +259,20 @@ class AuthSessionsRevokeAllCommand extends Kernel
     }
 
     // =========================================================================
-    // Private — AQL string isolated bulk UPDATEs
+    // Private — the closing
     // =========================================================================
 
     /**
-     * AQL bulk #1 — soft-delete every active session row owned by a
-     * non-superadmin user. Returns the number of rows touched.
+     * Returns what closes the sessions, shared with the route `DELETE /sessions`.
      *
-     * AQL string is isolated here (rather than expressed at the
-     * Documents level) because `Documents::update()` only supports
-     * single-key updates ; on a flotte of N users this would mean N
-     * round-trips and a non-atomic race window.
+     * @param Documents $sessions The model of the sessions.
+     * @param Documents $users    The model of the accounts.
      *
-     * @param list<string> $superadminKeys User `_key`s to exclude.
-     *
-     * @throws Throwable
+     * @return SessionsCloser
      */
-    private function bulkRevokeSessions( array $superadminKeys ) :int
+    private function closer( Documents $sessions , Documents $users ) :SessionsCloser
     {
-        $sessions = $this->sessionsModel?->collection ?? '' ;
-        if( $sessions === '' )
-        {
-            return 0 ;
-        }
-
-        $query = '
-            FOR s IN @@sessions
-                FILTER s.active == true
-                FILTER s.userId NOT IN @superadminKeys
-                UPDATE s WITH {
-                    active           : false ,
-                    revokedAt        : @revokedAt ,
-                    revocationReason : @reason
-                } IN @@sessions
-                COLLECT WITH COUNT INTO total
-                RETURN total
-        ' ;
-
-        $binds =
-        [
-            '@sessions'      => $sessions ,
-            'superadminKeys' => $superadminKeys ,
-            'revokedAt'      => gmdate( Iso8601Format::DATE_TIME_ZULU ) ,
-            'reason'         => SessionRevocationReason::EMERGENCY_REVOKE ,
-        ] ;
-
-        $results = $this->getDocuments( $query , $binds , [] , true ) ;
-
-        return (int) ( $results[ 0 ] ?? 0 ) ;
-    }
-
-    /**
-     * AQL bulk #2 — stamp `tokensInvalidBefore = now()` (epoch
-     * seconds) on every non-superadmin user row. Returns the number
-     * of rows touched.
-     *
-     * @param list<string> $superadminKeys User `_key`s to exclude.
-     *
-     * @throws Throwable
-     */
-    private function bulkStampTokensInvalidBefore( array $superadminKeys ) :int
-    {
-        $users = $this->usersModel?->collection ?? '' ;
-        if( $users === '' )
-        {
-            return 0 ;
-        }
-
-        $query = '
-            FOR u IN @@users
-                FILTER u._key NOT IN @superadminKeys
-                UPDATE u WITH {
-                    tokensInvalidBefore : @cutoff
-                } IN @@users
-                COLLECT WITH COUNT INTO total
-                RETURN total
-        ' ;
-
-        $binds =
-        [
-            '@users'         => $users ,
-            'superadminKeys' => $superadminKeys ,
-            'cutoff'         => time() ,
-        ] ;
-
-        $results = $this->getDocuments( $query , $binds , [] , true ) ;
-
-        return (int) ( $results[ 0 ] ?? 0 ) ;
+        return new SessionsCloser( $sessions , $users , $this->zitadelClient , $this->zitadelPropagationTimeoutSeconds , $this->logger ) ;
     }
 
     // =========================================================================
@@ -500,10 +422,10 @@ class AuthSessionsRevokeAllCommand extends Kernel
 
     /**
      * Lists every active session row that carries a non-empty
-     * Zitadel `sid`, ready for the Zitadel-side propagation step.
+     * Zitadel `sid`, for the preview of the Zitadel-side propagation.
      * Sessions without a `sid` (legacy pre-session-sync rows + M2M
      * sessions) are intentionally skipped — the API-side cutoff
-     * stamped by `bulkStampTokensInvalidBefore()` covers them.
+     * stamped by {@see SessionsCloser::close()} covers them.
      *
      * @param list<string> $superadminKeys
      *
@@ -677,44 +599,32 @@ class AuthSessionsRevokeAllCommand extends Kernel
     }
 
     /**
-     * @param list<array{sessionKey:string,sid:string}> $toPropagate
+     * Closes the sessions in Zitadel, behind a progress bar.
+     *
+     * @param OutputInterface $output The output.
+     * @param SessionsCloser  $closer What closes them.
+     * @param list<string>    $sids   Their identifiers in Zitadel.
      *
      * @return array{0:int,1:int} Tuple [ ok , ko ].
      */
-    private function propagateToZitadel( OutputInterface $output , array $toPropagate ) :array
+    private function propagateToZitadel( OutputInterface $output , SessionsCloser $closer , array $sids ) :array
     {
-        if( !$this->zitadelClient || empty( $toPropagate ) )
+        if( !$this->zitadelClient || $sids === [] )
         {
             return [ 0 , 0 ] ;
         }
 
-        $progressBar = $this->createProgressBar( $output , count( $toPropagate ) ) ;
+        $progressBar = $this->createProgressBar( $output , count( $sids ) ) ;
         $progressBar->setMessage( 'Propagating revocations to Zitadel...' ) ;
         $progressBar->start() ;
 
-        $ok = 0 ;
-        $ko = 0 ;
-
-        foreach( $toPropagate as $row )
-        {
-            try
-            {
-                $result = $this->zitadelClient->revokeSession( $row[ self::ROW_SID ] , $this->zitadelPropagationTimeoutSeconds ) ;
-                ( $result[ ZitadelOutput::SUCCESS ] ?? false ) ? $ok++ : $ko++ ;
-            }
-            catch( Throwable )
-            {
-                $ko++ ;
-            }
-
-            $progressBar->advance() ;
-        }
+        $ok = $closer->tellZitadel( $sids , onEach : fn() => $progressBar->advance() ) ;
 
         $progressBar->setMessage( 'Zitadel propagation complete.' ) ;
         $progressBar->finish() ;
         $output->writeln( '' ) ;
 
-        return [ $ok , $ko ] ;
+        return [ $ok , count( $sids ) - $ok ] ;
     }
 
     /**

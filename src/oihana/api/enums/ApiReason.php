@@ -62,6 +62,13 @@ class ApiReason
     public const string CANNOT_DISABLE_SELF = 'cannot_disable_self' ;
 
     /**
+     * `400`. What is asked affects everyone, and the request does not hold
+     * the phrase that confirms it. Nothing is done. Emitted by
+     * {@see \oihana\api\controllers\auth\SessionsController::deleteAll()}.
+     */
+    public const string CONFIRMATION_REQUIRED = 'confirmation_required' ;
+
+    /**
      * `503`. Nobody receives the messages to the administrators on this
      * instance : its configuration names no recipient. The client keeps
      * what the person wrote.

@@ -2,6 +2,7 @@
 
 namespace tests\oihana\api\commands\auth ;
 
+use oihana\api\auth\SessionsCloser;
 use oihana\api\commands\auth\AuthSessionsRevokeAllCommand;
 use oihana\arango\models\Documents;
 use oihana\arango\models\Edges;
@@ -24,11 +25,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * that drive the panic revocation : superadmin extraction, sid-based
  * propagation listing, and Zitadel propagation aggregation.
  *
- * The dry-run / apply branching, the REVOKE-ALL prompt and the AQL bulk
- * UPDATE statements are exercised by manual smoke-tests against a real
- * Arango — they cannot be unit-tested without standing up a full
- * database fixture, and the AQL surface is intentionally tiny and
- * string-isolated for review.
+ * The closing itself is the one of {@see SessionsCloser}, which has its own
+ * tests. The dry-run / apply branching and the REVOKE-ALL prompt are
+ * exercised by manual smoke-tests against a real Arango.
  *
  * `getMockBuilder( ... )->disableOriginalConstructor()->onlyMethods([
  * ... ])` is the right pattern for `Documents` and `Edges` here :
@@ -269,6 +268,35 @@ class AuthSessionsRevokeAllCommandTest extends TestCase
     }
 
     // =========================================================================
+    // closer
+    // =========================================================================
+
+    /**
+     * @throws ReflectionException
+     */
+    public function testTheCloserTellsTheZitadelOfTheCommandWithItsTimeout() :void
+    {
+        $command = $this->commandWithoutKernel() ;
+
+        $zitadel = $this->makeZitadelMock( [ 'revokeSession' ] ) ;
+        $zitadel->expects( $this->once() )->method( 'revokeSession' )->with( 'sid-aaa' , 7 )->willReturn( [ 'success' => true ] ) ;
+
+        $this->setProtected( $command , 'zitadelClient' , $zitadel ) ;
+        $command->zitadelPropagationTimeoutSeconds = 7 ;
+
+        $closer = $this->invokePrivate( $command , 'closer' , [ $this->makeDocumentsMock( [ 'get' ] ) , $this->makeDocumentsMock( [ 'get' ] ) ] ) ;
+
+        $this->assertInstanceOf( SessionsCloser::class , $closer ) ;
+        $this->assertSame( 1 , $closer->tellZitadel( [ 'sid-aaa' ] ) ) ;
+    }
+
+    public function testThePhraseIsTheOneOfTheRoute() :void
+    {
+        $this->assertSame( 'REVOKE-ALL' , AuthSessionsRevokeAllCommand::CONFIRMATION_PHRASE ) ;
+        $this->assertSame( SessionsCloser::CONFIRMATION_PHRASE , AuthSessionsRevokeAllCommand::CONFIRMATION_PHRASE ) ;
+    }
+
+    // =========================================================================
     // propagateToZitadel
     // =========================================================================
 
@@ -277,34 +305,15 @@ class AuthSessionsRevokeAllCommandTest extends TestCase
      */
     public function testPropagateToZitadelCountsSuccessesAndFailures() :void
     {
-        $command = $this->commandWithoutKernel() ;
-
         $zitadel = $this->makeZitadelMock( [ 'revokeSession' ] ) ;
-        $zitadel->method( 'revokeSession' )->willReturnOnConsecutiveCalls(
+        $zitadel->method( 'revokeSession' )->willReturnOnConsecutiveCalls
+        (
             [ 'success' => true  ] ,
             [ 'success' => false ] ,
             [ 'success' => true  ] ,
         ) ;
 
-        $this->setProtected( $command , 'zitadelClient' , $zitadel ) ;
-        $command->zitadelPropagationTimeoutSeconds = 2 ;
-
-        $rows =
-        [
-            [ 'sessionKey' => 's1' , 'sid' => 'sid-aaa' ] ,
-            [ 'sessionKey' => 's2' , 'sid' => 'sid-bbb' ] ,
-            [ 'sessionKey' => 's3' , 'sid' => 'sid-ccc' ] ,
-        ] ;
-
-        [ $ok , $ko ] = $this->invokePrivate
-        (
-            $command ,
-            'propagateToZitadel' ,
-            [ new BufferedOutput() , $rows ]
-        ) ;
-
-        $this->assertSame( 2 , $ok ) ;
-        $this->assertSame( 1 , $ko ) ;
+        $this->assertSame( [ 2 , 1 ] , $this->propagate( $zitadel , [ 'sid-aaa' , 'sid-bbb' , 'sid-ccc' ] ) ) ;
     }
 
     /**
@@ -312,29 +321,10 @@ class AuthSessionsRevokeAllCommandTest extends TestCase
      */
     public function testPropagateToZitadelTreatsThrowableAsFailure() :void
     {
-        $command = $this->commandWithoutKernel() ;
-
         $zitadel = $this->makeZitadelMock( [ 'revokeSession' ] ) ;
         $zitadel->method( 'revokeSession' )->willThrowException( new \RuntimeException( 'network unreachable' ) ) ;
 
-        $this->setProtected( $command , 'zitadelClient' , $zitadel ) ;
-        $command->zitadelPropagationTimeoutSeconds = 2 ;
-
-        $rows =
-        [
-            [ 'sessionKey' => 's1' , 'sid' => 'sid-aaa' ] ,
-            [ 'sessionKey' => 's2' , 'sid' => 'sid-bbb' ] ,
-        ] ;
-
-        [ $ok , $ko ] = $this->invokePrivate
-        (
-            $command ,
-            'propagateToZitadel' ,
-            [ new BufferedOutput() , $rows ]
-        ) ;
-
-        $this->assertSame( 0 , $ok ) ;
-        $this->assertSame( 2 , $ko ) ;
+        $this->assertSame( [ 0 , 2 ] , $this->propagate( $zitadel , [ 'sid-aaa' , 'sid-bbb' ] ) ) ;
     }
 
     /**
@@ -342,37 +332,34 @@ class AuthSessionsRevokeAllCommandTest extends TestCase
      */
     public function testPropagateToZitadelReturnsZerosWhenClientMissing() :void
     {
-        $command = $this->commandWithoutKernel() ;
-
-        [ $ok , $ko ] = $this->invokePrivate
-        (
-            $command ,
-            'propagateToZitadel' ,
-            [ new BufferedOutput() , [ [ 'sessionKey' => 's1' , 'sid' => 'sid-aaa' ] ] ]
-        ) ;
-
-        $this->assertSame( 0 , $ok ) ;
-        $this->assertSame( 0 , $ko ) ;
+        $this->assertSame( [ 0 , 0 ] , $this->propagate( null , [ 'sid-aaa' ] ) ) ;
     }
 
     /**
      * @throws ReflectionException
      */
-    public function testPropagateToZitadelReturnsZerosWhenNoRowsToPropagate() :void
+    public function testPropagateToZitadelReturnsZerosWhenNothingToPropagate() :void
+    {
+        $this->assertSame( [ 0 , 0 ] , $this->propagate( $this->makeZitadelMock( [ 'revokeSession' ] ) , [] ) ) ;
+    }
+
+    /**
+     * Closes sessions in Zitadel as the command does.
+     *
+     * @param ZitadelClient|null $zitadel The client of Zitadel.
+     * @param list<string>       $sids    The sessions.
+     *
+     * @return array{0: int, 1: int} The sessions closed, and those that were not.
+     *
+     * @throws ReflectionException
+     */
+    private function propagate( ?ZitadelClient $zitadel , array $sids ) :array
     {
         $command = $this->commandWithoutKernel() ;
+        $closer  = new SessionsCloser( $this->makeDocumentsMock( [ 'get' ] ) , $this->makeDocumentsMock( [ 'get' ] ) , $zitadel ) ;
 
-        $zitadel = $this->makeZitadelMock( [ 'revokeSession' ] ) ;
         $this->setProtected( $command , 'zitadelClient' , $zitadel ) ;
 
-        [ $ok , $ko ] = $this->invokePrivate
-        (
-            $command ,
-            'propagateToZitadel' ,
-            [ new BufferedOutput() , [] ]
-        ) ;
-
-        $this->assertSame( 0 , $ok ) ;
-        $this->assertSame( 0 , $ko ) ;
+        return $this->invokePrivate( $command , 'propagateToZitadel' , [ new BufferedOutput() , $closer , $sids ] ) ;
     }
 }
