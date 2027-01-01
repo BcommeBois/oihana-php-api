@@ -26,9 +26,12 @@ use oihana\zitadel\traits\ZitadelClientTrait;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 
+use RuntimeException;
+
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Style\SymfonyStyle;
 
 use Throwable;
 
@@ -40,6 +43,7 @@ use xyz\oihana\schema\enumerations\AuditActionType;
 use org\schema\constants\Schema;
 
 use function oihana\auth\jwt\helpers\decodeJwtClaims;
+use function oihana\commands\helpers\askSecret;
 
 /**
  * Break-glass deletion of a superadmin user.
@@ -72,10 +76,11 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
  *
  * Authentication :
  *
- * - The actor token is **never** read from the command line (it would
- *   leak through `ps aux` / shell history). Pass it via the
- *   environment variable `SUPERADMIN_ACTOR_TOKEN` — typically loaded
- *   into the operator's shell from a vault or 1Password CLI.
+ * - The command asks for the actor token, without showing it. It is
+ *   **never** read from the command line : it would leak through
+ *   `ps aux` and the shell history.
+ * - A script gives it in the environment variable
+ *   `SUPERADMIN_ACTOR_TOKEN`, loaded from a vault. Nothing is then asked.
  * - The token is decoded locally to extract the `sub` claim ; the
  *   matching Arango user is then verified to be an active member of
  *   the `superadmin` role. Signature verification is skipped — this
@@ -86,8 +91,6 @@ use function oihana\auth\jwt\helpers\decodeJwtClaims;
  * Usage :
  *
  * ```shell
- * export SUPERADMIN_ACTOR_TOKEN=eyJhbGc...
- *
  * # Preview without writing
  * bin/console.php command:auth:superadmin:delete --user-key=100003 \
  *     --reason="Départ X — turnover Q2 2026" --dry-run
@@ -123,9 +126,9 @@ class AuthSuperadminDeleteCommand extends Kernel
     public const string OPTION_YES        = 'yes' ;
 
     /**
-     * Environment variable carrying the actor's superadmin JWT.
-     * Never read the token from `argv` — it would leak through
-     * `ps aux` / shell history.
+     * Environment variable carrying the actor's superadmin JWT, for a
+     * script : without it, the command asks for the token. Never read the
+     * token from `argv` — it would leak through `ps aux` / shell history.
      */
     public const string ENV_ACTOR_TOKEN = 'SUPERADMIN_ACTOR_TOKEN' ;
 
@@ -257,18 +260,17 @@ class AuthSuperadminDeleteCommand extends Kernel
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
         }
 
-        $actorToken = (string) ( getenv( self::ENV_ACTOR_TOKEN ) ?: '' ) ;
-
-        if( $actorToken === '' )
-        {
-            $io->error( 'Missing actor token. Export ' . self::ENV_ACTOR_TOKEN . '=<jwt> before running the command. The token is intentionally read from the environment, never from argv.' ) ;
-            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
-        }
-
         if( !$this->usersModel || !$this->rolesModel || !$this->userHasRoles
             || !$this->sessionsModel || !$this->invitationsModel || !$this->auditLogsModel )
         {
             $io->error( 'One or more required models are not wired — check the DI definition.' ) ;
+            return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
+        }
+
+        $actorToken = $this->actorToken( $input , $io ) ;
+
+        if( $actorToken === null )
+        {
             return $this->endCommand( $input , $output , ExitCode::FAILURE , $timestamp ) ;
         }
 
@@ -466,6 +468,42 @@ class AuthSuperadminDeleteCommand extends Kernel
     // =========================================================================
     // Private
     // =========================================================================
+
+    /**
+     * Gives the token of the superadmin who deletes : the one of the environment, or the answer to the question.
+     *
+     * @param InputInterface $input The input of the command.
+     * @param SymfonyStyle   $io    The style the question is asked with.
+     *
+     * @return string|null The token, or null when there is none — the error is then written on `$io`.
+     */
+    private function actorToken( InputInterface $input , SymfonyStyle $io ) :?string
+    {
+        $token = (string) getenv( self::ENV_ACTOR_TOKEN ) ;
+
+        if( $token !== '' )
+        {
+            return $token ;
+        }
+
+        try
+        {
+            $token = askSecret( '  Token of the superadmin who deletes (hidden) : ' , $input , $io->getErrorStyle() ) ;
+        }
+        catch( RuntimeException $e )
+        {
+            $io->error( $e->getMessage() ) ;
+
+            return null ;
+        }
+
+        if( $token === null )
+        {
+            $io->error( 'Missing actor token. Answer the question, or give it to a script in ' . self::ENV_ACTOR_TOKEN . '. It is never read from the command line.' ) ;
+        }
+
+        return $token ;
+    }
 
     /**
      * Returns true when the user keyed by `$userKey` has an outbound

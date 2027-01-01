@@ -24,6 +24,8 @@ use RuntimeException;
 
 use stdClass;
 
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Tester\CommandTester;
 
 use xyz\oihana\schema\constants\JwtClaim;
@@ -38,8 +40,8 @@ use xyz\oihana\schema\enumerations\AuditActionType;
  * superadmin, deleting oneself. On the way through, the audit row is written before the cascade, and its
  * outcome is corrected when the cascade fails.
  *
- * The actor token is read from the environment and decoded without verifying its signature, on purpose :
- * the command runs on the API host. The tests put a fictional unsigned token there.
+ * The actor token is read from the environment, or asked for, and decoded without verifying its signature, on
+ * purpose : the command runs on the API host. The tests give a fictional unsigned token.
  */
 #[CoversClass( AuthSuperadminDeleteCommand::class )]
 final class AuthSuperadminDeleteCommandTest extends TestCase
@@ -48,6 +50,7 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
     private const string ACTOR_ZITADEL_ID  = '310000000000000101' ;
     private const string AUDIT_KEY         = '300001' ;
     private const string EAGER_SERVICE     = 'listenersProbe' ;
+    private const string QUESTION          = 'Token of the superadmin who deletes' ;
     private const string REASON            = 'Account duplicated during a migration' ;
     private const string ROLE_ID           = 'roles/200001' ;
     private const string TARGET_KEY        = '100002' ;
@@ -83,14 +86,98 @@ final class AuthSuperadminDeleteCommandTest extends TestCase
     }
 
     /**
-     * Without the environment variable, the command refuses : the token is never read from the command line.
+     * @return array<string, array{ 0: array<int, string>|null , 1: bool }>
      */
-    public function testAMissingActorTokenFails() :void
+    public static function missingActorTokens() :array
     {
-        [ $status , $output ] = $this->deleteSuperadmin( $this->wiring() , $this->options() ) ;
+        return
+        [
+            'without interaction' => [ null   , false ] ,
+            'an empty answer'     => [ [ '' ] , true  ] ,
+        ] ;
+    }
+
+    /**
+     * Without the environment variable and without an answer, the command refuses before any user is looked up.
+     *
+     * @param array<int, string>|null $inputs
+     */
+    #[DataProvider( 'missingActorTokens' )]
+    public function testAMissingActorTokenFails( ?array $inputs , bool $asked ) :void
+    {
+        $users = $this->mock( Documents::class , [ 'get' , 'delete' ] ) ;
+        $users->expects( $this->never() )->method( 'get' ) ;
+        $users->expects( $this->never() )->method( 'delete' ) ;
+
+        [ $status , $output ] = $this->deleteSuperadmin( $this->wiring( users : $users ) , $this->options() , $inputs ) ;
 
         $this->assertSame( ExitCode::FAILURE , $status ) ;
-        $this->assertStringContainsString( 'Missing actor token. Export ' . AuthSuperadminDeleteCommand::ENV_ACTOR_TOKEN , $output ) ;
+        $this->assertStringContainsString( 'Missing actor token.' , $output ) ;
+        $this->assertSame( 1 , substr_count( $output , '[ERROR]' ) , 'The command stops there.' ) ;
+        $this->assertSame( $asked , str_contains( $output , self::QUESTION ) ) ;
+    }
+
+    /**
+     * The answer gives the actor, is never written, and leaves the confirmation its own answer.
+     */
+    public function testTheActorTokenIsAskedForAndNeverWritten() :void
+    {
+        $token = self::token( [ JwtClaim::SUBJECT => self::ACTOR_ZITADEL_ID ] ) ;
+
+        [ $users , $auditLogs , $zitadel ] = $this->untouched() ;
+
+        [ $status , $output ] = $this->deleteSuperadmin( $this->wiring( users : $users , auditLogs : $auditLogs , zitadel : $zitadel ) , $this->options() , [ $token , 'no' ] ) ;
+
+        $this->assertSame( ExitCode::SUCCESS , $status ) ;
+        $this->assertStringContainsString( self::QUESTION , $output ) ;
+        $this->assertStringContainsString( '_key : ' . self::ACTOR_KEY , $output ) ;
+        $this->assertStringContainsString( 'Aborted.' , $output ) ;
+        $this->assertStringNotContainsString( $token , $output ) ;
+    }
+
+    public function testTheActorTokenOfTheEnvironmentIsUsedWithoutAQuestion() :void
+    {
+        $this->actAs( self::ACTOR_ZITADEL_ID ) ;
+
+        [ $users , $auditLogs , $zitadel ] = $this->untouched() ;
+
+        [ , $output ] = $this->deleteSuperadmin( $this->wiring( users : $users , auditLogs : $auditLogs , zitadel : $zitadel ) , $this->options() , [ 'no' ] ) ;
+
+        $this->assertStringContainsString( 'Aborted.' , $output ) ;
+        $this->assertStringNotContainsString( self::QUESTION , $output ) ;
+    }
+
+    public function testATerminalThatCannotHideIsRefused() :void
+    {
+        [ $users , $auditLogs , $zitadel ] = $this->untouched() ;
+
+        $terminal = proc_open( [ 'cat' ] , [ [ 'pty' ] , [ 'pty' ] , [ 'pty' ] ] , $pipes ) ;
+        $path     = (string) getenv( 'PATH' ) ;
+        $command  = new AuthSuperadminDeleteCommand( 'command:auth:superadmin:delete' , new Container() , $this->wiring( users : $users , auditLogs : $auditLogs , zitadel : $zitadel ) ) ;
+        $input    = new ArrayInput( $this->options() ) ;
+        $output   = new BufferedOutput() ;
+
+        $input->setStream( $pipes[ 0 ] ) ;
+
+        try
+        {
+            putenv( 'PATH=/nonexistent' ) ; // `stty`, which hides what is typed, is not found
+
+            $status = $command->run( $input , $output ) ;
+        }
+        finally
+        {
+            putenv( "PATH=$path" ) ;
+            proc_terminate( $terminal ) ;
+            array_map( 'fclose' , $pipes ) ;
+            proc_close( $terminal ) ;
+        }
+
+        $written = $output->fetch() ;
+
+        $this->assertSame( ExitCode::FAILURE , $status ) ;
+        $this->assertStringContainsString( 'The terminal cannot hide what is typed' , $written ) ;
+        $this->assertStringNotContainsString( self::QUESTION , $written ) ;
     }
 
     public function testUnwiredModelsFail() :void

@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   ⚠️ A command launched with nobody at the keyboard needs `-n` : without a token it then stops, as before, instead of asking. Needs
   `askSecret()` of `oihana/php-commands`.
+- **`command:auth:superadmin:delete` asks for the token of who deletes** (2027-01-01) — it was read from `SUPERADMIN_ACTOR_TOKEN` only,
+  and the line that sets the variable stays in the history of the shell. Without the variable, the command now asks for the token, and
+  shows nothing of it. The variable still serves a script, and nothing is then asked. No token is read from the command line.
 - **The sessions of everyone can be closed by a route** (2027-01-01) — after an incident, `command:auth:sessions:revoke:all` asked
   for an access to the server. `SessionsController::deleteAll()`, for `DELETE /sessions`, does it from an application.
   - Every session is closed, those of the highest accounts included, and the access tokens issued until now are refused. The
