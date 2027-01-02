@@ -6,6 +6,7 @@ use Casbin\Enforcer;
 
 use InvalidArgumentException;
 
+use oihana\api\auth\ServiceAlerter;
 use oihana\api\controllers\auth\AuthEdgesController;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
@@ -13,6 +14,7 @@ use oihana\api\http\Refusal;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
+use oihana\exceptions\http\Error409;
 
 use oihana\arango\enums\Arango;
 use oihana\arango\models\Documents;
@@ -79,6 +81,51 @@ class AuthEdgesControllerTest extends TestCase
      * A caller id made of digits, that Casbin reads behind a prefix.
      */
     private const string NUMERIC_CALLER = '600001' ;
+
+    // =========================================================================
+    // The alerts about the services
+    // =========================================================================
+
+    public function testARightGivenToAServiceIsToldByItsKind() :void
+    {
+        foreach( [ AuthEdgesController::MODE_PERMISSION => 'onPermissionGiven' , AuthEdgesController::MODE_POLICY => 'onPolicyGiven' ] as $mode => $told )
+        {
+            $alerter = $this->createMock( ServiceAlerter::class ) ;
+            $alerter->expects( $this->once() )->method( $told )->with( self::ROLE_KEY , self::TARGET_KEY ) ;
+            $alerter->expects( $this->never() )->method( $told === 'onPolicyGiven' ? 'onPermissionGiven' : 'onPolicyGiven' ) ;
+
+            $response = $this->serviceRightGiven( $alerter , $mode ) ;
+
+            $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+        }
+    }
+
+    public function testARightThatAServiceAlreadyHoldsIsNotTold() :void
+    {
+        $edges = $this->edgesModel() ;
+        $edges->method( 'insertEdge' )->willThrowException( new Error409( 'the edge exists' ) ) ;
+
+        $response = $this->serviceRightGiven( $this->untoldAlerter() , edges : $edges ) ;
+
+        $this->assertSame( HttpStatusCode::CONFLICT , $response->getStatusCode() ) ;
+    }
+
+    public function testARightGivenToARoleOrAnAccountIsNotToldAsAService() :void
+    {
+        foreach( [ null , AuthEdgesController::SOURCE_ACCOUNT , AuthEdgesController::SOURCE_ROLE ] as $source )
+        {
+            $response = $this->serviceRightGiven( $this->untoldAlerter() , source : $source , from : $this->roleOfLevel( 1 ) ) ;
+
+            $this->assertSame( HttpStatusCode::CREATED , $response->getStatusCode() ) ;
+        }
+    }
+
+    public function testARightTakenFromAServiceIsNotTold() :void
+    {
+        $response = $this->serviceRightGiven( $this->untoldAlerter() , edges : $this->edgesModelWritten( 'delete' , true ) , write : 'delete' ) ;
+
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
 
     /**
      * Build an AuthEdgesController with the given mode and collaborators, bypassing the DI constructor.
@@ -1211,25 +1258,27 @@ class AuthEdgesControllerTest extends TestCase
     /**
      * Builds the controller through its constructor, the dependencies given by container ids.
      *
-     * @param string         $mode       The validation mode.
-     * @param Edges|null     $edges      The edges model ; one that writes nothing by default.
-     * @param Documents|null $to         The target vertices ; none known by default.
-     * @param Enforcer|null  $enforcer   The Casbin enforcer.
-     * @param Documents|null $usersModel The users model.
-     * @param bool           $withTo     Whether the target vertices are wired at all.
-     * @param Documents|null $from       The source vertices.
-     * @param string|null    $source     What the edge starts from.
+     * @param string              $mode       The validation mode.
+     * @param Edges|null          $edges      The edges model ; one that writes nothing by default.
+     * @param Documents|null      $to         The target vertices ; none known by default.
+     * @param Enforcer|null       $enforcer   The Casbin enforcer.
+     * @param Documents|null      $usersModel The users model.
+     * @param bool                $withTo     Whether the target vertices are wired at all.
+     * @param Documents|null      $from       The source vertices.
+     * @param string|null         $source     What the edge starts from.
+     * @param ServiceAlerter|null $alerter    What tells the team about the services.
      */
     private function edgesController
     (
-        string     $mode       = AuthEdgesController::MODE_PERMISSION ,
-        ?Edges     $edges      = null ,
-        ?Documents $to         = null ,
-        ?Enforcer  $enforcer   = null ,
-        ?Documents $usersModel = null ,
-        bool       $withTo     = true ,
-        ?Documents $from       = null ,
-        ?string    $source     = null ,
+        string          $mode       = AuthEdgesController::MODE_PERMISSION ,
+        ?Edges          $edges      = null ,
+        ?Documents      $to         = null ,
+        ?Enforcer       $enforcer   = null ,
+        ?Documents      $usersModel = null ,
+        bool            $withTo     = true ,
+        ?Documents      $from       = null ,
+        ?string         $source     = null ,
+        ?ServiceAlerter $alerter    = null ,
     )
     :AuthEdgesController
     {
@@ -1248,6 +1297,7 @@ class AuthEdgesControllerTest extends TestCase
             [
                 AuthEdgesController::EDGES           => Edges::class ,
                 AuthEdgesController::FROM            => $from !== null ? 'from' : null ,
+                AuthEdgesController::SERVICE_ALERTER => $alerter ,
                 AuthEdgesController::SOURCE          => $source ,
                 AuthEdgesController::TO              => $withTo ? 'to' : null ,
                 AuthEdgesController::ENFORCER        => 'enforcer' ,
@@ -1366,6 +1416,42 @@ class AuthEdgesControllerTest extends TestCase
     }
 
     /**
+     * Gives a right to a service, or takes it back, as an administrator who holds it.
+     *
+     * @param ServiceAlerter $alerter What tells the team.
+     * @param string         $mode    Whether the right is a permission or a policy.
+     * @param Edges|null     $edges   The edges model ; one that writes by default.
+     * @param string|null    $source  What the edge starts from.
+     * @param Documents|null $from    The source vertices ; a service of another account by default.
+     * @param string         $write   The method of the controller.
+     */
+    private function serviceRightGiven
+    (
+        ServiceAlerter $alerter ,
+        string         $mode    = AuthEdgesController::MODE_PERMISSION ,
+        ?Edges         $edges   = null ,
+        ?string        $source  = AuthEdgesController::SOURCE_SERVICE ,
+        ?Documents     $from    = null ,
+        string         $write   = 'post' ,
+    )
+    :ResponseInterface
+    {
+        $controller = $this->edgesController
+        (
+            mode       : $mode ,
+            edges      : $edges ?? $this->edgesModelWritten( 'post' , true ) ,
+            to         : $this->targetModel( $this->permission( 'users' , 'GET' ) ) ,
+            enforcer   : $mode === AuthEdgesController::MODE_POLICY ? null : $this->enforcerHolding([ [ 'role_1' , self::DOMAIN , 'users' , 'GET' , 'allow' ] ]) ,
+            usersModel : $this->usersModelOfLevel( 100 , accountLevel : 50 ) ,
+            from       : $from ?? $this->serviceOf( self::OWNER_KEY ) ,
+            source     : $source ,
+            alerter    : $alerter ,
+        ) ;
+
+        return $controller->{ $write }( $this->callerRequest( strtoupper( $write ) ) , new Response() , $this->routeArgs() ) ;
+    }
+
+    /**
      * A target vertices model : the given document is read, and exists, when given.
      */
     private function targetModel( ?object $document ) :Documents
@@ -1395,5 +1481,17 @@ class AuthEdgesControllerTest extends TestCase
             : $user( $account      , $accountLevel ) ) ;
 
         return $model ;
+    }
+
+    /**
+     * An alerter that must be told nothing.
+     */
+    private function untoldAlerter() :ServiceAlerter
+    {
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onPermissionGiven' ) ;
+        $alerter->expects( $this->never() )->method( 'onPolicyGiven'     ) ;
+
+        return $alerter ;
     }
 }

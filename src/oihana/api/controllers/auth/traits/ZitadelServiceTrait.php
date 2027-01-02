@@ -4,6 +4,7 @@ namespace oihana\api\controllers\auth\traits;
 
 use DI\Container;
 
+use oihana\api\auth\ServiceAlerter;
 use oihana\api\enums\ApiReason;
 use oihana\api\http\Refusal;
 use oihana\arango\auth\traits\edges\ServiceHasPoliciesTrait;
@@ -36,6 +37,7 @@ use xyz\oihana\schema\constants\Oihana;
 
 use function oihana\arango\db\binds\aqlBind;
 use function oihana\arango\db\operators\equal;
+use function oihana\core\container\resolveDependency;
 use function oihana\core\strings\key;
 
 /**
@@ -78,6 +80,13 @@ trait ZitadelServiceTrait
     public const string PREVIOUS_KEY_REVOKED = 'previousKeyRevoked' ;
 
     /**
+     * Initialization key for the {@see ServiceAlerter}, which tells the team
+     * that a service was created, widened, or given a new key. Without it,
+     * nobody is told.
+     */
+    public const string SERVICE_ALERTER = 'serviceAlerter' ;
+
+    /**
      * Initialization key for the Zitadel issuer URL — used to enrich
      * the outgoing keyfile (the consumer side targets this issuer's
      * `/oauth/v2/token` endpoint to mint its access tokens).
@@ -116,6 +125,11 @@ trait ZitadelServiceTrait
     protected ?string $apiBaseUrl = null ;
 
     /**
+     * What tells the team about the services, if anything does.
+     */
+    protected ?ServiceAlerter $serviceAlerter = null ;
+
+    /**
      * The resolved Zitadel issuer URL, mirrored on the keyfile.
      */
     protected ?string $zitadelIssuer = null ;
@@ -126,6 +140,25 @@ trait ZitadelServiceTrait
      * Zitadel injects it into the `aud` claim of the issued token.
      */
     protected ?string $zitadelProjectId = null ;
+
+    /**
+     * Tells the team when a `PATCH` that succeeded lets a service do more than before.
+     *
+     * @param array<array-key, mixed> $args   Route placeholders (expects 'id' key).
+     * @param object|null             $before What {@see self::serviceBeforeChange()} gave before the service was written.
+     * @param mixed                   $result What the `PATCH` answers.
+     *
+     * @return void
+     */
+    protected function alertServiceChange( array $args , ?object $before , mixed $result ) :void
+    {
+        $serviceKey = $args[ Arango::ID ] ?? null ;
+
+        if( is_string( $serviceKey ) && $result instanceof Response && $result->getStatusCode() < HttpStatusCode::BAD_REQUEST )
+        {
+            $this->serviceAlerter?->onChanged( $serviceKey , $before ) ;
+        }
+    }
 
     /**
      * Attaches policies to a service via edges.
@@ -222,6 +255,8 @@ trait ZitadelServiceTrait
         {
             $this->attachPoliciesToService( $serviceKey , $policyKeys ) ;
         }
+
+        $this->serviceAlerter?->onCreated( $serviceKey ) ;
 
         // One-time exposure of the RSA private key + metadata — Zitadel
         // never exposes the key again afterwards.
@@ -507,6 +542,8 @@ trait ZitadelServiceTrait
 
         $this->initializeZitadelClient( $init , $container ) ;
 
+        $this->serviceAlerter = resolveDependency( $init[ self::SERVICE_ALERTER ] ?? null , $container ) ;
+
         $apiBaseUrl       = $init[ self::API_BASE_URL       ] ?? null ;
         $zitadelIssuer    = $init[ self::ZITADEL_ISSUER     ] ?? null ;
         $zitadelProjectId = $init[ self::ZITADEL_PROJECT_ID ] ?? null ;
@@ -676,6 +713,8 @@ trait ZitadelServiceTrait
             ) ;
         }
 
+        $this->serviceAlerter?->onKeyRenewed( $this->serviceKey( $service ) , $rotated[ self::PREVIOUS_KEY_REVOKED ] ) ;
+
         return $this->success
         (
             $request ,
@@ -792,6 +831,20 @@ trait ZitadelServiceTrait
             $this->logger?->warning( "Zitadel keyfile rotation failed for \"$name\": " . $e->getMessage() ) ;
             return null ;
         }
+    }
+
+    /**
+     * What a service allows before a `PATCH`, for {@see self::alertServiceChange()} to compare it.
+     *
+     * @param array<array-key, mixed> $args Route placeholders (expects 'id' key).
+     *
+     * @return object|null The service ; `null` when nobody is told, or when it cannot be read.
+     */
+    protected function serviceBeforeChange( array $args ) :?object
+    {
+        $serviceKey = $args[ Arango::ID ] ?? null ;
+
+        return is_string( $serviceKey ) ? $this->serviceAlerter?->snapshot( $serviceKey ) : null ;
     }
 
     /**

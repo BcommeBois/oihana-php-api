@@ -230,6 +230,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The team is told when a service account is created, renewed or widened, and when an administrator changes address** (2027-01-02) — the
+  key of a service opens the API without a password : who created one from a computer left open could come back later, and nobody learnt it.
+  The link « forgotten password » goes to the address of the account : who changes it takes the account.
+  - `ServiceAlerter`, new, sends an email when a service is created, when its key is renewed, and when it can do more than before : a policy
+    or a permission given, an address added or every address accepted, a later end or none, a service active again. What narrows a service, or
+    renames it, tells nothing.
+  - `EmailChangeAlerter`, new, sends one when a new address is asked for an account that holds a watched role, or is given to one that was
+    never activated. An account whose roles cannot be read is told too.
+  - `AlertSilence`, new, keeps a burst of gestures from sending a burst of emails : several widenings of a service by the same person send one
+    email, for 15 minutes by default, and `0` turns it off. An email that could not leave silences nothing, neither does a Memcached that
+    does not answer. A creation, a renewal and a change of address always send theirs.
+  - `ServicesController`, `MeServicesController` and `AuthEdgesController` take `SERVICE_ALERTER` ; `UsersEmailController` and
+    `MeEmailController` take `EMAIL_CHANGE_ALERTER`.
+  - The email leaves after the response, by `SecurityAlertMailer`, and a failure is logged without stopping anything. Each gesture is logged,
+    even with the alerts turned off. The key is never read nor written in an email.
+  - Nothing changes until an application defines the alerters.
 - **A help guide for some profiles of accounts** (2027-01-01) — a guide could be for some roles and some people. A guide for the sellers
   asked for their role, and whoever had this role without being a seller read it too.
   - `PATCH /help/{id}` and `POST /help` take `profiles`, a list of keys sent with `roles` and `users`, fifty at most. An account reads the

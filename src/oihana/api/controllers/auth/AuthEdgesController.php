@@ -16,6 +16,7 @@ use ReflectionException;
 use Throwable;
 
 use oihana\auth\casbin\traits\EnforcerTrait;
+use oihana\api\auth\ServiceAlerter;
 use oihana\api\controllers\auth\traits\CurrentUserTrait;
 use oihana\api\controllers\auth\traits\LevelHierarchyGuardTrait;
 use oihana\api\enums\ApiReason;
@@ -93,6 +94,7 @@ class AuthEdgesController extends EdgesController
      *                             - {@see self::POLICY_PERMISSIONS_EDGES}: POLICY_HAS_PERMISSIONS Edges service (required for MODE_POLICY)
      *                             - {@see self::PROTECT_SUPERADMIN_ROLE}: `true` to refuse the removal of an edge whose source is the `superadmin` role
      *                             - {@see self::SOURCE}: what the edge starts from, whose level is compared : 'account', 'role' or 'service'
+     *                             - {@see self::SERVICE_ALERTER}: what tells the team that a service received a right (optional)
      *
      * @throws ContainerExceptionInterface
      * @throws DependencyException
@@ -114,6 +116,8 @@ class AuthEdgesController extends EdgesController
              ->initializeUsersModel ( $init , $container ) ;
 
         $this->policyPermissionsEdges = resolveDependency( $init[ self::POLICY_PERMISSIONS_EDGES ] ?? null , $container ) ;
+
+        $this->serviceAlerter = resolveDependency( $init[ self::SERVICE_ALERTER ] ?? null , $container ) ;
 
         $this->source = $this->sourceOf( $init[ self::SOURCE ] ?? null ) ;
     }
@@ -158,6 +162,12 @@ class AuthEdgesController extends EdgesController
     public const string MODE_ROLE_LEVEL = 'role_level' ;
 
     /**
+     * Initialization key for the {@see ServiceAlerter}, which tells the team that a service received a permission or a policy.
+     * It serves with {@see self::SOURCE_SERVICE} only. Without it, nobody is told.
+     */
+    public const string SERVICE_ALERTER = 'serviceAlerter' ;
+
+    /**
      * Initialization key : what the edge starts from, whose level is compared before the edge is written or removed. One of
      * {@see self::SOURCE_ACCOUNT}, {@see self::SOURCE_ROLE} and {@see self::SOURCE_SERVICE}.
      *
@@ -194,6 +204,11 @@ class AuthEdgesController extends EdgesController
      * Whether the removal of an edge whose source is the `superadmin` role is refused ({@see self::PROTECT_SUPERADMIN_ROLE}).
      */
     protected bool $protectSuperadminRole = false ;
+
+    /**
+     * What tells the team that a service received a right, if anything does.
+     */
+    protected ?ServiceAlerter $serviceAlerter = null ;
 
     /**
      * What the edge starts from, whose level is compared ({@see self::SOURCE}), or null when nothing is.
@@ -398,8 +413,18 @@ class AuthEdgesController extends EdgesController
                 ) ;
             }
 
-            return $this->refuseSourceOutOfReach( $request , $response , $args )
-                ?? parent::post( $request , $response , $args , $init ) ;
+            $outOfReach = $this->refuseSourceOutOfReach( $request , $response , $args ) ;
+
+            if( $outOfReach !== null )
+            {
+                return $outOfReach ;
+            }
+
+            $result = parent::post( $request , $response , $args , $init ) ;
+
+            $this->alertServiceRight( $args , $result ) ;
+
+            return $result ;
         }
         catch( Exception $e )
         {
@@ -416,6 +441,41 @@ class AuthEdgesController extends EdgesController
     // =========================================================================
     // Private
     // =========================================================================
+
+    /**
+     * Tells the team that a service just received a permission or a policy.
+     *
+     * @param array<array-key, mixed> $args   Route placeholders.
+     * @param mixed                   $result What the creation of the edge answers.
+     *
+     * @return void
+     */
+    private function alertServiceRight( array $args , mixed $result ) :void
+    {
+        $serviceKey = $args[ Arango::ID      ] ?? null ;
+        $targetKey  = $args[ self::TARGET_ID ] ?? null ;
+
+        if
+        (
+               $this->source !== self::SOURCE_SERVICE
+            || !is_string( $serviceKey )
+            || !is_string( $targetKey )
+            || !$result instanceof Response
+            || $result->getStatusCode() >= HttpStatusCode::BAD_REQUEST
+        )
+        {
+            return ;
+        }
+
+        if( $this->validationMode === self::MODE_POLICY )
+        {
+            $this->serviceAlerter?->onPolicyGiven( $serviceKey , $targetKey ) ;
+        }
+        else
+        {
+            $this->serviceAlerter?->onPermissionGiven( $serviceKey , $targetKey ) ;
+        }
+    }
 
     /**
      * The 403 answered when the level of a role is above that of the caller.

@@ -468,7 +468,10 @@ class ServicesController extends DocumentsController
                 $request = $request->withParsedBody( $body ) ;
             }
 
+            $before = $this->serviceBeforeChange( $args ) ;
             $result = parent::patch( $request , $response , $args , $init ) ;
+
+            $this->alertServiceChange( $args , $before , $result ) ;
 
             // Server-written audit fields when the admin deactivates a service.
             // Runs only when parent::patch succeeded (no audit row on 4xx)

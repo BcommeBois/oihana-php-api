@@ -7,6 +7,7 @@ use Closure;
 use RuntimeException;
 use Stringable;
 
+use oihana\api\auth\ServiceAlerter;
 use oihana\api\controllers\auth\ServicesController;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
@@ -989,6 +990,110 @@ final class ServicesControllerTest extends TestCase
     }
 
     // ---------------------------------------------------------------- helpers
+
+    // ---------------------------------------------------------------- the alerts
+
+    public function testACreatedServiceIsToldOnceItWorks() :void
+    {
+        $zitadel = $this->zitadel() ;
+        $zitadel->method( 'createMachineUser'  )->willReturn( (object) [ Oihana::USER_ID => self::USER_ID ] ) ;
+        $zitadel->method( 'grantUserOnProject' )->willReturn( (object) [] ) ;
+        $zitadel->method( 'createUserKey'      )->willReturn( $this->mintedKey() ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->once() )->method( 'onCreated' )->with( self::SERVICE_KEY ) ;
+
+        $controller = $this->built( $this->documents() , $zitadel , [ ServicesController::SERVICE_ALERTER => $alerter ] ) ;
+
+        $this->assertKeyfileServed( $this->completeServiceCreation( $controller , $this->createdResponse() ) ) ;
+    }
+
+    public function testACreationRefusedByZitadelIsNotTold() :void
+    {
+        $zitadel = $this->zitadel( status : HttpStatusCode::NOT_FOUND ) ;
+        $zitadel->method( 'createMachineUser' )->willReturn( null ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onCreated' ) ;
+
+        $controller = $this->built( $this->documents() , $zitadel , [ ServicesController::SERVICE_ALERTER => $alerter ] ) ;
+
+        $this->completeServiceCreation( $controller , $this->createdResponse() ) ;
+    }
+
+    public function testARenewedKeyIsToldAndWhetherTheEarlierOneIsGone() :void
+    {
+        foreach( [ true , false ] as $deleted )
+        {
+            $model = $this->documents( $this->service() ) ;
+            $model->method( 'update' )->willReturn( $this->service() ) ;
+
+            $zitadel = $this->zitadel() ;
+            $zitadel->method( 'createUserKey' )->willReturn( $this->mintedKey() ) ;
+            $zitadel->method( 'deleteUserKey' )->willReturn( $deleted ) ;
+            $zitadel->method( 'listUserKeys'  )->willReturn( [] ) ;
+
+            $alerter = $this->createMock( ServiceAlerter::class ) ;
+            $alerter->expects( $this->once() )->method( 'onKeyRenewed' )->with( self::SERVICE_KEY , $deleted ) ;
+
+            $this->assertKeyfileServed( $this->rotate( $this->built( $model , $zitadel , [ ServicesController::SERVICE_ALERTER => $alerter ] ) ) ) ;
+        }
+    }
+
+    public function testAKeyThatCouldNotBeRenewedIsNotTold() :void
+    {
+        $zitadel = $this->zitadel( status : HttpStatusCode::NOT_FOUND ) ;
+        $zitadel->method( 'createUserKey' )->willReturn( null ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onKeyRenewed' ) ;
+
+        $response = $this->rotate( $this->built( $this->documents( $this->service() ) , $zitadel , [ ServicesController::SERVICE_ALERTER => $alerter ] ) ) ;
+
+        $this->assertRefusal( $response , HttpStatusCode::BAD_GATEWAY , ApiReason::ZITADEL_REFUSED ) ;
+    }
+
+    /**
+     * The service is read before it is written, for the two to be compared.
+     */
+    public function testAChangeIsToldWithWhatTheServiceAllowedBefore() :void
+    {
+        $order  = [] ;
+        $before = (object) [ Service::ALLOWED_IPS => [ '192.0.2.1' ] ] ;
+
+        $model = $this->model() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->method( 'update' )->willReturnCallback( function() use ( &$order ) :object { $order[] = 'update' ; return $this->service() ; } ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->once() )->method( 'snapshot'  )->with( self::SERVICE_KEY )->willReturnCallback( static function() use ( &$order , $before ) :object { $order[] = 'snapshot' ; return $before ; } ) ;
+        $alerter->expects( $this->once() )->method( 'onChanged' )->with( self::SERVICE_KEY , $before )->willReturnCallback( static function() use ( &$order ) :void { $order[] = 'told' ; } ) ;
+
+        $response = $this->built( $model , null , [ ServicesController::SERVICE_ALERTER => $alerter ] )
+                         ->patch( $this->request( 'PATCH' , '/services/' . self::SERVICE_KEY , [ Schema::NAME => 'another-name' ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+        $this->assertSame( [ 'snapshot' , 'update' , 'told' ] , $order ) ;
+    }
+
+    public function testAChangeThatIsRefusedIsNotTold() :void
+    {
+        $model = $this->model() ;
+        $model->method( 'get'   )->willReturn( null ) ;
+        $model->method( 'exist' )->willReturn( false ) ;
+        $model->expects( $this->never() )->method( 'update' ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onChanged' ) ;
+
+        $response = $this->built( $model , null , [ ServicesController::SERVICE_ALERTER => $alerter ] )
+                         ->patch( $this->request( 'PATCH' , '/services/' . self::UNKNOWN_KEY , [ Schema::NAME => 'another-name' ] ) , new Response() , [ Arango::ID => self::UNKNOWN_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::NOT_FOUND , $response->getStatusCode() ) ;
+    }
 
     /**
      * The `apis` model : the fictional API is found by its identifier, never by a `_key`.

@@ -493,7 +493,12 @@ class MeServicesController extends DocumentsController
                 return $refusal ;
             }
 
-            return parent::patch( $request , $response , $args , $init ) ;
+            $before = $this->serviceBeforeChange( $args ) ;
+            $result = parent::patch( $request , $response , $args , $init ) ;
+
+            $this->alertServiceChange( $args , $before , $result ) ;
+
+            return $result ;
         }
         catch( Exception $e )
         {

@@ -5,6 +5,7 @@ namespace tests\oihana\api\controllers\auth;
 use Casbin\Enforcer;
 use RuntimeException;
 
+use oihana\api\auth\ServiceAlerter;
 use oihana\api\controllers\auth\MeServicesController;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\ApiRefusalField;
@@ -608,6 +609,40 @@ final class MeServicesControllerTest extends TestCase
     }
 
     // ---------------------------------------------------------------- helpers
+
+    // ---------------------------------------------------------------- the alerts
+
+    public function testAChangeOfMyServiceIsToldWithWhatItAllowedBefore() :void
+    {
+        $before = (object) [ Service::ALLOWED_IPS => [ '192.0.2.1' ] ] ;
+
+        $model = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'exist' , 'get' , 'update' ] )->getMock() ;
+        $model->method( 'get'    )->willReturn( $this->service() ) ;
+        $model->method( 'exist'  )->willReturn( true ) ;
+        $model->method( 'update' )->willReturn( $this->service() ) ;
+
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->once() )->method( 'snapshot'  )->with( self::SERVICE_KEY )->willReturn( $before ) ;
+        $alerter->expects( $this->once() )->method( 'onChanged' )->with( self::SERVICE_KEY , $before ) ;
+
+        $response = $this->built( $model , [ MeServicesController::SERVICE_ALERTER => $alerter ] )
+                         ->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Service::ALLOWED_IPS => [] ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertSame( HttpStatusCode::OK , $response->getStatusCode() ) ;
+    }
+
+    public function testAChangeOfTheServiceOfSomeoneElseIsNotTold() :void
+    {
+        $alerter = $this->createMock( ServiceAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onChanged' ) ;
+
+        $response = $this->built( $this->documents( $this->service( owner : 'another-account' ) ) , [ MeServicesController::SERVICE_ALERTER => $alerter ] )
+                         ->patch( $this->request( 'PATCH' , '/me/services/' . self::SERVICE_KEY )->withParsedBody( [ Service::ALLOWED_IPS => [] ] ) , new Response() , [ Arango::ID => self::SERVICE_KEY ] ) ;
+
+        $this->assertInstanceOf( ResponseInterface::class , $response ) ;
+        $this->assertGreaterThanOrEqual( HttpStatusCode::BAD_REQUEST , $response->getStatusCode() ) ;
+    }
 
     /**
      * The `apis` model, knowing the active API by its identifier.

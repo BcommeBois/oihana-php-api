@@ -12,6 +12,7 @@ use DI\Container;
 use DI\DependencyException;
 use DI\NotFoundException;
 
+use oihana\api\auth\EmailChangeAlerter;
 use oihana\api\enums\Config;
 use oihana\api\enums\ApiReason;
 use oihana\api\enums\EmailChangeResult;
@@ -51,6 +52,7 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use xyz\oihana\schema\auth\User;
 use xyz\oihana\schema\constants\InvitationStatus;
 
+use function oihana\core\container\resolveDependency;
 use function oihana\masking\maskEmailsIn;
 
 /**
@@ -114,8 +116,9 @@ trait EmailChangeTrait
      * Initialization keys (also re-exposed as public constants on each
      * consumer class — trait-name access is forbidden in PHP 8.2+).
      */
-    public const string EMAIL_CONFIG        = 'emailConfig'       ;
-    public const string EMAIL_CHANGE_CONFIG = 'emailChangeConfig' ;
+    public const string EMAIL_CONFIG         = 'emailConfig'        ;
+    public const string EMAIL_CHANGE_ALERTER = 'emailChangeAlerter' ;
+    public const string EMAIL_CHANGE_CONFIG  = 'emailChangeConfig'  ;
 
     /**
      * MJML templates (looked up without extension by the renderer).
@@ -157,6 +160,12 @@ trait EmailChangeTrait
      * {@see DEFAULT_EXPIRATION_HOURS}.
      */
     protected int $changeEmailExpirationHours = self::DEFAULT_EXPIRATION_HOURS ;
+
+    /**
+     * What tells the team that the address of an administrator changes,
+     * if anything does.
+     */
+    protected ?EmailChangeAlerter $emailChangeAlerter = null ;
 
     // =========================================================================
     // Protected — flow + response helpers (consumer controller calls these)
@@ -355,6 +364,7 @@ trait EmailChangeTrait
      *                                  - {@see self::MAILER}              (service id or instance)
      *                                  - {@see self::EMAIL_CONFIG}        (logoUrl / companyName / supportEmail / from)
      *                                  - {@see self::EMAIL_CHANGE_CONFIG} (expiration / verifyUrl)
+     *                                  - {@see self::EMAIL_CHANGE_ALERTER} (service id or instance, optional)
      * @param Container|null $container Used to resolve service ids.
      *
      * @throws ContainerExceptionInterface
@@ -366,6 +376,8 @@ trait EmailChangeTrait
         $this->initializeInvitationsModel   ( $init , $container ) ;
         $this->initializeMailer             ( $init , $container ) ;
         $this->initializeZitadelClient      ( $init , $container ) ;
+
+        $this->emailChangeAlerter = resolveDependency( $init[ self::EMAIL_CHANGE_ALERTER ] ?? null , $container ) ;
 
         $emailConfig = $init[ self::EMAIL_CONFIG ] ?? [] ;
 
@@ -435,7 +447,9 @@ trait EmailChangeTrait
      *
      * No mail is sent : there is no « old address » worth alerting
      * (it was never validated by the user) and no « new address »
-     * confirmation needed (the admin already knows the value).
+     * confirmation needed (the admin already knows the value). The
+     * team is told when the account is an administrator
+     * ({@see EmailChangeAlerter::onChanged()}).
      *
      * Errors at the Zitadel boundary are logged with enough context to
      * be reconciled later by an audit pass — a dedicated audit
@@ -537,6 +551,8 @@ trait EmailChangeTrait
                 Schema::MODIFIED                    => $now ,
             ] ,
         ]) ;
+
+        $this->emailChangeAlerter?->onChanged( $user , $newEmail ) ;
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 
@@ -1032,6 +1048,8 @@ trait EmailChangeTrait
         // pattern (GitHub, Stripe, Auth0). Best-effort — a failure here
         // does not roll back the change request.
         $this->sendChangeRequestedNoticeEmail( $user , $newEmail , $now , $expiresAt ) ;
+
+        $this->emailChangeAlerter?->onRequested( $user , $newEmail , $expiresAt ) ;
 
         $refetched = $this->resolveUserByKey( $userKey ) ?? $user ;
 

@@ -5,6 +5,7 @@ namespace tests\oihana\api\controllers\auth;
 use RuntimeException;
 use stdClass;
 
+use oihana\api\auth\EmailChangeAlerter;
 use oihana\api\controllers\auth\UsersEmailController;
 use oihana\api\enums\ApiReason;
 use oihana\arango\enums\Arango;
@@ -12,6 +13,7 @@ use oihana\arango\models\Documents;
 use oihana\enums\http\HttpStatusCode;
 use oihana\enums\http\RequestAttribute;
 use oihana\enums\Output;
+use oihana\zitadel\ZitadelClient;
 
 use org\schema\constants\Schema;
 
@@ -163,6 +165,66 @@ final class UsersEmailControllerTest extends TestCase
     // Helpers
     // =========================================================================
 
+    // ---------------------------------------------------------------- the alerts
+
+    public function testARequestedChangeIsToldWithItsEnd() :void
+    {
+        $bob    = $this->bob( 10 ) ;
+        $stored = [] ;
+        $users  = $this->usersWithFreeAddress( $bob , $stored ) ;
+
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $zitadel->method( 'setEmail' )->willReturn( [ 'success' => true , 'status' => 200 , 'body' => [ 'verificationCode' => 'ABC123' ] ] ) ;
+
+        $told    = [] ;
+        $alerter = $this->createMock( EmailChangeAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onChanged' ) ;
+        $alerter->expects( $this->once() )->method( 'onRequested' )->willReturnCallback( static function( object $account , string $email , string $expiresAt ) use ( &$told ) :void { $told = [ $account , $email , $expiresAt ] ; } ) ;
+
+        $response = $this->controller( $users , [ UsersEmailController::ZITADEL_CLIENT => $zitadel , UsersEmailController::EMAIL_CHANGE_ALERTER => $alerter ] )
+                         ->post( $this->request( [ Schema::EMAIL => 'bob@example.net' ] ) , new Response() , [ Arango::ID => '7' ] ) ;
+
+        $this->assertLessThan( HttpStatusCode::BAD_REQUEST , $this->statusOf( $response ) ) ;
+        $this->assertSame( [ $bob , 'bob@example.net' , $stored[ User::PENDING_EMAIL_CODE_EXPIRES_AT ] ?? null ] , $told ) ;
+    }
+
+    public function testADirectChangeIsToldAsDone() :void
+    {
+        $bob    = $this->bob( 10 , [ User::ACTIVATED => false ] ) ;
+        $stored = [] ;
+        $users  = $this->usersWithFreeAddress( $bob , $stored ) ;
+
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $zitadel->method( 'setEmail'    )->willReturn( [ 'success' => true , 'status' => 200 , 'body' => null ] ) ;
+        $zitadel->method( 'setUsername' )->willReturn( [ 'success' => true , 'status' => 200 , 'body' => null ] ) ;
+
+        $alerter = $this->createMock( EmailChangeAlerter::class ) ;
+        $alerter->expects( $this->never() )->method( 'onRequested' ) ;
+        $alerter->expects( $this->once() )->method( 'onChanged' )->with( $bob , 'bob@example.net' ) ;
+
+        $response = $this->controller( $users , [ UsersEmailController::ZITADEL_CLIENT => $zitadel , UsersEmailController::EMAIL_CHANGE_ALERTER => $alerter ] )
+                         ->post( $this->request( [ Schema::EMAIL => 'bob@example.net' ] ) , new Response() , [ Arango::ID => '7' ] ) ;
+
+        $this->assertLessThan( HttpStatusCode::BAD_REQUEST , $this->statusOf( $response ) ) ;
+    }
+
+    public function testARefusedOrUselessChangeIsNotTold() :void
+    {
+        $zitadel = $this->createStub( ZitadelClient::class ) ;
+        $zitadel->method( 'setEmail' )->willReturn( [ 'success' => false , 'status' => 502 , 'body' => null ] ) ;
+
+        foreach( [ 'bob@example.net' , 'bob@example.com' ] as $email )
+        {
+            $stored  = [] ;
+            $alerter = $this->createMock( EmailChangeAlerter::class ) ;
+            $alerter->expects( $this->never() )->method( 'onChanged'   ) ;
+            $alerter->expects( $this->never() )->method( 'onRequested' ) ;
+
+            $this->controller( $this->usersWithFreeAddress( $this->bob( 10 ) , $stored ) , [ UsersEmailController::ZITADEL_CLIENT => $zitadel , UsersEmailController::EMAIL_CHANGE_ALERTER => $alerter ] )
+                 ->post( $this->request( [ Schema::EMAIL => $email ] ) , new Response() , [ Arango::ID => '7' ] ) ;
+        }
+    }
+
     /**
      * Bob, the target, holding the given role level, with the given fields on top.
      *
@@ -202,7 +264,7 @@ final class UsersEmailControllerTest extends TestCase
     /**
      * Builds the controller with its real initialization keys.
      */
-    private function controller( ?Documents $users = null ) :UsersEmailController
+    private function controller( ?Documents $users = null , array $init = [] ) :UsersEmailController
     {
         return new UsersEmailController
         (
@@ -211,6 +273,7 @@ final class UsersEmailControllerTest extends TestCase
                 UsersEmailController::USERS_MODEL         => $users ,
                 UsersEmailController::EMAIL_CHANGE_CONFIG => [ 'expiration' => 24 ] ,
             ]
+            + $init
         ) ;
     }
 
@@ -271,6 +334,34 @@ final class UsersEmailControllerTest extends TestCase
         (
             fn( array $init ) :object => ( $init[ Arango::KEY ] ?? null ) === Schema::IDENTIFIER && ( $init[ Arango::VALUE ] ?? null ) === self::ACTOR ? $actor : $target
         ) ;
+
+        return $users ;
+    }
+
+    /**
+     * The users model of an actor of level 50 : no account holds the new address, and what is written is kept.
+     *
+     * @param object               $target The account whose address changes.
+     * @param array<string, mixed> $stored What was written last.
+     */
+    private function usersWithFreeAddress( object $target , array &$stored ) :Documents&MockObject
+    {
+        $actor = (object) [ Schema::_KEY => '1' , Schema::IDENTIFIER => self::ACTOR , User::ROLES => [ (object) [ Role::LEVEL => 50 ] ] ] ;
+        $users = $this->getMockBuilder( Documents::class )->disableOriginalConstructor()->onlyMethods( [ 'get' , 'list' , 'update' ] )->getMock() ;
+
+        $users->method( 'list' )->willReturn( [] ) ;
+        $users->method( 'get'  )->willReturnCallback( static fn( array $init ) :?object => match( $init[ Arango::VALUE ] ?? null )
+        {
+            self::ACTOR => $actor ,
+            '7'         => $target ,
+            default     => null ,
+        }) ;
+        $users->method( 'update' )->willReturnCallback( static function( array $init ) use ( &$stored , $target ) :object
+        {
+            $stored = $init[ Arango::DOC ] ?? [] ;
+
+            return $target ;
+        }) ;
 
         return $users ;
     }
